@@ -1,7 +1,7 @@
 import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
-import { windowsPreference } from "./skydive-windows";
+import { windowsDraft, windowsPreference } from "./skydive-windows";
 import { getConfigDir } from "../config/paths";
 import { directLocalHttpFetch } from "../server/direct-local-http";
 import { findLiveProxy, proxyIdentityAt } from "../server/proxy-liveness";
@@ -61,6 +61,16 @@ export function visionIds(catalog: unknown): string[] {
   return [...ids].sort();
 }
 
+export function saveModel(file: string, target: string,
+  verify = process.platform === "win32" ? windowsDraft : undefined) {
+  const content = JSON.stringify({ model: target }) + "\n";
+  atomicWriteFileNoFollow(file, content, undefined, {
+    beforeRename(temp) {
+      if (verify && verify(temp) !== content) throw new Error("Cannot verify the Skydive preference.");
+    },
+  });
+}
+
 export async function chooseModel(port: number, target?: string): Promise<number> {
   const result = await directLocalHttpFetch(`http://127.0.0.1:${port}/v1/models`, { signal: AbortSignal.timeout(15_000) });
   if (!result.ok) {
@@ -80,11 +90,7 @@ export async function chooseModel(port: number, target?: string): Promise<number
     return 1;
   }
   mkdirSync(getConfigDir(), { recursive: true, mode: 0o700 });
-  atomicWriteFileNoFollow(modelFile(), JSON.stringify({ model: target }) + "\n");
-  if (process.platform === "win32" && await savedModel() !== target) {
-    console.error("Cannot verify the saved Skydive preference. Check your OpenCodex home permissions.");
-    return 1;
-  }
+  saveModel(modelFile(), target);
   console.log(`Saved ${target}. Listeners using --follow-model will use it for new requests.`);
   return 0;
 }

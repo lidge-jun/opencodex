@@ -135,6 +135,36 @@ class DesktopTests(unittest.TestCase):
         self.assertEqual(image.size, (3072, 1536))
 
 
+class NegotiationTests(unittest.IsolatedAsyncioTestCase):
+    async def test_close_timeout_preserves_offer_error_and_cancellation(self):
+        class ClosingPeer:
+            closed = False
+
+            def __init__(self, *args):
+                pass
+
+            async def answer(self, sdp, channel_id):
+                if sdp == "cancel":
+                    raise asyncio.CancelledError()
+                if sdp == "invalid":
+                    raise ValueError()
+                return {"accepted": True}
+
+            async def close(self):
+                self.closed = True
+                raise asyncio.TimeoutError()
+
+        negotiate, _ = engine.negotiation("test", 1, False, 1)
+        offers = [({}, sdp, None) for sdp in ("invalid", "cancel", "valid")]
+        with patch.object(engine, "Peer", ClosingPeer), \
+             patch.object(engine.protocol, "parse_offer", side_effect=offers):
+            with self.assertRaises(web.HTTPBadRequest):
+                await negotiate({"transport": {}})
+            with self.assertRaises(asyncio.CancelledError):
+                await negotiate({"transport": {}})
+            self.assertEqual(await negotiate({"transport": {}}), {"accepted": True})
+
+
 class ParentSelectionTests(unittest.IsolatedAsyncioTestCase):
     async def asyncSetUp(self):
         self.selections = []

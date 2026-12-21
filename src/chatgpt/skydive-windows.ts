@@ -1,3 +1,4 @@
+import { lstatSync, type BigIntStats } from "node:fs";
 import { lstat } from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { waitForSubprocessExit } from "../lib/bounded-subprocess";
@@ -6,14 +7,14 @@ import { windowsPrivateEntriesAclMatches, WINDOWS_OWNER_ACL_TIMEOUT_MS } from ".
 import { workerEnv } from "./skydive-worker";
 
 // Windows PowerShell's FileStream.GetAccessControl() queries the open handle.
-// Keep the stream open and deny other writers and renames through the read.
+// Deny in-place writes but allow an atomic switch while the old handle is open.
 // No destination is accepted from a second, path-based read. Emit the private
 // ACL protocol for the existing owner/DACL policy and one bounded payload.
 const READ_PREFERENCE = String.raw`
 $ErrorActionPreference='Stop'
 try {
   [Console]::OutputEncoding=[Text.Encoding]::ASCII
-  $file=[IO.File]::Open($env:OCX_SKYDIVE_PREF,'Open','Read','Read')
+  $file=[IO.File]::Open($env:OCX_SKYDIVE_PREF,'Open','Read','Read, Delete')
   try {
     if ($file.Length -gt 4096 -or !$file.CanSeek) { exit 3 }
     $descriptor=$file.GetAccessControl().GetSecurityDescriptorBinaryForm()
@@ -50,17 +51,37 @@ export function verifiedPreference(output: string, file: string): string | undef
   return new TextDecoder("utf-8", { fatal: true }).decode(bytes);
 }
 
+function reader(file: string) {
+  return {
+    cmd: [
+      resolveTrustedWindowsPowerShellExe(), "-NoLogo", "-NoProfile", "-NonInteractive",
+      "-EncodedCommand", Buffer.from(READ_PREFERENCE, "utf16le").toString("base64"),
+    ],
+    env: { ...workerEnv(tmpdir()), OCX_SKYDIVE_PREF: file },
+    stdin: "ignore" as const, stdout: "pipe" as const, stderr: "ignore" as const, windowsHide: true,
+  };
+}
+
+function regularFile(now: BigIntStats, before = now): boolean {
+  return now.isFile() && now.nlink === 1n && now.size <= 4096n &&
+    now.dev === before.dev && now.ino === before.ino;
+}
+
+// Only the standalone set command enters the synchronous atomic writer.
+// An unreadable draft must never replace the current screen destination.
+export function windowsDraft(file: string): string | undefined {
+  const before = lstatSync(file, { bigint: true });
+  if (!regularFile(before)) return;
+  const result = Bun.spawnSync({ ...reader(file), timeout: WINDOWS_OWNER_ACL_TIMEOUT_MS });
+  if (!result.success || result.exitedDueToTimeout || !regularFile(lstatSync(file, { bigint: true }), before)) return;
+  return verifiedPreference(result.stdout.toString(), file);
+}
+
 export async function windowsPreference(file: string, signal?: AbortSignal): Promise<string | undefined> {
   if (process.platform !== "win32" || signal?.aborted) return;
   const before = await lstat(file, { bigint: true });
-  if (!before.isFile() || before.nlink !== 1n || before.size > 4096n || signal?.aborted) return;
-  const proc = Bun.spawn([
-    resolveTrustedWindowsPowerShellExe(), "-NoLogo", "-NoProfile", "-NonInteractive",
-    "-EncodedCommand", Buffer.from(READ_PREFERENCE, "utf16le").toString("base64"),
-  ], {
-    env: { ...workerEnv(tmpdir()), OCX_SKYDIVE_PREF: file },
-    stdin: "ignore", stdout: "pipe", stderr: "ignore", windowsHide: true,
-  });
+  if (!regularFile(before) || signal?.aborted) return;
+  const proc = Bun.spawn(reader(file));
   const cancel = () => { if (proc.exitCode === null) proc.kill(); };
   signal?.addEventListener("abort", cancel, { once: true });
   try {
@@ -70,7 +91,7 @@ export async function windowsPreference(file: string, signal?: AbortSignal): Pro
     // Reject a concurrent switch as well as ordinary links. These observations
     // guard the name only. Authority and bytes come from the same stream above.
     const now = await lstat(file, { bigint: true });
-    if (!now.isFile() || now.nlink !== 1n || now.dev !== before.dev || now.ino !== before.ino) return;
+    if (signal?.aborted || !regularFile(now, before)) return;
     return verifiedPreference(await output, file);
   } finally {
     signal?.removeEventListener("abort", cancel);

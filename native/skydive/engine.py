@@ -11,6 +11,7 @@ import unicodedata
 import sys
 import time
 import threading
+from contextlib import suppress
 
 from aiohttp import ClientSession, ClientTimeout, web
 from aiortc import RTCConfiguration, RTCPeerConnection, RTCSessionDescription
@@ -274,6 +275,12 @@ class Peer:
 def negotiation(model, proxy_port, control, proxy_pid):
     active = None
 
+    async def close_failed_offer(peer):
+        # Leave time for a status after a 12s handshake, before the parent's
+        # 18s request deadline. Cleanup must not mask the negotiation result.
+        with suppress(Exception):
+            await asyncio.wait_for(peer.close(), 4)
+
     async def negotiate(body):
         nonlocal active
         try:
@@ -290,10 +297,10 @@ def negotiation(model, proxy_port, control, proxy_pid):
             answer = await asyncio.wait_for(peer.answer(sdp, channel_id), 12)
             return answer
         except asyncio.CancelledError:
-            await peer.close()
+            await close_failed_offer(peer)
             raise
         except Exception:
-            await peer.close()
+            await close_failed_offer(peer)
             raise web.HTTPBadRequest(text="WebRTC negotiation failed.") from None
 
     async def shutdown(_app):

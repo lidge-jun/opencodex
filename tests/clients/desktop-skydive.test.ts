@@ -1,11 +1,11 @@
 import { describe, expect, test } from "bun:test";
-import { linkSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { linkSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { pythonForWorker, workerEnv } from "../../src/chatgpt/skydive-worker";
 import { startPipeWorker } from "../../src/chatgpt/skydive-pipe";
 import { tmpdir } from "node:os";
 import { parseSkydiveArgs, skydiveHandler, SKYDIVE_USAGE } from "../../src/chatgpt/skydive";
-import { visionIds } from "../../src/chatgpt/skydive-model";
+import { saveModel, visionIds } from "../../src/chatgpt/skydive-model";
 import { verifiedPreference, windowsPreference } from "../../src/chatgpt/skydive-windows";
 import { atomicWriteFileNoFollow } from "../../src/config/atomic-write";
 import { ASK_USAGE, parseAsk } from "../../src/chatgpt/skydive-ask";
@@ -131,6 +131,58 @@ describe("OpenCodex Skydive listener", () => {
       rmSync(dir, { recursive: true });
     }
   }, 25000);
+
+  test("a failed preference check leaves the previous model published", async () => {
+    const dir = mkdtempSync(join(tmpdir(), "ocx-sd-switch-"));
+    const file = join(dir, "model.json");
+    const current = () => JSON.parse(readFileSync(file, "utf8")).model;
+    try {
+      saveModel(file, "old");
+      const drafts: string[] = [];
+      expect(() => saveModel(file, "new", temp => {
+        drafts.push(current(), JSON.parse(readFileSync(temp, "utf8")).model);
+        return undefined;
+      })).toThrow("Cannot verify");
+      expect(drafts).toEqual(["old", "new"]);
+      expect(current()).toBe("old");
+      expect(readdirSync(dir)).toEqual(["model.json"]);
+      saveModel(file, "new");
+      expect(current()).toBe("new");
+      if (process.platform === "win32") expect(await windowsPreference(file)).toBe('{"model":"new"}\n');
+    } finally {
+      rmSync(dir, { recursive: true });
+    }
+  }, 30000);
+
+  test("a correction cancels its superseded selection without replying with the old model", async () => {
+    const checks: AbortSignal[] = [];
+    const worker = startPipeWorker(process.execPath, ["--no-env-file", "-e", `
+      console.log("ready");
+      for await (const line of console) {
+        const msg = JSON.parse(line);
+        if (msg.offer) {
+          console.log(JSON.stringify({select:1}));
+          console.log(JSON.stringify({select:2}));
+        } else {
+          console.log(JSON.stringify({status:msg.selection === 2 && msg.model === "new" ? 400 : 409}));
+        }
+      }
+    `, "--", "--follow-parent"], tmpdir(), tmpdir(), async signal => {
+      checks.push(signal!);
+      if (checks.length > 1) return "new";
+      return await new Promise<string>(resolve => {
+        signal!.addEventListener("abort", () => resolve("old"), { once: true });
+      });
+    });
+    try {
+      expect(await worker.startup).toBe(true);
+      const reply = await worker.relay(new ArrayBuffer(1), AbortSignal.timeout(5000));
+      expect(reply.status).toBe(400);
+      expect(checks.map(check => check.aborted)).toEqual([true, false]);
+    } finally {
+      await worker.close();
+    }
+  }, 15000);
 
   test("a pending preference lookup allows signaling and is aborted during shutdown", async () => {
     let started!: () => void;

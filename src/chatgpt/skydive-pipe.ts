@@ -15,24 +15,31 @@ export function startPipeWorker(python: string, args: string[], cwd: string, tem
   });
   let ready = false;
   let closed = false;
-  let checking = false;
+  let lookup: AbortController | undefined;
   let queued: number | undefined;
-  const lifecycle = new AbortController();
   async function select(id: number) {
     // Only one peer and one active turn. Keep at most one check and the
     // latest correction. Never reuse one turn's destination for another.
     queued = id;
-    if (checking) return;
-    checking = true;
+    if (lookup) {
+      lookup.abort();
+      return;
+    }
     try {
       while (!closed && queued !== undefined) {
         const selection = queued;
         queued = undefined;
-        const model = await readModel(lifecycle.signal);
-        if (!closed) child.stdin.write(JSON.stringify({ selection, model: model ?? null }) + "\n");
+        const check = new AbortController();
+        lookup = check;
+        try {
+          const model = await readModel(check.signal);
+          if (!closed && !check.signal.aborted) child.stdin.write(JSON.stringify({ selection, model: model ?? null }) + "\n");
+        } catch (error) {
+          if (!check.signal.aborted) throw error;
+        }
       }
     } catch { stop(); }
-    finally { checking = false; }
+    finally { lookup = undefined; }
   }
   let onReady!: (ok: boolean) => void;
   let onEnd!: () => void;
@@ -45,7 +52,7 @@ export function startPipeWorker(python: string, args: string[], cwd: string, tem
   function stop() {
     if (closed) return;
     closed = true;
-    lifecycle.abort();
+    lookup?.abort();
     clearTimeout(timeout);
     onReady(false);
     pending?.(new Response(null, { status: 502 }));

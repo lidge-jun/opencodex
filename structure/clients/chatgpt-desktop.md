@@ -166,10 +166,13 @@ interoperability remains unverified.
 from the running proxy's OpenAI model list. An explicit set atomically replaces
 only the Skydive preference under the selected OpenCodex home. On Windows
 `src/chatgpt/skydive-windows.ts` reads the descriptor and bytes through one
-read-only file handle. The parent checks the owner and protected DACL asynchronously
-so signaling and shutdown remain responsive. The worker pins a followed destination
-before acknowledging the submission or waiting for a frame.
-A missing selection fails the turn. Pinned listeners ignore preference writes.
+read-only file handle that permits atomic replacement. The Windows set command
+verifies the hardened temporary file before publishing it. For a Windows listener
+the parent checks the owner and protected DACL asynchronously, cancelling a
+superseded lookup. The Windows worker pins a followed destination before
+acknowledging the submission. On macOS and Linux, valid text can be acknowledged
+before a missing selection reports `model_unavailable`. No platform sends a
+frame without a destination. Pinned listeners ignore preference writes.
 The peer never chooses the route. `src/chatgpt/skydive-ask.ts` invokes
 `native/skydive/desktop.py` with the verified proxy identity and one image
 source, with no control mode. It accepts a file on all three platforms. Explicit `--screen`
