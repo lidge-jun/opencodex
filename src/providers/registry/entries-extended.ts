@@ -88,11 +88,11 @@ import { PROVIDER_REGISTRY_GATEWAYS } from "./entries-gateways";
 export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
   {
     id: "opendesign-go",
-    label: "OpenDesign Go",
+    label: "OpenDesign Router",
     adapter: "openai-chat",
     baseUrl: "https://amr-link.open-design.ai/v1",
     authKind: "key",
-    dashboardUrl: "https://go.open-design.ai/",
+    dashboardUrl: "https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1",
     liveModels: true,
     preserveCustomDestination: true,
     defaultModel: "deepseek-v4.1-flash",
@@ -100,7 +100,7 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     // No provider-wide reasoning effort contract is assumed from model names alone.
     reasoningEfforts: [],
     modelDiscovery: { path: "models", maxResponseBytes: 256 * 1024, maxModels: 256 },
-    note: "OpenDesign Go subscription with a workspace API key. Models and usage limits depend on the workspace plan. Setup: https://open-design.ai/help/cloud-api/.",
+    note: "OpenDesign Router subscription with a workspace API key. Models and usage limits depend on the workspace plan. Setup: https://open-design.ai/help/cloud-api/.",
   },
   {
     // Verified 2026-09-21: docs.typesafe.ai/introduction/quickstart and /api document the fixed

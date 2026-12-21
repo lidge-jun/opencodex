@@ -11,12 +11,12 @@ Para rotar cuentas de suscripción, consulta [`reset-near-weighted`](/es/referen
 
 opencodex incluye 121 preajustes integrados: 97 con clave, 18 OAuth, cinco locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
 
-**[OpenDesign Go](https://go.open-design.ai/)** ofrece acceso a modelos por suscripción mediante una
+**[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (enlace de afiliado)** ofrece acceso a modelos por suscripción mediante una
 clave API del espacio de trabajo. Para utilizarlo:
 
 1. Elige un plan Go en el sitio del proveedor y crea una clave API en el espacio de trabajo que
    tenga acceso a ese plan. Consulta la [guía oficial de configuración](https://open-design.ai/help/cloud-api/).
-2. En el panel de opencodex, abre **Añadir proveedor**, busca **OpenDesign Go** e introduce esa
+2. En el panel de opencodex, abre **Añadir proveedor**, busca **OpenDesign Router** e introduce esa
    clave. El preajuste utiliza el adaptador `openai-chat` y `https://amr-link.open-design.ai/v1`.
 3. Carga los modelos disponibles para la clave y selecciona uno descubierto, por ejemplo
    `deepseek-v4.1-flash` si tu espacio de trabajo lo incluye. El nombre enrutado es
@@ -42,7 +42,7 @@ No inicia sesión en una cuenta de OpenDesign ni muestra las ventanas de cuota d
 | --- | --- |
 | **OpenAI (clave API)** | `https://api.openai.com/v1` |
 | **Anthropic (clave API)** | `https://api.anthropic.com` |
-| OpenDesign Go | `https://amr-link.open-design.ai/v1` |
+| OpenDesign Router | `https://amr-link.open-design.ai/v1` |
 | **OpenRouter** | `https://openrouter.ai/api/v1` |
 | **Cline** | `https://api.cline.bot/api/v1` |
 | **ClinePass** | `https://api.cline.bot/api/v1` |
