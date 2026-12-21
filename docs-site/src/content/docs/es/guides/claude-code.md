@@ -592,6 +592,23 @@ Al traducir solicitudes de Messages a Responses, se asigna el valor de `/effort`
 
 Para las solicitudes traducidas, el nivel resuelto aparece en la columna **Esfuerzo de razonamiento** del registro de solicitudes. Gestionado nativo Messages registro habilitado pensamiento presupuestos como `budget:<tokens>` cuando no reconoce `output_config.effort` está presente; este registro no cambia el cuerpo del cable.
 
+### Codex Persistent
+
+Claude Code no tiene un nivel Persistent, así que OpenCodex ofrece dos formas de pedir Codex
+Persistent en una ruta que lo admite: `gpt-6.3-astra` nativo, o un modelo enrutado cuya entrada de
+`modelReasoningEfforts` incluye `persistent`.
+
+- **Sesión principal:** elija la fila `· Persistent` en `/model`, o escriba el id base con el sufijo
+  `--persistent`, por ejemplo `ocx-claude-native--gpt-6.3-astra--persistent`. La fila solo se lista para
+  modelos nativos; un modelo enrutado se elige escribiendo su id con sufijo. El proxy quita el sufijo
+  y enruta el modelo base. Un sufijo en una ruta sin Persistent no se decodifica.
+- **Subagentes generados:** configure `claudeCode.subagentEffort` como `persistent`.
+
+En ambos casos la solicitud se envía con el esfuerzo Persistent de Codex y sustituye el valor de
+`/effort`. En un modelo nativo, OpenCodex también añade al prompt de sistema las instrucciones de modo
+persistente y de presupuesto del turno del catálogo, como hace la CLI de Codex. Su plazo de 24 horas
+se renueva cada 12 horas.
+
 <a id="inbound-translation-messages--responses"></a>
 
 ## Traducción entrante (Messages → Responses)

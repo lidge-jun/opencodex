@@ -49,6 +49,8 @@ import { resolveAlias, claudeCodeNativeAlias, legacyAliasForNative } from "../cl
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
 import { stripOneMillionMarker } from "../claude/context-windows";
+import { applyPersistentModeInstructions, decodeClaudePersistentSelector } from "../claude/persistent-mode";
+import { PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
 import { captureAdmissionPolicy } from "./capture-admission-policy";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
 import { captureClaudeInbound } from "../claude/inbound-debug";
@@ -806,6 +808,13 @@ async function handleClaudeMessagesWithBudget(
       }
     }
     if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
+      const persistentBase = decodeClaudePersistentSelector(anthropicBody.model, config, cc);
+      if (persistentBase) {
+        anthropicBody.model = persistentBase;
+        effortOverride ??= PERSISTENT_REASONING_EFFORT;
+      }
+    }
+    if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
       anthropicBody.model = decodeNativeClaudePickerAlias(anthropicBody.model, cc);
     }
     if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
@@ -983,6 +992,9 @@ async function handleClaudeMessagesWithBudget(
         effort: effortOverride,
       };
       delete anthropicBody.thinking;
+      if (effortOverride === PERSISTENT_REASONING_EFFORT && typeof anthropicBody.model === "string") {
+        applyPersistentModeInstructions(anthropicBody, resolveInboundModel(anthropicBody.model, cc), config, Date.now());
+      }
     }
     anthropicHostedAdvisorSelection = hostedAdvisorSelection(anthropicBody);
     // On the direct lane the core receives only the request settings; the conversation is
@@ -1881,6 +1893,7 @@ async function handleClaudeCountTokensInner(
       model = stripOneMillionMarker(countRoute);
       raw.model = model;
     }
+    model = decodeClaudePersistentSelector(model, config, cc) ?? model;
     model = decodeNativeClaudePickerAlias(model, cc);
     raw.model = model;
     // Fast-only: count_tokens never parsed an effort row, so it must not start. It returns a
