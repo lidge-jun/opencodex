@@ -1859,8 +1859,7 @@ export async function preparePassthroughExchange(
       console.warn(`[upstream-retry] codex websocket died before any Responses event (${safeHostLabel(request.url)}); `
         + "using one replacement over HTTP");
       let replacement: Response | undefined;
-      let unsafeReplacement = false;
-      let replacementReset = false;
+      let unsafeReplacement = false, replacementReset = false;
       while (!replacement) {
         try {
           replacement = await sendAmbiguousReplacement().then(adoptObservedResponse);
@@ -1884,10 +1883,8 @@ export async function preparePassthroughExchange(
       // the refusal rather than as a transport error the client would retry.
       if (unsafeReplacement) break passthroughRecovery;
       try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
-      // The Logs row keeps the reset the transport observed, like the other refusal paths.
-      upstreamResponse = replacement
-        ? await settleOperatorReplacement(replacement, upstream.signal)
-        : replayRefusalResponse(replacementReset ? { code: "connection_reset" } : undefined);
+      upstreamResponse = replacement ? await settleOperatorReplacement(replacement, upstream.signal)
+        : replayRefusalResponse(replacementReset ? { code: "connection_reset" } : undefined); // Logs keep the observed reset.
       continue passthroughRecovery;
     }
 
