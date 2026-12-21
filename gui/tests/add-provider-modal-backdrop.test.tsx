@@ -4,6 +4,7 @@ import { act } from "react";
 import type { Root } from "react-dom/client";
 import { LanguageProvider } from "../src/i18n/provider";
 import AddProviderModal from "../src/components/AddProviderModal";
+import { chooseOption, selectTrigger, selectValue } from "./helpers/custom-select";
 
 /**
  * The Add Provider modal collects a name, base URL, and API key before the
@@ -20,6 +21,7 @@ let host: HTMLElement;
 let root: Root | null = null;
 let originalFetch: typeof globalThis.fetch;
 let closeCalls: number;
+let posts: unknown[];
 
 beforeEach(() => {
   previous = Object.fromEntries(globals.map((k) => [k, Reflect.get(globalThis, k)])) as typeof previous;
@@ -35,12 +37,16 @@ beforeEach(() => {
   (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
 
   closeCalls = 0;
+  posts = [];
   Object.defineProperty(globalThis, "fetch", {
     configurable: true,
-    value: async (input: RequestInfo | URL) => {
+    value: async (input: RequestInfo | URL, init?: RequestInit) => {
       const url = new URL(String(input), "http://localhost");
       if (url.pathname === "/api/oauth/providers") return Response.json({ providers: [] });
-      if (url.pathname === "/api/provider-presets") return Response.json({ providers: [] });
+      if (url.pathname === "/api/provider-presets") return Response.json({ providers: [
+        { id: "vllm", label: "vLLM", auth: "local", adapter: "openai-chat", baseUrl: "http://localhost:8000/v1" },
+      ] });
+      if (url.pathname === "/api/providers" && init?.method === "POST") posts.push(JSON.parse(String(init.body)));
       if (url.pathname === "/api/usage") return Response.json({ providers: [] });
       return Response.json({});
     },
@@ -103,6 +109,62 @@ function setInputValue(input: HTMLInputElement, value: string) {
 function click(target: HTMLElement) {
   target.dispatchEvent(new win.MouseEvent("click", { bubbles: true }));
 }
+
+async function fillProvider(name: string, responses = true) {
+  await mountModal();
+  const url = host.querySelectorAll<HTMLInputElement>("input.input")[1]!;
+  await act(async () => {
+    setInputValue(nameInput(), name);
+    setInputValue(url, "https://example.test/proxy/v1");
+  });
+  const adapter = selectTrigger(host, '[role="combobox"][aria-label="Adapter"]');
+  if (responses) await chooseOption(adapter, "openai-responses");
+  const add = host.querySelector<HTMLButtonElement>('[role="dialog"] button.btn-primary')!;
+  return { adapter, add };
+}
+
+test("a custom form using the vllm ID keeps the draft until the Chat default is confirmed", async () => {
+  const { adapter, add } = await fillProvider(" vllm ");
+  add.focus();
+  await act(async () => { add.click(); });
+  const dialog = host.querySelector<HTMLDialogElement>("dialog[open]")!;
+  expect(document.activeElement).toBe(dialog.querySelector(".modal-actions .btn-ghost"));
+  expect(dialog.textContent).toContain("openai-chat");
+  expect(dialog.textContent).not.toContain("/v1/chat/completions");
+  expect(dialog.querySelector("details")?.textContent).toContain("Allow local/private network");
+  expect(dialog.querySelector("details code")?.textContent).toContain("modelAdapters");
+  expect(posts).toHaveLength(0);
+
+  await act(async () => {
+    win.dispatchEvent(new win.KeyboardEvent("keydown", { key: "Escape" }));
+    dialog.dispatchEvent(new win.Event("cancel", { cancelable: true }));
+  });
+  expect(host.querySelector("dialog[open]")).toBeNull();
+  expect(closeCalls).toBe(0);
+  expect(posts).toHaveLength(0);
+  expect(nameInput().value).toBe(" vllm ");
+  expect(selectValue(adapter)).toBe("openai-responses");
+  expect(document.activeElement).toBe(add);
+
+  await act(async () => { add.click(); });
+  await act(async () => { host.querySelector<HTMLButtonElement>("dialog .modal-actions .btn-ghost")!.click(); });
+  expect(posts).toHaveLength(0);
+  await act(async () => { add.click(); });
+  await act(async () => { host.querySelector<HTMLButtonElement>("dialog .btn-primary")!.click(); });
+  expect(host.querySelector("dialog[open]")).toBeNull();
+  expect(posts).toHaveLength(1);
+  expect(posts[0]).toMatchObject({ name: "vllm", provider: { adapter: "openai-responses", baseUrl: "https://example.test/proxy/v1" } });
+});
+
+test.each([["vllm", "openai-chat"], ["vllm-res", "openai-responses"]])(
+  "%s with %s saves directly without a warning", async (name, adapter) => {
+    const { add } = await fillProvider(name, adapter === "openai-responses");
+    await act(async () => { add.click(); });
+    expect(host.querySelector("dialog[open]")).toBeNull();
+    expect(posts).toHaveLength(1);
+    expect(posts[0]).toMatchObject({ name, provider: { adapter } });
+  },
+);
 
 test("clicking the backdrop neither closes the modal nor discards entered form data", async () => {
   await mountModal();

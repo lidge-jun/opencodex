@@ -23,6 +23,7 @@ import { useProvidersOAuth } from "./use-providers-oauth";
 import { useProvidersCrud } from "./use-providers-crud";
 import { useProvidersFetch } from "./use-providers-fetch";
 import { ProvidersPageModals } from "./providers-page-modals";
+import { VllmAdapterDialog } from "../components/VllmAdapterWarning";
 import { buildAccountLoginStatus, buildAddModalAccountRows } from "./providers-page-utils";
 import type { CodexAccountMutationCompletion } from "../codex-account-mutation";
 import { useProviderModelsNotice } from "./use-provider-models-notice";
@@ -452,6 +453,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
   }, { enabled: config !== null, pollMs: 30_000 });
   const jsonEditor = useJsonConfigEditor({
     apiBase, targetKey: draftTargetKey, config,
+    vllmCatalogAdapter: presetResource.data?.find(p => p.id === "vllm")?.adapter,
     notify,
     fetchConfig, fetchProviderQuotas, onSaved: added => {
       if (added.length) {
@@ -764,6 +766,7 @@ export default function Providers({ apiBase, targetKey, targetLabel }: { apiBase
           );
         }}
       />
+      {jsonEditor.vllmConfirmation && <VllmAdapterDialog {...jsonEditor.vllmConfirmation} />}
       <ProvidersPageModals
         apiBase={apiBase}
         targetKey={draftTargetKey}
