@@ -34,6 +34,7 @@ import {
   type MemoryWatchdog,
 } from "./memory-watchdog";
 import { getActiveTurnCount } from "./lifecycle";
+import { homeServesKeyedPassiveUsage, startUsageIndexMaintenance, type UsageIndexMaintenance } from "./usage-index-maintenance";
 import { ensureQuotaPoolIdentity } from "../quota-pool/identity";
 import { installApiKeyCooldownPersistence, uninstallApiKeyCooldownPersistence } from "../providers/api-key-cooldown-store";
 import { getConfigDir } from "../config/paths";
@@ -53,6 +54,7 @@ type PolicyApply = (policy: StorageCleanupPolicy) => void;
 type ProcessLoops = {
   memoryWatchdog: MemoryWatchdog;
   stateStoreSweeper: ReturnType<typeof startStateStoreSweeper>;
+  usageIndexMaintenance: UsageIndexMaintenance;
 };
 
 type LeaseOwner = {
@@ -122,9 +124,18 @@ async function refreshConnectedClientsAfterCatalogChange(isCurrent: () => boolea
 function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
   let memoryWatchdog: MemoryWatchdog | null = null;
   let stateStoreSweeper: ReturnType<typeof startStateStoreSweeper> | null = null;
+  let usageIndexMaintenance: UsageIndexMaintenance | null = null;
   try {
     memoryWatchdog = startMemoryWatchdog({ getActiveTurnCount });
     stateStoreSweeper = startStateStoreSweeper();
+    // The Home keeps the filtered-usage projection usable for passive Child reads, which cannot
+    // rebuild it. Timers only: the projection loads inside the first tick.
+    usageIndexMaintenance = startUsageIndexMaintenance({
+      servesKeyedPassiveUsage: () => {
+        const owner = owners.at(-1);
+        return owner ? homeServesKeyedPassiveUsage(owner.cooldownHome.config, owner.cooldownHome.dir) : false;
+      },
+    });
     setLivePolicyOwner(applyPolicy);
     startStorageCleanupScheduler();
     // Opt-in: the tick itself is a no-op unless config.quotaResetNotify is enabled with a
@@ -190,7 +201,7 @@ function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
           // Optional background loop.
         });
     }
-    return { memoryWatchdog, stateStoreSweeper };
+    return { memoryWatchdog, stateStoreSweeper, usageIndexMaintenance };
   } catch (error) {
     telemetryLoopGeneration += 1;
     stopTelemetryLoop?.();
@@ -200,6 +211,7 @@ function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
     clearTelemetryEnvOptOutRefresh();
     memoryWatchdog?.stop();
     stateStoreSweeper?.stop();
+    usageIndexMaintenance?.stop();
     stopStorageCleanupScheduler();
     stopQuotaResetPoller();
     stopCatalogAutoRefresh();
@@ -226,6 +238,7 @@ function stopProcessLoops(): void {
   processLoops = null;
   loops?.memoryWatchdog.stop();
   loops?.stateStoreSweeper.stop();
+  loops?.usageIndexMaintenance.stop();
   stopStorageCleanupScheduler();
   stopQuotaResetPoller();
   stopCatalogAutoRefresh();

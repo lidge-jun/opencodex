@@ -1228,6 +1228,7 @@
   "usage-failure-persistence.test.ts": "usage",
   "usage-failure-projection.test.ts": "usage",
   "usage-filter-index.test.ts": "usage",
+  "usage-filter-index-home-maintenance.test.ts": "usage",
   "usage-filter-paging.test.ts": "usage",
   "usage-passive-tail.test.ts": "usage",
   "usage-haiku-5-5-pricing.test.ts": "usage",

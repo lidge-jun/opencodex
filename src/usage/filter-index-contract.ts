@@ -23,6 +23,11 @@ import type { UsageLedgerScanResult } from "./ledger-scanner";
  */
 export const USAGE_FILTER_INDEX_SCHEMA_VERSION = 6;
 export const USAGE_FILTER_INDEX_DB_FILENAME = "usage-filter-index.sqlite";
+
+export function usageFilterIndexPath(configDir: string): string {
+  return `${configDir.replace(/[\\/]+$/, "")}/${USAGE_FILTER_INDEX_DB_FILENAME}`;
+}
+
 /** Rows per SQLite transaction during ingest; also the peak pending-row allocation. */
 export const USAGE_FILTER_INDEX_INSERT_BATCH = 500;
 export const META_TABLE = "usage_filter_index_meta";

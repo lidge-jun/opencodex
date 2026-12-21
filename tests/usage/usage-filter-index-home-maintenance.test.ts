@@ -1,0 +1,366 @@
+/**
+ * L1 (2026-12-22): a stale-schema, missing or far-behind filter index must not turn keyed passive
+ * usage reads into one full-ledger scan each. A Remote Link Home relays every Child's usage read
+ * through `runPassiveRead`, which cannot rebuild the index (#6959), so after an upgrade that
+ * bumped the schema each distinct child key streamed the whole ledger until something active
+ * rebuilt it. These cases pin the three defenses: the Home's own maintenance rebuilds the index,
+ * passive reads wait for Home work already in flight, and the streaming fallbacks that remain share
+ * one ledger pass.
+ */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import { createHash } from "node:crypto";
+import { appendFileSync, existsSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+
+import { isPassiveRead, runPassiveRead } from "../../src/lib/passive-read";
+import { acquireServerBackgroundLifecycle } from "../../src/server/background-lifecycle";
+import {
+  getFilteredUsageAggregate,
+  resetUsageAggregateCacheForTests,
+  type UsageAggregateResult,
+} from "../../src/server/management/usage-aggregate-cache";
+import * as ledgerScannerModule from "../../src/usage/ledger-scanner";
+import { scanUsageLedgerCooperatively } from "../../src/usage/ledger-scanner";
+import { USAGE_FILTER_INDEX_SCHEMA_VERSION, usageFilterIndexPath } from "../../src/usage/filter-index";
+import type { PersistedUsageEntry } from "../../src/usage/log";
+import { resetUsageReadCacheForTests } from "../../src/usage/log";
+import { createUsageSummaryAccumulator, type UsageSummaryFilterInput } from "../../src/usage/summary";
+import { linkStorePath } from "../../src/link/paths";
+import { writeLinkStore } from "../../src/link/store";
+import { homeServesKeyedPassiveUsage, startUsageIndexMaintenance } from "../../src/server/usage-index-maintenance";
+import { refreshUsageFilterIndexForHome } from "../../src/usage/filter-index";
+import { scanUsageLedgerShared } from "../../src/usage/shared-ledger-scan";
+import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
+import type { OcxConfig } from "../../src/types/config";
+
+const NOW = Date.parse("2026-09-01T10:00:00.000Z");
+const KEYS = ["k-0", "k-1", "k-2", "k-3"] as const;
+
+let testDir = "";
+let previousHome: string | undefined;
+
+function syntheticRow(index: number): PersistedUsageEntry {
+  return {
+    requestId: `req-${index}`,
+    timestamp: NOW - (index % 8) * 60_000,
+    provider: index % 2 === 0 ? "openai" : "anthropic",
+    model: `m-${index % 3}`,
+    status: 200,
+    durationMs: 1,
+    usageStatus: "reported",
+    usage: { inputTokens: 1, outputTokens: 1 },
+    totalTokens: 2,
+    apiKeyId: KEYS[index % KEYS.length]!,
+    admissionKind: "configured",
+  };
+}
+
+function writeLedger(count: number): void {
+  const rows = Array.from({ length: count }, (_, index) => syntheticRow(index));
+  writeFileSync(join(testDir, "usage.jsonl"), rows.map(row => `${JSON.stringify(row)}\n`).join(""));
+}
+
+function indexPath(): string {
+  return usageFilterIndexPath(testDir);
+}
+
+function indexSchemaVersion(): number | null {
+  if (!existsSync(indexPath())) return null;
+  const db = new Database(indexPath(), { readonly: true });
+  try {
+    const row = db.query("SELECT value FROM usage_filter_index_meta WHERE key = 'schema_version'").get() as
+      { value: string } | undefined;
+    return row ? Number(row.value) : null;
+  } finally {
+    db.close();
+  }
+}
+
+function indexedOffset(): number {
+  const db = new Database(indexPath(), { readonly: true });
+  try {
+    const row = db.query("SELECT value FROM usage_filter_index_meta WHERE key = 'indexed_offset'").get() as
+      { value: string } | undefined;
+    return Number(row?.value ?? -1);
+  } finally {
+    db.close();
+  }
+}
+
+/** Build a current index with an active read, then mark it as written by the previous schema. */
+async function buildStaleSchemaIndex(): Promise<void> {
+  await getFilteredUsageAggregate({ apiKeyId: "warm" });
+  const db = new Database(indexPath());
+  try {
+    db.query("UPDATE usage_filter_index_meta SET value = ? WHERE key = 'schema_version'")
+      .run(String(USAGE_FILTER_INDEX_SCHEMA_VERSION - 1));
+    db.exec("PRAGMA wal_checkpoint(TRUNCATE)");
+  } finally {
+    db.close();
+  }
+  // A restart: no retained aggregates, no in-process index state.
+  resetUsageAggregateCacheForTests();
+  resetUsageReadCacheForTests();
+  expect(indexSchemaVersion()).toBe(USAGE_FILTER_INDEX_SCHEMA_VERSION - 1);
+}
+
+function indexFingerprint() {
+  const path = indexPath();
+  const file = (name: string) => existsSync(name)
+    ? { size: statSync(name).size, mtimeMs: statSync(name).mtimeMs }
+    : null;
+  return {
+    index: file(path),
+    hash: existsSync(path) ? createHash("sha256").update(readFileSync(path)).digest("hex") : null,
+    wal: file(`${path}-wal`),
+  };
+}
+
+type ScanRecord = { passive: boolean; start: number };
+
+async function withScanProbe<T>(run: () => Promise<T>): Promise<{ value: T; scans: ScanRecord[] }> {
+  const original = ledgerScannerModule.scanUsageLedgerCooperatively;
+  const scans: ScanRecord[] = [];
+  const spy = spyOn(ledgerScannerModule, "scanUsageLedgerCooperatively").mockImplementation(async options => {
+    scans.push({ passive: isPassiveRead(), start: options.startAtBytes ?? 0 });
+    return original(options);
+  });
+  try {
+    return { value: await run(), scans };
+  } finally {
+    spy.mockRestore();
+  }
+}
+
+async function expectOracle(result: UsageAggregateResult, filter: UsageSummaryFilterInput): Promise<void> {
+  const oracle = createUsageSummaryAccumulator({ filter, mode: "row-unique" });
+  await scanUsageLedgerCooperatively({ onEntry: entry => oracle.add(entry) });
+  expect(result.accumulator.summarize("all", NOW)).toEqual(oracle.summarize("all", NOW));
+}
+
+function passiveKeyedReads(): Promise<UsageAggregateResult[]> {
+  return Promise.all(KEYS.map(key => runPassiveRead(() => getFilteredUsageAggregate({ apiKeyId: key }))));
+}
+
+beforeEach(() => {
+  previousHome = process.env.OPENCODEX_HOME;
+  testDir = mkdtempSync(join(tmpdir(), "ocx-usage-index-home-"));
+  process.env.OPENCODEX_HOME = testDir;
+  resetUsageAggregateCacheForTests();
+  resetUsageReadCacheForTests();
+  refreshUserCostOverlays({ providers: {} } as unknown as OcxConfig);
+});
+
+afterEach(() => {
+  resetUsageAggregateCacheForTests();
+  resetUsageReadCacheForTests();
+  if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = previousHome;
+  if (testDir) rmSync(testDir, { recursive: true, force: true });
+});
+
+describe("stale filter index under keyed passive reads", () => {
+  test("(a) concurrent keyed passive reads over a stale-schema index share one ledger pass and write nothing", async () => {
+    writeLedger(48);
+    await buildStaleSchemaIndex();
+    const before = indexFingerprint();
+
+    const { value: results, scans } = await withScanProbe(passiveKeyedReads);
+
+    expect(scans.filter(scan => scan.start === 0)).toHaveLength(1);
+    for (const [index, key] of KEYS.entries()) await expectOracle(results[index]!, { apiKeyId: key });
+    // Passive: the stale projection is neither rebuilt nor touched.
+    expect(indexFingerprint()).toEqual(before);
+    expect(indexSchemaVersion()).toBe(USAGE_FILTER_INDEX_SCHEMA_VERSION - 1);
+  });
+
+  test("(a2) keyed passive reads wait for a rebuild the Home already started instead of streaming", async () => {
+    writeLedger(48);
+    await buildStaleSchemaIndex();
+
+    const { value, scans } = await withScanProbe(async () => {
+      // The Home's own dashboard read (the live reproduction used provider=__probe__) starts the rebuild.
+      const active = getFilteredUsageAggregate({ provider: "__probe__" });
+      const passive = passiveKeyedReads();
+      return { active: await active, passive: await passive };
+    });
+
+    expect(scans.filter(scan => scan.passive)).toEqual([]);
+    expect(scans.filter(scan => !scan.passive && scan.start === 0)).toHaveLength(1);
+    expect(value.active.update).toBe("rebuild");
+    for (const [index, key] of KEYS.entries()) {
+      expect(value.passive[index]!.filterIndex).toBeDefined();
+      await expectOracle(value.passive[index]!, { apiKeyId: key });
+    }
+    expect(indexSchemaVersion()).toBe(USAGE_FILTER_INDEX_SCHEMA_VERSION);
+  });
+
+  test("(b) server start rebuilds a stale-schema index once and later passive reads use it", async () => {
+    writeLedger(48);
+    await buildStaleSchemaIndex();
+
+    const { value: results, scans } = await withScanProbe(async () => {
+      const lease = acquireServerBackgroundLifecycle(() => {}, { providers: {} } as unknown as OcxConfig);
+      try {
+        return await passiveKeyedReads();
+      } finally {
+        await lease.release();
+      }
+    });
+
+    expect(scans.filter(scan => scan.passive)).toEqual([]);
+    expect(scans.filter(scan => !scan.passive && scan.start === 0)).toHaveLength(1);
+    expect(indexSchemaVersion()).toBe(USAGE_FILTER_INDEX_SCHEMA_VERSION);
+    for (const [index, key] of KEYS.entries()) {
+      expect(results[index]!.filterIndex).toBeDefined();
+      await expectOracle(results[index]!, { apiKeyId: key });
+    }
+  });
+});
+
+describe("Home filter index maintenance", () => {
+  const notAHome = () => false;
+
+  test("(c) a missing index is created only on a Home that serves keyed passive usage", async () => {
+    writeLedger(24);
+    const standalone = startUsageIndexMaintenance({ servesKeyedPassiveUsage: notAHome });
+    try {
+      expect(await standalone.firstRun).toBe("skipped");
+    } finally {
+      standalone.stop();
+    }
+    expect(existsSync(indexPath())).toBe(false);
+
+    // Below the passive suffix bound a missing index is not worth a build, even on a Home.
+    const smallLedger = startUsageIndexMaintenance({ servesKeyedPassiveUsage: () => true });
+    try {
+      expect(await smallLedger.firstRun).toBe("skipped");
+    } finally {
+      smallLedger.stop();
+    }
+    expect(existsSync(indexPath())).toBe(false);
+
+    const home = startUsageIndexMaintenance({ servesKeyedPassiveUsage: () => true, maxLagBytes: 0 });
+    try {
+      expect(await home.firstRun).toBe("refreshed");
+    } finally {
+      home.stop();
+    }
+    expect(indexSchemaVersion()).toBe(USAGE_FILTER_INDEX_SCHEMA_VERSION);
+    const { value, scans } = await withScanProbe(() =>
+      runPassiveRead(() => getFilteredUsageAggregate({ apiKeyId: "k-1" })));
+    expect(scans).toEqual([]);
+    expect(value.filterIndex).toBeDefined();
+    await expectOracle(value, { apiKeyId: "k-1" });
+  });
+
+  test("a hub, or a Home with any Remote Link, serves keyed passive usage", async () => {
+    const standalone = { providers: {} } as unknown as OcxConfig;
+    expect(await homeServesKeyedPassiveUsage(standalone, testDir)).toBe(false);
+    expect(await homeServesKeyedPassiveUsage({ ...standalone, runtimeRole: "hub" } as OcxConfig, testDir)).toBe(true);
+    writeLinkStore(linkStorePath(testDir), {
+      version: 1, listenerPort: null,
+      links: [{ id: "lnk_0123456789abcdef", alias: "child", direction: "client-initiated",
+        hostKeyFingerprint: "SHA256:abcdefghijklmnop", tunnelPort: 2222, apiKeyId: "k-0",
+        createdAt: "2026-09-26T00:00:00.000Z" }],
+    });
+    expect(await homeServesKeyedPassiveUsage(standalone, testDir)).toBe(true);
+  });
+
+  test("(d) a lagging index is appended only beyond the passive suffix bound", async () => {
+    writeLedger(24);
+    await getFilteredUsageAggregate({ apiKeyId: "warm" });
+    resetUsageAggregateCacheForTests();
+    const appended = Array.from({ length: 8 }, (_, index) => syntheticRow(100 + index));
+    appendFileSync(join(testDir, "usage.jsonl"), appended.map(row => `${JSON.stringify(row)}\n`).join(""));
+    const lagBytes = statSync(join(testDir, "usage.jsonl")).size - indexedOffset();
+    expect(lagBytes).toBeGreaterThan(0);
+
+    const within = startUsageIndexMaintenance({ servesKeyedPassiveUsage: notAHome, maxLagBytes: lagBytes });
+    try {
+      expect(await within.firstRun).toBe("skipped");
+    } finally {
+      within.stop();
+    }
+    expect(statSync(join(testDir, "usage.jsonl")).size - indexedOffset()).toBe(lagBytes);
+
+    const beyond = startUsageIndexMaintenance({ servesKeyedPassiveUsage: notAHome, maxLagBytes: lagBytes - 1 });
+    try {
+      expect(await beyond.firstRun).toBe("refreshed");
+    } finally {
+      beyond.stop();
+    }
+    expect(indexedOffset()).toBe(statSync(join(testDir, "usage.jsonl")).size);
+  });
+
+  test("a foreign file at the index path is left untouched", async () => {
+    writeLedger(8);
+    const foreign = new Database(indexPath());
+    foreign.exec("CREATE TABLE notes (body TEXT)");
+    foreign.close();
+    const before = indexFingerprint();
+    const maintenance = startUsageIndexMaintenance({ servesKeyedPassiveUsage: () => true });
+    try {
+      expect(await maintenance.firstRun).toBe("skipped");
+    } finally {
+      maintenance.stop();
+    }
+    expect(indexFingerprint()).toEqual(before);
+  });
+
+  test("stopping before the first inspection releases waiting passive reads", async () => {
+    writeLedger(8);
+    const maintenance = startUsageIndexMaintenance({ servesKeyedPassiveUsage: notAHome, startupDelayMs: 60_000 });
+    const read = runPassiveRead(() => getFilteredUsageAggregate({ apiKeyId: "k-0" }));
+    maintenance.stop();
+    expect(await maintenance.firstRun).toBe("stopped");
+    await expectOracle(await read, { apiKeyId: "k-0" });
+    expect(existsSync(indexPath())).toBe(false);
+  });
+
+  test("a maintenance refresh refuses to run inside a passive read", async () => {
+    writeLedger(8);
+    await expect(runPassiveRead(() => refreshUsageFilterIndexForHome())).rejects.toThrow("passive read");
+    expect(existsSync(indexPath())).toBe(false);
+  });
+});
+
+describe("shared streaming pass", () => {
+  test("a caller arriving after a pass started joins the next pass and both stay exact", async () => {
+    writeLedger(24);
+    const { value, scans } = await withScanProbe(async () => {
+      const first = createUsageSummaryAccumulator({ filter: { apiKeyId: "k-0" }, mode: "row-unique" });
+      const second = createUsageSummaryAccumulator({ filter: { apiKeyId: "k-1" }, mode: "row-unique" });
+      const third = createUsageSummaryAccumulator({ filter: { apiKeyId: "k-2" }, mode: "row-unique" });
+      let seenByFirst = 0;
+      let lateJoin: Promise<unknown> | null = null;
+      const early = scanUsageLedgerShared(entry => {
+        first.add(entry);
+        seenByFirst += 1;
+        // Join mid-pass: this caller must not inherit a partial pass.
+        if (seenByFirst === 1) lateJoin = scanUsageLedgerShared(row => third.add(row));
+      });
+      const sameTurn = scanUsageLedgerShared(entry => second.add(entry));
+      await Promise.all([early, sameTurn]);
+      await lateJoin;
+      return { first, second, third };
+    });
+    expect(scans.map(scan => scan.start)).toEqual([0, 0]);
+    for (const [key, accumulator] of [["k-0", value.first], ["k-1", value.second], ["k-2", value.third]] as const) {
+      const oracle = createUsageSummaryAccumulator({ filter: { apiKeyId: key }, mode: "row-unique" });
+      await scanUsageLedgerCooperatively({ onEntry: entry => oracle.add(entry) });
+      expect(accumulator.summarize("all", NOW)).toEqual(oracle.summarize("all", NOW));
+    }
+  });
+
+  test("one joiner's failure rejects only that joiner", async () => {
+    writeLedger(8);
+    const healthy = createUsageSummaryAccumulator({ filter: { apiKeyId: "k-0" }, mode: "row-unique" });
+    const failing = scanUsageLedgerShared(() => { throw new Error("joiner failed"); });
+    const ok = scanUsageLedgerShared(entry => healthy.add(entry));
+    await expect(failing).rejects.toThrow("joiner failed");
+    expect((await ok).parsedRows).toBe(8);
+  });
+});

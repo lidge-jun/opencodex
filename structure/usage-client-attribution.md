@@ -189,8 +189,14 @@ shared-memory sidecars are registered for uninstall when this module creates the
 existing file that classified as this projection, once they appear; a file at that path that is
 not this projection is never registered or modified. A passive management read opens an existing
 projection read-only, requires this projection's full table set rather than a coincidental meta
-table, and only uses it when it is current for the exact ledger revision; otherwise it streams,
-and it never creates, writes or registers anything. The passive read makes a single attempt and
+table, and uses it when its schema is current and its published boundary still frames the ledger,
+folding any appended suffix itself; otherwise it streams, and it never creates, writes or registers
+anything. Before choosing, it waits for Home-owned refresh work on the projection
+(`src/usage/filter-index-home-work.ts`): an active refresh in flight, or the maintenance loop in
+`src/server/usage-index-maintenance.ts`, which `inspectUsageFilterIndexHealth` and
+`refreshUsageFilterIndexForHome` let the Home run on its own timer after start and every five
+minutes. Concurrent streaming fallbacks join one shared ledger pass
+(`src/usage/shared-ledger-scan.ts`). The passive read makes a single attempt and
 degrades to the streaming scan on any error; it does not retry. Only the active index read
 (`readUsageFilterCandidates`) retries contention on three short delays (85 ms, plus SQLite's
 250 ms busy timeout per attempt) before streaming, and runs a

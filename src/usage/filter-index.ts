@@ -66,6 +66,7 @@ import {
   UsageFilterIndexHomeChangedError,
   UsageFilterIndexPageError,
   UsageFilterIndexSourceError,
+  usageFilterIndexPath,
   type IndexMeta,
   type UsageFilterCandidateRead,
   type UsageFilterIndexQuery,
@@ -81,6 +82,7 @@ export {
   UsageFilterIndexHomeChangedError,
   UsageFilterIndexPageError,
   UsageFilterIndexSourceError,
+  usageFilterIndexPath,
   type UsageFilterCandidateRead,
   type UsageFilterIndexQuery,
   type UsageFilterIndexSnapshot,
@@ -98,6 +100,7 @@ import {
   UnsafeSqlitePathError,
 } from "../lib/private-sqlite-path";
 import { hardenSecretPath } from "../lib/windows-secret-acl";
+import { isPassiveRead } from "../lib/passive-read";
 import { baseProviderLabel } from "../providers/label";
 import {
   currentUsageLogRevision,
@@ -113,6 +116,7 @@ import {
   type UsageLedgerScanResult,
 } from "./ledger-scanner";
 import { USAGE_CODEX_CLIENT_LABELS, type UsageSourceFilter } from "./source-filter";
+import { trackHomeUsageFilterIndexWork } from "./filter-index-home-work";
 import { usageAttributions } from "./summary";
 import type { UsageTimeWindow } from "./time-range";
 import { holderPidMayBeAlive } from "../lib/process-holder.mjs";
@@ -124,10 +128,6 @@ const rebuildRequestedPaths = new Set<string>();
 /** Index paths whose kept sidecars this process has already registered for uninstall. */
 const sidecarOwnershipChecked = new Set<string>();
 let testHooks: UsageFilterIndexTestHooks | null = null;
-
-export function usageFilterIndexPath(configDir: string): string {
-  return `${configDir.replace(/[\\/]+$/, "")}/${USAGE_FILTER_INDEX_DB_FILENAME}`;
-}
 
 function indexPathForCurrentHome(): string {
   return usageFilterIndexPath(getConfigDir());
@@ -990,6 +990,8 @@ async function refreshUsageFilterIndex(
     }
   })();
   ingestFlight = { path, promise };
+  // A passive read waits for this instead of streaming the ledger past a projection it cannot use.
+  trackHomeUsageFilterIndexWork(path, promise);
   try {
     return await promise;
   } finally {
@@ -1672,6 +1674,66 @@ export function usageFilterCandidatePlan(
 /** Test seam: simulate a crash or a competing writer at the publish boundary. */
 export function setUsageFilterIndexTestHooksForTests(hooks: UsageFilterIndexTestHooks | null): void {
   testHooks = hooks;
+}
+
+/**
+ * What a passive read would find at the projection path, read without writing anything.
+ *
+ * `current` reports how far the ledger has grown past the published offset: a passive read
+ * streams that suffix once per keyed caller. `stale` covers everything a passive read cannot use
+ * at all -- another schema version, nothing published, a replaced ledger, unresolved diagnostics or
+ * an unreadable file -- and only an active refresh repairs it. `busy` means another writer held
+ * the file; the caller simply tries later.
+ */
+export type UsageFilterIndexHealth =
+  | { state: "missing"; ledgerBytes: number }
+  | { state: "foreign" }
+  | { state: "busy" }
+  | { state: "stale"; reason: "schema" | "unpublished" | "ledger_replaced" | "diagnostics" | "unreadable" }
+  | { state: "current"; lagBytes: number };
+
+export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
+  const path = indexPathForCurrentHome();
+  if (!existsSync(path)) return { state: "missing", ledgerBytes: currentUsageLogRevision()?.size ?? 0 };
+  let db: Database;
+  try {
+    db = new Database(path, { readonly: true });
+  } catch (error) {
+    return isBusyError(error) ? { state: "busy" } : { state: "stale", reason: "unreadable" };
+  }
+  try {
+    const classification = classifyDatabase(db);
+    if (classification === "foreign") return { state: "foreign" };
+    if (classification === "fresh") return { state: "stale", reason: "unpublished" };
+    const meta = readMeta(db);
+    if (meta.schemaVersion !== USAGE_FILTER_INDEX_SCHEMA_VERSION) return { state: "stale", reason: "schema" };
+    if (!meta.generation) return { state: "stale", reason: "unpublished" };
+    const revision = currentUsageLogRevision();
+    if (!revision) return { state: "current", lagBytes: 0 };
+    if (usageLogIdentityKey(meta.revision) !== usageLogIdentityKey(revision)
+      || revision.size < meta.indexedOffset) {
+      return { state: "stale", reason: "ledger_replaced" };
+    }
+    if (meta.tornSuffix === "unknown" && (meta.invalidRows > 0 || meta.oversizedRows > 0)) {
+      return { state: "stale", reason: "diagnostics" };
+    }
+    return { state: "current", lagBytes: revision.size - meta.indexedOffset };
+  } catch (error) {
+    return isBusyError(error) ? { state: "busy" } : { state: "stale", reason: "unreadable" };
+  } finally {
+    db.close();
+  }
+}
+
+/**
+ * The Home's own refresh of its projection, for its maintenance loop: rebuilds a stale or missing
+ * projection and appends a lagging one. Joins a refresh already in flight. Refuses to run inside a
+ * passive read, which must never write (#6959).
+ */
+export async function refreshUsageFilterIndexForHome(): Promise<UsageFilterIndexSnapshot> {
+  if (isPassiveRead()) throw new Error("a passive read cannot refresh the usage filter index");
+  const dir = getConfigDir();
+  return refreshUsageFilterIndex(dir, usageFilterIndexPath(dir));
 }
 
 /** Discard the projection on the next refresh; used when an offset no longer frames a row. */

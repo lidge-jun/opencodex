@@ -23,6 +23,8 @@ import {
   type UsageFilterQueryStats,
 } from "../../usage/filter-index";
 import { isPassiveRead } from "../../lib/passive-read";
+import { awaitHomeUsageFilterIndexWork } from "../../usage/filter-index-home-work";
+import { scanUsageLedgerShared } from "../../usage/shared-ledger-scan";
 import {
   createUsageSummaryAccumulator,
   USAGE_SUMMARY_SHAPE_VERSION,
@@ -337,6 +339,9 @@ function normalizeExactFilterValue(value: string | null | undefined): string | n
 }
 
 export async function getFilteredUsageAggregate(filter: UsageSummaryFilterInput, window?: UsageTimeWindow): Promise<UsageAggregateResult> {
+  // A passive read cannot rebuild the projection, so it waits for Home work already in flight (a
+  // dashboard refresh or the maintenance rebuild) rather than streaming the whole ledger past it.
+  const waitedForHome = isPassiveRead() && await awaitHomeUsageFilterIndexWork();
   const fixedWindow = window ? Object.freeze({ ...window }) : undefined;
   const normalizedFilter = {
     provider: normalizeFilterValue(filter.provider),
@@ -354,6 +359,12 @@ export async function getFilteredUsageAggregate(filter: UsageSummaryFilterInput,
     fixedWindow?.since ?? null,
     fixedWindow?.until ?? null,
   ]);
+  // Readers released together by the end of a rebuild would otherwise meet the bound at once and
+  // fail although each now reads the projection cheaply; they queue for a slot instead.
+  while (waitedForHome && !filteredFlights.has(key)
+    && filteredFlights.size >= MAX_CONCURRENT_FILTERED_AGGREGATES) {
+    await Promise.race([...filteredFlights.values()].map(flight => flight.then(() => {}, () => {})));
+  }
   const existing = filteredFlights.get(key);
   if (existing) return existing;
   if (filteredFlights.size >= MAX_CONCURRENT_FILTERED_AGGREGATES) {
@@ -696,7 +707,8 @@ async function rebuildFilteredAggregateStreaming(
     mode: "row-unique",
     ...(window ? { window } : {}),
   });
-  const scan = await scanUsageLedgerCooperatively({ onEntry: entry => accumulator.add(entry) });
+  // Concurrent fallbacks (one per keyed Child while the projection is unusable) share one pass.
+  const scan = await scanUsageLedgerShared(entry => accumulator.add(entry));
   if (userCostOverlayVersion() !== overlayVersion || currentTimeZone() !== timeZone) {
     throw new UsageAggregationInputsChangedError();
   }
