@@ -170,6 +170,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const combos = new Set(enabledComboSlugs(config));
   const suppressed = desktopAllowlistSuppressedNativeSlugs(config);
   const retiredNativeAliases = new Set<string>();
+  const baselineNatives = backedUpNativeSlugs(config);
   const retained = (catalog.models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
     if (entry.opencodex_catalog_kind === CODEX_CUSTOM_MODEL_CATALOG_KIND && !custom.has(slugEquivalenceKey(slug))) return [];
@@ -208,6 +209,11 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
         const native = trustedAccountBoundNativeCatalogSlug(row);
         if (native !== undefined) replacements.delete(native);
       }
+      if (selectors.length === 0) {
+        for (const slug of baselineNatives) {
+          if (!ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(slug)) replacements.set(slug, true);
+        }
+      }
       visibleRows = restoreAccountHiddenBareNatives(rows, replacements, exclusions);
     }
     return { ...catalog, models: omitDisabledNativeCatalogEntries(visibleRows, config) };
@@ -215,7 +221,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   // A download has no fresh per-account entitlement snapshot. Keep existing gated rows,
   // but leave materialization of missing gated rows to normal catalog sync.
   const slugs = shouldIncludeNativeOpenAi(config)
-    ? [...new Set([...backedUpNativeSlugs(config), ...discoveredNativeOpenAiModels(), ...retiredNativeAliases])].filter(slug => !RETIRED_NATIVE_OPENAI_MODELS.has(slug) && !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(slug) && upstreamNativeEntry(slug) !== null).sort() : [];
+    ? [...new Set([...baselineNatives, ...discoveredNativeOpenAiModels(), ...retiredNativeAliases])].filter(slug => !RETIRED_NATIVE_OPENAI_MODELS.has(slug) && !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(slug) && upstreamNativeEntry(slug) !== null).sort() : [];
   if (slugs.length === 0) return finalize(retained);
   const entries = buildCatalogEntriesFromObservedState({
     template: null, gptSlugs: slugs, goModels: [], featured: config.subagentModels,

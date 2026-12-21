@@ -217,10 +217,12 @@ describe("Codex catalog restore", () => {
       writeFileSync(catalogBackupPathFor(readCodexCatalogPath()), JSON.stringify({ models: [{slug: "gpt-6-astra", visibility: "list"}] }));
       const rows = config => projectHubDiscoveries({ models }, config).models.map(row => row.slug);
       console.log(JSON.stringify([before !== catalogProjectionKey(cfg), rows(cfg), rows({ ...cfg, customModels: [],
-        disabledModels: ["gpt-6-astra"] }), catalogProjectionKey(cfg) !== catalogProjectionKey({ ...cfg, customModels: [] })]));
+        disabledModels: ["gpt-6-astra"] }), catalogProjectionKey(cfg) !== catalogProjectionKey({ ...cfg, customModels: [] }),
+        ...[[], ["gpt-6-astra"]].map(disabledModels => projectHubDiscoveries({ models: [{ slug: "gpt-6-astra", visibility: "hide" }] },
+          { ...cfg, disabledModels, codexAccountPickerEnabled: false, omitDisabledNativeModels: false }).models[0].visibility)]));
     `);
     expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual([true, ["vendor/saved", "gpt-6-astra"], [], true]);
+    expect(JSON.parse(result.stdout)).toEqual([true, ["vendor/saved", "gpt-6-astra"], [], true, "list", "hide"]);
   });
 
   test("hub preserves an enabled physical combo provider", () => {
