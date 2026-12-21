@@ -17,13 +17,17 @@ describe("Google Gemini API preset (ai.google.dev models, deprecations and prici
     expect(google.defaultModel).toBe("gemini-3.6-flash");
   });
 
-  test("seeds every GA Gemini 4 model and drops the two redirected Flash ids from the picker", () => {
-    for (const id of ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-4-argon"]) {
+  test("seeds the current Gemini 4 picker and keeps Argon metadata for compatibility", () => {
+    for (const id of ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon"]) {
       expect(google.models).toContain(id);
       expect(google.modelContextWindows?.[id]).toBe(1_048_576);
       expect(google.modelInputModalities?.[id]).toEqual(["text", "image"]);
       expect(google.modelReasoningEfforts?.[id]?.length).toBeGreaterThan(0);
     }
+    expect(google.models).not.toContain("gemini-4-argon");
+    expect(google.modelContextWindows?.["gemini-4-argon"]).toBe(1_048_576);
+    expect(google.modelInputModalities?.["gemini-4-argon"]).toEqual(["text", "image"]);
+    expect(google.modelReasoningEfforts?.["gemini-4-argon"]).toEqual(["low", "medium", "high"]);
     expect(google.modelReasoningEfforts?.["gemini-helium"]).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
     expect(google.modelDefaultReasoningEfforts?.["gemini-helium"]).toBe("high");
     expect(google.models).not.toContain("gemini-3.5-flash");
@@ -224,7 +228,8 @@ describe("saved static rosters follow the refreshed seeds without losing an id t
     expect(changed).toBe(true);
     expect(idempotent).toBe(true);
     expect(row.defaultModel).toBe("gemini-3.5-flash");
-    for (const id of [...before, "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon"]) expect(row.models).toContain(id);
+    for (const id of [...before.filter(id => id !== "gemini-4-argon"), "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon"]) expect(row.models).toContain(id);
+    expect(row.models).not.toContain("gemini-4-argon");
     expect((row.modelContextWindows as Record<string, number>)["gemini-4-neon"]).toBe(1_048_576);
     expect((row.modelContextWindows as Record<string, number>)["gemini-helium"]).toBe(1_048_576);
     expect((row.modelDefaultReasoningEfforts as Record<string, string>)["gemini-4-hydrogen"]).toBe("high");
@@ -259,7 +264,8 @@ describe("saved static rosters follow the refreshed seeds without losing an id t
     expect((retained.row.modelContextWindows as Record<string, number>)["gemini-helium"]).toBe(1_048_576);
     expect((retained.row.modelDefaultReasoningEfforts as Record<string, string>)["gemini-helium"]).toBe("high");
 
-    for (const models of [fresh261126.slice(1), [...fresh261126].reverse(), [...fresh261126, "custom-gemini"]]) {
+    const handEditedSeed = fresh261126.filter(id => id !== "gemini-4-argon");
+    for (const models of [handEditedSeed.slice(1), [...handEditedSeed].reverse(), [...handEditedSeed, "custom-gemini"]]) {
       expect(refresh("google", { adapter: "google", baseUrl: "https://generativelanguage.googleapis.com", models }).changed).toBe(false);
     }
     expect(refresh("google", { adapter: "google", baseUrl: "https://gateway.example/v1", models: [...fresh261126] }).changed).toBe(false);

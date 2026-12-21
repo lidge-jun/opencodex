@@ -99,6 +99,12 @@ const ALIBABA_INTL_TOKEN_PLAN_MODELS_BEFORE_1017 = [
   "MiniMax-M2.5",
 ];
 
+function googleModelsAfterArgonRename(models: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const renamed = models.map(id => id === "gemini-4-argon" ? "gemini-4-carbon" : id);
+  return renamed.filter(id => !seen.has(id) && seen.add(id));
+}
+
 /**
  * MiniMax-M3.1-Flash (2026-10-21). MiniMax's /v1/models roster does not list the
  * Flash, so live discovery cannot add it; the catalog keeps it only when it is configured.
@@ -158,6 +164,7 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
   ].map(from => ({
     provider: "google",
     from,
+    afterModelRenames: googleModelsAfterArgonRename(from),
     to: GOOGLE_GEMINI_API_MODELS,
     retain: ["gemini-3.5-flash", "gemini-3.7-flash"],
     contextWindows: {
