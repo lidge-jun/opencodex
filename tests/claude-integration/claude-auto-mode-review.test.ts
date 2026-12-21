@@ -257,6 +257,24 @@ describe("Auto mode server review on routes that cannot perform it", () => {
     } finally { warn.mockRestore(); }
   });
 
+  test("a committed failed native child reports review unavailable", async () => {
+    const config = combo("anth", "first");
+    Object.assign(config.providers.anth!, { fetch: async (_input: unknown, init: RequestInit) => {
+      seen.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+      const start = { type: "message_start", message: { ...MESSAGE, content: [], stop_reason: null } };
+      const block = { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } };
+      const delta = { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "partial" } };
+      const error = { type: "error", error: { type: "api_error", message: "upstream error" } };
+      return new Response([start, block, delta, error].map(event => `event: ${event.type}\ndata: ${JSON.stringify(event)}\n\n`).join(""), { headers: { "content-type": "text/event-stream" } });
+    } });
+    const result = await send(config, "combo/review", { safeguards: SAFEGUARDS }, { ...CLAUDE_CODE, "anthropic-beta": REVIEW });
+    expect(result.response.status).toBe(529);
+    expect(seen).toHaveLength(1);
+    expect(seen[0]).not.toHaveProperty("safeguards");
+    expect(result.reviewHeader).toBe("unavailable");
+    expect(result.reasons).toContain("auto-mode-review-unavailable");
+  });
+
   test("only the review beta or the safeguards field asks for review", () => {
     expect(requestsAutoModeReview(` other-beta , ${REVIEW}`, {})).toBe(true);
     expect(requestsAutoModeReview(undefined, { safeguards: [] })).toBe(true);

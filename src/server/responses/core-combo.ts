@@ -1314,6 +1314,7 @@ export async function executeComboResponses(
     };
     let hostedWebSearchStream = false;
     let consumedChildFailure: ConsumedComboFailure | undefined;
+    let nativeChildDispatched = false;
     let preflightModelRefusal: CodexAccountModelRefusal | undefined;
     // Filled by a bridge child with the route it settled on. A native child sends to the planned route.
     const childRoute: { route?: RouteResult; identity?: string } = {};
@@ -1387,6 +1388,7 @@ export async function executeComboResponses(
       const nativeChild = protocolLanes?.nativeChild(
         pick.target, targetRoute, targetSendBudget, turnEffort, jevEffortApplies, comboSpeedTiers,
       );
+      nativeChildDispatched = nativeChild !== undefined;
       // The child still waits on preparation and provider pacing, so its physical send checks the
       // key's live scope and paid consent again. The live Combo rule, target and destination row count as
       // well as the admitted ones, so a target marked paid, a quota-only rule turned on or a destination that
@@ -1642,6 +1644,9 @@ export async function executeComboResponses(
       Date.now() - segmentStartedAt(),
       failure.usage ?? childLog.usage,
     );
+    if (failure.nonReplayable && options.protocolSource?.inbound === "messages") {
+      options.protocolSource.onChildFailed?.(childLog, nativeChildDispatched);
+    }
     const visionDescriptionRefused = isComboVisionDescriptionRefusal(failure.response);
     if (visionDescriptionRefused) visionRejectedTargets.add(targetKey(pick.target));
     const replayRefusal = isReplayRefusalResponse(failure.response);

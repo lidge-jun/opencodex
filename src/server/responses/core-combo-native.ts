@@ -125,6 +125,8 @@ interface NativeMessagesComboSource {
   readonly selector?: NativeMessagesSelector;
   /** Called for the accepted Messages or bridge child before the parent log can finalize. */
   onChildCommitted?(childLog: RequestLogContext, native: boolean): void;
+  /** Called for a non-replayable failed child whose response will be served. */
+  onChildFailed?(childLog: RequestLogContext, native: boolean): void;
   dispatchNativeChild(input: Omit<NativeComboChildRun, "finishLog"> & { finishLog: NativeMessagesFinishLog }): Promise<Response>;
 }
 

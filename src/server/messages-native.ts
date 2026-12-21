@@ -259,6 +259,11 @@ export function createNativeMessagesComboSource(input: Omit<HandleNativeMessages
         reportAutoModeReviewUnavailable(input.logCtx, native ? "native" : "translated");
       }
     },
+    onChildFailed(childLog, native) {
+      if (reviewForwarded && !reviewForwarded.has(childLog)) {
+        reportAutoModeReviewUnavailable(input.logCtx, native ? "native" : "translated");
+      }
+    },
     dispatchNativeChild: child => runNativeMessagesAttempt({
       ...input, logIds: undefined, logCtx: child.childLog, route: child.route,
       reviewForwarded,
