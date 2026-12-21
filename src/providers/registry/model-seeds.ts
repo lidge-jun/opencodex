@@ -1565,3 +1565,29 @@ export const NODEHELIX_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object
     id, NODEHELIX_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"],
   ]),
 );
+
+/**
+ * NotHoly (https://docs.notholy.com/en/api/models). IDs, windows and modalities are each row's
+ * `id`, `context_length` and `input_modalities` in the public GET https://api.notholy.com/v1/models
+ * (2026-12-16), without the rows whose `status` is `deprecated`. notholy-vector is the catalog
+ * default (`default: true`). Every row lists `max_output_tokens` 131072. A model that does not list
+ * `image` answers an image part with 400, so text-only rows are seeded as text. The preset uses this
+ * seeded list (liveModels: false): the public model list answers without a key and cannot validate one.
+ */
+export const NOTHOLY_MODELS = [
+  "notholy-specter",
+  "notholy-pulse",
+  "notholy-vector",
+  "notholy-wraith",
+  "notholy-shade",
+];
+export const NOTHOLY_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, 1_048_576]),
+);
+export const NOTHOLY_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, 131_072]),
+);
+const NOTHOLY_TEXT_ONLY_MODELS = ["notholy-specter"];
+export const NOTHOLY_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, NOTHOLY_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"]]),
+);

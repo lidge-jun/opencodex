@@ -102,6 +102,7 @@
   "nodecode-provider.test.ts": "providers",
   "cometapi-provider.test.ts": "providers",
   "nodehelix-provider.test.ts": "providers",
+  "notholy-provider.test.ts": "providers",
   "free-directory-llmtr.test.ts": "providers",
   "free-directory-runcrate.test.ts": "providers",
   "jembatanai-provider.test.ts": "providers",

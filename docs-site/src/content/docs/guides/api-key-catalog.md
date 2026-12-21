@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 123 built-in presets: 99 key-based, 18 OAuth, five local, and one default
+opencodex ships 125 built-in presets: 101 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -129,6 +129,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | Nodecode | `https://api.nodecode.ai/v1` |
 | CometAPI | `https://api.cometapi.com/v1` |
 | NodeHelix | `https://nodehelix.io/api/v1` |
+| NotHoly | `https://api.notholy.com/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -378,6 +379,19 @@ preset seeds the 12 DeepSeek, GLM, and Seed chat models with `deepseek-v4.1-flas
 and a 32,768-token output limit; `deepseek-v4-pro`, `glm-5.2`, and `deepseek-v4-flash` are text
 only, so images for them go to the vision sidecar when one is enabled and available. NodeHelix's [terms](https://nodehelix.io/terms)
 and [privacy policy](https://nodehelix.io/privacy) apply to requests sent to this service.
+
+**NotHoly** is a pay-per-token API for abliterated open-weight models, for reverse engineering,
+pentest, bug bounty, red team and malware analysis work, prepaid in USD. Create an API key in the
+[NotHoly console](https://notholy.com/console/api-keys), then select **NotHoly** in `ocx init` or the dashboard's
+**Add provider** picker, or run `ocx provider add notholy`, and give it the key directly or as the
+reference `${NOTHOLY_API_KEY}`. The preset sends every client through
+[Chat Completions](https://docs.notholy.com/en/api/chat-completions) at `https://api.notholy.com/v1`
+and uses a seeded model list: the public [`GET /v1/models`](https://docs.notholy.com/en/api/models)
+answers without a key and cannot validate one, so live discovery is off. `notholy-vector` is the default.
+`notholy-specter` is text only, so images for it go to the vision sidecar when one is enabled and available. `reasoning_effort` is sent
+as `low`, `high` or `max`; the API runs any standard level at the nearest one the model lists
+([Reasoning](https://docs.notholy.com/en/guides/reasoning)). NotHoly's
+[terms](https://notholy.com/en/terms) apply to requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values

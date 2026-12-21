@@ -61,6 +61,10 @@ import {
   STEPFUN_MODEL_INPUT_MODALITIES,
   STEPFUN_NO_VISION_MODELS,
   STEPFUN_REASONING_EFFORTS,
+  NOTHOLY_MODELS,
+  NOTHOLY_MODEL_CONTEXT_WINDOWS,
+  NOTHOLY_MODEL_MAX_OUTPUT_TOKENS,
+  NOTHOLY_MODEL_INPUT_MODALITIES,
   ABLITERATEDLLM_MODELS,
   ABLITERATEDLLM_MODEL_CONTEXT_WINDOWS,
   ABLITERATEDLLM_MODEL_INPUT_MODALITIES,
@@ -731,6 +735,30 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     modelInputModalities: ABLITERATEDLLM_MODEL_INPUT_MODALITIES,
     reasoningEfforts: ["low", "medium", "high"],
     note: "Pay-per-token API for abliterated (refusal-removed) and stock open-weight models, prepaid in USD by card or crypto. Create an API key at abliteratedllm.dev/dashboard/keys. glm-5.3-flash-abliterated is the default. On 2026-11-15 the public model list showed 15 models: glm-5.3-flash-abliterated, the only abliterated one, and 14 labelled Stock model, the vendors' original weights. None was labelled Official DeepSeek API, the privacy policy's label for requests forwarded to DeepSeek's own API; the listed models, the DeepSeek ones included, run on Fireworks AI with zero data retention. The preset uses this seeded model list: the public model list answers without a key and cannot validate one, so live discovery is off. The preset sends every client through Chat Completions.",
+  },
+  {
+    // NotHoly. Contract checked 2026-12-16: https://docs.notholy.com/en/api/chat-completions and
+    // https://docs.notholy.com/en/api/models. GET /v1/models is public and needs no key, so discovery
+    // cannot verify one (GET /v1/credits is the key-gated route: https://docs.notholy.com/en/api/credits).
+    // Chat Completions serves every catalog model, so every inbound stays on Chat. reasoning_effort takes
+    // any standard level and runs the nearest one the model lists (https://docs.notholy.com/en/guides/reasoning).
+    // The env reference derived from the id is ${NOTHOLY_API_KEY}.
+    id: "notholy",
+    label: "NotHoly",
+    adapter: "openai-chat",
+    baseUrl: "https://api.notholy.com/v1",
+    authKind: "key",
+    dashboardUrl: "https://notholy.com/console/api-keys",
+    liveModels: false,
+    apiKeyValidation: "unknown",
+    preserveCustomDestination: true,
+    defaultModel: "notholy-vector",
+    models: NOTHOLY_MODELS,
+    modelContextWindows: NOTHOLY_MODEL_CONTEXT_WINDOWS,
+    modelMaxOutputTokens: NOTHOLY_MODEL_MAX_OUTPUT_TOKENS,
+    modelInputModalities: NOTHOLY_MODEL_INPUT_MODALITIES,
+    reasoningEfforts: ["low", "high", "max"],
+    note: "Pay-per-token API for abliterated open-weight models, for offensive security work, prepaid in USD. Create an API key at notholy.com/console/api-keys. notholy-vector is the default. The preset uses this seeded model list: the public model list answers without a key and cannot validate one, so live discovery is off. The preset sends every client through Chat Completions.",
   },
   {
     // ModAPI. Contract checked 2026-12-15: https://modapi.ai/docs/. GET /v1/models answers 401 with no
