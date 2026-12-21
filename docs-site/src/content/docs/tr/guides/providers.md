@@ -342,7 +342,7 @@ olmayan bir makineden oturum açmak bundan etkilenmez.
 
 ## 3. API anahtarı kataloğu
 
-opencodex 122 yerleşik önayar ile birlikte gelir: 98 anahtar tabanlı, 18
+opencodex 123 yerleşik önayar ile birlikte gelir: 99 anahtar tabanlı, 18
 OAuth, beş yerel ve bir varsayılan ChatGPT iletme önayarı. Kontrol panelinin
 **Sağlayıcı ekle** seçicisi bir anahtar sağlayıcısının kontrol panelini açar,
 anahtarı doğrular ve saklar; doğrulama sağlayıcıya özgüdür. Dikkate değer

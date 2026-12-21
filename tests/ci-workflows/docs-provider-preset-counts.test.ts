@@ -44,7 +44,7 @@ const QUICKSTARTS = [
   { locale: "ja", path: "docs-site/src/content/docs/ja/getting-started/quickstart.md", anchor: "選択可能な組み込みプリセット" },
   { locale: "ko", path: "docs-site/src/content/docs/ko/getting-started/quickstart.md", anchor: "선택 가능한 내장 프리셋" },
   { locale: "fr", path: "docs-site/src/content/docs/fr/getting-started/quickstart.md", anchor: "préréglages intégrés sélectionnables" },
-  { locale: "ru", path: "docs-site/src/content/docs/ru/getting-started/quickstart.md", anchor: "доступного встроенного пресета" },
+  { locale: "ru", path: "docs-site/src/content/docs/ru/getting-started/quickstart.md", anchor: "доступных встроенных пресетов" },
   { locale: "tr", path: "docs-site/src/content/docs/tr/getting-started/quickstart.md", anchor: "önayardan birini" },
   { locale: "zh-cn", path: "docs-site/src/content/docs/zh-cn/getting-started/quickstart.md", anchor: "个可选内置预设中选择一个" },
   { locale: "zh-tw", path: "docs-site/src/content/docs/zh-tw/getting-started/quickstart.md", anchor: "個可選內建預設中選擇一個" },
