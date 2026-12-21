@@ -248,6 +248,8 @@ notes and relative cost tiers are described in
 Omitted settings survive JEV API updates/rename; `null` clears, `false` disables signals or profile
 trust without clearing tiers, and switching to another strategy removes JEV-only settings. Target
 `costTier` metadata stays with the target.
+When switching strategies through the API, omit or clear JEV-only fields (for example, send
+`decisionTrustModelProfiles: null`); sending a non-null value such as `true` is rejected.
 When resending a target, include its `modelProfile` to preserve the note; omitting it removes the
 note, and `modelProfile: null` is a validation error.
 
