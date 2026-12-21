@@ -23,7 +23,7 @@ const read = (rel: string): string => readFileSync(join(repoRoot, rel), "utf8");
 
 describe("--json is order-independent", () => {
   test("status does not require --json to be the lone argument", () => {
-    const src = read("src/cli/index.ts");
+    const src = read("src/cli/status-command.ts");
     // The exact defective form, kept as a string so a revert is caught rather than merely
     // discouraged by a comment.
     expect(src).not.toContain('statusArgs.length === 1 && statusArgs[0] === "--json"');
