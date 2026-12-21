@@ -137,6 +137,11 @@ export interface ProviderAccount {
   /** Anthropic-only usage-switch override; absent inherits its pool default, zero disables it. */
   autoSwitchThresholdOverride?: number;
   /**
+   * Anthropic-only selection order: higher is used earlier. Absent is the default tier, so a
+   * pool that was never ordered stores nothing and routes exactly as before.
+   */
+  priority?: number;
+  /**
    * Why the account needs reauthentication. `verify_account` means the grant is
    * alive but the provider blocks the account until the human verifies it
    * (Antigravity 403 PERMISSION_DENIED) — a plain re-login without that
@@ -157,6 +162,10 @@ export interface ProviderAccountSet {
   activeAccountId: string;
   /** Opaque selection generation; absent in legacy stores, independent of token refresh. */
   selectionRevision?: string;
+  /** The current revision was created by an account priority policy write. */
+  priorityRevision?: string;
+  /** The current revision carries an operator's manual account choice not yet consumed. */
+  manualSelectionRevision?: string;
   accounts: ProviderAccount[];
 }
 

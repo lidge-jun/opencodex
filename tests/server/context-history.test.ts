@@ -70,7 +70,8 @@ mock.module("../../src/codex/auth-context",()=>({
   codexMainProfileDrainingResponse:()=>new Response("draining",{status:503}),
 }));
 mock.module("../../src/codex/routing",()=>({...realRouting, formatCodexProviderForLog:()=>"openai-test"}));
-mock.module("../../src/providers/openai-sidecar",()=>({listOpenAiForwardSidecarCandidates:()=>[{providerName:"openai",provider:{baseUrl:"https://chatgpt.com/backend-api/codex"},accountMode}]}));
+let sidecarProviderHeaders: Record<string, string> | undefined;
+mock.module("../../src/providers/openai-sidecar",()=>({listOpenAiForwardSidecarCandidates:()=>[{providerName:"openai",provider:{baseUrl:"https://chatgpt.com/backend-api/codex",headers:sidecarProviderHeaders},accountMode}]}));
 class ForwardAdmissionCredentialError extends Error {}
 mock.module("../../src/server/auth-cors",()=>({ForwardAdmissionCredentialError,resolveContextPrincipal:(_r:Request,_c:OcxConfig,a?:{contextPrincipalId?:string})=>a?.contextPrincipalId,validateForwardAdmissionCredential:(h:Headers)=>{validated++;if(!h.has("authorization") || h.get("authorization") === "Bearer ocx_data_test_admission")throw new ForwardAdmissionCredentialError("test credential missing");}}));
 mock.module("../../src/server/responses",()=>({codexLogAccountId:()=>"test",decodeRequestErrorResponse:()=>new Response("invalid json",{status:400})}));
@@ -511,6 +512,25 @@ test("memory relay isolates pool metadata and forwards protocol headers", async 
   expect(new Headers(sent?.headers).get("x-openai-memgen-request")).toBe("true");
   expect(response.headers.get("x-request-id")).toBe("request-test");
   expect(response.headers.has("x-private")).toBe(false);
+});
+
+test("memory relay resolves provider header environment references", async () => {
+  const name = "OCX_TEST_MEMORY_HEADER_ENV_REF";
+  const previous = process.env[name];
+  process.env[name] = "memory-resolved-value";
+  sidecarProviderHeaders = { "x-gateway-key": `\${${name}}` };
+  let sent: RequestInit | undefined;
+  setFetch(async (_url, init) => { sent = init; return new Response('{"ok":true}', { headers: { "content-type": "application/json" } }); });
+  try {
+    const req = new Request("http://localhost/v1/memories/trace_summarize", { method: "POST", headers: { authorization: "Bearer incoming" }, body: "{}" });
+    const response = await handleMemories(req, config, logContext(), undefined, keyAdmission, () => keyAdmission);
+    expect(response.status).toBe(200);
+    expect(new Headers(sent?.headers).get("x-gateway-key")).toBe("memory-resolved-value");
+  } finally {
+    sidecarProviderHeaders = undefined;
+    if (previous === undefined) delete process.env[name];
+    else process.env[name] = previous;
+  }
 });
 
 test("memory relay rejects invalid bodies and revoked admission without dispatch", async () => {

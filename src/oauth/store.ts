@@ -52,6 +52,7 @@ import { GITHUB_COPILOT_DEFAULT_HOST, normalizeGithubCopilotHost, validateCopilo
 import { validateDevinApiBaseUrl } from "./devin/api-base";
 import { REFRESH_SKEW_MS } from "./refresh-policy";
 import { parseAnthropicAccountThreshold } from "./anthropic-account-threshold";
+import { DEFAULT_ACCOUNT_PRIORITY, parseAccountPriority } from "./pool-kernel";
 import type { OAuthAccountSelection, OAuthCredentialSource, OAuthCredentials, ProviderAccount, ProviderAccountSet } from "./types";
 
 export type AuthStore = Record<string, ProviderAccountSet>;
@@ -691,8 +692,27 @@ function clearAutomaticPauseForLogin(set: ProviderAccountSet, account: ProviderA
   delete account.pauseDetails;
   delete account.pauseEvidence;
   account.pauseRevision = randomUUID();
-  set.selectionRevision = randomUUID();
+  advancePolicyRevision(set);
   return true;
+}
+
+/**
+ * Advance the selection revision for a change that is not a new account choice (priority,
+ * threshold, eligibility). A pending manual choice moves to the new revision so a restart still
+ * honors it; otherwise a priority-owned revision stays priority-owned, so a restart does not read
+ * the policy write as a manual choice of the current active account.
+ */
+function advancePolicyRevision(set: ProviderAccountSet, priorityWrite = false): void {
+  const previous = set.selectionRevision;
+  set.selectionRevision = randomUUID();
+  if (previous !== undefined && set.manualSelectionRevision === previous) {
+    set.manualSelectionRevision = set.selectionRevision;
+    delete set.priorityRevision;
+    return;
+  }
+  delete set.manualSelectionRevision;
+  if (priorityWrite || (previous !== undefined && set.priorityRevision === previous)) set.priorityRevision = set.selectionRevision;
+  else delete set.priorityRevision;
 }
 
 /** Allocate a persisted slot id without reusing any existing account's ownership key. */
@@ -729,6 +749,8 @@ function normalizeAccount(value: unknown): ProviderAccount | null {
   if (typeof candidate.pauseRevision === "string") account.pauseRevision = candidate.pauseRevision;
   const threshold = parseAnthropicAccountThreshold(candidate.autoSwitchThresholdOverride);
   if (threshold !== null) account.autoSwitchThresholdOverride = threshold;
+  const priority = parseAccountPriority(candidate.priority);
+  if (priority !== null && priority !== DEFAULT_ACCOUNT_PRIORITY) account.priority = priority;
   if (candidate.needsReauth === true && candidate.needsReauthReason === "verify_account") {
     account.needsReauthReason = "verify_account";
     if (candidate.needsReauthCause === "tos_violation") account.needsReauthCause = "tos_violation";
@@ -763,6 +785,8 @@ function normalizeAccountSet(raw: unknown): { set: ProviderAccountSet | null; wa
       && typeof candidate.selectionRevision === "string"
       && /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(candidate.selectionRevision)) {
       set.selectionRevision = candidate.selectionRevision;
+      if (candidate.priorityRevision === set.selectionRevision) set.priorityRevision = candidate.priorityRevision;
+      if (candidate.manualSelectionRevision === set.selectionRevision) set.manualSelectionRevision = candidate.manualSelectionRevision;
     }
     return { set, wasLegacy: false };
   }
@@ -1515,7 +1539,10 @@ export async function commitOAuthAccountSelection(
     if (!account || account.paused === true || (requireUsableAccount && account.needsReauth === true)) return false;
     return expectedCredentialGeneration === undefined || credentialGeneration(account.credential) === expectedCredentialGeneration;
   };
-  if (expected?.accountId === accountId) {
+  // A dispatch on the active account consumes a pending manual choice once; that takes the writer.
+  const pendingManual = (set: ProviderAccountSet | null | undefined) =>
+    set?.manualSelectionRevision !== undefined && set.manualSelectionRevision === set.selectionRevision;
+  if (expected?.accountId === accountId && !pendingManual(getAccountSet(provider))) {
     // Ordinary admission is one synchronous read/validation, with no await, writer
     // queue, or persistence. A changed selection must still take the guarded writer.
     const set = getAccountSet(provider);
@@ -1524,9 +1551,18 @@ export async function commitOAuthAccountSelection(
   return await mutateStore(store => {
     const set = store[provider];
     if (!set || !valid(set)) return null;
+    if (expected && set.activeAccountId === accountId) {
+      delete set.manualSelectionRevision;
+      return accountSelection(set);
+    }
     if (!expected || set.activeAccountId !== accountId) {
       set.activeAccountId = accountId;
       set.selectionRevision = randomUUID();
+      delete set.priorityRevision;
+      // Only an operator's choice (no expected selection) is a pending manual choice. Only the
+      // Anthropic pool restores one after a restart, so other providers never carry the marker.
+      if (expected || !isAnthropicInstanceId(provider)) delete set.manualSelectionRevision;
+      else set.manualSelectionRevision = set.selectionRevision;
     }
     return accountSelection(set);
   }, [provider, accountId, expected, expectedCredentialGeneration]);
@@ -1579,12 +1615,45 @@ export async function setAnthropicAccountThresholdForInstance(
     const before = accountSelection(set);
     if (normalizedThreshold === null) delete account.autoSwitchThresholdOverride;
     else account.autoSwitchThresholdOverride = normalizedThreshold;
-    set.selectionRevision = randomUUID();
+    advancePolicyRevision(set);
     return { status: "updated" as const, before, after: accountSelection(set) };
   }, [instance, accountId, normalizedThreshold], { assertBeforePersist: options.assertBeforePersist, afterPersist: result => {
     if (result.status !== "updated") return;
     // Publish the policy-owned transition before the generic selection event. This
     // preserves an exact previous-revision manual intent without opening an ABA gap.
+    publishOAuthAccountRoutingPolicyChange(Object.freeze({
+      provider: instance,
+      before: Object.freeze(result.before),
+      after: Object.freeze(result.after),
+    }));
+  } });
+  return result.status !== "not-found";
+}
+
+/**
+ * Persist one Anthropic account's selection order. The default is stored as absence. Like the
+ * threshold above this is routing policy on the account row, so it shares the auth-store lock
+ * and publishes the same policy transition; it never moves the active pointer by itself.
+ */
+export async function setAnthropicAccountPriorityForInstance(
+  instance: AnthropicInstanceId, accountId: string, priority: number | null,
+  options: { assertBeforePersist?: () => void } = {},
+): Promise<boolean> {
+  const parsed = priority === null ? DEFAULT_ACCOUNT_PRIORITY : parseAccountPriority(priority);
+  if (parsed === null) throw new Error("priority must be an integer -100..100 or null");
+  const stored = parsed === DEFAULT_ACCOUNT_PRIORITY ? undefined : parsed;
+  const result = await mutateStore(store => {
+    const set = store[instance];
+    const account = set?.accounts.find(row => row.id === accountId);
+    if (!set || !account) return { status: "not-found" as const };
+    if (account.priority === stored) return { status: "unchanged" as const };
+    const before = accountSelection(set);
+    if (stored === undefined) delete account.priority;
+    else account.priority = stored;
+    advancePolicyRevision(set, true);
+    return { status: "updated" as const, before, after: accountSelection(set) };
+  }, [instance, accountId, stored ?? null], { assertBeforePersist: options.assertBeforePersist, afterPersist: result => {
+    if (result.status !== "updated") return;
     publishOAuthAccountRoutingPolicyChange(Object.freeze({
       provider: instance,
       before: Object.freeze(result.before),
@@ -1626,7 +1695,7 @@ export async function setAccountPaused(
     // Pause is part of selection eligibility even when the operator changes a non-active
     // account. Bump the provider selection revision so observers receive the existing
     // post-persistence roster invalidation and stale automatic proposals cannot commit.
-    set.selectionRevision = randomUUID();
+    advancePolicyRevision(set);
 
     let activeAccountChanged = false;
     if (paused && set.activeAccountId === accountId) {
@@ -1718,6 +1787,7 @@ export async function replaceProviderAccountSet(
         ...(account.pauseDetails && account.pauseEvidence ? { pauseEvidence: account.pauseEvidence } : {}),
         ...(account.pauseRevision ? { pauseRevision: account.pauseRevision } : {}),
         ...(account.autoSwitchThresholdOverride !== undefined ? { autoSwitchThresholdOverride: account.autoSwitchThresholdOverride } : {}),
+        ...(account.priority !== undefined ? { priority: account.priority } : {}),
         ...(account.needsReauthReason === "verify_account" ? { needsReauthReason: account.needsReauthReason, ...(account.needsReauthCause === "tos_violation" ? { needsReauthCause: account.needsReauthCause } : {}) } : {}),
         ...(account.addedAt !== undefined ? { addedAt: account.addedAt } : {}),
         ...(account.loginId ? { loginId: account.loginId } : {}),

@@ -1,4 +1,6 @@
 {
+  "anthropic-account-priority.test.ts": "adapters/anthropic",
+  "cli-anthropic-account-priority.test.ts": "cli",
   "link-codex-routing.test.ts": "clients",
   "link-override-routes.test.ts": "server",
   "link-codex-routing-home.test.ts": "server",
@@ -432,6 +434,7 @@
   "codex-role-capability-pages.test.ts": "routing",
   "codex-role-capability-redirects.test.ts": "routing",
   "codex-role-measured-ties.test.ts": "routing",
+  "codex-preserve-long-quota.test.ts": "codex-integration",
   "codex-role-sizing.test.ts": "routing",
   "codex-set-prompt.test.ts": "gui",
   "codex-ws-live-bind.test.ts": "config",
@@ -461,6 +464,7 @@
   "compaction-recovery-settings.test.ts": "config",
   "compatibility-provider-equivalence.test.ts": "routing",
   "compatibility-version.test.ts": "ci-workflows",
+  "standalone-compatibility-version.test.ts": "ci-workflows",
   "concurrent-limit-classification.test.ts": "routing",
   "config-account-auto-pause-revisions.test.ts": "config",
   "config-account-thresholds.test.ts": "config",
@@ -933,6 +937,7 @@
   "router-anthropic-billing-failover.test.ts": "routing",
   "router-blocked-cross-provider.test.ts": "routing",
   "router-combo-failover-classification.test.ts": "routing",
+  "router-combo-openrouter-budget.test.ts": "routing",
   "router-discarded-baseurl-warning.test.ts": "routing",
   "router-template-baseurl.test.ts": "routing",
   "router.test.ts": "routing",
@@ -1047,6 +1052,7 @@
   "stall-subprocess-exit.test.ts": "lib",
   "stall-timeout.test.ts": "lib",
   "standalone-build-script.test.ts": "gui",
+  "macho-uuid.test.ts": "gui",
   "standalone-service.test.ts": "service",
   "standalone.test.ts": "lib",
   "star-deferral.test.ts": "cli",
@@ -1223,6 +1229,7 @@
   "usage-failure-projection.test.ts": "usage",
   "usage-filter-index.test.ts": "usage",
   "usage-filter-paging.test.ts": "usage",
+  "usage-passive-tail.test.ts": "usage",
   "usage-haiku-5-5-pricing.test.ts": "usage",
   "usage-ledger-retention.test.ts": "usage",
   "usage-ledger-scanner.test.ts": "usage",
@@ -1235,6 +1242,7 @@
   "usage-shape-extraction.test.ts": "usage",
   "usage-snapshot-digest-reuse.test.ts": "usage",
   "usage-spend-cache-provenance.test.ts": "usage",
+  "usage-day-model-coverage.test.ts": "usage",
   "usage-summary.test.ts": "usage",
   "usage-surfaces.test.ts": "usage",
   "usage-telemetry-client.test.ts": "usage",
@@ -1361,5 +1369,6 @@
   "zz-ci-storage-policy-isolation.test.ts": "ci-workflows",
   "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
   "cli-agy-task.test.ts": "cli",
-  "agy-delegation-config.test.ts": "config"
+  "agy-delegation-config.test.ts": "config",
+  "provider-header-env-refs.test.ts": "providers"
 }

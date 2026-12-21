@@ -747,3 +747,14 @@ export async function readUsageLedgerRowsAtOffsets(
     closeSync(fd);
   }
 }
+
+/** Validate a retained ledger boundary without exposing an empty offset read to callers. */
+export async function validateUsageLedgerBoundary(options: {
+  expectedIdentityKey: string;
+  expectedRevisionKey: string;
+  expectedProcessedThroughBytes: number;
+  expectedProcessedThroughDigest: string;
+  expectedFileSize?: number;
+}): Promise<void> {
+  await readUsageLedgerRowsAtOffsets({ offsets: [], ...options });
+}

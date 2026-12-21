@@ -1570,10 +1570,10 @@ describe("ocx account CLI (issue #180 matrix)", () => {
     });
 
     test("non-Codex providers are rejected", async () => {
-      const result = await run(["priority", "anthropic", "acct_1", "first"]);
+      const result = await run(["priority", "kiro", "kiro_1", "first"]);
 
       expect(result.code).toBe(1);
-      expect(result.stderr).toContain("only applies to the openai Codex account pool");
+      expect(result.stderr).toContain("only applies to the openai Codex and Anthropic OAuth account pools");
     });
 
     // Both paths reach the proxy through different helpers — the read through

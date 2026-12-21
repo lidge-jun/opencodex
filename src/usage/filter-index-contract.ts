@@ -174,6 +174,8 @@ export interface UsageFilterIndexSnapshot {
   /** Whole-ledger diagnostics, monotonic across appends and reset by a rebuild. */
   invalidRows: number;
   oversizedRows: number;
+  /** Whether the last counted diagnostic row was an uncommitted suffix. */
+  tornSuffix?: "none" | "invalid" | "oversized" | "unknown";
   minTimestamp: number | null;
   maxTimestamp: number | null;
   /** Full-file ingest passes this process has run for this home; the initial build counts. */

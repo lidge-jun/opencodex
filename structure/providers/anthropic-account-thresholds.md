@@ -35,6 +35,34 @@ Pause, reauthentication, cooldown and credential admission continue to take prec
 
 > Decision record: [ADR-6014](../decisions/ADR-6014-anthropic-account-threshold.md)
 
+## Selection order
+
+`ProviderAccount.priority` is the second account-owned policy on the same row: an integer
+-100..100, higher used earlier, with the default 0 stored as absence. It shares the Codex value
+contract (`parseAccountPriority` in `src/oauth/pool-kernel.ts`) and the Codex tier function
+(`selectPriorityTier`), so the two pools cannot drift on what an order means.
+`setAnthropicAccountPriorityForInstance` in `src/oauth/store.ts` writes it under the auth-store
+lock and publishes the same routing-policy transition as a threshold write.
+`PUT /api/oauth/accounts/priority` (`src/server/management/anthropic-account-priority.ts`) is
+the only writer; account-list DTOs carry the normalized `priority`.
+
+`preferredTier` in `src/oauth/anthropic-routing.ts` narrows an already-eligible candidate list to
+the highest tier that still has an account under its own effective threshold, then leaves the
+configured strategy to choose inside it. It applies to every unbound pick and every recovery
+alternate. Four boundaries hold:
+
+- an unordered pool returns the list unchanged, so no pick changes until an order is stored;
+- a session bound by affinity and a one-dispatch manual choice are resolved before it runs;
+- a strict model route already declares its account order and is not re-tiered;
+- a disabled pool ignores the order, as it ignores every other pool policy.
+
+A manual choice is one dispatch, as before: once it is spent the order decides again, so under
+round-robin a manually chosen lower-tier account is not held for the rest of its `stickyLimit`.
+The pool-off rule covers 429 recovery too, matching how stored thresholds behave there.
+
+When every tier is drained the unordered list is used, which keeps the legacy ranking and
+fallback. Covered by `tests/adapters/anthropic/anthropic-account-priority.test.ts`.
+
 Model-scoped weekly evidence follows the [family admission contract](anthropic-account-pool.md#family-weekly-admission).
 The configured quota window still determines the shared usage preference, with the requested
 family's weekly counter also contributing to that preference. Numeric all-drained fallback

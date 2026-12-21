@@ -4,7 +4,7 @@ import { createTempHome } from "../helpers/temp-home";
 import { automaticUpdateLauncherSupported, packageOnlyUpdateSucceeded, prepareWorkerUpdateHome } from "../../src/update/job-update-home";
 import { join } from "node:path";
 import { readUpdateJob, runGuiUpdateWorker, updateJobPath } from "../../src/update/job";
-import { dashboardStopMarker, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
+import { dashboardStopFailureMessage, dashboardStopMarker, GUI_UPDATE_FAILURE_NEXT_STEP, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
 import { planWindowsTrayUpdate } from "../../src/update/tray-update-plan.mjs";
 import type { UpdateServiceHomeAuthority } from "../../src/update/service-home-policy.mjs";
 
@@ -41,6 +41,65 @@ test.each(["npm", "pnpm"] as const)("a failed %s dashboard update reports the ch
     const persisted = readFileSync(updateJobPath(), "utf8");
     expect(persisted).not.toContain(token!);
     expect(persisted).not.toMatch(/private-(child|launcher|vendor)-/);
+  } finally { box.remove(); }
+});
+
+test.each(["access-denied", "evidence-unreadable", "unbound-wrapper"] as const)(
+  "a %s stop refusal keeps fixed guidance and claims no unchanged package state",
+  async reason => {
+    const box = createTempHome("ocx-update-stop-partial-");
+    try {
+      await runGuiUpdateWorker(`stop-partial-${reason}`, "latest", false, {
+        checkForUpdateFn: () => ({ currentVersion: "1.0.0", latestVersion: "1.0.1", channel: "latest",
+          installer: "npm", updateAvailable: true, canUpdate: true, command: "ocx update", releaseNotesUrl: "" }),
+        platform: "win32",
+        integrityFn: () => ({ ok: true, integrity: "sha512-fixture" }),
+        cachePreflightFn: () => ({ ok: true, reason: "" }),
+        serviceHomeAuthorityFn: () => ({ kind: "same" }),
+        launcherSupportsUpdateHomeFn: () => true,
+        trayHandoffFn: () => planWindowsTrayUpdate({}),
+        spawnUpdateFn: ((node: string, args: string[]) => {
+          const argv = [node, ...args];
+          const token = takeDashboardStopToken(argv, "win32");
+          expect(token).toMatch(/^[0-9a-f]{32}$/);
+          const report = { schema: "ocx-stop/1", ok: false, outcome: "failed", exitCode: 1, serviceStopReason: reason };
+          const marker = dashboardStopMarker(token, { status: 1, signal: null, stdout: JSON.stringify(report) });
+          return { status: 1, signal: null, stdout: "C:\\Users\\private\\launcher\n" + marker + "\n", stderr: "private-stderr-detail" };
+        }) as typeof import("node:child_process").spawnSync,
+      });
+      const job = readUpdateJob(`stop-partial-${reason}`);
+      expect(job).toMatchObject({ status: "failed", exitCode: 1, error: dashboardStopFailureMessage(reason) });
+      expect(job?.error).not.toMatch(/nothing\s+(?:was\s+|has\s+been\s+)?(?:changed|replaced)/i);
+      const persisted = readFileSync(updateJobPath(), "utf8");
+      expect(persisted).not.toContain("private");
+      expect(persisted).not.toContain("C:\\\\Users");
+    } finally { box.remove(); }
+  },
+);
+
+test("unknown dashboard update output keeps the generic CLI fallback without leaking raw output", async () => {
+  const box = createTempHome("ocx-update-unknown-output-");
+  try {
+    await runGuiUpdateWorker("unknown-output", "latest", false, {
+      checkForUpdateFn: () => ({ currentVersion: "1.0.0", latestVersion: "1.0.1", channel: "latest",
+        installer: "npm", updateAvailable: true, canUpdate: true, command: "ocx update", releaseNotesUrl: "" }),
+      platform: "win32",
+      integrityFn: () => ({ ok: true, integrity: "sha512-fixture" }),
+      cachePreflightFn: () => ({ ok: true, reason: "" }),
+      serviceHomeAuthorityFn: () => ({ kind: "same" }),
+      launcherSupportsUpdateHomeFn: () => true,
+      trayHandoffFn: () => planWindowsTrayUpdate({}),
+      spawnUpdateFn: ((node: string, args: string[]) => {
+        const argv = [node, ...args];
+        expect(takeDashboardStopToken(argv, "win32")).toMatch(/^[0-9a-f]{32}$/);
+        return { status: 1, signal: null, stdout: "C:\\Users\\private\\path vendor output", stderr: "private-stderr-detail" };
+      }) as typeof import("node:child_process").spawnSync,
+    });
+    const job = readUpdateJob("unknown-output");
+    expect(job).toMatchObject({ status: "failed", exitCode: 1, error: `update command failed (1). ${GUI_UPDATE_FAILURE_NEXT_STEP}` });
+    const persisted = readFileSync(updateJobPath(), "utf8");
+    expect(persisted).not.toContain("private");
+    expect(persisted).not.toContain("C:\\\\Users");
   } finally { box.remove(); }
 });
 

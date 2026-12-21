@@ -1576,6 +1576,7 @@ export const en = {
   "logs.detail.reason.output_missing": "No positive output token count was reported.",
   "logs.detail.reason.invalid_duration": "The request duration is not valid.",
   "logs.detail.reason.price_unmatched": "No matching price was found.",
+  "logs.detail.reason.pricing_inputs_missing": "The reported total has no input and output token breakdown, which is needed to estimate a cost.",
   "logs.detail.reason.invalid_cache_breakdown": "Cache token details conflict with total input tokens.",
   "logs.detail.reason.invalid_usage": "Usage contains an invalid token value.",
   "logs.detail.reason.combo_attempt_unavailable": "At least one upstream attempt could not be priced.",
@@ -3274,6 +3275,9 @@ export const en = {
 
   "accountPool.strategy": "Rotation strategy",
   "accountPool.strategyDesc": "How OpenCodex assigns an account to a new/unbound task.",
+  "accountPool.strategyPreserveLongQuota": "Preserve long-term quota",
+  "accountPool.strategyHintPreserveLongQuota": "Prefer proven short-only accounts, then weekly, then monthly quotas. Within each group, prefer the earliest reset of the longest window. Unknown topology is a fallback. Bound tasks retain the configured affinity policy; independent model quotas use quota ordering.",
+  "accountPool.preserveBelowThreshold": "prefer usage below {threshold}% or not yet read, otherwise lowest usage",
   "accountPool.strategyResetFirst": "Soonest reset first",
   "accountPool.strategyResetNearWeighted": "Weighted by nearest reset",
   "accountPool.strategyHintResetFirst": "Prefer the nearest future 5-hour or weekly reset among accounts below the usage threshold. Bound tasks follow the configured affinity policy. Independent model quotas use quota ordering.",

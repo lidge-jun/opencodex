@@ -306,7 +306,10 @@ async function linkRequest<T>(path: string, init: RequestInit, deps: LinkCliDeps
     if (error instanceof RuntimeApiError) {
       // Never echo an API error body: issue responses contain a one-time data key. Only the error
       // code, the server's already-bounded hint and the residual flag survive (errorCodeBody).
-      throw new RuntimeApiError(`Link management request failed (${error.status})`, error.status, errorCodeBody(error.body));
+      // The validated code is printed so a refusal names its cause (#9209); the message never is.
+      const kept = errorCodeBody(error.body);
+      const shown = kept ? `: ${kept.error.code}` : "";
+      throw new RuntimeApiError(`Link management request failed (${error.status})${shown}`, error.status, kept);
     }
     throw error;
   }

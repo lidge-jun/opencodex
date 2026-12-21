@@ -235,6 +235,11 @@ body and response, with narrow compatibility rewrites for routed gateways.
 `forward` uses configured static headers without relaying caller authorization; `key` uses the
 configured provider key.
 
+When a routed gateway returns a flattened tool name such as `multi_agent_v1__spawn_agent`
+with `"namespace": null` or no namespace field, OpenCodex restores the namespace and tool name
+in JSON and streamed responses. The alias must be authorized by the current request. A conflicting
+namespace is preserved.
+
 When history from Google is replayed to canonical ChatGPT Codex or the official OpenAI Responses
 API, the adapter removes item-level `extra_content` from the outgoing HTTP request or WebSocket
 create. Native `/responses/compact` applies the same projection. The original history keeps the Google
