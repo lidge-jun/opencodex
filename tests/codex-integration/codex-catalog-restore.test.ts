@@ -197,10 +197,12 @@ describe("Codex catalog restore", () => {
       const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
       console.log(JSON.stringify([rows(enabled), rows({ ...enabled, disabledModels: ["combo/test"] }),
         rows({ ...enabled, providers: { ...enabled.providers, combo: { disabled: true } } }),
-        catalogProjectionKey(config) !== catalogProjectionKey(enabled)]));
+        catalogProjectionKey(config) !== catalogProjectionKey(enabled),
+        rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false, models: ["other"] } } }),
+        rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false, models: ["test"] } } })]));
     `);
     expect(projected.status).toBe(0);
-    expect(JSON.parse(projected.stdout)).toEqual([["combo/test"], [], [], true]);
+    expect(JSON.parse(projected.stdout)).toEqual([["combo/test"], [], [], true, [], ["combo/test"]]);
   });
 
   test("hub preservation requires positive evidence that native Codex has no binding", () => {
