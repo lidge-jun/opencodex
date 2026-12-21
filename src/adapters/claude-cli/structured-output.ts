@@ -1,5 +1,5 @@
 import type { AdapterEvent, OcxParsedRequest } from "../../types";
-import { normalizeAnthropicOutputSchema, satisfiesOpenAiStrictSchema } from "../anthropic-output-schema";
+import { satisfiesOpenAiStrictSchema } from "../anthropic-output-schema";
 import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../../responses/incomplete-reason";
 import { isTruncatedStopReason } from "../../responses/truncated-stop-reason";
 
@@ -325,10 +325,9 @@ function buildGuidance(format: NonNullable<OcxParsedRequest["options"]["textForm
       + "Return only the JSON object, without Markdown fences or prose outside it. "
       + "When tools are supplied, call only the listed tools and use their returned results; the final answer must still be that JSON object.";
   }
-  const normalized = normalizeAnthropicOutputSchema(schema!);
   const name = format.name ? ` (${format.name})` : "";
   const description = format.description ? `\nFormat description: ${format.description}` : "";
-  return `[Structured output contract] The caller requires this turn's final answer as JSON${name} conforming to this JSON Schema:${description}\n${JSON.stringify(normalized)}\n`
+  return `[Structured output contract] The caller requires this turn's final answer as JSON${name} conforming to this JSON Schema:${description}\n${JSON.stringify(schema)}\n`
     + "Return only the JSON value as the final answer, without Markdown fences or prose outside it. "
     + "When tools are supplied, call only the listed tools and use their returned results; the final answer after those tool results must still conform to this schema.";
 }

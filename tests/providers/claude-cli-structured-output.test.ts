@@ -143,7 +143,7 @@ describe("Claude CLI structured output admission", () => {
     expect(spec.validateFinalText('{"answer":"ok","extra":true}')).toMatchObject({ ok: false });
   });
 
-  test("a strict certifiable Core schema is accepted and its guidance uses the normalized schema", () => {
+  test("a strict certifiable Core schema is accepted and its guidance preserves the schema", () => {
     const strictSchema = {
       type: "object",
       properties: { answer: { type: "string" } },
@@ -208,7 +208,7 @@ describe("Claude Core schema validation", () => {
     expect(validateClaudeCoreInstance(schema, JSON.parse('{"toString":1}'))).toBe(false);
   });
 
-  test("the original caller schema remains validation authority, not the normalized prompt guidance", () => {
+  test("the original caller schema is used for guidance and validation", () => {
     const original = {
       type: "object",
       properties: { answer: { type: "string" } },
@@ -217,10 +217,18 @@ describe("Claude Core schema validation", () => {
     const spec = prepareClaudeStructuredOutput(parsed({
       options: { textFormat: { type: "json_schema", name: "fixture", schema: original } },
     }))!;
-    // normalizeAnthropicOutputSchema adds additionalProperties:false to guidance; the caller's
-    // original schema allowed extra properties, so validation must still accept them.
-    expect(spec.promptGuidance).toContain('"additionalProperties":false');
+    expect(spec.promptGuidance).toContain(JSON.stringify(original));
+    expect(spec.promptGuidance).not.toContain('"additionalProperties":false');
     expect(spec.validateFinalText('{"answer":"ok","extra":1}')).toEqual({ ok: true });
+  });
+
+  test("guidance preserves required properties absent from properties", () => {
+    const schema = { type: "object", required: ["answer"] };
+    const spec = prepareClaudeStructuredOutput(parsed({
+      options: { textFormat: { type: "json_schema", name: "fixture", schema } },
+    }))!;
+    expect(spec.promptGuidance).toContain(JSON.stringify(schema));
+    expect(spec.validateFinalText('{"answer":"ok"}')).toEqual({ ok: true });
   });
 
   test("generated output limits reject oversized, deeply nested, and malformed values", () => {

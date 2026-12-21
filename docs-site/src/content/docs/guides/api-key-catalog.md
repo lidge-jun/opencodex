@@ -1018,7 +1018,7 @@ without an active conversation owner, and persistent/resumable sessions with `--
   `output_config.format` objects) and `strict: true` schemas outside the certifiable strict
   subset. Chat Completions and Anthropic Messages return HTTP 400 for that refusal; Responses
   returns HTTP 200 with `status: "failed"` and the same error code. `json_object` requires only a
-  plain JSON object. The normalized schema is staged as guidance in the private system prompt
+  plain JSON object. The original schema is staged as guidance in the private system prompt
   (never in arguments, replay input or logs), while final JSON is buffered and validated against
   the original caller schema (1 MiB, 64 levels, 100,000 values) before release; tool-call events
   still stream immediately and a tool-use turn is not treated as the final structured answer.
