@@ -114,15 +114,15 @@ the alias was being added — both copies drifted once, one to `collaboration` o
 declared-name set reads the one list: `buildToolBridgeMaps` for the echo and `tool_choice`
 selector paths, and `collectDeclaredWireToolNames` for the passthrough catalog.
 
-Declaration and restoration are separate, and only declaration is fenced. Passthrough rewrites an
-echoed bare name to its namespaced identity before authorizing anything
+Only declarations use this exclusion. Response restoration treats a missing or null namespace as
+unset for request-authorized aliases and preserves conflicting namespaces. Passthrough restores
+an echoed bare name to its namespaced identity before authorization
 (`authorizedBareNamespaceToolAliases`, built from `toolNsMap`), and the guard then authorizes
 `ns__name`, so a `tool_choice` that nominates one helper tool by its bare name keeps the
 `toolNsMap` entry and loses only the declaration. The echo path withholds both, because a bare
 echo is a guess rather than a nomination. The bridges check the declared set before consulting
 `toolNsMap`, so there a bare helper echo is refused either way. A genuine namespace-free
-declaration is untouched throughout: that is the caller declaring the tool, not a namespace being
-discarded to manufacture a bare name. Meta Responses also applies [tool-selection compatibility](../providers-and-adapters.md#meta-responses-tool-selection).
+declaration stays intact. Meta Responses also applies [tool-selection compatibility](../providers-and-adapters.md#meta-responses-tool-selection).
 
 Function-call wrappers around freeform bodies are restored by
 `src/responses/apply-patch-envelope.ts`. The declared `input` field is authoritative. For bare
@@ -589,7 +589,7 @@ keeps allowlisted transport verdict codes, the buffered combo [required-tool ver
 An explicit `tool_call_end.incomplete` closes only that item as incomplete without argument-completion frames or malformed-argument failure; the following turn terminal owns reason and usage. The shared usage shaping's `input_tokens_details` and `output_tokens_details` are always emitted,
 with zero defaults, because strict Responses clients deserialize them as required fields.
 
-Active-turn admission owns workflow admission, so both remain held until a streaming body finishes or is cancelled.
+Active-turn admission owns workflow admission for streaming Responses, so both remain held until the stream finishes or is cancelled. [Buffered embeddings](../data-planes/embeddings.md) release turn, session lane and workflow capacity at handoff while retaining cancellation and drain tracking.
 
 The shared endpoint path also preserves the cyber-policy stop when a malformed UTF-8 5xx body is
 replacement-decoded; other malformed-body usage, quota, reset evidence and classification retain the

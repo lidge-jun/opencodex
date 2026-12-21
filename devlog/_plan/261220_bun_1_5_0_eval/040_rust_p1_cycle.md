@@ -27,3 +27,12 @@ and squash-merge. Otherwise record the findings on the PR and defer.
 
 #9875, #9877, #9879 and #9883 stay P2 and are deferred. #9875 lands only if it is green, current and trivially
 correct, which this cycle checks once.
+
+## Outcome so far (2026-12-20)
+
+- #9885 was reviewed (approve with nits), updated from dev and squash-merged as `2c8bd4121`.
+- #9875 met the P2 exception (green, current, trivially correct) and was squash-merged as `d63b9eb`.
+- #9882 went through two security review rounds and three follow-up commits. The last commit adds shared TypeScript and native
+  path-admission cases. Per the owner's one-PR-per-lane decision it lands inside bundle PR #9950 with a
+  `Co-authored-by` trailer for its author, together with the macOS sidecar LC_UUID fix from #9935.
+- #9877, #9879 and #9883 stay P2 and deferred.

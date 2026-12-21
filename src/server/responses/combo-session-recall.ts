@@ -3,6 +3,7 @@ import { getCombo, targetKey } from "../../combos/types";
 import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { captureConfigGeneration, type GenerationContext } from "../../lib/state-store-sweeper";
 import type { OcxComboDefaultEffort, OcxConfig, OcxComboTarget } from "../../types";
+import { generationAlreadyReconciled } from "../../lib/generation-fence";
 
 /** The effort a JEV decision set for a lane's turn; `null` is its explicit no-effort choice. */
 export interface ComboTurnEffort {
@@ -224,7 +225,7 @@ export function sweepExpiredComboRecall(now: number): number {
 }
 
 export function reconcileComboRecall(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   lastReconciledGeneration = context.generation;
   liveOwners = {
     comboIds: new Set(context.comboIds),

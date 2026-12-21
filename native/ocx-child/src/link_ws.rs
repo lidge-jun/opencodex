@@ -43,6 +43,10 @@ use crate::relay::{
 use crate::relay_auth::LINK_RELAY_SESSION_HEADER;
 use crate::routes::RelayAuthKind;
 
+mod output;
+#[cfg(windows)]
+mod windows_io;
+
 const KIB: usize = 1024;
 const MIB: usize = 1024 * KIB;
 
@@ -546,8 +550,8 @@ pub(crate) struct SocketShared {
     closing: AtomicBool,
     /// Set under Codex's write lock once the local 101 is written: no frame reaches Codex before it.
     upgraded: AtomicBool,
-    codex_write: Mutex<()>,
-    home_write: Mutex<()>,
+    codex_write: Mutex<output::Output>,
+    home_write: Mutex<output::Output>,
     state: Mutex<SockState>,
     cv: Condvar,
     limits: Limits,
@@ -555,7 +559,7 @@ pub(crate) struct SocketShared {
 }
 
 impl SocketShared {
-    /// Shut both connections down (the reaper's action); ends every blocked read or write.
+    /// Shut both connections down. Windows frame I/O retries only on nonblocking sockets.
     fn cut(&self) {
         self.closing.store(true, Ordering::SeqCst);
         let _ = self.codex.shutdown(Shutdown::Both);
@@ -591,11 +595,11 @@ fn write_frame(
     };
     let token = register_deadline(Instant::now() + bound, shared);
     let result = (|| {
-        let (lock_m, mut stream) = match leg {
+        let (lock_m, socket) = match leg {
             Leg::Codex => (&shared.codex_write, &shared.codex),
             Leg::Home => (&shared.home_write, &shared.home),
         };
-        let _guard = lock(lock_m);
+        let mut output = lock(lock_m);
         if leg == Leg::Codex && !shared.upgraded.load(Ordering::SeqCst) {
             // Before the local 101 Codex's connection is still HTTP; its owner answers it.
             return Err(std::io::Error::new(
@@ -614,21 +618,27 @@ fn write_frame(
         if kind == Kind::Data {
             tests::data_locked();
         }
-        let mask = if leg == Leg::Home {
-            Some(random_mask())
+        #[cfg(windows)]
+        let mut stream = windows_io::FrameWriter::new(socket, shared.limits.stall);
+        #[cfg(not(windows))]
+        let mut stream = socket;
+        let mask = (leg == Leg::Home).then(random_mask);
+        let result = if opcode >= 8 {
+            output.send(&mut stream, &control_frame(opcode, &payload, mask), &[])
         } else {
-            None
-        };
-        if opcode >= 8 {
-            stream.write_all(&control_frame(opcode, &payload, mask))?;
-        } else {
-            stream.write_all(&frame_header(opcode, payload.len(), mask))?;
             if let Some(m) = mask {
                 mask_in_place(&mut payload, m);
             }
-            stream.write_all(&payload)?;
+            output.send(
+                &mut stream,
+                &frame_header(opcode, payload.len(), mask),
+                &payload,
+            )
+        };
+        if output.partial() {
+            let _ = socket.shutdown(Shutdown::Both);
         }
-        stream.flush()
+        result
     })();
     clear_deadline(token);
     result
@@ -658,6 +668,8 @@ fn write_101(shared: &Arc<SocketShared>, reply: &[u8], fail: bool) -> std::io::R
         let mut stream = &shared.codex;
         stream.write_all(reply)?;
         stream.flush()?;
+        #[cfg(windows)]
+        shared.codex.set_nonblocking(true)?;
         shared.upgraded.store(true, Ordering::SeqCst);
         Ok(true)
     })();
@@ -737,7 +749,11 @@ fn pump<R: Read>(shared: &Arc<SocketShared>, from: Leg, mut source: R) {
     let mut reader = FrameReader::new(role, limit, shared.limits.max_fragments);
     let mut buf = vec![0u8; 8 * KIB];
     loop {
-        let n = match source.read(&mut buf) {
+        #[cfg(windows)]
+        let read = windows_io::read(shared, from, &mut source, &mut buf);
+        #[cfg(not(windows))]
+        let read = source.read(&mut buf);
+        let n = match read {
             Ok(0) | Err(_) => {
                 // The leg ended without a close frame.
                 match from {
@@ -938,6 +954,11 @@ fn open(
         (Ok(a), Ok(b)) => (a, b),
         _ => return Err(Fallback::Unavailable),
     };
+    // A stop may send Home a close as soon as the socket is registered.
+    #[cfg(windows)]
+    home_clone
+        .set_nonblocking(true)
+        .map_err(|_| Fallback::Unavailable)?;
     let shared = {
         let (m, _) = registry();
         let mut r = lock(m);
@@ -954,8 +975,8 @@ fn open(
             home: home_clone,
             closing: AtomicBool::new(false),
             upgraded: AtomicBool::new(false),
-            codex_write: Mutex::new(()),
-            home_write: Mutex::new(()),
+            codex_write: Mutex::default(),
+            home_write: Mutex::default(),
             state: Mutex::new(SockState {
                 lifecycle: Lifecycle::Registered,
                 terminal_started: false,
@@ -1228,6 +1249,7 @@ pub fn stop_all() {
 #[cfg(test)]
 mod tests {
     use super::*;
+    pub(super) mod blocked;
 
     #[test]
     fn sha1_and_accept_follow_rfc_6455() {
@@ -1628,6 +1650,8 @@ mod tests {
     }
 
     pub(super) fn data_locked() {
+        #[cfg(windows)]
+        blocked::on_data();
         if let Some(tx) = lock(&DATA_LOCKED).take() {
             let _ = tx.send(());
         }
@@ -1660,10 +1684,12 @@ mod tests {
 
     fn wait_all_released() {
         let (m, cv) = registry();
-        let mut r = lock(m);
-        while r.open != 0 || r.setting_up != 0 {
-            r = cv.wait(r).unwrap_or_else(|e| e.into_inner());
-        }
+        let (r, _) = cv
+            .wait_timeout_while(lock(m), blocked::TEST_BOUND, |r| {
+                r.open != 0 || r.setting_up != 0
+            })
+            .unwrap_or_else(|e| e.into_inner());
+        assert_eq!((r.open, r.setting_up), (0, 0), "registry leases still held");
     }
 
     fn test_limits() -> Limits {
@@ -2013,16 +2039,7 @@ mod tests {
         let s = session(home_port, test_limits(), "", &[]);
         let _home = homes.recv().unwrap();
         let shared = only_socket();
-        let (locked_tx, locked) = mpsc::channel();
-        *lock(&DATA_LOCKED) = Some(locked_tx);
-        let writer = {
-            let shared = Arc::clone(&shared);
-            // Codex never reads: 64 MiB cannot fit in the loopback buffers, so this write blocks.
-            thread::spawn(move || {
-                write_frame(&shared, Leg::Codex, 1, vec![b'w'; 64 * MIB], Kind::Data)
-            })
-        };
-        locked.recv().unwrap();
+        let writer = blocked::writer(&shared);
         let started = Instant::now();
         terminate(
             &shared,
@@ -2031,7 +2048,7 @@ mod tests {
         );
         let elapsed = started.elapsed();
         assert!(
-            elapsed < Duration::from_secs(30),
+            elapsed >= test_limits().close_bound && elapsed < Duration::from_secs(3),
             "the close waited {elapsed:?} behind the data write"
         );
         assert!(writer.join().unwrap().is_err());
@@ -2464,22 +2481,19 @@ mod tests {
         };
         let s = session(home_port, limits, "", &[]);
         let home = homes.recv().unwrap();
-        let mut writer = home.stream.try_clone().unwrap();
-        let flood = thread::spawn(move || {
-            let message = server_frame(1, &vec![b'z'; MIB]);
-            for _ in 0..64 {
-                if writer.write_all(&message).is_err() {
-                    return;
-                }
-            }
-        });
+        let (tx, started) = mpsc::channel();
+        blocked::stall_next(tx);
+        let size = if cfg!(windows) { KIB } else { MIB };
+        #[cfg(windows)]
+        let begin = Instant::now();
+        let flood = blocked::flood(&home.stream, move || server_frame(1, &vec![b'z'; size]));
+        started
+            .recv_timeout(blocked::TEST_BOUND)
+            .expect("no complete input frame");
         // Codex never reads: the write toward it stalls, the operation bound shuts both legs down.
-        assert!(s.worker.join().unwrap().is_ok());
-        // The flood is this test's own writer and may be blocked on a socket the Child has already shut down;
-        // shutting our end wakes it at once (otherwise it waits for the kernel to drop the orphaned connection).
-        let _ = home.stream.shutdown(Shutdown::Both);
-        let _ = flood.join();
-        drop(s.codex);
+        blocked::finish_flood(s, home, flood);
+        #[cfg(windows)]
+        assert!(begin.elapsed() >= limits.stall);
         wait_all_released();
     }
 
@@ -2491,25 +2505,14 @@ mod tests {
         let mut s = session(home_port, test_limits(), "", &[]);
         let mut home = homes.recv().unwrap();
         // The Home stops reading; Codex floods until the worker blocks writing to the Home.
-        let mut codex_writer = s.codex.try_clone().unwrap();
-        let flood = thread::spawn(move || {
-            let message = client_frame(1, &vec![b'q'; MIB]);
-            for _ in 0..64 {
-                if codex_writer.write_all(&message).is_err() {
-                    return;
-                }
-            }
-        });
+        s.codex.set_read_timeout(Some(blocked::TEST_BOUND)).unwrap();
+        let flood = blocked::flood(&s.codex, || client_frame(1, &vec![b'q'; MIB]));
         home.stream
             .write_all(&server_frame(8, &close_payload(Some(4000), "home")))
             .unwrap();
         let events = read_events(&mut s.codex, Role::FromServer, &s.codex_leftover, 1);
         assert_eq!(events, vec![FrameEvent::Close(Some(4000), "home".into())]);
-        assert!(s.worker.join().unwrap().is_ok());
-        // The flood is this test's own writer and may be blocked on a socket the Child has already shut down;
-        // shutting our end wakes it at once (otherwise it waits for the kernel to drop the orphaned connection).
-        let _ = s.codex.shutdown(Shutdown::Both);
-        let _ = flood.join();
+        blocked::finish_flood(s, home, flood);
         wait_all_released();
     }
 
@@ -2559,16 +2562,7 @@ mod tests {
         assert_eq!(s.status, 101);
         let _home = homes.recv().unwrap();
         let shared = only_socket();
-        let (locked_tx, locked) = mpsc::channel();
-        *lock(&DATA_LOCKED) = Some(locked_tx);
-        // Codex never reads; a large message holds Codex's write lock, so the stop's 1001 cannot be written.
-        let writer = {
-            let shared = Arc::clone(&shared);
-            thread::spawn(move || {
-                write_frame(&shared, Leg::Codex, 1, vec![b's'; 64 * MIB], Kind::Data)
-            })
-        };
-        locked.recv().unwrap();
+        let writer = blocked::writer(&shared);
         drop(shared);
         let started = Instant::now();
         stop_all();
