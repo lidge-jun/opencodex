@@ -1859,12 +1859,13 @@ export async function preparePassthroughExchange(
       console.warn(`[upstream-retry] codex websocket died before any Responses event (${safeHostLabel(request.url)}); `
         + "using one replacement over HTTP");
       let replacement: Response | undefined;
-      let unsafeReplacement = false;
+      let unsafeReplacement = false, replacementReset = false;
       while (!replacement) {
         try {
           replacement = await sendAmbiguousReplacement().then(adoptObservedResponse);
         } catch (err) {
           if (upstream.signal.aborted) return transportFailureResponse(err);
+          replacementReset = isConnectionResetError(err);
           if (reserveRetrySpend() && err instanceof SendBudgetExhaustedError) break passthroughRecovery;
           if (err instanceof UnsafePhysicalReplacement) { unsafeReplacement = true; break; }
           // A replacement that reset before its head is the pre-header row again: a configured
@@ -1882,7 +1883,8 @@ export async function preparePassthroughExchange(
       // the refusal rather than as a transport error the client would retry.
       if (unsafeReplacement) break passthroughRecovery;
       try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
-      upstreamResponse = replacement ? await settleOperatorReplacement(replacement, upstream.signal) : replayRefusalResponse();
+      upstreamResponse = replacement ? await settleOperatorReplacement(replacement, upstream.signal)
+        : replayRefusalResponse(replacementReset ? { code: "connection_reset" } : undefined); // Logs keep the observed reset.
       continue passthroughRecovery;
     }
 

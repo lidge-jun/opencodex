@@ -1534,6 +1534,9 @@ and rejects an entire catalog containing any other value, so `add`, `edit`, and 
 all refuse the bad value rather than storing something the catalog writer would have to strip later
 (#759).
 
+For `models add`, `--reasoning-efforts=` explicitly declares an empty reasoning-effort list,
+both locally and with `--live`.
+
 ### Live custom models and local save outcomes
 
 Use configured provider names and raw upstream model IDs. For an authorized

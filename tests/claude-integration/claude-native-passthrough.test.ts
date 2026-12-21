@@ -1019,7 +1019,7 @@ async function nativeFailureRow(upstreamBase: string, extraClaude?: Record<strin
       body: JSON.stringify({ ...claudeBody(), stream: false, ...requestBody }),
     });
     const text = await res.text();
-    const logs = logsFromApiBody<{ status?: number; closeReason?: string; upstreamError?: string; failureDetail?: unknown; errorCode?: string; upstreamCondition?: string }>(
+    const logs = logsFromApiBody<{ status?: number; closeReason?: string; upstreamError?: string; failureDetail?: unknown; errorCode?: string; upstreamCondition?: string; terminalSource?: string; failureCause?: string }>(
       await (await fetch(new URL("/api/logs?tail=1", server.url))).json(),
     );
     expect(logs).toHaveLength(1);
@@ -1223,7 +1223,10 @@ test("an upstream that never sends headers logs the header timeout as the reason
     expect(JSON.parse(text).error.code).toBe("upstream_reset_replay_refused");
     expect(requests).toEqual([{ method: "POST", path: "/v1/messages" }]);
     expect(row.status).toBe(429);
-    expect(row.failureDetail).toEqual({ code: "header_timeout" });
+    expect(row.failureDetail).toEqual({ code: "header_timeout", value: 250 });
+    expect(row.terminalSource).toBe("synthetic");
+    expect(row.failureCause).toBe("transport-ambiguous");
+    expect(row.errorCode).not.toBe("rate_limit_exceeded");
   } finally {
     for (const settle of pending) settle(new Response(null, { status: 499 }));
     await silent.stop(true);
