@@ -18,6 +18,7 @@ import {
   isStructuredExhaustionIdentity, normalizedFailureCode,
 } from "./budget-exhaustion";
 export { isOpenRouterWeightExceedsBudget, isStructuredExhaustionIdentity } from "./budget-exhaustion";
+import { generationAlreadyReconciled, generationWriterIsStale } from "../lib/generation-fence";
 
 // The verdict lives in a dependency-free leaf so the presentation classifier can share it.
 export { isDefiniteContextOverflow };
@@ -221,7 +222,7 @@ export function coolComboTarget(
   const now = options?.now ?? Date.now();
   const writerGeneration = options?.writerGeneration ?? captureConfigGeneration();
   const ownerKey = `${comboId}::${targetKey(target)}`;
-  if (writerGeneration < lastReconciledGeneration && !liveComboTargets.has(ownerKey)) return false;
+  if (generationWriterIsStale(writerGeneration, lastReconciledGeneration, () => liveComboTargets.has(ownerKey))) return false;
   // A server-provided Retry-After is authoritative, including an immediate `0` directive.
   // A quota reset is the next-most-specific signal (#3256); configured and default cooldowns
   // are only fallbacks when upstream supplied neither usable value.
@@ -357,7 +358,7 @@ export function earliestComboCooldownExpiry(
 }
 
 export function reconcileComboTargetCooldowns(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   liveComboTargets = new Set(context.comboTargets);
   lastReconciledGeneration = context.generation;
   return 0;
