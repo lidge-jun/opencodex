@@ -57,7 +57,9 @@ export function httpAcpResumeOwner(
     httpAcpLifetimes.delete(principal);
     return undefined;
   }
-  const key = responseReplayOwnerKey(principal, JSON.stringify(["http", ownThread ?? ""]));
+  const thread = ownThread?.trim();
+  if (!thread) return undefined;
+  const key = responseReplayOwnerKey(principal, JSON.stringify(["http", thread]));
   if (!key) return undefined;
   let lifetime = httpAcpLifetimes.get(principal);
   if (!lifetime || lifetime.signal.aborted) {

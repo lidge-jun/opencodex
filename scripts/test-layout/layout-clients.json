@@ -1,4 +1,8 @@
 {
+  "link-codex-routing.test.ts": "clients",
+  "link-override-routes.test.ts": "server",
+  "link-codex-routing-home.test.ts": "server",
+  "cli-link-override.test.ts": "cli",
   "messaging-mcp-handoff.test.ts": "codex-integration",
   "link-ephemeral-lease.test.ts": "clients",
   "link-ephemeral-routes.test.ts": "server",

@@ -1,13 +1,13 @@
 /** Pure ACP framing, option matching, the Gemini proof and process/workspace lifetime (plan 080). */
 import { afterEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { mkdtempSync, mkdirSync, readFileSync, realpathSync, statSync, writeFileSync, chmodSync, renameSync, symlinkSync, utimesSync } from "node:fs";
+import { mkdtempSync, mkdirSync, realpathSync, statSync, writeFileSync, chmodSync, renameSync, utimesSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
-import { isAbsolute, join } from "node:path";
+import { posix, join } from "node:path";
 import { ACP_TRUNCATION_NOTICE, acpPromptBlocks, acpTerminal, buildAcpPrompt, classifyFrame, MAX_ACP_PROMPT_BYTES, permissionCancelledFrame } from "../../src/adapters/agy-acp/acp";
 import { matchValue, parseConfigOptions, proveModel } from "../../src/adapters/agy-acp/options";
 import { AcpTurnOutput } from "../../src/adapters/agy-acp/output-redaction";
-import { agyInstallCandidates, clearAgyVersionCacheForTests, parseAgyVersion, probeAgyVersion, readAgyExecutable, resolveAgyBinary, versionAtLeast } from "../../src/adapters/agy-acp/binary";
+import { agyInstallCandidates, clearAgyVersionCacheForTests, parseAgyVersion, probeAgyVersion, resolveAgyBinary, versionAtLeast } from "../../src/adapters/agy-acp/binary";
 import { createTurnWorkspace, reapProcessTree, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxParsedRequest } from "../../src/types";
@@ -383,85 +383,106 @@ describe("binary and version", () => {
   });
 
   describe("discovery under a minimal Desktop PATH (issue 9731)", () => {
-    const GUI_PATH = "/usr/bin:/bin:/usr/sbin:/sbin";
-    const guiWhich = (name: string) => Bun.which(name, { PATH: GUI_PATH });
-    function userLocalAgy(version = "1.5.32", mode = 0o755) {
-      const home = mkdtempSync(join(tmpdir(), "ocx-agy-home-"));
-      roots.push(home);
-      const dir = join(home, ".local", "bin");
-      mkdirSync(dir, { recursive: true });
-      const bin = join(dir, "agy");
-      writeFileSync(bin, `#!/bin/sh\necho ${version}\n`);
-      chmodSync(bin, mode);
-      return { home, dir, bin };
+    const home = "/home/example";
+    const bin = home + "/.local/bin/agy";
+    const brew = "/opt/homebrew/bin/agy";
+    const cellar = "/opt/homebrew/Cellar/agy";
+    const missing = () => null;
+    type Entry = { uid?: number; mode?: number; file?: boolean; link?: string };
+    function fixture(entries: Record<string, Entry> = {}) {
+      const tree: Record<string, Entry> = {
+        "/": { uid: 0 }, "/home": { uid: 0 }, [home]: {}, [home + "/.local"]: {},
+        [home + "/.local/bin"]: {}, [bin]: { file: true }, ...entries,
+      };
+      return {
+        uid: (): number | undefined => 501,
+        inspect(path: string) {
+          const entry = tree[path];
+          if (!entry) throw new Error("missing");
+          return {
+            uid: entry.uid ?? 501, mode: entry.mode ?? (entry.link ? 0o777 : 0o755),
+            isSymbolicLink: () => !!entry.link, isFile: () => !!entry.file,
+            isDirectory: () => !entry.link && !entry.file,
+          };
+        },
+        link: (path: string) => tree[path]!.link!,
+        executable: (_path: string, resolved: string) => !!((tree[resolved]?.mode ?? 0o755) & 0o111),
+      };
     }
-    const runVersion = async (binary: string) => {
-      if (process.platform === "win32") return readFileSync(binary, "utf8").match(/echo\s+(\S+)/)?.[1];
-      const child = Bun.spawn([binary, "--version"], { stdout: "pipe", stderr: "ignore", env: { PATH: GUI_PATH } });
-      const output = await new Response(child.stdout).text();
-      return (await child.exited) === 0 ? output : undefined;
-    };
+    function discover(fs: ReturnType<typeof fixture>) {
+      return resolveAgyBinary({ HOME: home }, missing, "darwin", fs);
+    }
 
-    test("an executable ~/.local/bin/agy is found when PATH has no agy", () => {
-      const { home, bin } = userLocalAgy();
-      expect(guiWhich("agy")).toBeNull();
+    test("a minimal PATH finds a private user install or a trusted system install", () => {
       for (const platform of ["darwin", "linux"] as const) {
-        expect(resolveAgyBinary({ PATH: GUI_PATH, HOME: home }, guiWhich, platform)).toBe(bin);
+        expect(resolveAgyBinary({ HOME: home }, missing, platform, fixture())).toBe(bin);
+      }
+      expect(discover(fixture({
+        [bin]: { file: true, mode: 0o775 },
+        "/usr": { uid: 0 }, "/usr/local": { uid: 0 }, "/usr/local/bin": { uid: 0 },
+        "/usr/local/bin/agy": { file: true, uid: 0 },
+      }))).toBe("/usr/local/bin/agy");
+    });
+
+    test("discovery still requires a passing version probe", async () => {
+      const root = mkdtempSync(join(tmpdir(), "ocx-agy-versions-"));
+      roots.push(root);
+      const selected = discover(fixture());
+      expect(selected).toBe(bin);
+      for (const version of ["1.5.32", "1.5.2"]) {
+        const file = join(root, version, selected!);
+        mkdirSync(join(file, ".."), { recursive: true });
+        writeFileSync(file, version);
+        const verdict = await probeAgyVersion(file, path => Bun.file(path).text());
+        expect(verdict).toEqual(version === "1.5.2" ? { ok: false, reason: "too_old", version } : { ok: true, version });
       }
     });
 
-    test("a Homebrew-style symlink qualifies and resolves to its real executable", () => {
-      const { home, dir } = userLocalAgy();
-      const cellar = join(home, "Cellar", "agy");
-      mkdirSync(join(home, "Cellar"));
-      renameSync(join(dir, "agy"), cellar);
-      symlinkSync(cellar, join(dir, "agy"));
-      const found = resolveAgyBinary({ PATH: GUI_PATH, HOME: home }, guiWhich, "darwin");
-      expect(found).toBe(join(dir, "agy"));
-      expect(readAgyExecutable(found!)?.path).toBe(realpathSync(cellar));
+    test("automatic discovery requires trusted ownership and permissions throughout", () => {
+      for (const path of ["/", "/home", home, home + "/.local", home + "/.local/bin", bin]) {
+        for (const unsafe of [{ uid: 502 }, { mode: 0o775 }, { mode: 0o757 }]) {
+          expect(discover(fixture({ [path]: { file: path === bin, ...unsafe } }))).toBeUndefined();
+        }
+      }
+      expect(discover({ ...fixture(), uid: () => undefined })).toBeUndefined();
+      for (const entry of [{ file: true, mode: 0o644 }, {}, { link: "gone" }, { link: "agy" }]) {
+        expect(discover(fixture({ [bin]: entry }))).toBeUndefined();
+      }
+    });
+
+    test("Homebrew links check each directory and link before following the next component", () => {
+      const tree = {
+        [bin]: { link: brew }, "/opt": { uid: 0 }, "/opt/homebrew": {},
+        "/opt/homebrew/bin": {}, [brew]: { link: "../Cellar/agy" },
+        "/opt/homebrew/Cellar": {}, [cellar]: { file: true },
+      };
+      expect(discover(fixture(tree))).toBe(bin);
+      expect(discover(fixture({ ...tree, [bin]: {} }))).toBe(brew);
+      expect(discover(fixture({ ...tree, [brew]: { ...tree[brew], uid: 502 } }))).toBeUndefined();
+      expect(discover(fixture({ ...tree, [cellar]: { file: true, mode: 0o777 } }))).toBeUndefined();
+      for (const path of ["/opt/homebrew/bin", "/opt/homebrew/Cellar"]) {
+        expect(discover(fixture({ ...tree, [path]: { mode: 0o775 } }))).toBeUndefined();
+      }
+      expect(discover(fixture({
+        ...tree, [brew]: { link: "../shared/../Cellar/agy" }, "/opt/homebrew/shared": { uid: 502 },
+      }))).toBeUndefined();
     });
 
     test("PATH and the explicit override keep precedence over discovery", () => {
-      const { home } = userLocalAgy();
-      expect(resolveAgyBinary({ HOME: home }, () => "/opt/path/agy", "darwin")).toBe("/opt/path/agy");
-      const missing = join(home, "configured", "agy");
-      expect(resolveAgyBinary({ HOME: home, OPENCODEX_AGY_BIN: ` ${missing} ` }, guiWhich, "darwin")).toBe(missing);
-      expect(resolveAgyBinary({ HOME: home, OPENCODEX_AGY_BIN: "relative/agy" }, guiWhich, "darwin")).toBeUndefined();
-    });
-
-    test("a non-executable file, a directory or a dangling link at the install path is never chosen", () => {
-      if (process.platform !== "win32") {
-        const plain = userLocalAgy("1.5.32", 0o644);
-        expect(resolveAgyBinary({ HOME: plain.home }, guiWhich, "darwin")).not.toBe(plain.bin);
-      }
-      const folder = userLocalAgy();
-      renameSync(folder.bin, join(folder.dir, "agy-file"));
-      mkdirSync(folder.bin);
-      expect(resolveAgyBinary({ HOME: folder.home }, guiWhich, "darwin")).not.toBe(folder.bin);
-      const dangling = userLocalAgy();
-      renameSync(dangling.bin, join(dangling.dir, "agy-file"));
-      symlinkSync(join(dangling.dir, "gone"), dangling.bin);
-      expect(resolveAgyBinary({ HOME: dangling.home }, guiWhich, "darwin")).not.toBe(dangling.bin);
+      const fs = fixture();
+      const configured = join(tmpdir(), "configured", "agy");
+      expect(resolveAgyBinary({ HOME: home }, () => "/opt/path/agy", "darwin", fs)).toBe("/opt/path/agy");
+      expect(resolveAgyBinary({ OPENCODEX_AGY_BIN: ` ${configured} ` }, missing, "darwin", fs)).toBe(configured);
+      expect(resolveAgyBinary({ OPENCODEX_AGY_BIN: "relative/agy" }, missing, "darwin", fs)).toBeUndefined();
     });
 
     test("Windows keeps PATH-only lookup and a relative HOME is never searched", () => {
-      const { home } = userLocalAgy();
       expect(agyInstallCandidates({ HOME: home }, "win32")).toEqual([]);
-      expect(resolveAgyBinary({ HOME: home }, () => null, "win32")).toBeUndefined();
+      expect(resolveAgyBinary({ HOME: home }, missing, "win32", fixture())).toBeUndefined();
       const candidates = agyInstallCandidates({ HOME: "relative/home" }, "darwin");
-      expect(candidates.every(path => isAbsolute(path))).toBe(true);
-      expect(candidates).toEqual([join(homedir(), ".local", "bin", "agy"), "/usr/local/bin/agy", "/opt/homebrew/bin/agy"]);
-    });
-
-    test("a discovered binary still has to pass the version gate", async () => {
-      const current = userLocalAgy("1.5.32");
-      const found = resolveAgyBinary({ HOME: current.home }, guiWhich, "darwin");
-      expect(found).toBe(current.bin);
-      expect(await probeAgyVersion(found!, runVersion)).toEqual({ ok: true, version: "1.5.32" });
-      const old = userLocalAgy("1.5.2");
-      const stale = resolveAgyBinary({ HOME: old.home }, guiWhich, "darwin");
-      expect(stale).toBe(old.bin);
-      expect(await probeAgyVersion(stale!, runVersion)).toEqual({ ok: false, reason: "too_old", version: "1.5.2" });
+      expect(candidates.every(path => posix.isAbsolute(path))).toBe(true);
+      const local = posix.isAbsolute(homedir()) ? [posix.join(homedir(), ".local", "bin", "agy")] : [];
+      expect(candidates).toEqual([...local, "/usr/local/bin/agy", brew]);
     });
   });
 

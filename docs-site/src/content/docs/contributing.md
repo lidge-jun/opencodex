@@ -54,8 +54,8 @@ continue to invoke `tsc` directly, and the GUI retains its own TypeScript build 
 The `prepublishOnly` hook also uses `typecheck:tsc`, between the audit and GUI build steps;
 an audit or compiler failure stops the remaining steps.
 
-The suite uses Bun 1.4.4 (`package.json`'s `testRunnerBun`) while the shipped runtime is 1.4.4.
-`scripts/test.ts` finds a 1.4.4 binary on PATH or in `~/.bun/bin`, or uses `OCX_TEST_RUNNER_BUN`.
+The suite uses Bun 1.5.0 (`package.json`'s `testRunnerBun`) while the shipped runtime is 1.5.0.
+`scripts/test.ts` finds a 1.5.0 binary on PATH or in `~/.bun/bin`, or uses `OCX_TEST_RUNNER_BUN`.
 Install that version locally if it is missing; the resolver never downloads it.
 The roles remain independently checked even when their versions match. Release selection requires
 a successful full cross-platform `lane=all` dispatch on the exact candidate SHA.

@@ -8,6 +8,7 @@ import { isLinkPort } from "./ports";
 import { assertSshAlias } from "./ssh-argv";
 import { parseExplicitRoute, type ExplicitRoute } from "./explicit-route";
 import { parseLinkLease, type LinkLease } from "./ephemeral-lease";
+import { parseLinkOverrides, type LinkOverrides } from "./codex-routing";
 
 /**
  * Persisted machine links. The file names hosts, ports, host-key fingerprints and data-key ids.
@@ -53,6 +54,11 @@ export interface LinkRecord {
    * generation and when its lease ends. Client-initiated links named by the instance id only; absent on every other link.
    */
   lease?: LinkLease;
+  /**
+   * Per-link policy the Home serves this link alone (src/link/codex-routing.ts). Only on ocx-child records
+   * (childKind "ephemeral"); absent means none, and an override that changes nothing is never stored.
+   */
+  overrides?: LinkOverrides;
 }
 
 export interface LinkStore {
@@ -80,7 +86,7 @@ export function newLinkId(): string {
 /** Most routes one link may list, the alias included. */
 export const MAX_LINK_ROUTES = 8;
 
-const RECORD_KEYS = new Set(["id", "alias", "direction", "hostKeyFingerprint", "tunnelPort", "apiKeyId", "createdAt", "remotePlatform", "childKind", "routes", "explicitRoute", "exclusive", "lease"]);
+const RECORD_KEYS = new Set(["id", "alias", "direction", "hostKeyFingerprint", "tunnelPort", "apiKeyId", "createdAt", "remotePlatform", "childKind", "routes", "explicitRoute", "exclusive", "lease", "overrides"]);
 const STORE_KEYS = new Set(["version", "listenerPort", "links"]);
 const API_KEY_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/;
 const FINGERPRINT = /^[A-Z0-9]+:[A-Za-z0-9+/=]{16,128}$/;
@@ -149,6 +155,9 @@ function parseRecord(value: unknown, index: number): LinkRecord {
   if (lease === null) fail("lease");
   if (lease && (raw.direction !== "client-initiated" || fingerprint !== null || raw.alias !== lease.instanceId
     || raw.remotePlatform !== undefined || raw.childKind !== "ephemeral")) fail("lease");
+  // An override is applied by an ocx-child only; a full Child keeps its own Codex routing settings.
+  const overrides = parseLinkOverrides(raw.overrides);
+  if (overrides === null || (overrides && raw.childKind !== "ephemeral")) fail("overrides");
   return {
     id: raw.id as string,
     alias: raw.alias as string,
@@ -163,6 +172,7 @@ function parseRecord(value: unknown, index: number): LinkRecord {
     ...(explicitRoute ? { explicitRoute } : {}),
     ...(raw.exclusive === true ? { exclusive: true as const } : {}),
     ...(lease ? { lease } : {}),
+    ...(overrides ? { overrides } : {}),
   };
 }
 

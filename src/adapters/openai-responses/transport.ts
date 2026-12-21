@@ -8,7 +8,12 @@ import {
 } from "../../codex/forward-transport-headers";
 import { CODEX_FORWARD_BASE_URL, isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers-destination";
 import { normalizeForwardedClientHeaderName } from "../../lib/provider-client-headers";
+import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 import { AGENT_ASSERTION_HEADER } from "../../lib/authorization-scheme";
+import {
+  applyCommandCodeProviderSessionHeader,
+  type CommandCodeProviderSessionInput,
+} from "../../providers/command-code-session";
 import { openaiResponsesUrl } from "../openai-responses-url";
 
 export { FORWARD_HEADERS } from "../../codex/forward-transport-headers";
@@ -36,16 +41,29 @@ function stripTrailingSlashes(value: string): string {
 }
 
 /** Shared Responses URL/auth/header construction; capabilities never grant auth authority. */
-export function buildResponsesTransport(provider: OcxProviderConfig, incoming: Pick<IncomingMeta, "headers">): {
+export function buildResponsesTransport(
+  provider: OcxProviderConfig,
+  incoming: Pick<IncomingMeta, "headers">,
+  commandCodeSession?: CommandCodeProviderSessionInput,
+): {
   url: string; headers: Record<string, string>;
 } {
   const headers: Record<string, string> = { "Content-Type": "application/json" };
+  const providerHeaders = resolveProviderHeaders(provider.headers);
+  const applyProviderHeaders = () => {
+    for (const name of Object.keys(providerHeaders)) {
+      for (const existing of Object.keys(headers)) {
+        if (existing.toLowerCase() === name.toLowerCase() && existing !== name) delete headers[existing];
+      }
+    }
+    Object.assign(headers, providerHeaders);
+  };
   let url: string;
   if (provider.authMode === "forward") {
     const mayForwardCallerCredentials = isCanonicalOpenAiForwardProvider(provider);
     const baseUrl = mayForwardCallerCredentials ? CODEX_FORWARD_BASE_URL : stripTrailingSlashes(provider.baseUrl);
     url = `${baseUrl}/responses`;
-    if (provider.headers) Object.assign(headers, provider.headers);
+    applyProviderHeaders();
     const runtimeProvider = provider as {
       _codexAccountOverride?: { accessToken: string; chatgptAccountId: string; kind?: "pool" | "main-pool" };
       _codexAccountRequired?: boolean;
@@ -90,7 +108,7 @@ export function buildResponsesTransport(provider: OcxProviderConfig, incoming: P
       ? openaiResponsesUrl(provider.baseUrl)
       : `${provider.baseUrl.replace(/\/$/, "")}${provider.responsesPath}`;
     if (provider.apiKey) headers.Authorization = `Bearer ${provider.apiKey}`;
-    if (provider.headers) Object.assign(headers, provider.headers);
+    applyProviderHeaders();
   }
   if (Array.isArray(provider.forwardClientHeaders)) {
     for (const rawName of provider.forwardClientHeaders.slice(0, 64)) {
@@ -113,5 +131,9 @@ export function buildResponsesTransport(provider: OcxProviderConfig, incoming: P
     const value = incoming.headers.get(name);
     if (!override && value && callerAuthorization && wireAuthorization === callerAuthorization) headers[name] = value;
   }
+  applyCommandCodeProviderSessionHeader(headers, url, {
+    ...commandCodeSession,
+    incomingHeaders: commandCodeSession?.incomingHeaders ?? incoming.headers,
+  });
   return { url, headers };
 }

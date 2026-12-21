@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 56.
+Declared capabilities: 57.
 
 ### `ocx link probe`
 
@@ -101,6 +101,7 @@ State-changing: yes. JSON mode: `payload`.
 | `--instance-id` | string | With --ephemeral: the instance the link belongs to; also its alias. |
 | `--generation` | number | With --ephemeral: the instance's generation; a newer one replaces the previous link and shuts its key out at once. |
 | `--lease-ttl` | number | With --ephemeral: lease length in seconds (30-2592000); the link is refused and removed when it ends. |
+| `--authless` | boolean | With --ephemeral: the new generation's ocx-child runs Codex without a ChatGPT login (per-link Codex routing, contract link.codex-routing/1); a replacement never inherits the previous generation's override. |
 | `--json` | boolean | Emit the issue result as JSON. |
 
 - Human-only handoff: issues a credential and prints its plaintext once. Never capture it in an agent transcript. Requires loopback admin authority; tunnel port must be 1024-65535.
@@ -124,6 +125,27 @@ State-changing: yes. JSON mode: `payload`.
 | `--json` | boolean | Emit the renewal as JSON. |
 
 - Requires loopback admin authority. An expired lease cannot be renewed: issue a newer generation. Prints {linkId, lease}; no key.
+
+### `ocx link override`
+
+Usage: `ocx link override --link-id <id> --codex-desktop-authless <on|off> [--json]`
+
+Set or clear one ocx-child link's per-link Codex routing on this Home.
+
+State-changing: yes. JSON mode: `payload`.
+
+| Method | Route |
+|---|---|
+| PUT | `/api/link/{id}/overrides` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--link-id` | string | The ocx-child link to change. |
+| `--codex-desktop-authless` | string | on: that Child's Codex uses model_provider opencodex with requires_openai_auth = false (no ChatGPT login); off: today's routing. |
+| `--json` | boolean | Emit {linkId, overrides, codexRouting} as JSON. |
+
+- Contract link.codex-routing/1. Changes this Home's links.json only: the Home's own Codex settings, config and login are untouched. The Child applies it at its next sync, and a running Codex picks it up when it restarts.
+- Only an ocx-child link takes it (409 override_unsupported for a full Child, which keeps its own codexDesktopAuthless). Refused while a Child operation or a revoke holds the link (409) or after its lease expired (409 lease_expired).
 
 ### `ocx link status`
 

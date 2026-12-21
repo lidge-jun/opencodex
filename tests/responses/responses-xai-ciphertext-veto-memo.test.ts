@@ -151,6 +151,37 @@ describe("xAI ciphertext rejection under x-should-retry: false (#9701)", () => {
     expect(reasoningItems(sent[1]!.body)[0]!.encrypted_content).toBe(FOREIGN_BLOB);
   });
 
+  test.each([
+    { label: "one oversized observation", extra: 256, nextRefusal: false, previousRemembered: false },
+    { label: "a full memo plus another refusal", extra: 255, nextRefusal: true, previousRemembered: true },
+  ])("$label never widens a veto into a blanket rejection", async ({ extra, nextRefusal, previousRemembered }) => {
+    // history already contains FOREIGN_BLOB. Repeating it does not consume a second slot.
+    const item = (id: string, blob: string) => ({
+      type: "reasoning", id, encrypted_content: blob, summary: [{ type: "summary_text", text: "plan" }],
+    });
+    const full = Array.from({ length: extra }, (_, i) => item("rs_" + i, "fragment-" + i));
+    answers.push(vetoed(XAI_DECRYPT_ERROR));
+    expect((await send(turn(history([...full, item("rs_repeat", FOREIGN_BLOB)])))).status).toBe(400);
+    expect(sent).toHaveLength(1);
+    expect(reasoningItems(sent[0]!.body)).toHaveLength(extra + 2);
+
+    const later = item("rs_later", "another-fragment");
+    if (nextRefusal) {
+      answers.push(vetoed(XAI_DECRYPT_ERROR));
+      expect((await send(turn(history([later])))).status).toBe(400);
+      expect(sent).toHaveLength(2);
+      expect(reasoningItems(sent[1]!.body).map(r => r.encrypted_content)).toEqual([undefined, later.encrypted_content]);
+    }
+    answers.push(ok("resp-after-limit"));
+    expect((await send(turn(history([later, item("rs_fresh", GROK_BLOB)]), "thread-9701", true))).status).toBe(200);
+    expect(sent).toHaveLength(nextRefusal ? 3 : 2);
+    const result = reasoningItems(sent.at(-1)!.body);
+    expect(result.map(r => r.encrypted_content)).toEqual([
+      previousRemembered ? undefined : FOREIGN_BLOB, later.encrypted_content, GROK_BLOB,
+    ]);
+    expect(result.map(r => r.id)).toEqual([previousRemembered ? undefined : "rs_foreign_1", "rs_later", "rs_fresh"]);
+  });
+
   test("another thread is unaffected by the refusal", async () => {
     answers.push(vetoed(XAI_DECRYPT_ERROR), ok("resp-other-thread"));
     await send(turn());

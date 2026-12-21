@@ -47,7 +47,7 @@ For native `grep` directory searches, `src/adapters/cursor/native-exec-fs.ts` co
 filter once with `Bun.Glob`. A pattern without `/` matches each basename at every depth; a pattern
 with `/` matches the path relative to the selected search root, using `/` on every platform;
 an optional leading `./` keeps that root-relative scope.
-This supports `**/*.ts`, brace alternatives and character classes; Bun 1.4.4 also supplies extglobs
+This supports `**/*.ts`, brace alternatives and character classes; Bun 1.5.0 also supplies extglobs
 and brace ranges. Empty filters keep the unfiltered search. The existing directory walk skips
 `node_modules`, `.git` and symlink entries, collects at most 500 matching files, reads only files
 at most 1,000,000 bytes, and returns at most 200 files with text matches. Glob matching never

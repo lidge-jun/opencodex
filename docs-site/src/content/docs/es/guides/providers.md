@@ -78,6 +78,23 @@ Solo una finalización exitosa y no vacía recuerda el rechazo de esa conversaci
 
 En las solicitudes Responses de xAI, OpenCodex elimina de `include` la entrada no admitida `output.encrypted_content`, también en el [endpoint regional de EE. UU.](https://docs.x.ai/developers/advanced-api-usage/regions). Conserva las demás entradas; si no queda ninguna, omite el campo. Los demás proveedores no se ven afectados.
 
+Si xAI devuelve un error HTTP 400 porque no puede descifrar un razonamiento anterior y prohíbe
+el reintento, OpenCodex devuelve el error sin repetir la solicitud. Al recibir ese rechazo, registra
+la huella de todos los textos cifrados de razonamiento enviados en la solicitud rechazada. En una
+solicitud posterior del mismo hilo, destino, modelo y cuenta, omite los elementos coincidentes y
+sus identificadores mientras la memoria siga vigente. xAI no identifica qué texto cifrado falló,
+por lo que también puede omitirse un texto cifrado válido que acompañara al rechazado.
+Conserva hasta 256 huellas distintas durante cinco minutos desde que se registra el rechazo.
+Si el nuevo rechazo supera ese límite, mantiene la selección anterior y el error puede repetirse.
+Un rechazo posterior que quepa amplía el plazo compartido de cinco minutos para toda la selección.
+La misma memoria se aplica a `/v1/responses/compact`: una siguiente compactación independiente en
+el mismo hilo y ruta de servicio omite los textos cifrados coincidentes y sus ID antes de compactar. Si
+solo quedan razonamiento ilegible o un punto de control de compactación opaco que este destino no
+puede decodificar, el proxy devuelve `context_length_exceeded` y aconseja reanudar en el proveedor
+original o empezar desde un resumen legible.
+Este rechazo de descifrado de razonamiento también crea la misma memoria en `/v1/responses/compact`.
+Los errores al decodificar un elemento de compactación opaco no generan estas entradas.
+
 <a id="auth-modes"></a>
 
 ## Modos de autenticación

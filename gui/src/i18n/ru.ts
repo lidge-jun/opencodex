@@ -1533,6 +1533,7 @@ export const ru: Record<TKey, string> = {
   "logs.detail.reason.output_missing": "Положительное число выходных токенов не было сообщено.",
   "logs.detail.reason.invalid_duration": "Длительность запроса некорректна.",
   "logs.detail.reason.price_unmatched": "Подходящая цена не найдена.",
+  "logs.detail.reason.pricing_inputs_missing": "В указанном итоге нет разбивки на входные и выходные токены, необходимой для оценки стоимости.",
   "logs.detail.reason.invalid_cache_breakdown": "Детализация кэш-токенов противоречит общему числу входных токенов.",
   "logs.detail.reason.invalid_usage": "В данных использования есть некорректное значение токенов.",
   "logs.detail.reason.combo_attempt_unavailable": "Не удалось рассчитать стоимость как минимум одной попытки обращения к провайдеру.",
@@ -3185,6 +3186,9 @@ export const ru: Record<TKey, string> = {
 
   "accountPool.strategy": "Стратегия ротации",
   "accountPool.strategyDesc": "Как OpenCodex назначает аккаунт новой/непривязанной задаче.",
+  "accountPool.strategyPreserveLongQuota": "Сохранять долгосрочную квоту",
+  "accountPool.strategyHintPreserveLongQuota": "Сначала аккаунты с подтверждённой только короткой квотой, затем с недельной, затем с месячной. Внутри группы — ближайший сброс самого длинного окна. Неизвестный набор окон — запасной вариант. Привязанные задачи сохраняют настроенную политику привязки; независимые квоты моделей упорядочиваются по использованию.",
+  "accountPool.preserveBelowThreshold": "в приоритете расход ниже {threshold}% или ещё не прочитанный, иначе — минимальный",
   "accountPool.strategyResetFirst": "Ближайший сброс первым",
   "accountPool.strategyResetNearWeighted": "Взвешивание по ближайшему сбросу",
   "accountPool.strategyHintResetFirst": "Среди аккаунтов ниже порога выбирается ближайший сброс 5-часовой или недельной квоты. Привязанные задачи следуют настроенной политике привязки. Независимые квоты моделей упорядочиваются по использованию.",

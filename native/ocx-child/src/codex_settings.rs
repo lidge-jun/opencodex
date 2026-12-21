@@ -229,3 +229,71 @@ pub fn codex_settings_digest_payload(settings: &HomeCodexSettings) -> String {
 pub fn codex_settings_digest(settings: &HomeCodexSettings) -> String {
     sha256_hex(codex_settings_digest_payload(settings).as_bytes())
 }
+
+#[test]
+fn routing_schema_and_digest_match_home() {
+    for (mode, expected) in [
+        (
+            "default",
+            "a2e1df2b0b9d56a93451ced069b94febaf10d07bd038b1b5ebacda849cea8378",
+        ),
+        (
+            "authless",
+            "f218c3aa8219b089cd37ecdf2f9bea9c8cc67244bdc561dbfc1e4a1526c738d6",
+        ),
+    ] {
+        let raw = format!(r#"{{"version":1,"mode":"{mode}","provider":"opencodex"}}"#);
+        let doc = parse_codex_routing_document(raw.as_bytes()).unwrap();
+        assert_eq!(codex_routing_digest_payload(&doc), raw);
+        assert_eq!(codex_routing_digest(&doc), expected);
+        for invalid in [
+            format!(r#"[1,"{mode}","opencodex"]"#),
+            raw.replace(&format!(r#""{mode}""#), &format!(r#"{{"{mode}":null}}"#)),
+            raw.replace('1', "2"),
+            raw.replace(mode, "unknown"),
+            raw.replace("opencodex", "openai"),
+            raw.replace('}', ",\"extra\":true}"),
+            raw.replace("\"version\":1,", ""),
+        ] {
+            assert!(parse_codex_routing_document(invalid.as_bytes()).is_none());
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum CodexRoutingMode {
+    Default,
+    Authless,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct CodexRoutingDocument {
+    version: u32,
+    pub mode: CodexRoutingMode,
+    provider: String,
+}
+
+impl CodexRoutingDocument {
+    pub(crate) fn valid(&self) -> bool {
+        self.version == 1 && self.provider == "opencodex"
+    }
+}
+
+pub fn parse_codex_routing_document(bytes: &[u8]) -> Option<CodexRoutingDocument> {
+    // Serde also accepts structs encoded as sequences and unit variants as maps.
+    // Require object and string shapes on the wire, then check duplicates and fields.
+    let wire: serde_json::Value = serde_json::from_slice(bytes).ok()?;
+    wire.as_object()?.get("mode")?.as_str()?;
+    let doc: CodexRoutingDocument = serde_json::from_slice(bytes).ok()?;
+    doc.valid().then_some(doc)
+}
+
+pub fn codex_routing_digest_payload(doc: &CodexRoutingDocument) -> String {
+    serde_json::to_string(doc).expect("routing document serialization is infallible")
+}
+
+pub fn codex_routing_digest(doc: &CodexRoutingDocument) -> String {
+    sha256_hex(codex_routing_digest_payload(doc).as_bytes())
+}

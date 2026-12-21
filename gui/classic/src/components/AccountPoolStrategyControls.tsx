@@ -8,14 +8,18 @@ import { NumberStepper } from "./NumberStepper";
 import { Select } from "../ui";
 
 const STRATEGY_LABEL_KEYS = {
+  "preserve-long-quota": "accountPool.strategyPreserveLongQuota",
   "reset-first": "accountPool.strategyResetFirst",
+  "reset-near-weighted": "accountPool.strategyResetNearWeighted",
   quota: "accountPool.strategyQuota",
   "round-robin": "accountPool.strategyRoundRobin",
   "fill-first": "accountPool.strategyFillFirst",
 } as const;
 
 const STRATEGY_HINT_KEYS = {
+  "preserve-long-quota": "accountPool.strategyHintPreserveLongQuota",
   "reset-first": "accountPool.strategyHintResetFirst",
+  "reset-near-weighted": "accountPool.strategyHintResetNearWeighted",
   quota: "accountPool.strategyHintQuota",
   "round-robin": "accountPool.strategyHintRoundRobin",
   "fill-first": "accountPool.strategyHintFillFirst",
@@ -56,7 +60,7 @@ export default function AccountPoolStrategyControls({
   onStickyCommit,
 }: AccountPoolStrategyControlsProps) {
   const t = useT();
-  const strategyOptions = ACCOUNT_POOL_STRATEGIES.filter(value => codex || value !== "reset-first").map((value) => ({
+  const strategyOptions = ACCOUNT_POOL_STRATEGIES.filter(value => codex || (value !== "reset-first" && value !== "preserve-long-quota")).map((value) => ({
     value,
     label: t(STRATEGY_LABEL_KEYS[value]),
   }));

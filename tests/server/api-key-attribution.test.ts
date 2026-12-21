@@ -1,3 +1,5 @@
+import { runPassiveRead } from "../../src/lib/passive-read";
+import * as usageFilterIndexModule from "../../src/usage/filter-index";
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -665,7 +667,24 @@ describe("rollupApiKeyUsage", () => {
     expect(attributionSince).toBeUndefined();
   });
 
-  test("concurrent cache misses singleflight only within the same configured-id key", async () => {
+  // devlog/_plan/261220_usage_ledger_tail_scan/030_key_rollup_hotpath.md: round 2 redesign.
+  test("active cache misses singleflight by configured-id set", async () => {
+    const persisted = row({ admissionKind: "configured", apiKeyId: "key-one" });
+    writeFileSync(usageLogPath(), `${JSON.stringify(persisted)}\n`);
+    const spy = spyOn(usageFilterIndexModule, "readUsageApiKeyRollupGroups");
+    try {
+      const same = await Promise.all([readApiKeyUsageRollup(["key-one"], 256), readApiKeyUsageRollup(["key-one"], 256)]);
+      expect(spy).toHaveBeenCalledTimes(1);
+      for (const result of same) expect(result).toEqual(rollupApiKeyUsage([persisted], ["key-one"]));
+      clearApiKeyUsageCacheForTests(); spy.mockClear();
+      const distinct = await Promise.all([readApiKeyUsageRollup(["key-one"], 256), readApiKeyUsageRollup(["key-two"], 256)]);
+      expect(spy).toHaveBeenCalledTimes(2);
+      expect(distinct[0]).toEqual(rollupApiKeyUsage([persisted], ["key-one"]));
+      expect(distinct[1]).toEqual(rollupApiKeyUsage([persisted], ["key-two"]));
+    } finally { spy.mockRestore(); }
+  });
+
+  test("passive concurrent cache misses singleflight only within the same configured-id key", async () => runPassiveRead(async () => {
     const persisted = row({ admissionKind: "configured", apiKeyId: "key-one" });
     writeFileSync(usageLogPath(), `${JSON.stringify(persisted)}\n`);
     const originalScan = usageLedgerScannerModule.scanUsageLedgerCooperatively;
@@ -691,7 +710,7 @@ describe("rollupApiKeyUsage", () => {
     } finally {
       scanSpy.mockRestore();
     }
-  });
+  }));
 });
 
 describe("durable compatibility", () => {

@@ -274,6 +274,8 @@ Vea [Codex capas de solicitud](/es/guides/codex-prompt/) para el modelo de capa 
 
 ### Registros, uso y almacenamiento
 
+En `GET /api/request-history` y `ocx logs history --json`, compare `index.indexedOffset` con `index.sourceSize` para comprobar cuántos bytes de la instantánea del registro procesó el índice. Una última línea sin terminar deja el desplazamiento por debajo del tamaño de la instantánea. Valores iguales significan que el índice llegó al final de la instantánea. Aun así, es posible que se hayan omitido filas no válidas.
+
 Los registros de solicitud retienen `servedModel` cuando el flujo ascendente identifica el modelo que respondió, y `wireModel` cuando el modelo enviado flujo ascendente difiere del modelo orientado al cliente. El panel de control muestra `wire → served` cuando esas identidades difieren; su descripción conserva ambos valores. La evidencia del modelo ascendente faltante permanece ausente en lugar de inferirse del modelo solicitado.
 
 Cuando una pasarela nombra el endpoint que respondió, los registros de solicitud también retienen `inferenceProvider` en la fila y en cada intento. OpenRouter lo informa en el campo `provider` de cada respuesta de chat (por ejemplo `ModelRun`), así que es el único lugar que muestra qué proveedor de inferencia sirvió una solicitud que OpenRouter enrutó por sí mismo. El valor se limita a 64 caracteres, sin caracteres de control ni patrones de credenciales. La captura cubre por ahora el adaptador OpenAI Chat detrás de `/v1/responses`, que incluye Codex. Las solicitudes que entran por los manejadores nativos `/v1/chat/completions` o `/v1/messages` no registran `inferenceProvider`, así que un distintivo ausente allí no indica que OpenRouter omitiera el campo. Una respuesta que no nombra proveedor deja el campo ausente. La tabla de solicitudes del panel lo muestra como una insignia traducida «vía &lt;proveedor&gt;» junto al modelo, el detalle de la solicitud lo presenta como el valor **Proveedor de inferencia**, y `ocx logs` imprime `via=<provider>`.
@@ -823,6 +825,18 @@ Anthropic OAuth solamente; `{ provider: "anthropic", accountId, threshold }` ace
 Los DTO de la lista de cuentas incluyen `autoSwitchThresholdOverride` (entero/nulo), `autoSwitchThreshold` (por defecto del grupo) y `effectiveAutoSwitchThreshold`. 0 deshabilita solo la conmutación basada en el uso; nunca deshabilita la pausa o la recuperación 429.
 
 HTTP: 400 inválido/no soportado; 404 Cuenta perdida `oauth_mutation_busy` en la contención de bloqueo.
+
+<a id="anthropic-account-selection-order"></a>
+
+## Orden de selección de cuentas de Anthropic
+
+`PUT /api/oauth/accounts/priority`
+
+Solo OAuth de Anthropic; `{ provider: "anthropic", accountId, priority }` acepta un entero de -100 a 100 (un valor más alto se usa antes) o null para volver al valor predeterminado 0. Es el mismo contrato de valores que `PUT /api/codex-auth/accounts/priority`. La respuesta es `{ ok, provider, accountId, priority }` con el valor almacenado. El orden sobrevive al reinicio y se elimina con la cuenta.
+
+Los DTO de la lista de cuentas incluyen el `priority` normalizado. Una sesión nueva o una recuperación usa el nivel de orden más alto que aún tenga una cuenta por debajo de su umbral de uso; la estrategia del grupo elige dentro de ese nivel. Las sesiones ya vinculadas a una cuenta, una selección manual, una ruta de modelo estricta y un grupo desactivado no se ven afectados.
+
+HTTP: 400 no válido o no compatible; 404 cuenta inexistente.
 
 <a id="forced-claude-code-subagent-model"></a>
 

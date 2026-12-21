@@ -253,7 +253,7 @@ export async function prepareResponsesRequest(
   );
   // After the diagnostic above: a body prompt_cache_key stands in for a missing session header (#9137).
   const promotedSessionId = inboundWire === "responses" && options.promptCacheKeyIsSharedCohort !== true
-    ? promotePromptCacheKeySession(req.headers, body, options.admission) : undefined;
+    ? (options.promotedPromptCacheSessionId ?? promotePromptCacheKeySession(req.headers, body, options.admission)) : undefined;
   // Hard-lock side reroutes need the caller's own selection before any step rewrites it.
   const hardLockProvenance = !concreteSelection && !options.internalDecisionCall && inboundWire === "responses"
     ? captureSessionProvenance(req, config, options, body) : undefined;
@@ -414,6 +414,7 @@ export async function prepareResponsesRequest(
     restoreDirectRequestConversation(options, body, logCtx);
     return requestDispatchers.handleComboResponses(req, body, comboId, config, logCtx, {
       ...options,
+      ...(promotedSessionId ? { promotedPromptCacheSessionId: promotedSessionId } : {}),
       ...(shadowLocalScope ? { shadowFollowLocalScope: shadowLocalScope } : {}),
       // Concrete combo child selectors no longer match the shadow source model. Carry the
       // interception decision explicitly so provider-specific helper isolation still applies.
@@ -584,9 +585,8 @@ export async function prepareResponsesRequest(
     // Codex's own "new" turn metadata, for the experimental Anthropic perMessageEffort option (#6895).
     parsed._codexNewHistory = codexTurnStartsNewHistory(body, req.headers, options.inboundTransport);
     parsed._promptCacheKeyIsSharedCohort = options.promptCacheKeyIsSharedCohort;
-    // The body may have been rebuilt since the inbound observation (previous-response
-    // expansion); alias the parsed raw body to the same draft so the outbound
-    // observation at the adapter seam still finds it.
+    if (promotedSessionId && options.promptCacheKeyIsSharedCohort !== false) parsed._promotedPromptCacheSessionId = promotedSessionId;
+    // Alias any rebuilt raw body back to the same cache-diagnostic draft for the adapter seam.
     rebindCacheDiagnosticBody(parsed._rawBody, logCtx.cacheDiagnosticDraft);
     // Captured before any parser mutates it, so both grammars see the client's id.
     const { fastRow, effortRow } = parseSyntheticRowId(parsed.modelId, config);
@@ -1357,7 +1357,7 @@ export async function prepareResponsesRequest(
             "_cursorConversationId",
             "_clientThreadId",
             "_codexOwnThreadId",
-            "_promptCacheKeyIsSharedCohort",
+            "_promptCacheKeyIsSharedCohort", "_promotedPromptCacheSessionId",
             "_cursorClientThreadId",
             "_reasoningReplayScope",
             "_admissionPrincipalId",

@@ -168,6 +168,8 @@ export interface OcxParsedRequest {
   _codexOwnThreadId?: string;
   /** True when promptCacheKey identifies a shared cache cohort rather than one conversation. */
   _promptCacheKeyIsSharedCohort?: boolean;
+  /** Synthetic `session_id` promoted from an unclassified `prompt_cache_key` (#9137); never a conversation id. */
+  _promotedPromptCacheSessionId?: string;
   /** Cursor-only thread owner; may be an opaque process-local Desktop session/thread identity. */
   _cursorClientThreadId?: string;
   /** Conversation/provider/account/model-bound namespace for reasoning replay state. */

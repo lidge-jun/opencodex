@@ -302,8 +302,8 @@ test("combo aliases decode against the independently generated Home registry, ev
     const target=readRouteIntentReceipt().outcomes.find(row=>row.client==='claude-desktop').target;
     const child=JSON.parse(readFileSync(target,'utf8')).inferenceModels;
     const homeRegistry=generateDesktop3pModels([],[{provider:'combo',id:'fixture-bare'},{provider:'combo',id:'fixture-slash'}]);
-    let unsafeSent=0;let refused=false;try{await fetchLinkHomeManagement(connection,'fixture','/api/models',{}, {fetchImpl:async()=>{unsafeSent++;return Response.json([]);}});}catch{refused=true;}
-    const badUrl=new URL('http://127.0.0.1:22001/v1/link-management/api/models');
+    let unsafeSent=0;let refused=false;try{await fetchLinkHomeManagement(connection,'fixture','/api/model-presets',{}, {fetchImpl:async()=>{unsafeSent++;return Response.json([]);}});}catch{refused=true;}
+    const badUrl=new URL('http://127.0.0.1:22001/v1/link-management/api/model-presets');
     const denied=await handleLinkManagementRequest(new Request(badUrl),badUrl,factsConfig,{},undefined,'fixture-key');
     const factsUrl=new URL('http://127.0.0.1:22001/v1/link-management/route-catalog');
     const facts=await (await handleLinkManagementRequest(new Request(factsUrl),factsUrl,factsConfig,{},undefined,'fixture-key')).json();

@@ -440,8 +440,8 @@ export function createWebsocketHandler(
               ? createNativeSteeringLogObserver(logCtx, () => recordFirstOutput(logCtx, start))
               : (payload: string) => inspectResponseLogSsePayload(logCtx, payload);
             const providerExecuted = responseToolOwnership(response);
-            ws.data.beforeFirstSend = () => settlement.commit(response);
             await sendResponseToWebSocket(ws, response, isCurrent, {
+              onFirstFrameSent: () => settlement.commit(response),
               // A native-control body is the upstream itself, with no relay tail behind it.
               untilEof: nativeControl?.relayActive === true, rawUpstream: nativeControl?.relayActive === true,
               onSsePayload: payload => {
