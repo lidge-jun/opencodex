@@ -212,6 +212,63 @@ Cada valor se emite sin cambios tanto en el bloque `provider.opencodex` (`option
 
 <a id="requirements"></a>
 
+## Flujos de GPT interrumpidos
+
+Un error `upstream_reset` que contiene `codex websocket stopped answering after the response started`
+procede del WebSocket de ChatGPT. Un par que antes respondía a los ping dejó de enviar tanto tramas
+de respuesta como pongs. Las tramas de respuesta cuentan como actividad aunque falten pongs
+posteriores, así que una respuesta que sigue transmitiéndose no debería activar este control.
+
+Este control es independiente de los tiempos de espera de cabeceras y fragmentos de OpenCode
+descritos arriba. Aumentar esos valores no cambia la comprobación de actividad de OCX hacia el
+servicio remoto.
+
+OCX termina el flujo fallido y deja que el cliente decida si reintenta. No reenvía en silencio una
+solicitud dentro de una respuesta ya iniciada. Se ha verificado que OpenCode 2.4.3 nativo reintenta
+este fallo a través del proveedor Responses. Envía la misma entrada principal en un intento nuevo,
+y el texto parcial pertenece al mensaje del asistente interrumpido. El resultado de una herramienta
+completada permanece en el historial del cliente cuando se reintenta una respuesta posterior.
+
+Si ocurre con frecuencia, revisa la ruta de red entre OCX y ChatGPT. También puedes usar HTTP/SSE
+para el proveedor canónico `openai`. Añade este campo al proveedor `openai` existente en
+`~/.opencodex/config.json` (la configuración de OCX, no la de OpenCode) y reinicia el proxy:
+
+```json
+{
+  "providers": {
+    "openai": {
+      "upstreamWebsocket": false
+    }
+  }
+}
+```
+
+Esto cambia el transporte hacia el servicio remoto sin cambiar la cuenta ni el endpoint. La
+dirección y la inyección nativas a mitad de turno necesitan el WebSocket remoto y no están
+disponibles con este ajuste. El ajuste `websockets` del lado del cliente es independiente.
+Consulta la [configuración de proveedores](/es/reference/configuration/providers/).
+
+Al informar de un fallo de flujo, incluye las versiones de OCX y OpenCode, el modelo y el transporte,
+y los campos de diagnóstico `cause`, `frames`, `relayed`, `elapsed`, `pings` y `pongs`.
+Los totales de tramas no indican cuándo llegó la última trama, así que no prueban que siguieran
+llegando datos cuando falló la conexión.
+
+### Reproducir con el cliente nativo
+
+El arnés de regresión opcional ejecuta un binario de OpenCode instalado contra un listener real de
+OCX y un servidor WebSocket local controlable. Cubre texto interrumpido, argumentos de herramienta
+incompletos, una herramienta inofensiva completada seguida de una respuesta fallida, la cancelación
+y un flujo activo sin pongs. El modelo remoto es un fixture determinista; no se usa ninguna cuenta real.
+
+```bash
+OCX_TEST_OPENCODE_BIN=/absolute/path/to/opencode \
+  bun test tests/clients/opencode-interrupted-stream.test.ts
+```
+
+Define `OCX_TEST_STREAM_AUDIT` con un directorio para conservar la salida nativa, los hashes de
+las solicitudes y los tiempos. Los casos del control usan temporizadores reales, así que la ejecución
+opcional completa tarda varios minutos.
+
 ## Requisitos
 
 OpenCode debe estar instalado y disponible en `PATH`:

@@ -298,8 +298,8 @@ attempt, with the partial text belonging to the interrupted assistant message. A
 tool result stays in the client history when a later response is retried.
 
 If this happens repeatedly, inspect the network path between OCX and ChatGPT. You can also
-select HTTP/SSE for the canonical `openai` provider by merging this field into its existing
-configuration:
+select HTTP/SSE for the canonical `openai` provider. Merge this field into the existing `openai`
+provider in `~/.opencodex/config.json` (OCX's configuration, not OpenCode's) and restart the proxy:
 
 ```json
 {
