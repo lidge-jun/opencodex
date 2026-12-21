@@ -18,7 +18,7 @@ import {
   type StoredAccountQuota,
 } from "../../src/codex/quota";
 import { handleManagementAPI, type ManagementApiDeps } from "../../src/server/management-api";
-import { loadConfig, readConfigDiagnostics, validateConfigCandidate } from "../../src/config";
+import { armClaudeCodeBaseline, loadConfig, readConfigDiagnostics, saveConfigPreservingClaudeCode, validateConfigCandidate } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import { startupHealthFixture } from "../helpers/startup-health";
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
@@ -446,6 +446,27 @@ describe("Codex quota window auto refresh", () => {
     }
     await runCodexQuotaAutoRefresh(loadConfig(), now, deps);
     expect(calls.warm).toBe(1);
+  });
+
+  test.each([false, true])("unrelated live save preserves another worker's activation clock (owner %p)", async owner => {
+    const { cfg, now, first, week, publish, zero, deps } = idleFixture();
+    const live = owner ? cfg : loadConfig();
+    armClaudeCodeBaseline(live);
+    publish(first, zero(first));
+    publish(now, zero(now));
+    await runCodexQuotaAutoRefresh(cfg, now, deps);
+    const disk = loadConfig();
+    const boundary = now + week + 10_000;
+    disk.codexQuotaAutoRefresh!["pool-a"]!.nextWeeklyResetAt = boundary;
+    disk.codexQuotaActivationHolds!["pool-a"]!.weekly = boundary;
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(disk));
+    live.showCodexCredits = true;
+    saveConfigPreservingClaudeCode(live);
+    const after = loadConfig();
+    expect(after.showCodexCredits).toBe(true);
+    expect(after.codexQuotaAutoRefresh!["pool-a"]!.lastWeeklyResetAt).toBe(now);
+    expect(after.codexQuotaAutoRefresh!["pool-a"]!.nextWeeklyResetAt).toBe(boundary);
+    expect(after.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBe(boundary);
   });
 
   test("a stale worker cannot write the old deadline back over a durable reservation", async () => {

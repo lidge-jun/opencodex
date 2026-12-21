@@ -220,24 +220,17 @@ selection state. Replay and `already_redeemed` are not new-reset evidence. Faile
 recovery leaves the cooldown in place and preserves the confirmed consume success;
 retrying usage must not require another credit. Reset-credit selection: a manual consume targets one credit (`/consume-selected`, sent as `credit_id`) or upstream's choice (`/consume`, no `credit_id`). Automatic redemption forwards a validated `credit_id` from the pre-dispatch read when usable and journals reservations per credit id; without a usable id, or when replaying a legacy unnamed journal entry, it omits `credit_id` and still stands down if an older credit could be consumed first, and an id-less read stands down rather than minting a new unnamed request while a named reservation for the same timestamps exists. The dashboard uses `/consume-confirmed` for either choice, with an account receipt from its inventory read. The server checks the physical account before submitting the request. `src/codex/reset-credit-operation-ledger.ts` binds an explicit `operationId` to its first target by storing a SHA-256 digest of the credit id per canonical operation in `reset_credit_manual_operation_targets` (never the id; no row means upstream chooses, so earlier ledgers keep their meaning). A known id with a different target returns 409 `target_mismatch` before replay or resume, so no recorded outcome answers for another target and the durable id is never resent with one; a new id joins an unresolved operation only for the same target, otherwise 409 `target_conflict` records nothing while the unresolved operation still blocks a fresh spend. Generic requests without `operationId` keep the legacy random `redeem_request_id` and no ledger row; selected requests require an `operationId` (`tests/codex-integration/codex-reset-credit-selection.test.ts`). While any selected operation is pending or ambiguous, the ledger transaction maintains an exact schema index on the primary operation table. Older ledger readers reject the additional schema object and cannot resume the operation without its target. The reservation and index commit together; settlement removes the index in the same transaction only after the last selected operation resolves. Generic operations do not require the index.
 
-`codexQuotaAutoRefresh` defaults off. The minute sweep sends one minimal non-stored warmup on the opted-in
-account at the retained reset. Added pool accounts may also start an idle window from two recent passive
-WHAM samples of one live credential showing 0% and the full moving interval. A fixed 0% clock cannot trigger it.
-The worker checks each window again after token preparation. Either a scheduled or early start on an
-added account observes the live and persisted credit policy before transport. A credit hold defers the
-whole request. Matching evidence of normal activity, including a response header, replaces a stale
-deadline even when the active window began more than 30 minutes ago.
-An early start advances the stored deadline and reserves its interval before the single transport
-attempt. The reservation survives credential refreshes, restart and missing responses. A definitive
-model, authentication or rate-limit rejection restores the original scheduled deadline. An ambiguous
-result stays reserved until the new boundary. Only a completed request writes a completion marker.
-Warmups patch completion markers and publish headers under the captured credential and identity.
-Known deadlines suppress activation-owned WHAM queries regardless of snapshot age, including
-when only persisted deadlines survive a restart. Missing enabled-window deadlines use the existing
-WHAM recovery path after the five-minute freshness guard; unresolved discovery backs off from
-five minutes to an hour (5, 10, 20, 40, 60 minutes). Passive headers can satisfy discovery without
-a query. Completed warmups seed the next deadlines from response headers; missing next-window
-headers use the same discovery path. Due retries are process-local.
+`codexQuotaAutoRefresh` defaults off. A minute sweep activates opted-in accounts at the retained reset.
+Added pool accounts can start early after two recent passive WHAM readings on one credential show 0% and a full moving interval.
+Each window is rechecked after token preparation. Both live and stored paid-credit policy apply to the shared request.
+Before a single early attempt the worker reserves its interval and advances the deadline. Only success records completion.
+An explicit refusal restores the schedule. Unknown delivery stays reserved across restart and credential refresh until reset.
+Two matching observations, including a response header, retire a stale deadline regardless of the active window's age.
+The worker publishes completion headers under the captured credential and identity.
+Known deadlines suppress activation-owned WHAM queries, including after a restart. Discovery of missing windows
+uses the normal five-minute freshness guard and backs off to an hour (5, 10, 20, 40, 60 minutes).
+Passive headers can supply missing windows. Successful warmups seed future deadlines from headers.
+Without headers, discovery fills the gap. Due retries are process-local.
 Dashboard queries and reset-notification polling are separate owners and retain their behavior.
 Inference 401s quarantine the rejected credential; failures log an opaque label and safe reason.
 Paused and reauthentication-required accounts are skipped. Simultaneous five-hour and weekly starts

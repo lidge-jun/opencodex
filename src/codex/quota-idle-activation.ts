@@ -1,4 +1,5 @@
 import { mutatePersistedConfig } from "../config";
+import { adoptQuotaActivationBaseline } from "../config/live-reconcile";
 import { normalizeResetAt } from "../providers/quota-wire";
 import type { OcxConfig } from "../types";
 import { scheduledByAccount, type CodexQuotaAutoRefreshWindows } from "./quota-auto-refresh-state";
@@ -81,6 +82,7 @@ export function adoptActivationSchedule(
   const live = config.codexQuotaAutoRefresh?.[id];
   if (!live) return;
   const adopted = { ...row };
+  adoptQuotaActivationBaseline(config, id, row, holds);
   for (const key of activationWindows) if (row[key] && !live[key]) adopted[key] = false;
   config.codexQuotaAutoRefresh = { ...config.codexQuotaAutoRefresh, [id]: adopted };
   if (holds?.fiveHour || holds?.weekly) {
