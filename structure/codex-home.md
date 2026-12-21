@@ -88,7 +88,7 @@ Nested removal also requires the outer scope's last observed file identity to re
 its transaction preimage is retained. Advisory locking does not serialize non-cooperating edits
 after these checks.
 
-`src/codex/journal.ts` distinguishes restored state from actual writes with `configRewritten`
+`src/codex/journal-file.ts` owns the journal path and removal, re-exported by `src/codex/journal.ts`; the config write section imports that leaf directly. `src/codex/journal.ts` distinguishes restored state from actual writes with `configRewritten`
 and `profileRewritten`; removing a generated profile counts as a write, while already-original
 state and an ENOENT removal outcome do not. `reconcileJournal` checks unverified recovery first,
 then incomplete recovery, before its silent no-write return. Both dead-process and mismatched-client

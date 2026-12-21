@@ -18,6 +18,7 @@ import { getDefaultConfig } from "../../src/config";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { clearComboRecallForTests } from "../../src/server/responses/combo-session-recall";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
+import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
 import {
   appendUsageEntry, normalizeUsageEntryForTest, resetUsageReadCacheForTests, usageLogPath,
   type PersistedUsageEntry,
@@ -221,6 +222,8 @@ async function withModelLogFixture(upstream: typeof fetch, run: () => Promise<vo
       clearKeyCooldowns();
       clearRequestLogsForTests();
       resetUsageReadCacheForTests();
+      // A policy route opens routing-history.sqlite; Windows cannot remove the home while it is open.
+      closeRequestHistoryIndex();
       if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = previousHome;
       removeTreeWithRetry(home);
