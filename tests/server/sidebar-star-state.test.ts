@@ -1,5 +1,7 @@
-import { afterEach, describe, expect, test } from "bun:test";
+import { ghEnvironment } from "../../src/github/gh-environment";
+import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
+  spawnGh,
   getStarStatus,
   invalidateStarStatusCache,
   probeStarState,
@@ -215,4 +217,35 @@ describe("starRepository", () => {
     await getStarStatus(deps);
     expect(deps.calls.length).toBeGreaterThan(callsAfterWrite);
   });
+});
+
+
+test("gh environment disables autolaunch only for headless Linux", () => {
+  const missing = () => false, present = () => true;
+  expect(ghEnvironment({}, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
+  expect(ghEnvironment({ DBUS_SESSION_BUS_ADDRESS: "autolaunch:" }, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
+  expect(ghEnvironment({ XDG_RUNTIME_DIR: "/run/user/1" }, "linux", present).DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+  expect(ghEnvironment({ DBUS_SESSION_BUS_ADDRESS: "unix:path=/bus" }, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/bus");
+  expect(ghEnvironment({}, "darwin", missing).DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+});
+
+test("dashboard gh spawn receives its scoped environment", async () => {
+  const saved = process.env.DBUS_SESSION_BUS_ADDRESS;
+  const savedRuntime = process.env.XDG_RUNTIME_DIR;
+  delete process.env.DBUS_SESSION_BUS_ADDRESS;
+  delete process.env.XDG_RUNTIME_DIR;
+  let received: NodeJS.ProcessEnv | undefined;
+  const spy = spyOn(Bun, "spawn").mockImplementation(((_args: unknown, options: { env: NodeJS.ProcessEnv }) => {
+    received = options.env;
+    return { exited: Promise.resolve(1), kill() {} };
+  }) as typeof Bun.spawn);
+  try {
+    expect(await spawnGh(["auth", "status"], 1000, () => "/usr/bin/gh")).toEqual({ status: 1 });
+    expect(received?.DBUS_SESSION_BUS_ADDRESS).toBe(process.platform === "linux" ? "disabled:" : undefined);
+    expect(process.env.DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+  } finally {
+    spy.mockRestore();
+    if (saved === undefined) delete process.env.DBUS_SESSION_BUS_ADDRESS; else process.env.DBUS_SESSION_BUS_ADDRESS = saved;
+    if (savedRuntime === undefined) delete process.env.XDG_RUNTIME_DIR; else process.env.XDG_RUNTIME_DIR = savedRuntime;
+  }
 });
