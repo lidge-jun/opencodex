@@ -1,4 +1,5 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import * as sidecar from "../../src/providers/openai-sidecar";
 import { handleResponses } from "../../src/server/responses";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
@@ -178,6 +179,25 @@ describe("hard lock: Codex web search in a routed session", () => {
     const result = await search(cfg);
     expect(result.status).toBe(200);
     expect(hosts).toEqual(["api.exa.ai"]);
+  });
+
+  test("a released lock cannot authorize fallback while Search handles an earlier refusal", async () => {
+    const cfg = config({ apiKeys: [{ id: "principal-a", name: "scoped", key: "ocx_data_" + "s".repeat(40),
+      createdAt: "2026-01-01T00:00:00.000Z", allowedProviders: ["gateway", "exa"] }] } as Partial<OcxConfig>);
+    expect(await userTurn(cfg, "gateway/routed-a")).toBe(200);
+    const resolve = sidecar.resolveFirstUsableOpenAiSidecar;
+    const hook = spyOn(sidecar, "resolveFirstUsableOpenAiSidecar").mockImplementation(async (...args) => {
+      try { return await resolve(...args); } catch (error) {
+        const writer = captureMainQuotaWriter("side-search-locked-main")!;
+        setAccountQuotaFromParsed("__main__", { weeklyPercent: 10 }, undefined, writer);
+        throw error;
+      }
+    });
+    try {
+      hosts = [];
+      expect((await search(cfg)).status).toBe(403);
+      expect(hosts).toEqual([]);
+    } finally { hook.mockRestore(); }
   });
 
   test("fallback-only verification leaves an expired stored login for authorized callers", async () => {

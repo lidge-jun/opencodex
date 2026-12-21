@@ -862,6 +862,21 @@ export function previewCodexAccountForRequest(
   return active;
 }
 
+/** Read-only Pool choice for fallback authorization. Undefined means a mutable decision would be required. */
+export function previewCodexHardLockSelection(
+  threadId: string | null, config: OcxConfig, now: number, quotaScope: CodexQuotaScope | undefined,
+  options: CodexAccountUsabilityOptions, lineage?: CodexThreadLineage,
+): string | null | undefined {
+  const pin = pinnedCodexAccountId(config);
+  if (pin !== undefined && codexAccountPinDrainReason(config, pin, options, now) !== undefined) return undefined;
+  const affinity = (threadId && getThreadAffinity(threadId, quotaScope))
+    || (lineage?.legacyConversationKey && getThreadAffinity(lineage.legacyConversationKey, quotaScope));
+  if (affinity && (isThreadAffinityExpired(affinity, now) || isTransientOnlyAffinityBlock(config, affinity, now, quotaScope, options))) {
+    return undefined;
+  }
+  return previewCodexAccountForRequest(threadId, config, now, quotaScope, options, undefined, lineage);
+}
+
 export function resolveCodexAccountForThreadDetailed(
   threadId: string | null,
   config: OcxConfig,

@@ -15,6 +15,7 @@ import {
 import { isCodexAccountGenerationLive, poolQuotaHistoryIdentity } from "../codex/account-store";
 import { currentManualSelectionRevision, consumeManualPreference } from "../codex/routing/active-account";
 import { codexPoolKeyForScope, codexQuotaScopeForModel } from "../codex/routing/health-store";
+import { settleSearchQuotaProbe } from "../codex/routing/probe-lease";
 import { releaseTransientProbe } from "../routing/probe-lease";
 import { isMainHealthDispatchLive, isMainSearchQuotaLoginLive } from "../codex/main-account-cache";
 import { recordCodexUpstreamOutcome, type CodexUpstreamOutcome } from "../codex/routing";
@@ -180,7 +181,7 @@ function recordSidecarOutcome(
     const sameLogin = context.kind === "pool"
       ? context.poolQuotaWriter && context.poolQuotaWriter.historyIdentity === poolQuotaHistoryIdentity(context.accountId)
       : context.mainQuotaDispatch && isMainSearchQuotaLoginLive(context.mainQuotaDispatch);
-    if (sameLogin && ((namedAccountLimit && outcome === 429) || (success && context.probeLeaseId))) {
+    if (sameLogin && namedAccountLimit && outcome === 429) {
       // Routing settles only the matching quota lease and cooldown generation. Transient
       // trials and authentication failures remain bound to the original credential.
       if (context.transientProbe) releaseTransientProbe(context.transientProbe.lease);
@@ -190,7 +191,12 @@ function recordSidecarOutcome(
     if (success && meta?.manualSelectionRevision === currentManualSelectionRevision()) {
       consumeManualPreference(context.accountId, codexPoolKeyForScope(codexQuotaScopeForModel(meta?.modelId)));
     }
-    releaseCodexAuthContextProbeLease(context);
+    if (sameLogin && success && context.probeLeaseId) {
+      if (context.transientProbe) releaseTransientProbe(context.transientProbe.lease);
+      settleSearchQuotaProbe(context.accountId, context.probeLeaseId, context.probeQuotaScope);
+    } else {
+      releaseCodexAuthContextProbeLease(context);
+    }
     return;
   }
   let transientProbe = context.transientProbe;

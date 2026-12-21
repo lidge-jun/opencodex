@@ -197,7 +197,7 @@ export async function handleSearch(
     if (err instanceof CodexInstallationIdUnavailableError) return formatErrorResponse(503, "server_busy", err.message);
     if (err instanceof CodexMainAccountHardLockError) {
       // A proven routed session's search may use the operator-named web-search backend instead.
-      const alternative = await hardLockSearchAlternative(req, config, body, logCtx, admission, exactAccount !== undefined);
+      const alternative = await hardLockSearchAlternative(req, config, body, logCtx, admission, exactAccount !== undefined, openAiDenial !== undefined);
       if (alternative) return alternative;
     }
     if (openAiDenial) return openAiDenial;

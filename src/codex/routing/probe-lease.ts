@@ -246,6 +246,13 @@ export function settleCodexQuotaRecoveryProbe(
   return settleCooldownRecoveryLease(claim, recovered && generationFenced, now);
 }
 
+/** A same-login search success after refresh speaks only for its own paced quota trial. */
+export function settleSearchQuotaProbe(accountId: string, leaseId: string, scope?: CodexQuotaScope): void {
+  const health = scope ? scopedHealthFor(accountId, scope) : getAccountHealth(accountId);
+  if (health?.probeLeaseId !== leaseId) return;
+  settleCooldownRecoveryLease({ accountId, leaseId, scope, cooldownGeneration: health.probeLeaseGeneration ?? 0 }, true, Date.now());
+}
+
 function settleCooldownRecoveryLease(claim: CooldownRecoveryLease, recovered: boolean, now: number): boolean {
   const health = claim.scope ? scopedHealthFor(claim.accountId, claim.scope) : getAccountHealth(claim.accountId);
   if (!health || health.probeLeaseId !== claim.leaseId) return false;

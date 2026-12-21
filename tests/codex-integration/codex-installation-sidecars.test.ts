@@ -6,11 +6,11 @@ import { unspentManualPreference } from "../../src/codex/routing/active-account"
 import { POOL_KEY_CODEX } from "../../src/codex/pool-rotation";
 import * as authContextModule from "../../src/codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
-import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { readCodexAccountRecord, saveCodexAccountCredentialIfGeneration, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { noteCommittedMainRefresh, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
 import { isAccountNeedsReauth, clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
-import { getCodexUpstreamHealth, clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
+import { CODEX_QUOTA_PROBE_INTERVAL_MS, recordCodexUpstreamOutcome, getCodexUpstreamHealth, clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
 import { saveConfig } from "../../src/config";
 import { flushConfigDirHardeningAndReaps } from "../../src/config/paths";
 import { handleImages } from "../../src/server/images";
@@ -315,6 +315,42 @@ test("late pool search quota refusal cannot cool down a reauthenticated account"
   expect(result.status).toBe(429);
   expect(getCodexUpstreamHealth("sidecar-a")?.cooldownUntil ?? 0).toBe(0);
 });
+
+for (const kind of ["pool", "main-pool"] as const) {
+  test.each(["refresh", "new cooldown", "replacement"])(
+    `${kind} search quota trial settles only its own cooldown after %s`, async event => {
+      const id = kind === "pool" ? "sidecar-a" : MAIN_CODEX_ACCOUNT_ID;
+      const cfg = config(kind, false);
+      cfg.codexAccounts = cfg.codexAccounts?.filter(row => row.id === id);
+      if (kind === "pool") cfg.codexPool = { ...cfg.codexPool, poolOnly: true };
+      const resetAt = Date.now() + 3_600_000;
+      recordCodexUpstreamOutcome(cfg, id, 429, { now: Date.now() - CODEX_QUOTA_PROBE_INTERVAL_MS - 1_000, resetAt });
+      let sawLease = false;
+      globalThis.fetch = (async () => {
+        sawLease = !!getCodexUpstreamHealth(id)?.probeLeaseId;
+        if (kind === "pool") {
+          const record = readCodexAccountRecord(id)!;
+          const next = { ...record.credential!, accessToken: "rotated-" + event };
+          if (event === "replacement") saveCodexAccountCredential(id, next);
+          else expect(saveCodexAccountCredentialIfGeneration(id, record.generation, next)).toBe(true);
+        } else if (event === "replacement") {
+          observeMainQuotaCredential("new-login", "stored-main-account");
+        } else {
+          noteCommittedMainRefresh(storedMainToken, "stored-main-account", "refreshed-token", "stored-main-account");
+        }
+        if (event === "new cooldown") recordCodexUpstreamOutcome(cfg, id, 429, { resetAt: resetAt + 60_000 });
+        return Response.json({ ok: true });
+      }) as typeof fetch;
+      const request = new Request("http://localhost/v1/alpha/search", {
+        method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+      });
+      expect((await handleSearch(request, cfg, { model: "", provider: "" })).status).toBe(200);
+      expect(sawLease).toBe(true);
+      expect(!!getCodexUpstreamHealth(id)?.cooldownUntil).toBe(event !== "refresh");
+      expect(getCodexUpstreamHealth(id)?.probeLeaseId).toBeUndefined();
+    },
+  );
+}
 
 test("successful stored search settles the selected transient recovery trial", async () => {
   clearPoolRecoveryState();

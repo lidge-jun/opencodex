@@ -33,7 +33,7 @@ import { waitForMainAccountPolicyBinding } from "./main-account-policy-wait";
 import {
   codexQuotaScopeForModel, getCodexQuotaHealthSnapshot, releaseCodexQuotaProbeLease,
   releaseCodexQuotaScopeProbeLease, tryAcquireCodexQuotaProbeLease, tryAcquireCodexQuotaScopeProbeLease,
-  pickAlternateCodexAccount, resolveCodexAccountForThreadDetailed,
+  pickAlternateCodexAccount, previewCodexHardLockSelection, resolveCodexAccountForThreadDetailed,
   type CodexAffinityDecision, type CodexThreadResolution, type TransientProbeGrant,
 } from "./routing";
 // The half-open TRANSIENT-HOLD lease (#4701). Not the quota-cooldown probe lease imported from
@@ -56,7 +56,7 @@ import { maskAccountId } from "../lib/privacy";
 import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge";
 import { markProxyError } from "../lib/client-error-body";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
-import { getAccountQuota, getMainPolicyWindowObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
+import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
 import { eligibleCodexPoolAccountIdsForModel } from "./routing/selection";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import { codexUltraFastDispatchEligible } from "./ultra-fast-dispatch";
@@ -1032,15 +1032,8 @@ export async function resolveCodexAuthContext(
     const policy = options.codexAuthPolicy ?? config;
     const hardLock = error instanceof CodexMainAccountHardLockError;
     if (!hardLock && !(error instanceof CodexMainAccountCreditsOffError && codexAccountUsesCreditsAfterLimit(policy, MAIN_CODEX_ACCOUNT_ID))) throw error;
-    const { refreshMainPolicyBeforeRefusal, MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS, mainCreditsRefusalReadNeeded } = await import("./auth-api/main-hard-lock-refusal-read");
-    if (options.verifyPoolHardLockOnly) {
-      const now = Date.now();
-      if (hardLock && !mainCreditsRefusalReadNeeded(policy, now) && error.details.windows.some(window => {
-        const observed = getMainPolicyWindowObservedAt(window.period);
-        return observed !== undefined && observed <= now && now - observed < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS;
-      })) throw error;
-      throw new CodexPoolAuthenticationError("Pool hard-lock verification requires a fresh policy observation");
-    }
+    if (options.verifyPoolHardLockOnly) throw error;
+    const { refreshMainPolicyBeforeRefusal } = await import("./auth-api/main-hard-lock-refusal-read");
     const outcome = await refreshMainPolicyBeforeRefusal(config, policy, hardLock ? { kind: "hard-lock", error, mode } : { kind: "credits-off" }, options.signal, callerOwnedMainRefusal(headers, mode, options));
     if (outcome === "recheck-policy") { assertMainAccountPolicy(policy); throw error; }
     if (outcome !== "released") throw error;
@@ -1423,6 +1416,13 @@ async function resolveCodexAuthContextUnannotated(
     // routing inspect it. Selectors arriving after the fence skip reconciliation
     // and may still route to non-main pool accounts without touching switch state.
     if (reserve && !nativeMainReadsForbidden && !selectionAdmission) throw new CodexMainProfileDrainingError();
+    if (options.verifyPoolHardLockOnly) {
+      if (!poolOnlyApplies && !nativeMainReadsForbidden && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)) {
+        const selected = previewCodexHardLockSelection(affinityKey ?? null, config, Date.now(), quotaScope, selectionOptions, lineage);
+        if (selected === null || selected === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy);
+      }
+      throw new CodexPoolAuthenticationError("Pool selection did not prove a hard-lock refusal");
+    }
     // Annotated, not inferred. The two literals below carry neither `affinity` nor
     // `transientProbe`, so an inferred union makes `"k" in resolution` widen those reads to
     // `unknown` and a discriminant narrowing fail outright. Contextually typing every branch to
@@ -1563,9 +1563,6 @@ async function resolveCodexAuthContextUnannotated(
     if (options.excludeAccountIds?.has(accountId)) throw new CodexPoolAuthenticationError();
     if (repeatsObservedModelRefusal(fixedAccountId, config.activeCodexAccountPinned, accountId, deniedModelAccountIds, observedDeniedModelAccountIds)) throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
     if (accountId === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy);
-    // The enclosing selection catch returns any transient trial. Do not acquire credentials,
-    // prime quota, or claim a paced quota probe for an OpenAI dispatch this key cannot make.
-    if (options.verifyPoolHardLockOnly) throw new CodexPoolAuthenticationError("Pool selection found no hard-lock refusal");
     if (accountId === MAIN_CODEX_ACCOUNT_ID && nativeMainTrafficBlocked) {
       throw new CodexMainProfileDrainingError();
     }
