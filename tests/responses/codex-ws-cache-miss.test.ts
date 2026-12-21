@@ -99,8 +99,10 @@ test('providerFetch books a delta once and hands the recovery frame to its own o
       client_metadata: { thread_id: 'thread', turn_id: 'turn' }, input }) });
   const initialBodies: (BodyInit | null | undefined)[] = [];
   const recoveryBodies: (BodyInit | null | undefined)[] = [];
+  const wireSends: unknown[] = [];
   let permits = 0;
   const fetcher = providerFetch(provider as never, '1.4.4', { codexWsCaller: 'principal:alice',
+    onWireSend: event => wireSends.push(event),
     onPhysicalDispatch: body => initialBodies.push(body), onRecoveryPhysicalDispatch: body => recoveryBodies.push(body),
     captureCodexWsRecovery: () => async send => { await send(() => { permits++; }); return true; } });
   expect(await (await fetcher(url, init(initial))).text()).toContain('response.completed');
@@ -111,6 +113,7 @@ test('providerFetch books a delta once and hands the recovery frame to its own o
   expect(initialBodies).toEqual([texts[1]]);
   expect(permits).toBe(1);
   expect(recoveryBodies).toEqual([texts[2]]);
+  expect(wireSends).toEqual(Array.from({ length: 3 }, () => ({ serviceTier: undefined, model: 'fixture-model' })));
   expect(JSON.parse(recoveryBodies[0] as string).previous_response_id).toBeUndefined();
 });
 

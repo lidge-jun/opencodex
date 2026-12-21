@@ -1,5 +1,6 @@
 import type { TFn } from "../i18n/shared";
 import { readJsonIfOk } from "../fetch-json";
+import { isLocalTargetCheckFailure } from "../api";
 
 function remainingCreditsToast(
   t: TFn,
@@ -19,7 +20,12 @@ export type ResetCreditRequest = { creditId: string; operationId: string };
  */
 export type ResetCreditAttempt = "settled" | "unknown" | "rejected";
 
-export type ResetCreditResult = { ok: boolean; toast?: string; close?: boolean; attempt?: ResetCreditAttempt };
+export type ResetCreditResult = { ok: boolean; toast?: string; close?: boolean; attempt?: ResetCreditAttempt; accountChanged?: true };
+export type ResetCreditFetch = (input: RequestInfo | URL, init?: RequestInit) => Promise<Response>;
+
+export function isResetCreditAccountReceipt(value: unknown): value is string {
+  return typeof value === "string" && /^uai1_[0-9a-f]{64}$/.test(value);
+}
 
 const DEFINITE_CODES = new Set(["reset", "already_redeemed", "nothing_to_reset", "no_credit"]);
 /** Ledger refusals answered before anything reaches OpenAI. */
@@ -37,6 +43,7 @@ const LOCAL_VALIDATION_ERRORS = new Set([
   "Invalid creditId format",
   "Invalid operationId format",
   "Invalid account id format",
+  "Invalid accountReceipt",
 ]);
 
 async function readAnyJson(resp: Response): Promise<{ code?: unknown; remaining?: unknown; error?: unknown } | null> {
@@ -48,10 +55,13 @@ async function readAnyJson(resp: Response): Promise<{ code?: unknown; remaining?
   }
 }
 
+function accountChanged(t: TFn): ResetCreditResult {
+  return { ok: false, close: true, attempt: "rejected", accountChanged: true, toast: t("codexAuth.resetCreditAccountUnverified") };
+}
+
 /**
- * Without `request` this is the count-only spend, where OpenAI picks the credit. A chosen
- * credit goes only to the targeted route: an older proxy ignores an unknown `creditId` on
- * `/consume` and would spend some other credit, so it is never retried there.
+ * Both choices use the confirmed route. Older proxies would ignore a receipt on their
+ * consume routes, so neither choice can fall back to one of those routes.
  */
 export async function redeemResetCredit(
   apiBase: string,
@@ -59,14 +69,18 @@ export async function redeemResetCredit(
   t: TFn,
   load: (refresh?: boolean) => Promise<boolean>,
   request?: ResetCreditRequest,
+  requestFetch: ResetCreditFetch = globalThis.fetch,
+  accountReceipt?: string,
 ): Promise<ResetCreditResult> {
-  if (request) return redeemSelectedResetCredit(apiBase, accountId, t, load, request);
+  if (!isResetCreditAccountReceipt(accountReceipt)) return { ok: false, attempt: "rejected", toast: t("codexAuth.resetError") };
+  if (request) return redeemSelectedResetCredit(apiBase, accountId, t, load, request, requestFetch, accountReceipt);
   try {
-    const resp = await fetch(`${apiBase}/api/codex-auth/reset-credits/consume`, {
+    const resp = await requestFetch(`${apiBase}/api/codex-auth/reset-credits/consume-confirmed`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accountId }),
+      body: JSON.stringify({ accountId, accountReceipt }),
     });
+    if (resp.status === 409 && (await readAnyJson(resp))?.code === "account_changed") return accountChanged(t);
     const result = await readJsonIfOk<{ code: string; remaining?: number }>(resp);
     if (!result) return { ok: false, toast: t("codexAuth.resetError") };
     return settledResult(result, t, load);
@@ -106,13 +120,15 @@ async function redeemSelectedResetCredit(
   t: TFn,
   load: (refresh?: boolean) => Promise<boolean>,
   request: ResetCreditRequest,
+  requestFetch: ResetCreditFetch,
+  accountReceipt: string,
 ): Promise<ResetCreditResult> {
   let resp: Response;
   try {
-    resp = await fetch(`${apiBase}/api/codex-auth/reset-credits/consume-selected`, {
+    resp = await requestFetch(`${apiBase}/api/codex-auth/reset-credits/consume-confirmed`, {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ accountId, creditId: request.creditId, operationId: request.operationId }),
+      body: JSON.stringify({ accountId, accountReceipt, creditId: request.creditId, operationId: request.operationId }),
     });
   } catch {
     return { ok: false, attempt: "unknown" };
@@ -126,8 +142,11 @@ async function redeemSelectedResetCredit(
   if (resp.status === 409 && code && CONFLICT_CODES.has(code)) {
     return { ok: false, attempt: "settled", toast: t("codexAuth.resetCreditConflict") };
   }
+  if (resp.status === 409 && code === "account_changed") return accountChanged(t);
+  const targetRefused = (resp.status === 409 && body?.error === "target_changed")
+    || isLocalTargetCheckFailure(resp);
   const localValidation = resp.status === 400 && typeof body?.error === "string" && LOCAL_VALIDATION_ERRORS.has(body.error);
-  if (localValidation || (resp.status === 503 && code && PRE_DISPATCH_CODES.has(code))) {
+  if (targetRefused || localValidation || (resp.status === 503 && code && PRE_DISPATCH_CODES.has(code))) {
     return { ok: false, attempt: "rejected", toast: t("codexAuth.resetError") };
   }
   // A 404/405 may be an older proxy without the route or an upstream answer passed through;

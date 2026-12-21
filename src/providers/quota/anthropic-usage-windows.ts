@@ -90,19 +90,25 @@ export function anthropicExtraUsageMonthlyPercent(
 
 /**
  * Recognized rows supersede legacy duplicates even when skipped or malformed; duplicates
- * and malformed shared measurements make family enumeration incomplete. Shared finite
- * measurements apply regardless of the binding flag, though an unknown flag also makes
- * enumeration incomplete. A null legacy five_hour requires an explicitly active session.
- * Scoped rows retain active-only behavior for routing; an inactive scoped row is returned
- * separately as display-only evidence. Unknown kinds/families cannot clear refusals.
+ * and malformed shared measurements make family enumeration incomplete. An inactive
+ * session row is skipped so no fiveHourPercent is published and the legacy five_hour
+ * field cannot resurrect it. Shared weekly rows apply regardless of the binding flag,
+ * though an unknown flag also makes enumeration incomplete. A null legacy five_hour
+ * requires an explicitly active session. An inactive session skipped despite a non-null legacy
+ * five_hour is returned as `inactiveSession`, solely so cooldown recovery keeps judging it by
+ * its real percent; a null five_hour never offered that evidence. Scoped rows retain
+ * active-only behavior for routing; an inactive scoped row is returned separately as
+ * display-only evidence. Unknown kinds/families cannot clear refusals.
  */
 export function anthropicUsageBuckets(body: Record<string, unknown>): {
   buckets: AnthropicUsageBucket[]; displayBuckets: AnthropicUsageBucket[]; familyEnumeration: boolean; hasPlanWindow: boolean;
+  inactiveSession?: AnthropicUsageBucket;
 } {
   const selected = new Map<UsageWindow, AnthropicUsageBucket>();
   const displayOnly = new Map<UsageWindow, AnthropicUsageBucket>();
   const represented = new Set<UsageWindow>();
   const scopedRows = new Map<number, AnthropicUsageBucket>();
+  let inactiveSession: AnthropicUsageBucket | undefined;
   const limits = Array.isArray(body.limits) ? body.limits : [];
   let familyEnumeration = Array.isArray(body.limits);
   for (const [index, raw] of limits.entries()) {
@@ -116,6 +122,10 @@ export function anthropicUsageBuckets(body: Record<string, unknown>): {
       const flag = row.is_active;
       if (flag !== undefined && typeof flag !== "boolean") familyEnumeration = false;
       if (toFiniteNumber(row.percent) === undefined) { familyEnumeration = false; continue; }
+      if (window === "5h" && flag === false) {
+        if (body.five_hour !== null) inactiveSession = { window, row, percentField: "percent" };
+        continue;
+      }
       if (window === "5h" && body.five_hour === null && flag !== true) continue;
       selected.set(window, { window, row, percentField: "percent" });
       continue;
@@ -148,5 +158,6 @@ export function anthropicUsageBuckets(body: Record<string, unknown>): {
       const bucket = source.get(window);
       return bucket ? [bucket] : [];
     });
-  return { buckets: ordered(selected), displayBuckets: ordered(displayOnly), familyEnumeration, hasPlanWindow: represented.size > 0 };
+  return { buckets: ordered(selected), displayBuckets: ordered(displayOnly), familyEnumeration, hasPlanWindow: represented.size > 0,
+    ...(inactiveSession ? { inactiveSession } : {}) };
 }

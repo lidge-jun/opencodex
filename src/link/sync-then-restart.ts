@@ -10,11 +10,13 @@ import type { LinkRecord } from "./store";
 /** Revision 6 F2 (030): a restarting sync that may have run but whose result is unknown. */
 export const RESTART_RESULT_UNKNOWN = "restart-result-unknown";
 
-type Verdict = { state: string; reason: string | null; executable?: "ocx-child" };
+type Verdict = { state: string; reason: string | null; executable?: "ocx-child"; restartWithheld?: true };
 /** One pinned sync: its verdict and whether it certainly ran nothing on the Child (F2). */
 export interface PinnedRun<S extends Verdict> { sync: S; notRun: boolean }
 /** Why no restart went out. In process only; never serialized into a job or ocx.sync.fanout/1. */
-export type RestartWithheld = "platform" | "ocx-child" | "sync-failed" | "activity-unknown" | "link-active" | "second-not-run";
+export type RestartWithheld = "platform" | "ocx-child" | "sync-failed" | "activity-unknown" | "link-active" | "second-not-run"
+  /** The Child found its SSH Codex app-server not idle and sent no signal. */
+  | "child-busy";
 
 export interface SyncThenRestart<S extends Verdict> {
   /** The plain sync's verdict, or the restarting sync's when restartUnknown. */
@@ -58,6 +60,7 @@ export async function syncThenRestart<S extends Verdict>(input: {
   const second = await input.runPinned(requested);
   // 4529521993: a record without childKind can still select ocx-child, which ignores the flag (010 selected-kind marker).
   if (second.sync.executable === "ocx-child") return { sync: first, restart: { requested, outcome: "unsupported" }, withheld: "ocx-child", second: second.sync };
+  if (second.sync.state === "synced" && second.sync.restartWithheld) return { sync: first, restart: { requested, outcome: "skipped" }, withheld: "child-busy", second: second.sync };
   if (second.sync.state === "synced") return { sync: first, restart: { requested, outcome: "requested" }, second: second.sync };
   if (second.notRun) return { sync: first, restart: { requested, outcome: "not-run" }, withheld: "second-not-run", second: second.sync };
   // F2: the restart was sent and its result is unknown; the caller reports the second sync beside it.

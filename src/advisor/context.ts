@@ -7,11 +7,12 @@
  * parts are deliberately skipped — hidden reasoning never leaves the worker conversation.
  */
 import type { OcxMessage, OcxParsedRequest } from "../types";
-import { CODE_MODE_EXEC_TOOL_NAME, createToolChoiceResolver, toolChoiceToolPredicate } from "../types";
+import { CODE_MODE_EXEC_TOOL_NAME, createToolChoiceResolver, namespacedToolName, toolChoiceToolPredicate } from "../types";
 import type { AdvisorTrigger } from "./activity";
 import type { AdvisorRepairEvidence } from "./evidence";
 import type { AdvisorContextMode } from "./settings";
 import { clipAdvisorQuestion } from "../server/responses/advisor-question";
+import { removeAdvisorWorkerSystemNotice } from "../server/responses/advisor-slot";
 import { messagesCarryThinkingReplay } from "../responses/reasoning-envelope";
 
 /** Per-message text cap. Tool outputs (shell/test logs) are the usual oversize offenders. */
@@ -178,15 +179,12 @@ export const ADVISOR_QUESTION_ONLY_INSTRUCTION =
  * Worker-facing surface for the synthetic advisor tool (or an external `consult_advisor` MCP tool).
  *
  * `ADVISOR_SYSTEM_INSTRUCTION` is the ADVISOR's own system prompt; this one reaches the WORKER.
- * A tool declaration alone does not establish a habit in long harness prompts, and placing the
- * notice immediately before the last user turn keeps it close to generation rather than buried
- * behind 40k-55k tokens of `context.systemPrompt`.
+ * Keep runtime policy in a stable leading system block. Moving a request-local notice through
+ * the conversation invalidates cached history even when the caller only appends messages.
  */
 export const ADVISOR_WORKER_NOTICE_MARKER = "## Advisor";
 export const ADVISOR_RUNTIME_NOTICE_START = "<!-- ocx-advisor-worker-notice:v1 -->";
 export const ADVISOR_RUNTIME_NOTICE_END = "<!-- /ocx-advisor-worker-notice:v1 -->";
-
-export const ADVISOR_TAIL_NOTICE_WINDOW = 6;
 
 const ADVISOR_NOTICE_FOOTER =
   "Skip it for simple lookups, single-file mechanical edits, and turns whose answer you already\n"
@@ -207,7 +205,11 @@ export function buildAdvisorWorkerNotice(toolName = "advisor", urgentRepair = fa
           "consultation. Pause before repeating another failing fix and consult the advisor now",
           "with exact error details and full problem context.",
         ]
-      : []),
+      : [
+          "",
+          "During a long tool loop, reassess before repeating a failing fix. After two recent tool errors",
+          "or repeated stalled repairs, pause and consult the advisor with exact error details and context.",
+        ]),
     ...(codeModeExec
       ? [
           "",
@@ -257,7 +259,7 @@ export function findExternalAdvisorMcpToolName(parsed: OcxParsedRequest): string
           : choice.namespace === (tool.namespace ?? "") && choice.name === tool.name));
       if (!matchedExplicit) continue;
     }
-    return name;
+    return namespacedToolName(tool.namespace, name);
   }
   return undefined;
 }
@@ -276,15 +278,14 @@ function messageTextIncludesMarker(message: OcxMessage): boolean {
 }
 
 /**
- * True when an explicit advisor notice is already present in `systemPrompt` or inside the recent
- * message tail window (`ADVISOR_TAIL_NOTICE_WINDOW`). User/assistant compaction summaries quoting
- * `"## Advisor"` and older notices buried behind long tool loops are ignored so fresh re-anchoring
- * still fires when the model is deep into execution.
+ * Caller-owned system/developer policy takes precedence. Look across the whole history, not
+ * a moving tail window, so appending tool results cannot cause a new system block to appear.
+ * A legacy notice bound to thinking replay still supplies the policy for this request.
  */
 export function hasAdvisorWorkerNotice(parsed: OcxParsedRequest): boolean {
   if ((parsed.context.systemPrompt ?? []).some(part => part.includes(ADVISOR_WORKER_NOTICE_MARKER))) return true;
-  const tail = parsed.context.messages.slice(-ADVISOR_TAIL_NOTICE_WINDOW);
-  return tail.some(message => isNoticeRole(message.role) && messageTextIncludesMarker(message));
+  return parsed.context.messages.some((message, index, messages) => isNoticeRole(message.role)
+    && messageTextIncludesMarker(message) && !canRemoveLegacyNotice(messages, index));
 }
 
 function isRuntimeAdvisorWorkerNotice(message: OcxMessage): boolean {
@@ -299,20 +300,25 @@ function isRuntimeAdvisorWorkerNotice(message: OcxMessage): boolean {
     && inner.endsWith(ADVISOR_NOTICE_FOOTER);
 }
 
-/** Continuation builders share this message array while pairing outstanding tool calls. */
-export function removeAdvisorWorkerNotice(parsed: OcxParsedRequest): void {
-  const messages = parsed.context.messages;
-  for (let i = messages.length - 1; i >= 0; i--) {
-    // A notice already sent ahead of replayed signed thinking is part of that signature's
-    // bound conversation; removing it would invalidate the replay.
-    if (isRuntimeAdvisorWorkerNotice(messages[i]!) && !messagesCarryThinkingReplay(messages.slice(i + 1))) messages.splice(i, 1);
-  }
+function canRemoveLegacyNotice(messages: readonly OcxMessage[], index: number): boolean {
+  return isRuntimeAdvisorWorkerNotice(messages[index]!)
+    && !messagesCarryThinkingReplay(messages.slice(index + 1));
 }
 
-/**
- * Inject or re-anchor the advisor notice close to the generation frontier without stacking
- * duplicate runtime developer notices or splitting assistant `tool_call` -> `toolResult` pairs.
- */
+/** Continuation builders share the message array while pairing outstanding tool calls. */
+function removeLegacyWorkerNotices(parsed: OcxParsedRequest): void {
+  const messages = parsed.context.messages;
+  for (let i = messages.length - 1; i >= 0; i--) {
+    if (!canRemoveLegacyNotice(messages, i)) continue;
+    messages.splice(i, 1);
+    if (parsed._currentInputMessageStart !== undefined && parsed._currentInputMessageStart > i) {
+      parsed._currentInputMessageStart--;
+    }
+    if (parsed._continuationConversationMessageIndex !== undefined && parsed._continuationConversationMessageIndex > i) {
+      parsed._continuationConversationMessageIndex--;
+    }
+  }
+}
 
 const MISROUTED_ADVISOR_EXEC_LIMIT = 2;
 const MAX_ADVISOR_TEMPLATE_DEPTH = 32;
@@ -664,31 +670,27 @@ function repeatedExecAdvisorMisroute(parsed: OcxParsedRequest, toolName: string)
   return false;
 }
 
+export function removeAdvisorWorkerNotice(parsed: OcxParsedRequest): void {
+  removeLegacyWorkerNotices(parsed);
+  removeAdvisorWorkerSystemNotice(parsed);
+}
+
+/** Add fixed runtime policy once, independently of the current user/assistant/tool frontier. */
 export function injectAdvisorWorkerNotice(parsed: OcxParsedRequest, toolName?: string): boolean {
   const resolvedToolName = toolName ?? findExternalAdvisorMcpToolName(parsed) ?? "advisor";
-  if (hasAdvisorWorkerNotice(parsed)) return false;
   const codeModeExec = catalogHasCodeModeExec(parsed);
   if (codeModeExec && repeatedExecAdvisorMisroute(parsed, resolvedToolName)) return false;
-  const cleaned = parsed.context.messages.filter(message => !isRuntimeAdvisorWorkerNotice(message));
-  const lastUser = cleaned.findLastIndex(message => message.role === "user");
-  const afterUser = lastUser >= 0 ? cleaned.slice(lastUser + 1) : cleaned;
-  const errorSteps = afterUser.filter(message => message.role === "toolResult" && message.isError).length;
-  const urgentRepair = errorSteps >= 2 || afterUser.length >= ADVISOR_TAIL_NOTICE_WINDOW;
-  const notice: OcxMessage = {
-    role: "developer",
-    content: resolvedToolName === "advisor" && !urgentRepair && !codeModeExec
-      ? ADVISOR_WORKER_NOTICE
-      : buildAdvisorWorkerNotice(resolvedToolName, urgentRepair, codeModeExec),
-    timestamp: Date.now(),
-  };
-  if (urgentRepair && cleaned.length > 0 && cleaned[cleaned.length - 1]?.role !== "user") {
-    cleaned.push(notice);
-  } else if (lastUser >= 0) {
-    cleaned.splice(lastUser, 0, notice);
-  } else {
-    cleaned.push(notice);
-  }
-  parsed.context.messages = cleaned;
+  removeLegacyWorkerNotices(parsed);
+  const owned = parsed.context.proxySystemPrompt?.find(part => part.advisorToolName !== undefined
+    && parsed.context.systemPrompt?.[part.blockIndex] === part.suffix);
+  if (owned?.advisorToolName === resolvedToolName) return false;
+  if (owned) removeAdvisorWorkerNotice(parsed);
+  if (hasAdvisorWorkerNotice(parsed)) return false;
+  const systemPrompt = parsed.context.systemPrompt ?? [];
+  const suffix = buildAdvisorWorkerNotice(resolvedToolName, false, codeModeExec);
+  parsed.context.proxySystemPrompt = [...(parsed.context.proxySystemPrompt ?? []),
+    { blockIndex: systemPrompt.length, suffix, advisorToolName: resolvedToolName }];
+  parsed.context.systemPrompt = [...systemPrompt, suffix];
   return true;
 }
 

@@ -71,6 +71,8 @@ export default function RestoreDialog({
   const scopedHermesProfile = row.clientId === "hermes" ? hermesProfile : undefined;
   const plan = boundPlan?.plan ?? null;
   const drift = plan?.foreignEdit === "drift";
+  const bodyKey = row.clientId === "github-copilot-app" ? "integrations.restore.copilotBody"
+    : drift ? "integrations.restore.driftBody" : "integrations.restore.body";
 
   useEffect(() => {
     onCloseRef.current = onClose;
@@ -268,7 +270,7 @@ export default function RestoreDialog({
           </h3>
         </div>
         <div className="modal-desc">
-          {drift ? t("integrations.restore.driftBody") : t("integrations.restore.body")}
+          {t(bodyKey)}
         </div>
         <div role="status" aria-live="polite" aria-atomic="true">
           {previewPending && <p>{t("integrations.preview.loading")}</p>}

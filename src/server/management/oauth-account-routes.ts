@@ -6,6 +6,8 @@ import { persistAnthropicPoolPatch, writeAnthropicPoolSettings } from "./anthrop
 import { parseAnthropicModelRoutes, readAnthropicModelRoutes } from "../../oauth/anthropic-model-routes";
 import { effectiveAnthropicAccountThresholdForInstance } from "../../oauth/anthropic-account-threshold";
 import { handleAnthropicAccountThreshold } from "./anthropic-account-threshold";
+import { handleAnthropicAccountPriority } from "./anthropic-account-priority";
+import { normalizeAccountPriority } from "../../oauth/pool-kernel";
 import { randomBytes, randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import type { CatalogModel } from "../../codex/catalog";
@@ -595,7 +597,8 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
               ...(full.pauseEvidence ? { pauseEvidence: full.pauseEvidence } : {}) } : {}) } : {}),
             ...(isAnthropicOAuthInstance(provider) && supportsPause ? { autoSwitchThresholdOverride: full?.autoSwitchThresholdOverride ?? null,
               effectiveAutoSwitchThreshold: effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config, full),
-              autoSwitchThreshold: effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config) } : {}),
+              autoSwitchThreshold: effectiveAnthropicAccountThresholdForInstance(provider as AnthropicInstanceId, config),
+              priority: normalizeAccountPriority(full?.priority) } : {}),
             ...(provider === "kiro" && full ? kiroAutoSelection(full) : {}) };
         }),
       };
@@ -696,6 +699,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
   }
 
   if (url.pathname === "/api/oauth/accounts/auto-switch" && req.method === "PUT") return handleAnthropicAccountThreshold(req, config);
+  if (url.pathname === "/api/oauth/accounts/priority" && req.method === "PUT") return handleAnthropicAccountPriority(req, config);
   if (url.pathname === "/api/oauth/accounts/pause" && req.method === "PUT") {
     const body = await readManagementJsonBodyOr(req, {});
     if (!isPlainRecord(body)) return jsonResponse({ error: "body must be an object" }, 400);
@@ -823,7 +827,7 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
         : parseAccountPoolStrategy(fields.strategy);
       if (parsed === null) {
         const extra = kind === "anthropic" ? "reset-near-weighted"
-          : kind === "codex" ? "reset-first, reset-near-weighted"
+          : kind === "codex" ? "reset-first, reset-near-weighted, preserve-long-quota"
           : provider === "kiro" ? "reset-first, least-loaded" : "reset-first";
         return jsonResponse({ error: `strategy must be one of: quota, round-robin, fill-first, ${extra}` }, 400);
       }

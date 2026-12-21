@@ -322,8 +322,10 @@ describe("the failure cause is derived once and reported everywhere", () => {
    */
   test("the resend verdict is never persisted", () => {
     const ledger = readFileSync(repoPath("src", "usage", "log.ts"), "utf8");
-    expect(ledger).toContain("failureStage");
-    expect(ledger).toContain("failureCause");
+    const normalizer = readFileSync(repoPath("src", "usage", "log-normalize.ts"), "utf8");
+    expect(normalizer).toContain("failureStage");
+    expect(normalizer).toContain("failureCause");
+    expect(normalizer).not.toContain("resendPermission");
     expect(ledger).not.toContain("resendPermission");
     const dto = readFileSync(repoPath("src", "server", "management", "shared.ts"), "utf8");
     expect(dto).toContain("resendPermission");

@@ -44,6 +44,10 @@ function matchesSelection(name: string, provider: OcxProviderConfig, expected: P
     return cacheAffinityApplies(provider) && affinitySelectionIsCurrent(name, provider, expected) && !!expected.entryId && !!expected.reference
       && (provider.apiKeyPool ?? []).some(entry => !entry.disabled && entry.id === expected.entryId && entry.key === expected.reference);
   }
+  if (expected.requestLocal === true) {
+    return provider.apiKeySelectionRevision === expected.revision && !!expected.entryId && !!expected.reference
+      && (provider.apiKeyPool ?? []).some(entry => !entry.disabled && entry.id === expected.entryId && entry.key === expected.reference);
+  }
   const current = captureProviderApiKeySelection(provider);
   if (current.revision !== expected.revision) return false;
   return current.entryId === expected.entryId && current.reference === expected.reference;
@@ -71,6 +75,14 @@ function currentKeyProvider(config: OcxConfig, name: string, selection?: Provide
     // An invalidated captured pick cannot authorize a different credential.
     const entry = configured.apiKeyPool?.find(key => key.id === selection.entryId && key.key === selection.reference);
     if (entry && !entry.disabled && (allowCooling || !isKeyInCooldown(name, entry.id))) {
+      row = { ...configured, apiKey: entry.key, _apiKeyAttempt: selection };
+    } else return null;
+  }
+  else if (selection?.requestLocal) {
+    if (!selection.entryId || !selection.reference) return null;
+    const entry = configured.apiKeyPool?.find(key => key.id === selection.entryId && key.key === selection.reference);
+    if (entry && !entry.disabled && (allowCooling || !isKeyInCooldown(name, entry.id))
+      && configured.apiKeySelectionRevision === selection.revision) {
       row = { ...configured, apiKey: entry.key, _apiKeyAttempt: selection };
     } else return null;
   }

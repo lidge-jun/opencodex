@@ -6,7 +6,8 @@ import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { clearComboRecallForTests } from "../../src/server/responses/combo-session-recall";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
-import { getRequestLogEntries } from "../../src/server/request-log";
+import { resetProviderRequestPacingForTest, setProviderRequestPacingLimitsForTest } from "../../src/providers/request-pacing";
+import { beginRequestAttempt, getRequestLogEntries } from "../../src/server/request-log";
 import { activeRegistryMetrics, getActiveTurnCount, tryAdmitTurn } from "../../src/server/lifecycle";
 import { saveCredential } from "../../src/oauth/store";
 import { clearAnthropicAccountPoolState, forgetAnthropicFailoverQuorum } from "../../src/oauth/anthropic-routing";
@@ -208,6 +209,23 @@ describe("native Messages candidates in a combo", () => {
       expect(seen.map(entry => new URL(entry.url).hostname)).toEqual(["api.anthropic.com", "backup.fixture.invalid"]);
     });
   }
+
+  for (const full of [false, true]) test(`native Messages reports Auto only after dispatch (queue full: ${full})`, async () => {
+    const settings = config();
+    settings.autoSpeed = { enabled: true };
+    settings.combos!.waterfall!.targets.length = 1;
+    settings.providers.anth!.requestPacing = { enabled: true, maxConcurrentRequests: 1 };
+    if (full) setProviderRequestPacingLimitsForTest({ maxQueueDepth: 0 });
+    try {
+      const { response, rows } = await send({ config: settings, extra: { service_tier: "auto" } });
+      expect(response.status).toBe(full ? 429 : 200);
+      expect(seen).toHaveLength(full ? 0 : 1);
+      expect(rows[0]?.attempts).toHaveLength(1);
+      expect(rows[0]!.attempts![0]!.tierOutcome?.jevQuotaPacing?.sentTier).toBe(full ? undefined : "standard");
+      if (!full) expect(seen[0]!.body.service_tier).toBeUndefined();
+    } finally { resetProviderRequestPacingForTest(); }
+  });
+
   test("canonical child preserves source system/messages/tools/cache prefix and managed auth", async () => {
     const { response, text, rows } = await send();
     expect(response.status).toBe(200);
@@ -623,7 +641,7 @@ describe("native Messages candidates in a combo", () => {
     expect(text).toContain("overloaded_error");
     expect(seen).toHaveLength(1);
   });
-  test("judging candidates leaves only the dispatched native body copy charged", async () => {
+  for (const enabled of [false, true]) test(`judging candidates leaves only the dispatched native body copy charged (Auto ${enabled})`, async () => {
     const { createComboProtocolLanes } = await import("../../src/server/responses/core-combo-native");
     const { routeConcreteModel } = await import("../../src/router");
     const { createRequestExecutionBudget } = await import("../../src/lib/request-execution-budget");
@@ -634,8 +652,9 @@ describe("native Messages candidates in a combo", () => {
     const targets = [{ provider: "anth", model: "claude-sonnet-4-6" }, { provider: "anth", model: "claude-haiku-4-5" },
       { provider: "pinned", model: "claude-sonnet-4-6" }, { provider: "backup", model: "fallback" }];
     settings.combos!.waterfall!.targets = targets;
-    const translatorBudget = createTranslatorBudget();
-    const body = { ...source, stream: true };
+    settings.autoSpeed = { enabled };
+    const body = { ...source, stream: true, ...(enabled && { service_tier: "auto", speed: "fast" }) };
+    const translatorBudget = createTranslatorBudget({ maxTurnBytes: jsonUtf8Bytes(body) });
     const envelope = createProtocolEnvelope({ inbound: "messages", body, translatorBudget });
     const lanes = createComboProtocolLanes({
       source: { inbound: "messages", envelope, dispatchNativeChild: async () => new Response() },
@@ -653,11 +672,28 @@ describe("native Messages candidates in a combo", () => {
     const { dispatchNativeComboChild } = await import("../../src/server/responses/core-combo-native");
     const failed = await dispatchNativeComboChild({
       source: { inbound: "messages", envelope, dispatchNativeChild: async () => new Response("{}", { status: 503 }) },
-      plan: plan!, logCtx: { model: "", provider: "" }, childLog: { model: "", provider: "" }, attempt: {} as never, startedAt: Date.now(),
+      plan: plan!, logCtx: { model: "", provider: "" }, childLog: { model: "", provider: "" },
+      attempt: beginRequestAttempt(1, "anth", "claude-sonnet-4-6", "anthropic"), startedAt: Date.now(),
       onFirstOutput: () => {}, callbacks: { onTerminal: () => {}, onCancel: () => {}, onResponseComplete: () => {} },
     });
     expect(failed.status).toBe(503);
     expect(translatorBudget.snapshot().currentBytes).toBe(0);
+    const next = lanes.nativeChild(targets[1]!, routeConcreteModel(settings, "anth/claude-haiku-4-5"), createRequestExecutionBudget());
+    expect(next?.body.model).toBe("anth/claude-haiku-4-5");
+    expect(translatorBudget.snapshot().currentBytes).toBe(jsonUtf8Bytes(body));
+    if (enabled) {
+      expect(next?.quotaPacing?.sentTier).toBe("standard");
+      expect(next?.body).not.toHaveProperty("service_tier");
+      expect(next?.body).not.toHaveProperty("speed");
+      expect(body).toMatchObject({ model: "combo/waterfall", service_tier: "auto", speed: "fast" });
+    }
+    envelope.releaseBody(next!.body);
+    expect(translatorBudget.snapshot().currentBytes).toBe(0);
+    // An initial effort decision stays on the bridge. No native child can release a copy.
+    expect(lanes.nativeChild(targets[0]!, routeConcreteModel(settings, "anth/claude-sonnet-4-6"),
+      createRequestExecutionBudget(), { effort: "low" }, true)).toBeUndefined();
+    expect(translatorBudget.snapshot().currentBytes).toBe(0);
+    translatorBudget.dispose();
     // A budget with no room for one more copy still judges every candidate: judging reads in place.
     const tight = createTranslatorBudget({ maxTurnBytes: jsonUtf8Bytes(body) - 1 });
     const tightLanes = createComboProtocolLanes({
@@ -667,6 +703,7 @@ describe("native Messages candidates in a combo", () => {
     })!;
     for (const target of targets) expect(tightLanes.pickable(target)).toBe(true);
     expect(tight.snapshot().currentBytes).toBe(0);
+    tight.dispose();
   });
   test("a declared web_fetch never falls back to a translated child that drops it", async () => {
     answer = () => stream(prelude + refusal);

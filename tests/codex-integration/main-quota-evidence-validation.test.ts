@@ -3,6 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { MAIN_CODEX_ACCOUNT_ID as MAIN } from "../../src/codex/account-id";
+import { CodexMainAccountHardLockError } from "../../src/codex/auth-context";
 import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaIdentity } from "../../src/codex/main-account-cache";
 import {
@@ -39,6 +40,28 @@ function writerFor(accountId = "fixture-main-a") {
 }
 
 describe("raw policy evidence validation", () => {
+  test.each(["seconds", "milliseconds", "unknown", "out-of-range"] as const)("keeps a blocking reading with a %s reset", unit => {
+    const resetMs = Math.ceil(Date.now() / 1000) * 1000 + 60 * 60 * 1000;
+    const outOfRange = 8_640_000_000_000_001;
+    const resetAt = unit === "unknown" ? undefined
+      : unit === "out-of-range" ? outOfRange
+        : unit === "seconds" ? resetMs / 1000 : resetMs;
+    const data: WhamUsageResponse = { rate_limit: { primary_window: { used_percent: 99, reset_at: resetAt } } };
+    const expected = unit === "unknown" || unit === "out-of-range" ? { weeklyPercent: 99 } : { weeklyPercent: 99, weeklyResetAt: resetAt };
+    expect(parseUsageQuota(data)).toEqual(expected);
+    const policyQuota = parseMainPolicyUsageQuota(data);
+    expect(policyQuota).toEqual(expected);
+    setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writerFor(), policyQuota);
+    const status = getMainAccountHardLockStatus({ codexMainAccountHardLock: true });
+    expect(status.state).toBe("blocked");
+    expect(status.resetAt).toBe(unit === "unknown" || unit === "out-of-range" ? undefined : resetMs);
+    if (unit === "out-of-range") {
+      const error = new CodexMainAccountHardLockError(outOfRange);
+      expect(error.resetAt).toBeUndefined();
+      expect(error.message).toContain("reset time unknown");
+    }
+  });
+
   for (const slot of ["primary_window", "secondary_window", "tertiary_window"] as const) {
     test.each([
       -1, "-1", " -0.01 ", 101, "101", 100.01, " 100.01 ",

@@ -1,11 +1,12 @@
 import { describe, expect, test } from "bun:test";
+import { calculateCacheHitRate as extractedCacheHitRate } from "../../src/usage/entry-cost";
 import {
   classifyCacheTelemetryProvenance,
   normalizeRequestSpend,
   normalizeUsageEntryForTest,
   type PersistedUsageEntry,
 } from "../../src/usage/log";
-import { cacheObservationFromUsage, summarizeUsage } from "../../src/usage/summary";
+import { cacheObservationFromUsage, calculateCacheHitRate, summarizeUsage } from "../../src/usage/summary";
 
 const NOW = Date.UTC(2026, 8, 14, 12, 0, 0);
 
@@ -189,4 +190,16 @@ describe("usage summary spend and cache provenance", () => {
     expect(opus?.cacheHitRate).toBeNull();
     expect(opus?.cacheObservedInputTokens).toBe(0);
   });
+});
+
+// The refactor must preserve the public summary API and the distinction
+// between an observed zero and absent cache telemetry.
+test("the summary cache rate uses the extracted calculator without inventing data", () => {
+  expect(calculateCacheHitRate).toBe(extractedCacheHitRate);
+  expect(calculateCacheHitRate(false, 100, 30)).toBeNull();
+  expect(calculateCacheHitRate(true, 0, 30)).toBeNull();
+  expect(calculateCacheHitRate(true, 100, 0)).toBe(0);
+  expect(calculateCacheHitRate(true, 100, 30)).toBeCloseTo(0.3);
+  expect(calculateCacheHitRate(true, 100, 120)).toBe(1);
+  expect(calculateCacheHitRate(true, 100, -1)).toBe(0);
 });

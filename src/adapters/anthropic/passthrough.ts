@@ -18,9 +18,11 @@
  * for every destination decides from the full source again.
  */
 import { mergeAnthropicBetaHeader } from "../../providers/anthropic-fast";
+import { applyCommandCodeProviderSessionHeader, claudeMetadataCacheKey } from "../../providers/command-code-session";
 import { applyClaudeToolPrefix, CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../../oauth/anthropic";
 import { credentialDomainFor, opaqueStateForDestination } from "../../protocols/opaque-state";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
+import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 import {
   anthropicBaseRequestHeaders,
   applyAnthropicKeyAuth,
@@ -93,6 +95,8 @@ export interface AnthropicMessagesPassthroughOptions {
   clientIdentity?: AnthropicClientIdentity;
   /** Optional conversation/session key for deterministic per-conversation X-Claude-Code-Session-Id. */
   sessionKey?: string | null;
+  incomingHeaders?: Headers | null;
+  clientPrincipalId?: string | null;
 }
 
 /** The allowlisted copy of `body` with `model` set to the wire model. Shallow: nothing is cloned. */
@@ -311,18 +315,25 @@ export function buildAnthropicMessagesPassthroughRequest(
   if (oauth) applyAnthropicOAuthAuth(headers, provider.apiKey, resolvedSessionKey);
   else applyAnthropicKeyAuth(headers, provider);
   // Operator-configured provider headers apply exactly as the adapter applies them.
-  if (provider.headers) {
-    const configured = new Set(Object.keys(provider.headers).map(name => name.toLowerCase()));
+  const providerHeaders = resolveProviderHeaders(provider.headers);
+  if (Object.keys(providerHeaders).length > 0) {
+    const configured = new Set(Object.keys(providerHeaders).map(name => name.toLowerCase()));
     for (const name of Object.keys(headers)) if (configured.has(name.toLowerCase())) delete headers[name];
-    Object.assign(headers, provider.headers);
+    Object.assign(headers, providerHeaders);
   }
+  applyCommandCodeProviderSessionHeader(headers, url, {
+    incomingHeaders: options.incomingHeaders,
+    metadataSessionKey: claudeMetadataCacheKey(body.metadata),
+    sessionKey: resolvedSessionKey,
+    clientPrincipalId: options.clientPrincipalId,
+  });
   if (oauth) {
     const wireHeaders = new Headers(headers);
     if (wireHeaders.get("authorization") !== `Bearer ${provider.apiKey}` || wireHeaders.has("x-api-key")) {
       throw new Error("native OAuth serving credential was overridden by provider headers");
     }
   }
-  if (domain?.firstPartyAnthropic) applyAnthropicClientIdentity(headers, options.clientIdentity, provider.headers);
+  if (domain?.firstPartyAnthropic) applyAnthropicClientIdentity(headers, options.clientIdentity, providerHeaders);
   const betas = allowlistAnthropicBetas(options.callerAnthropicBeta, domain?.firstPartyAnthropic ? "first-party" : "compatible",
     { inlineTools: hasInlineToolChanges(wireBody), observedNativeClient: hasObservedAnthropicClientIdentity(options.clientIdentity) });
   mergeAnthropicBetaHeader(headers, betas.betas);

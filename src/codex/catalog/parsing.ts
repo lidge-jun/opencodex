@@ -46,6 +46,7 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 
 import { NATIVE_OPENAI_CONTEXT_OVERRIDES, SUPPORTED_NATIVE_OPENAI_SLUGS, UPSTREAM_NATIVE_ENTRIES, hasNativeOpenAiCapabilityMetadata, nativeMultiAgentVersion, nativeOpenAiAutoCompactTokenLimit, nativeOpenAiConfiguredContextLimit, nativeOpenAiContextWindow, nativeOpenAiMaxInputTokens, type NativeContextLimitsInput } from "./metadata";
 import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
+import { applyNativeCompactionBudget } from "./native-compaction";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
 import { CODEX_NATIVE_ALIAS_CATALOG_KIND } from "./kinds";
 import { hasComboRoutedOriginMarker, hasOcxRoutedAuthorship } from "./ownership";
@@ -110,6 +111,7 @@ export interface CatalogModel {
   owned_by?: string;
   agyThoughtLevels?: import("../../adapters/agy-acp/options").AgyThoughtLevels;
   reasoningEfforts?: string[];
+  configuredPersistentReasoning?: boolean;
   supportsReasoning?: boolean;
   supportsThinkingToggle?: boolean;
   supportsReasoningEffort?: boolean;
@@ -132,6 +134,8 @@ export interface CatalogModel {
   inputModalities?: string[];
   /** Provider opted into parallel tool calls (OcxProviderConfig.parallelToolCalls). */
   parallelToolCalls?: boolean;
+  /** Routed Responses web-search shape derived from the exact model compatibility policy. */
+  webSearchToolType?: "text";
   /**
    * This routed row is an explicitly configured account-native alias on the canonical ChatGPT
    * forward provider. It may inherit pinned native Codex metadata without changing its wire id.
@@ -506,32 +510,24 @@ export function applyNativeOpenAiContextOverride(entry: RawEntry, limits?: Nativ
     ? entry.context_window
     : undefined;
   if (effectiveContext !== undefined) {
-    const derivedAutoCompactTokenLimit = nativeOpenAiAutoCompactTokenLimit(nativeSlug, limits);
+    const configured = typeof limits === "object" ? limits.modelAutoCompactTokenLimits?.[nativeSlug] : undefined;
+    const hardLimits = typeof limits === "object" && configured !== undefined
+      ? { ...limits, modelAutoCompactTokenLimits: {} } : limits;
+    const derived = nativeOpenAiAutoCompactTokenLimit(nativeSlug, hardLimits);
     // Only trust a retained threshold that still describes THIS window. When sync corrects the
     // window, the old number is an artifact of the old one: a 115_200 limit retained from a
     // 128k row would pin a corrected 272k model to 42% of its real window and compact every
     // long turn early. Lower-is-policy still holds whenever the window is unchanged.
     const retainedDescribesCurrentContext = incomingContextWindow === undefined
       || incomingContextWindow === effectiveContext;
-    const retainedAutoCompactTokenLimit = retainedDescribesCurrentContext
-      && isNativeOpenAiEntry(entry)
-      && typeof entry.auto_compact_token_limit === "number"
-      && Number.isSafeInteger(entry.auto_compact_token_limit)
-      && entry.auto_compact_token_limit > 0
-      ? entry.auto_compact_token_limit
-      : undefined;
-    // A smaller threshold retained from Codex is policy evidence too. Configuration may
-    // lower it further, but catalog sync must never replace it with a larger default.
-    const loweringAutoCompactTokenLimit = retainedAutoCompactTokenLimit === undefined
-      ? derivedAutoCompactTokenLimit
-      : derivedAutoCompactTokenLimit === undefined
-        ? retainedAutoCompactTokenLimit
-        : Math.min(retainedAutoCompactTokenLimit, derivedAutoCompactTokenLimit);
-    entry.auto_compact_token_limit = clampAutoCompactTokenLimit(
+    // nativeSlug already restricts this operation to bare and trusted selector rows.
+    const retained = retainedDescribesCurrentContext ? entry : undefined;
+    const ceiling = clampAutoCompactTokenLimit(
       effectiveContext,
       nativeOpenAiMaxInputTokens(nativeSlug, limits) ?? override?.maxInputTokens,
-      loweringAutoCompactTokenLimit,
+      derived,
     );
+    applyNativeCompactionBudget(entry, retained, effectiveContext, ceiling, derived === undefined ? undefined : configured);
   }
 }
 
@@ -540,6 +536,7 @@ export function ensureStrictCatalogFields(
   entry: RawEntry,
   options: { preserveExactInputModalities?: boolean; isRouted?: boolean; preserveNativeAccessPrograms?: boolean } = {},
 ): RawEntry {
+  if (options.isRouted) delete entry.opencodex_native_compaction;
   if (entry.shell_type === "default" || entry.shell_type === "local" || entry.shell_type === "shell_command") {
     entry.shell_type = "unified_exec";
   }
@@ -830,7 +827,7 @@ export function normalizeRoutedCatalogEntry(
   entry: RawEntry,
   parallelToolCalls = false,
   toolMode?: "code_mode_only" | "shell" | string,
-  opts?: { ultraFastTier?: boolean },
+  opts?: { ultraFastTier?: boolean; webSearchToolType?: "text" },
 ): RawEntry {
   delete entry.model_messages;
   delete entry.tool_mode;
@@ -885,7 +882,7 @@ export function normalizeRoutedCatalogEntry(
   if (isCursorEntry) {
     delete entry.web_search_tool_type;
   } else {
-    entry.web_search_tool_type = "text_and_image";
+    entry.web_search_tool_type = opts?.webSearchToolType ?? "text_and_image";
   }
   entry.supports_search_tool = true;
   // Cursor's transport already serializes overlapping tool calls into atomic Responses tool events.

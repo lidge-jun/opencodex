@@ -80,6 +80,7 @@ const NAMELESS_TOOL_SPEC_TYPES = new Set([
   "local_shell",
   "shell",
   "x_search",
+  "video_read",
 ]);
 
 export { UNDECLARED_TOOL_CALL_ERROR_CODE };

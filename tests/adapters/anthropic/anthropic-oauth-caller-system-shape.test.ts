@@ -4,7 +4,10 @@
  * system and accepted after relocation. Proxy-owned tool guidance stays in system.
  */
 import { describe, expect, test } from "bun:test";
+import legacyRequest from "../../fixtures/advisor-legacy-anthropic.json";
 import { createAnthropicAdapter } from "../../../src/adapters/anthropic";
+import { buildAdvisorTool } from "../../../src/advisor/synthetic-tool";
+import { injectAdvisorWorkerNotice } from "../../../src/advisor/context";
 import { CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../../../src/oauth/anthropic";
 import { providerConfigSchema } from "../../../src/config/schema/leaf-validators";
 import { CHECKPOINT_CONTINUATION_NOTE, encodeCompactionSummary, SUMMARY_PREFIX } from "../../../src/responses/compaction";
@@ -59,6 +62,66 @@ function leadBlock(message: WireMessage | undefined): WireBlock | undefined {
 }
 
 describe("anthropic oauth caller system shape", () => {
+  test.each([false, true])("Advisor policy stays in system with the actual catalog name (relocation=%s)", async relocation => {
+    const request = parseRequest({ model: "claude-opus-5-5", instructions: CALLER_SYSTEM, stream: false,
+      input: [{ role: "user", content: "Review fixture" }] });
+    request.context.tools = [buildAdvisorTool()];
+    injectAdvisorWorkerNotice(request);
+    const originalContext = structuredClone(request.context);
+    const body = await bodyOf(request, provider({ anthropicOAuthUserInstructions: relocation }));
+    const system = texts(body.system).join("\n");
+    expect(system).toContain("You have a `custom_advisor` tool");
+    expect(body.tools).toContainEqual(expect.objectContaining({ name: "custom_advisor" }));
+    expect(JSON.stringify(body.messages)).not.toContain("ocx-advisor-worker-notice");
+    expect(system.includes(CALLER_SYSTEM)).toBe(!relocation);
+    expect(request.context).toEqual(originalContext);
+  });
+
+  test("Advisor policy maps every tool name reference under Code Mode exec on Anthropic OAuth", async () => {
+    const request = parseRequest({
+      model: "claude-opus-5-5",
+      instructions: CALLER_SYSTEM,
+      stream: false,
+      input: [{ role: "user", content: "Review fixture" }],
+      tools: [{ type: "custom", name: "exec", description: "Run JavaScript code to orchestrate tool calls" }],
+    });
+    request.context.tools = [buildAdvisorTool(), ...(request.context.tools ?? [])];
+    injectAdvisorWorkerNotice(request);
+    const body = await bodyOf(request, provider({ anthropicOAuthUserInstructions: false }));
+    const system = texts(body.system).join("\n");
+    expect(system).toContain("You have a `custom_advisor` tool");
+    expect(system).toContain("Call `custom_advisor` as its own tool. Inside `exec`, `tools.custom_advisor` is not defined");
+    expect(system).not.toContain("`advisor`");
+    expect(system).not.toContain("`tools.advisor`");
+  });
+
+  // Captured from the pre-migration adapter and Advisor policy at da2c2d5bc.
+  // Keep the old notice and the entire tool declaration independent of today's builders.
+  test.each(["signed", "redacted"])("legacy Advisor replay preserves the translated %s turn", async kind => {
+    const legacyNotice = legacyRequest.messages[0]!.content[1]!.text!;
+    const signed = legacyRequest.messages[2]!.content[0]!;
+    const redacted = "opaque-replay";
+    const request = parsed([
+      { role: "developer", content: legacyNotice, timestamp: 0 },
+      { role: "user", content: "Review fixture", timestamp: 0 },
+      { role: "assistant", content: [
+        kind === "signed"
+          ? { type: "thinking", thinking: signed.thinking!, signature: signed.signature! }
+          : { type: "thinking", thinking: "", redacted: [redacted] },
+        { type: "toolCall", id: "toolu_review", name: "advisor", arguments: {} },
+      ], timestamp: 0 },
+      { role: "toolResult", toolCallId: "toolu_review", toolName: "advisor", content: "Check the inputs", isError: false, timestamp: 0 },
+    ], [CALLER_SYSTEM]);
+    request.context.tools = [buildAdvisorTool()];
+    injectAdvisorWorkerNotice(request);
+
+    const messages = legacyRequest.messages.map((message, index) =>
+      kind === "redacted" && index === 2
+        ? { ...message, content: [{ type: "redacted_thinking", data: redacted }, message.content[1]] }
+        : message);
+    expect(await bodyOf(request)).toEqual({ ...legacyRequest, messages });
+  });
+
   test("the operator option accepts only booleans and remains absent by default", () => {
     const configured = { adapter: "anthropic", baseUrl: "https://api.anthropic.com" };
     expect(providerConfigSchema.parse(configured).anthropicOAuthUserInstructions).toBeUndefined();

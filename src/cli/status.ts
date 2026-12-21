@@ -1190,22 +1190,26 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
 
 /**
  * Who started the link, by the records `ocx disconnect --expect-link` checks before refusing
- * (src/client/connect.ts). Either record naming the link is enough for "child", even when the other
- * cannot be read. "home" needs both records read and neither naming it; otherwise the answer is
- * "unknown", because that guard refuses with invalid_state while either record is unreadable.
+ * (src/client/connect.ts). Either record naming the link makes it Child-started, even when the other
+ * cannot be read: "child" when the sidecar names it, since the plain disconnect's Home revoke
+ * (src/client/link-teardown.ts) needs the sidecar, and "child-manual-revoke" when only the marker
+ * does. "home" needs both records read and neither naming it; otherwise the answer is "unknown",
+ * because that guard refuses with invalid_state while either record is unreadable.
  */
 export function childLinkOwner(
   linkId: string,
   reads: { marker?: typeof readChildLinkMarker; sidecar?: typeof readClientLinkState } = {},
 ): LinkOwner {
   let unreadable = false;
+  let markerNamesLink = false;
   try {
     const marker = (reads.marker ?? readChildLinkMarker)();
-    if (marker.kind === "link" && marker.linkId === linkId) return "child";
+    if (marker.kind === "link" && marker.linkId === linkId) markerNamesLink = true;
     if (marker.kind === "unreadable") unreadable = true;
   } catch { unreadable = true; }
   try {
     if ((reads.sidecar ?? readClientLinkState)()?.linkId === linkId) return "child";
   } catch { unreadable = true; }
+  if (markerNamesLink) return "child-manual-revoke";
   return unreadable ? "unknown" : "home";
 }

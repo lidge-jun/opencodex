@@ -55,7 +55,7 @@ import {
   type TranslatorBudget,
   type TranslatorBufferKind,
 } from "../lib/translator-budget";
-import { adapterFailureFromEvent, emptyChunks, joinChunks, ownedBudgetAbandonedMs, responsesUsage, toolCallArgumentsCouldBeJson, toolCallArgumentsUsable, uuid, webSearchAction, webSearchCellItemId } from "./internal";
+import { adapterFailureFromEvent, emptyChunks, joinChunks, ownedBudgetAbandonedMs, responsesUsage, toolCallArgumentsCouldBeJson, toolCallArgumentsUsable, undeclaredToolCallMessageFor, undeclaredToolError, uuid, webSearchAction, webSearchCellItemId } from "./internal";
 import type { OutputItem, StringChunks } from "./internal";
 import { terminalRefusalFailure } from "./terminal-refusal";
 import { createMaxOutputCompletion, type MaxOutputCompletionOptions } from "./max-output-completion";
@@ -138,6 +138,7 @@ export function bridgeToResponsesSSE(
      * would reach the client under the invented name instead of the normalized one.
      */
     enforceDeclaredToolNames?: boolean;
+    comboAttempt?: boolean;
     /**
      * Escape a quoted `<oai-mem-citation>` tag in visible text (default true). The Codex client
      * parses the tag and hides the rest of the answer; Chat Completions and Messages deliveries,
@@ -1220,11 +1221,10 @@ export function bridgeToResponsesSSE(
                 && options?.enforceDeclaredToolNames !== false
                 && !options?.declaredToolNames?.has(effectiveName)
               ) {
-                const failure = responseError(
-                  502,
-                  "upstream_error",
-                  UNDECLARED_TOOL_CALL_MESSAGE,
-                );
+                const { status, errorType } = undeclaredToolError(options?.comboAttempt);
+                const failure = responseError(status, errorType, UNDECLARED_TOOL_CALL_MESSAGE);
+                // A direct client gets the tool name; a combo attempt keeps the fixed sentence its failover reads.
+                if (!options?.comboAttempt) failure.message = undeclaredToolCallMessageFor(event.name);
                 emit("response.failed", {
                   response: {
                     ...responseSnapshot("failed", finishedItems),

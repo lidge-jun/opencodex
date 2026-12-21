@@ -87,6 +87,13 @@ export function isOpenAiOperatedResponsesDestination(provider: OcxProviderConfig
     && isOfficialOpenAiResponsesDestination(provider);
 }
 
+/** Opt-in V2 message compilation; independent of forwarding caller credentials. */
+export function supportsPlaintextV2AgentMessages(provider: OcxProviderConfig): boolean {
+  return isCanonicalOpenAiForwardProvider(provider)
+    || (process.env.OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT === "1"
+      && (provider.authMode ?? "key") === "key" && isOpenAiOperatedResponsesDestination(provider));
+}
+
 /**
  * Whether this destination can decode a native (non-`ocx1:`) compaction blob.
  *

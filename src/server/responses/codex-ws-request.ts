@@ -15,6 +15,8 @@ export const WS_BETA = "responses_websockets=2026-02-06";
 export interface PreparedCodexWsRequest {
   /** Fully synthesized frame; the transport measures this exact text before dialing. */
   frameText: string;
+  /** Captured before encoding. Incremental upload changes input and continuation state only. */
+  serviceTier?: unknown;
   headers: Record<string, string>;
   /** Original HTTP body/framing/options with only the canonical routing hint re-derived. */
   httpInit: RequestInit;
@@ -90,7 +92,8 @@ export function prepareCodexWsRequest(url: string, init: RequestInit): PreparedC
         ? headers["openai-beta"]
         : `${headers["openai-beta"]}, ${WS_BETA}`
       : WS_BETA;
-    return { frameText, headers, httpInit, canonical, ...(typeof body.model === "string" ? { model: body.model } : {}) };
+    return { frameText, headers, httpInit, canonical, serviceTier: body.service_tier,
+      ...(typeof body.model === "string" ? { model: body.model } : {}) };
   } catch {
     return null;
   }

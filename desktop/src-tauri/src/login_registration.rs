@@ -784,7 +784,8 @@ mod tests {
         }
 
         fn known(&self, path: &Path) -> Option<String> {
-            let path = path.to_str()?.to_string();
+            // The fixture models macOS paths, but Path::join uses the test host's separator.
+            let path = path.to_str()?.replace(std::path::MAIN_SEPARATOR, "/");
             (self.files.contains(&path) || self.links.contains_key(&path)).then_some(path)
         }
     }

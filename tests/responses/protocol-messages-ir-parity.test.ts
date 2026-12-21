@@ -282,6 +282,25 @@ const CORPUS: Record<string, { body: Body; cc?: OcxClaudeCodeConfig }> = {
       + `{"name":"q","input_schema":{"__proto__":{"y":2}}}]}`,
     ) as Body,
   },
+  "compactGuidance adds the same paragraph to a Claude Code compact prompt with user instructions": {
+    body: {
+      model: MODEL,
+      messages: [
+        { role: "user", content: "fix it" },
+        { role: "assistant", content: [{ type: "text", text: "done" }] },
+        {
+          role: "user",
+          content: [{
+            type: "text",
+            text: "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nYour summary should include the following sections:\n\n"
+              + "1. Primary Request and Intent: a\n8. Current Work: b\n9. Optional Next Step: c\n\n"
+              + "Additional Instructions:\nkeep it short\n\nREMINDER: Do NOT call any tools. Respond with plain text only.",
+          }],
+        },
+      ],
+    },
+    cc: { compactGuidance: true } as OcxClaudeCodeConfig,
+  },
 };
 
 describe("Messages -> IR direct decode parity with the Responses bridge", () => {

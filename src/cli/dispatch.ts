@@ -180,6 +180,7 @@ const commandRunners: Record<string, CommandRunner> = {
   },
   batch: async deps => (await import("./openai-batch")).handleOpenAiBatchCommand(deps.args.slice(1)),
   message: async deps => (await import("./message-command")).runMessageCommand(deps.args.slice(1)),
+  "agy-task": async deps => (await import("./agy-task-command")).runAgyTaskCommand(deps.args.slice(1)),
   restore: async deps => {
     const restoreArgs = deps.args.slice(1);
     const restoreJson = takeFlag(restoreArgs, "--json");
@@ -505,9 +506,10 @@ const commandRunners: Record<string, CommandRunner> = {
     const jsonSafeLog = cacheJson
       ? { log: (...values: unknown[]) => console.error(...values), error: (...values: unknown[]) => console.error(...values) }
       : console;
+    let restartIncomplete = false;
     // Only warn/restart when models_cache was actually rewritten from a readable catalog.
     if (invalidated.kind === "completed" && invalidated.value === "written") {
-      await handleRestartScopeAfterWrite(restartScope, jsonSafeLog);
+      restartIncomplete = (await handleRestartScopeAfterWrite(restartScope, jsonSafeLog)).restartIncomplete === true;
     } else if (!cacheJson && invalidated.kind === "completed" && invalidated.value === "desired_disabled") {
       // Only when the OFF gate itself stopped the write does OFF explain the outcome. An
       // explicit sync-cache refreshes regardless of the toggle, so an unchanged cache, a
@@ -545,8 +547,9 @@ const commandRunners: Record<string, CommandRunner> = {
     if (cacheJson) {
       console.log(JSON.stringify({
         schemaVersion: 1,
-        ok,
+        ok: ok && !restartIncomplete,
         wrote,
+        ...(restartIncomplete ? { restartIncomplete: true } : {}),
         skipped: unchanged || contended || noCatalog,
         outcome: invalidated.kind,
         // `outcome` alone cannot separate a contended lock from a hard serialization
@@ -570,7 +573,7 @@ const commandRunners: Record<string, CommandRunner> = {
     } else if (!ok) {
       console.error(`Cache refresh did not complete (${invalidated.kind}). The Codex model cache was not rewritten.`);
     }
-    return ok ? 0 : 1;
+    return ok && !restartIncomplete ? 0 : 1;
   },
   gui: async deps => {
     const { runGuiCommand } = await import("./gui");

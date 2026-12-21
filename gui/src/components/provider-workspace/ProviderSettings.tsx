@@ -28,6 +28,7 @@ import { authModeLabel } from "./ProviderRail";
 import { ProviderProtocolPanel } from "./ProviderProtocolPanel";
 import ProviderModelDiscovery from "./ProviderModelDiscovery";
 import OpenRouterRoutingPanel from "./OpenRouterRoutingPanel";
+import ProviderAutoReviewPanel from "./ProviderAutoReviewPanel";
 import { isCanonicalOpenRouterTarget } from "../../../../src/providers/openrouter-routing-contract";
 import { ProviderKeyPacing, type KeyPacingDraft, type KeyPacingStatus } from "./ProviderKeyPacing";
 import type { WorkspaceItem, ProviderUpdateCallback } from "./types";
@@ -759,6 +760,15 @@ function ProviderSettingsForm({
           key={JSON.stringify(["openrouter-routing", targetKey, apiBase, item.name])}
           item={item}
           availableModels={availableModels}
+          apiBase={apiBase}
+          targetKey={targetKey}
+          onUpdateProvider={onUpdateProvider}
+        />
+      )}
+      {apiBase !== undefined && item.name !== "openai" && (
+        <ProviderAutoReviewPanel
+          key={JSON.stringify(["auto-review", targetKey, apiBase, item.name])}
+          item={item}
           apiBase={apiBase}
           targetKey={targetKey}
           onUpdateProvider={onUpdateProvider}

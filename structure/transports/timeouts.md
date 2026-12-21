@@ -142,11 +142,11 @@ belong to the network that went away.
 `src/types/config.ts` declares `opencodeClientExport`; `src/config/schema/leaf-validators.ts`
 accepts positive milliseconds or `false` and drops malformed fields or blocks.
 
-`src/clients/config-export.ts` emits only configured `opencodeClientExport` fields into the
+`src/clients/config-export/opencode.ts` emits only configured `opencodeClientExport` fields into the
 generated V1 provider `options` and V2 provider `settings`: `headerTimeoutMs` maps to
 `headerTimeout`, `chunkTimeoutMs` to `chunkTimeout`, and `timeoutMs` to `timeout`. Positive
 milliseconds or `false` pass through; unset fields retain the client's native defaults. These
 are provider-wide settings, including public and local models multiplexed through that provider.
-The builder remains pure; managed writes retain the existing ownership and snapshot rules.
+The builder remains pure; managed writes retain the existing ownership and snapshot rules. `src/clients/config-export.ts` re-exports it.
 
 Web-search fallback fetches record dispatch after local pacing admits the send and checks cancellation. A rejected admission neither spends a send nor creates missing credit evidence.

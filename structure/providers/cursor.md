@@ -47,7 +47,7 @@ For native `grep` directory searches, `src/adapters/cursor/native-exec-fs.ts` co
 filter once with `Bun.Glob`. A pattern without `/` matches each basename at every depth; a pattern
 with `/` matches the path relative to the selected search root, using `/` on every platform;
 an optional leading `./` keeps that root-relative scope.
-This supports `**/*.ts`, brace alternatives and character classes; Bun 1.4.4 also supplies extglobs
+This supports `**/*.ts`, brace alternatives and character classes; Bun 1.5.0 also supplies extglobs
 and brace ranges. Empty filters keep the unfiltered search. The existing directory walk skips
 `node_modules`, `.git` and symlink entries, collects at most 500 matching files, reads only files
 at most 1,000,000 bytes, and returns at most 200 files with text matches. Glob matching never
@@ -538,8 +538,29 @@ the run request. With `OPENCODEX_CURSOR_HELD_RUN=1` and a Grok 4.6/4.7 wire mode
 (`src/adapters/cursor/held-run.ts`), a drained client-tool turn on HTTP/2 parks instead of cancelling
 (`held-run-transport.ts`): its pipeline is detached, a parked reader absorbs heartbeats and checkpoints
 and answers KV requests, and the run is registered by account, conversation and credential (10-minute
-idle lease, 24 runs, lazy shutdown hook). The next request resumes it only when its trailing tool results
-answer every pending call id with text: it gets a fresh event state and pipeline, one counted send,
+idle lease, 24 runs, lazy shutdown hook). Reuse also requires the same wire model and execution settings.
+The factory compares a private digest of the endpoint, native and desktop settings, configured MCP
+connections and limits, and the request's tool catalog and choices. A mismatch takes the fresh transport path.
+When the trailing tool results answer every pending call id with text, the matching run gets a fresh event state and pipeline, one counted send,
 and one `mcpResult` per exec echoing both exec ids. A stream gone before the first result is
 `HeldCursorRunGoneError`, which the retry wrapper replays; every other case closes the held run and
 replays history. Coverage: `tests/providers/cursor/cursor-held-run.test.ts`.
+
+## Single-turn client-tool metadata trace (#8866)
+
+`src/adapters/cursor/client-tool-trace.ts` provides an opt-in, process-local single-turn metadata trace
+exposed strictly through `GET/PUT /api/debug` (`cursorClientToolTrace`). When armed (optionally
+naming one target tool), `src/adapters/cursor/request-builder.ts` snapshots ingress metadata and
+`src/adapters/cursor.ts` binds the logical turn once (`_clientToolTraceIngress`,
+`_clientToolTraceTurn`, `_clientToolTraceDecided`; un-sampled requests report
+`declared: "unobserved"`), `src/adapters/cursor/protobuf-request.ts` records exact filtered
+wire registrations (`wireTools`, preserving `freeform` kind), and `src/adapters/cursor/live-transport.ts`
+plus `src/adapters/cursor.ts` track attempt-level wire/upstream frames (including pre-mapper text,
+clean `END_STREAM` emissions, post-guard text relay, and `local_prepare_error` vs `upstream_error`),
+correlating only trailing `toolResult` continuations matching relayed call IDs, rejecting stale
+completions by capture epoch, and disarming automatically when a step yields no relayed tool call.
+Trace rows are never copied to `/api/debug/logs` or logs and store no prompts, arguments, schemas,
+raw frames, headers, credentials, or session/account identifiers; the view retains at most the eight
+most recent entries. Arming and each completed step that awaits results start a five-minute window.
+Expired steps cannot record an entry or renew that window. Coverage lives in
+`tests/providers/cursor/cursor-tool-continuation.test.ts` and `tests/server/api-debug.test.ts`.

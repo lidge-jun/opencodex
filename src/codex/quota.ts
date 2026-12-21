@@ -18,7 +18,7 @@ import { CodexQuotaHistory, QUOTA_HISTORY_LIMITS, type QuotaHistoryWindow } from
 import { isPoolQuotaWriterLive, poolQuotaHistoryIdentity, poolQuotaHistoryIdentityOf } from "./account-store";
 import type { CodexAccountCredentialRecord } from "../types";
 import { detectWeeklyWindowConflicts, type WeeklyWindowConflict } from "./quota-window-conflict";
-import { CODEX_EXHAUSTED_USAGE_PERCENT, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT, hasSpendableCodexCredits, resetAtToMs } from "./quota-types";
+import { CODEX_EXHAUSTED_USAGE_PERCENT, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT, hasSpendableCodexCredits, resetAtToMs, validResetAtToMs } from "./quota-types";
 import type { PoolQuotaWriter, StoredAccountQuota, WhamUsageResponse, WhamUsageWindow } from "./quota-types";
 
 export type { StoredAccountQuota, WhamUsageResponse } from "./quota-types";
@@ -42,6 +42,8 @@ type QuotaDiskFile = {
 type MainPolicyQuota = { identityKey: string; quota: StoredAccountQuota };
 /** Fresh WHAM topology proof is consumed by the merge, never retained in a cache or DTO. */
 type MainPolicyQuotaObservation = Omit<StoredAccountQuota, "updatedAt"> & { shortWindowAbsent?: true; monthlyWindowAbsent?: true };
+// Keep topology metadata out of the public policy-observation shape.
+const shortOnlyTopology = new WeakMap<object, boolean>();
 let mainPolicyQuota: MainPolicyQuota | null = null;
 /**
  * When each main policy usage window was last measured in this process (#8113). A window's time
@@ -95,6 +97,17 @@ const WEEKLY_WINDOW_MIN_MINUTES = WEEKLY_WINDOW_MIN_SECONDS / 60;
 export { resetAtToMs };
 
 const accountQuota = new Map<string, StoredAccountQuota>();
+// Bind proof to the credential incarnation, not just the slot ID; never persist it.
+type ShortOnlyProof = { observedAt: number; mainWriter?: MainQuotaWriter; poolIdentity?: string };
+const shortOnlyProofs = new Map<string, ShortOnlyProof>();
+// Dispatch sequence of the newest read whose topology revoked short-only proof. An earlier-dispatched
+// read still publishes its measurement but cannot re-establish the proof that newer read withdrew.
+const shortOnlyRevokedAtSequence = new Map<string, number>();
+function shortOnlyProofIsLive(accountId: string, proof: ShortOnlyProof): boolean {
+  return accountId === MAIN_CODEX_ACCOUNT_ID
+    ? proof.mainWriter !== undefined && isMainQuotaWriterLive(proof.mainWriter)
+    : proof.poolIdentity !== undefined && poolQuotaHistoryIdentity(accountId) === proof.poolIdentity;
+}
 const quotaHistory = new CodexQuotaHistory();
 let lastReconciledGeneration = 0;
 let liveAccountIds = new Set<string>();
@@ -213,8 +226,21 @@ function normalizeResetAt(value: unknown): number | undefined {
     : typeof value === "string" && value.trim() !== ""
       ? Number(value)
       : undefined;
-  if (typeof numeric !== "number" || !Number.isFinite(numeric) || numeric < 0) return undefined;
-  return numeric;
+  return validResetAtToMs(numeric) === undefined ? undefined : numeric;
+}
+
+const RESET_AT_FIELDS = ["weeklyResetAt", "monthlyResetAt", "shortResetAt"] as const;
+
+/** Preserve a quota reading while treating unrepresentable reset clocks as unknown. */
+function withoutInvalidResetTimes<T extends Omit<StoredAccountQuota, "updatedAt"> | StoredAccountQuota | null>(quota: T): T {
+  if (!quota) return quota;
+  let sanitized: Omit<StoredAccountQuota, "updatedAt"> | StoredAccountQuota = quota;
+  for (const field of RESET_AT_FIELDS) {
+    if (quota[field] === undefined || validResetAtToMs(quota[field]) !== undefined) continue;
+    if (sanitized === quota) sanitized = { ...quota };
+    delete sanitized[field];
+  }
+  return sanitized as T;
 }
 
 function hasKnownQuotaValue(quota: Omit<StoredAccountQuota, "updatedAt">): boolean {
@@ -395,6 +421,7 @@ function snapshotHasCredits(quota: Omit<StoredAccountQuota, "updatedAt">): boole
  * Publish parsed display quota and separately validated policy evidence after writer checks.
  * A null policy observation retains only the matching main identity's previous evidence;
  * transient replacement markers are consumed during merging and never enter stored snapshots.
+ * Returns whether a writer-validated WHAM topology contradiction was accepted, even without quota.
  */
 export function setAccountQuotaFromParsed(
   accountId: string,
@@ -410,13 +437,30 @@ export function setAccountQuotaFromParsed(
   decisionObservationPartial = true,
   // Advisory publication is explicit opt-in evidence: display or policy data never becomes it by default.
   decisionRaw: Omit<StoredAccountQuota, "updatedAt"> | null = null,
-): void {
-  quota = withoutRetiredCodexQuota(quota);
-  policyQuota = withoutRetiredCodexQuota(policyQuota);
-  if (!quota || (!snapshotHasUsage(quota) && !snapshotHasCredits(quota))) return;
-  if (!mayCommitAccountQuota(accountId, writerGeneration)) return;
+  // Topology can contradict short-only proof even when no percentage is readable.
+  wham?: { data: WhamUsageResponse; poolWriter?: PoolQuotaWriter; dispatchSequence?: number },
+): boolean {
+  const shortOnlyObservation = policyQuota && shortOnlyTopology.get(policyQuota);
+  if (!mayCommitAccountQuota(accountId, writerGeneration)) return false;
   const isMain = accountId === MAIN_CODEX_ACCOUNT_ID;
-  if (isMain && mainWriter && !isMainQuotaWriterLive(mainWriter)) return;
+  if (isMain && mainWriter && !isMainQuotaWriterLive(mainWriter)) return false;
+  const topologyWriter = wham?.poolWriter ?? historyEvidence?.writer;
+  const mayRevokeTopology = isMain ? mainWriter !== undefined
+    : topologyWriter ? topologyWriter.accountId === accountId && isPoolQuotaWriterLive(topologyWriter) : !poolRequest;
+  const acceptedTopology = !!wham && mayRevokeTopology && whamContradictsShortOnly(wham.data);
+  if (acceptedTopology) {
+    shortOnlyProofs.delete(accountId);
+    const sequence = wham.dispatchSequence;
+    if (sequence !== undefined && sequence > (shortOnlyRevokedAtSequence.get(accountId) ?? -1)) {
+      shortOnlyRevokedAtSequence.set(accountId, sequence);
+    }
+  }
+  const revokedSequence = shortOnlyRevokedAtSequence.get(accountId);
+  const predatesRevocation = wham?.dispatchSequence !== undefined && revokedSequence !== undefined
+    && wham.dispatchSequence < revokedSequence;
+  quota = withoutInvalidResetTimes(withoutRetiredCodexQuota(quota));
+  policyQuota = withoutInvalidResetTimes(withoutRetiredCodexQuota(policyQuota));
+  if (!quota || (!snapshotHasUsage(quota) && !snapshotHasCredits(quota))) return acceptedTopology;
   hydrateAccountQuotasFromDisk();
   const legacyExisting = accountQuota.get(accountId);
   const updatedAt = Date.now();
@@ -444,6 +488,16 @@ export function setAccountQuotaFromParsed(
     ...(mayRetireShort && policyQuota?.monthlyWindowAbsent === true ? { monthlyWindowAbsent: true as const } : {}),
   };
   const next = mergeAccountQuota(displayQuota, legacyExisting, updatedAt);
+  // Contradictory topology revokes proof even when long-window usage could not be parsed.
+  const proof = shortOnlyProofs.get(accountId);
+  if (snapshotHasWeekly(next) || snapshotHasMonthly(next) || snapshotHasCustom(next)
+    || (shortOnlyObservation === false && (isMain || mayRevokeTopology))) {
+    shortOnlyProofs.delete(accountId);
+  } else if (mayRetireShort && shortOnlyObservation === true && !predatesRevocation) {
+    shortOnlyProofs.set(accountId, { observedAt: updatedAt,
+      ...(isMain ? { mainWriter } : { poolIdentity: historyEvidence?.writer.historyIdentity ?? poolQuotaHistoryIdentity(accountId) }),
+    });
+  } else if (proof && !shortOnlyProofIsLive(accountId, proof)) shortOnlyProofs.delete(accountId);
   accountQuota.set(accountId, next);
   if (isMain) {
     if (mainWriter && policyQuota && snapshotHasUsage(policyQuota)) {
@@ -485,6 +539,7 @@ export function setAccountQuotaFromParsed(
     if (!isMain && policyQuota && livePoolEvidence) observeCodexLowQuota(accountId, policyQuota);
     notifyCodexQuotaSnapshot(accountId, next);
   }
+  return acceptedTopology;
 }
 
 /**
@@ -498,8 +553,8 @@ function mergeAccountQuota(
   updatedAt: number,
   policyEvidence = false,
 ): StoredAccountQuota {
-  quota = withoutRetiredCodexQuota(quota) ?? {};
-  existing = withoutRetiredCodexQuota(existing ?? null) ?? undefined;
+  quota = withoutInvalidResetTimes(withoutRetiredCodexQuota(quota)) ?? {};
+  existing = withoutInvalidResetTimes(withoutRetiredCodexQuota(existing ?? null)) ?? undefined;
   const next: StoredAccountQuota = { updatedAt };
   const creditsOnly = snapshotHasCredits(quota) && !snapshotHasUsage(quota);
   // An explicit empty/invalid credits summary retracts the old balance. Partial headers
@@ -914,10 +969,12 @@ export function updateAccountQuota(
   if (nextWeekly !== undefined) {
     quota.weeklyPercent = nextWeekly;
     if (nextWeeklyResetAt !== undefined) quota.weeklyResetAt = nextWeeklyResetAt;
+    else if (weeklyResetAt !== undefined) delete quota.weeklyResetAt;
   }
   if (nextMonthly !== undefined) {
     quota.monthlyPercent = nextMonthly;
     if (nextMonthlyResetAt !== undefined) quota.monthlyResetAt = nextMonthlyResetAt;
+    else if (monthlyResetAt !== undefined) delete quota.monthlyResetAt;
     // A caller-supplied monthly value arrives without window provenance, so it REPLACES the
     // proven reading and must not inherit its flag — otherwise an unproven number would be
     // treated as governing evidence.
@@ -956,9 +1013,11 @@ function readMainPolicyQuota(value: unknown): MainPolicyQuota | null {
       quota[field] = number;
     }
   }
-  for (const field of [
-    "weeklyResetAt", "monthlyResetAt", "shortResetAt", "shortObservedAt", "shortWindowSeconds", "resetCredits",
-  ] as const) {
+  for (const field of RESET_AT_FIELDS) {
+    const number = raw[field];
+    if (typeof number === "number" && validResetAtToMs(number) !== undefined) quota[field] = number;
+  }
+  for (const field of ["shortObservedAt", "shortWindowSeconds", "resetCredits"] as const) {
     const number = raw[field];
     if (typeof number === "number" && Number.isFinite(number) && number >= 0) quota[field] = number;
   }
@@ -1000,7 +1059,7 @@ function hydrateAccountQuotasFromDisk(): void {
     for (const [accountId, quota] of Object.entries(parsed.quotas)) {
       if (!quota || typeof quota !== "object" || typeof quota.updatedAt !== "number") continue;
       if (now - quota.updatedAt > QUOTA_DISK_MAX_AGE_MS) continue;
-      const retained = withoutRetiredCodexQuota(quota);
+      const retained = withoutInvalidResetTimes(withoutRetiredCodexQuota(quota));
       if (!retained) continue;
       if (!accountQuota.has(accountId)) accountQuota.set(accountId, retained);
     }
@@ -1043,7 +1102,12 @@ function schedulePersistAccountQuotas(): void {
 
 export function getAccountQuota(accountId: string): StoredAccountQuota | null {
   hydrateAccountQuotasFromDisk();
-  return accountQuota.get(accountId) ?? null;
+  const quota = accountQuota.get(accountId);
+  if (!quota) return null;
+  const proof = shortOnlyProofs.get(accountId);
+  if (proof && shortOnlyProofIsLive(accountId, proof)) return { ...quota, shortOnlyObservedAt: proof.observedAt };
+  // A persisted snapshot alone cannot establish the current credential identity.
+  return quota.shortOnlyObservedAt === undefined ? quota : { ...quota, shortOnlyObservedAt: undefined };
 }
 
 /** No physical-auth reads; unrelated legacy quota consumers cannot mutate this evidence. */
@@ -1127,12 +1191,15 @@ export function clearAccountQuota(accountId?: string): void {
   if (accountId) {
     hydrateAccountQuotasFromDisk();
     accountQuota.delete(accountId);
+    shortOnlyProofs.delete(accountId);
     if (accountId === MAIN_CODEX_ACCOUNT_ID) { mainPolicyQuota = null; mainPolicyUsageObservation = undefined; }
     schedulePersistAccountQuotas();
     forgetCodexQuotaBaseline(accountId);
     return;
   }
   accountQuota.clear();
+  shortOnlyProofs.clear();
+  shortOnlyRevokedAtSequence.clear();
   forgetCodexQuotaBaseline();
   { mainPolicyQuota = null; mainPolicyUsageObservation = undefined; }
   diskHydrated = false;
@@ -1157,6 +1224,7 @@ export function reconcileCodexQuotaAccounts(context: GenerationContext): number 
   for (const accountId of accountQuota.keys()) {
     if (context.codexAccountIds.has(accountId)) continue;
     accountQuota.delete(accountId);
+    shortOnlyProofs.delete(accountId);
     removed += 1;
   }
   liveAccountIds = new Set(context.codexAccountIds);
@@ -1192,7 +1260,7 @@ export function parseMainPolicyUsageQuota(data: WhamUsageResponse): MainPolicyQu
     || parseGroupUsagePercent(individualLimit?.used_percent) === null) return null;
   const quota = filterMainPolicyMonthlyQuota(parseUsageQuota(data), isThirtyDayOnlyCodexPlan(data.plan_type));
   // #8596: a complete, allowed main read retires a carried monthly tuple under the pool proof (#8067).
-  return quota ? withWhamMonthlyWindowAbsence(data, withWhamShortWindowAbsence(data, quota)) : null;
+  return quota ? withWhamLongWindowAbsence(data, withWhamMonthlyWindowAbsence(data, withWhamShortWindowAbsence(data, quota))) : null;
 }
 
 /** Derive absence from complete WHAM topology without changing the display quota. */
@@ -1229,8 +1297,11 @@ export function poolWhamPolicyObservation(
   data: WhamUsageResponse, quota: Omit<StoredAccountQuota, "updatedAt"> | null,
 ): MainPolicyQuotaObservation | null {
   if (!quota || !isValidWhamHistoryObservation(data)) return null;
-  if (data.rate_limit?.allowed === false || hasMalformedWhamReading(data)) return quota;
-  return withWhamMonthlyWindowAbsence(data, withWhamShortWindowAbsence(data, quota));
+  if (data.rate_limit?.allowed === false || hasMalformedWhamReading(data)) {
+    shortOnlyTopology.set(quota, false);
+    return quota;
+  }
+  return withWhamLongWindowAbsence(data, withWhamMonthlyWindowAbsence(data, withWhamShortWindowAbsence(data, quota)));
 }
 
 /** Retirement releases a block, so a present reading that does not parse is not "unknown". */
@@ -1264,6 +1335,28 @@ function withWhamMonthlyWindowAbsence(
   return !isExplicitMonthlyWindow(primary) && !isExplicitMonthlyWindow(secondary) && tertiary == null
     ? { ...observation, monthlyWindowAbsent: true }
     : observation;
+}
+
+function withWhamLongWindowAbsence(data: WhamUsageResponse, quota: MainPolicyQuotaObservation): MainPolicyQuotaObservation {
+  const rate = data.rate_limit;
+  const additional = data.additional_rate_limits;
+  if (rate?.allowed === true && isExplicitShortWindow(rate.primary_window)
+    && normalizeUsagePercent(rate.primary_window?.used_percent) !== undefined
+    && rate.secondary_window === null && rate.tertiary_window === null
+    && (additional === undefined || (Array.isArray(additional) && additional.length === 0))) {
+    shortOnlyTopology.set(quota, true);
+    return quota;
+  }
+  if (whamContradictsShortOnly(data)) shortOnlyTopology.set(quota, false);
+  return quota;
+}
+
+function whamContradictsShortOnly(data: WhamUsageResponse): boolean {
+  const rate = data.rate_limit;
+  const additional = data.additional_rate_limits;
+  return rate?.allowed === false || isExplicitLongWindow(rate?.primary_window)
+    || rate?.secondary_window != null || rate?.tertiary_window != null
+    || (additional !== undefined && (!Array.isArray(additional) || additional.length > 0));
 }
 
 function isMeasuredLongWindow(window: WhamUsageWindow | null | undefined): boolean {
@@ -1312,6 +1405,11 @@ export function parseWhamCredits(data: WhamUsageResponse): CodexCredits | null |
  * separately. Return null when no usage window or credit observation/retraction is available.
  */
 export function parseUsageQuota(data: WhamUsageResponse): Omit<StoredAccountQuota, "updatedAt"> | null {
+  return parseObservedUsageQuota(data, Date.now());
+}
+
+/** A Team balance lookup can finish later than the WHAM windows it enriches. */
+export function parseObservedUsageQuota(data: WhamUsageResponse, windowObservedAt: number): Omit<StoredAccountQuota, "updatedAt"> | null {
   const resetCredits = typeof data.rate_limit_reset_credits?.available_count === "number"
     ? data.rate_limit_reset_credits.available_count
     : undefined;
@@ -1358,7 +1456,7 @@ export function parseUsageQuota(data: WhamUsageResponse): Omit<StoredAccountQuot
           short: undefined,
           weekly: undefined,
           monthly: individualLimit.reset_at,
-        }, Date.now());
+        }, windowObservedAt);
       }
       return hasKnownQuotaValue(quota) || snapshotHasCredits(quota) ? quota : null;
     }
@@ -1428,7 +1526,7 @@ export function parseUsageQuota(data: WhamUsageResponse): Omit<StoredAccountQuot
     short: primaryWindow?.reset_at,
     weekly: primaryIsMonthly || weeklyCandidatePercent === undefined ? secondaryWindow?.reset_at : primaryWindow?.reset_at,
     monthly: primaryIsMonthly && primaryPercent !== undefined ? primaryWindow?.reset_at : tertiaryWindow?.reset_at,
-  }, Date.now());
+  }, windowObservedAt);
   return hasKnownQuotaValue(quota) || snapshotHasCredits(quota) ? quota : null;
 }
 

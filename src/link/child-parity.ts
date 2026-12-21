@@ -13,6 +13,7 @@
  * minute later).
  */
 import { CODEX_SETTINGS_DIGEST_PATTERN } from "./codex-settings";
+import { CODEX_ROUTING_DIGEST_PATTERN } from "./codex-routing";
 import { LINK_MANAGEMENT_PREFIX } from "./management-routes";
 import { parseRouteClientOutcomes, ROUTE_INTENT_DIGEST_PATTERN, routeClientOutcomesForPeer, type RouteClientOutcome } from "./route-intent";
 
@@ -36,6 +37,11 @@ export interface LinkChildParityReport {
   appliedCodexSettingsDigest: string | null;
   appliedRouteIntentDigest?: string | null;
   routeClientOutcomes?: RouteClientOutcome[];
+  /**
+   * codexRoutingDigest of the routing document the Child applied (src/link/codex-routing.ts). Sent only by a Child
+   * that read the document from this Home; absent from every older report.
+   */
+  appliedCodexRoutingDigest?: string;
   /**
    * Increases with every report this runtime process sends. With `runtimeStartedAt` it orders
    * reports, so a late POST from an older runtime or an earlier send never replaces a newer one.
@@ -72,7 +78,9 @@ function exactKeys(value: unknown, keys: readonly string[]): value is Record<str
 export function parseLinkChildParityReport(value: unknown): LinkChildParityReport | null {
   const base = ["linkId", "lastApplyAt", "runtimeStartedAt", "appliedCodexSettingsDigest", "sequence"];
   const extended = [...base, "appliedRouteIntentDigest", "routeClientOutcomes"];
-  if (!exactKeys(value, base) && !exactKeys(value, extended)) return null;
+  const routing = "appliedCodexRoutingDigest";
+  if (!exactKeys(value, base) && !exactKeys(value, extended)
+    && !exactKeys(value, [...base, routing]) && !exactKeys(value, [...extended, routing])) return null;
   const { linkId, lastApplyAt, runtimeStartedAt, appliedCodexSettingsDigest: digest, sequence } = value;
   if (typeof linkId !== "string" || !LINK_ID.test(linkId)) return null;
   if (lastApplyAt !== null && !isEpochMs(lastApplyAt)) return null;
@@ -89,7 +97,13 @@ export function parseLinkChildParityReport(value: unknown): LinkChildParityRepor
     if (!outcomes) return null;
     route = { appliedRouteIntentDigest: routeDigest, routeClientOutcomes: routeClientOutcomesForPeer(outcomes) };
   }
-  return { linkId, lastApplyAt, runtimeStartedAt, appliedCodexSettingsDigest: digest, sequence, ...route };
+  let applied: Pick<LinkChildParityReport, "appliedCodexRoutingDigest"> = {};
+  if (Object.hasOwn(value, routing)) {
+    const routingDigest = value[routing];
+    if (typeof routingDigest !== "string" || !CODEX_ROUTING_DIGEST_PATTERN.test(routingDigest)) return null;
+    applied = { appliedCodexRoutingDigest: routingDigest };
+  }
+  return { linkId, lastApplyAt, runtimeStartedAt, appliedCodexSettingsDigest: digest, sequence, ...route, ...applied };
 }
 
 export interface LinkChildParityStore {
@@ -99,11 +113,16 @@ export interface LinkChildParityStore {
    */
   record(report: LinkChildParityReport, currentLinkIds: ReadonlySet<string>): boolean;
   get(linkId: string): LinkChildParity;
+  /**
+   * The routing digest the link's last kept report carried, or null. Kept apart from get(), whose rows every status
+   * reader sees: an older ocx link status validates those rows key by key.
+   */
+  appliedRouting(linkId: string): string | null;
   clear(): void;
 }
 
 export function createLinkChildParityStore(now: () => number = Date.now): LinkChildParityStore {
-  const reports = new Map<string, LinkChildParity & { sequence: number }>();
+  const reports = new Map<string, LinkChildParity & { sequence: number; routing: string | null }>();
   return {
     record(report, currentLinkIds) {
       for (const id of reports.keys()) if (!currentLinkIds.has(id)) reports.delete(id);
@@ -121,15 +140,17 @@ export function createLinkChildParityStore(now: () => number = Date.now): LinkCh
         }),
         reportedAt: now(),
         sequence: report.sequence,
+        routing: report.appliedCodexRoutingDigest ?? null,
       });
       return true;
     },
     get(linkId) {
       const kept = reports.get(linkId);
       if (!kept) return { ...EMPTY_LINK_CHILD_PARITY };
-      const { sequence: _sequence, ...parity } = kept;
+      const { sequence: _sequence, routing: _routing, ...parity } = kept;
       return { ...parity, ...(parity.routeClientOutcomes === undefined ? {} : { routeClientOutcomes: routeClientOutcomesForPeer(parity.routeClientOutcomes) }) };
     },
+    appliedRouting(linkId) { return reports.get(linkId)?.routing ?? null; },
     clear() { reports.clear(); },
   };
 }

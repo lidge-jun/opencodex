@@ -264,6 +264,16 @@ test.each([["127.0.0.1", "0.0.0.0"], ["::1", "::"]])(
   },
 );
 
+test.each(["127.0.0.1", "::1"])("mirrored WSL keeps the DNS port unknown after a timeout on %s", async hostname => {
+  const binds: string[] = [];
+  const opts = wslStartup(hostname, "mirrored", {
+    configFn: () => ({ port: 53, hostname }),
+    bindProofFn: async address => { binds.push(address); return true; },
+  });
+  expect(await observeProxyLiveness(opts)).toEqual({ kind: "unknown", live: null });
+  expect(binds).toEqual([]);
+});
+
 test("mirrored WSL startup accepts the reporter's split: ::1 refused, 127.0.0.1 connect timeout (#9416)", async () => {
   const binds: string[] = [];
   const opts = wslStartup("127.0.0.1", "mirrored", {

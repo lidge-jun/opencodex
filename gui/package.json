@@ -42,7 +42,7 @@
     "react-refresh": "^0.18.0",
     "tailwindcss": "^4.3.3",
     "typescript": "~6.0.2",
-    "vite": "^8.2.4"
+    "vite": "~8.2.6"
   },
   "overrides": {
     "brace-expansion": "5.0.9",

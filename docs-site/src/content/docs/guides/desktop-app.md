@@ -331,8 +331,23 @@ When the Tauri updater finds a newer app version, a blue dot appears on the macO
 
 In the desktop app, choose the dashboard's update button to open the app's update page.
 There you can check again, install a pending signed update, or return to the dashboard.
-The same install action is available from the tray menu. If installation fails, the
-pending update remains available for retry. The app also brings back the proxy it stopped for
+You can also install from the tray menu. If installation fails, reopen the menu.
+**Retry update** shows the version and the reason the attempt stopped. Checking again
+keeps the reason visible while the same update is available.
+If the runtime does not stop, the tray and update page show one fixed reason instead of raw
+diagnostics. Recognized reasons are: Windows denied stopping the service (run `ocx stop` from an
+elevated terminal), the safe stop budget was too small (retry `ocx stop` from a terminal), a
+service wrapper started outside the service, unreadable service state, or another program holding
+the runtime's port. Any other failure reports “the runtime did not stop” instead of raw details.
+If a service wrapper started outside the service, end it first. Then, in a session with a tray icon,
+choose **Stop proxy** in the tray menu and select **Install update** again; a plain retry can meet
+the runtime the app has already brought back. Without a tray icon, there is no tray Stop control:
+use the terminal update command described below to finish the update without the app window. If it
+exits 0, complete any Windows restart it requests, then quit and reopen the Desktop app to load the
+updated version. If it exits 2, follow the recovery action it reports, then check the running version
+with `ocx status`; once recovery succeeds, quit and reopen the Desktop app.
+AppImage installations have no `ocx update --desktop` path; use the app's own updater only.
+The app also brings back the proxy it stopped for
 the install, so a failed update does not leave Codex without one. This page also works on Linux when the
 desktop has no tray icon. A normal browser dashboard manages the package installation
 on that proxy instead.
@@ -361,8 +376,9 @@ one answering. Add `--check` to only report what is
 published, what is running and whether this account can install, and `--json` for a
 machine-readable result. Exit code 0 means done or already current; 1 means nothing was installed;
 2 means the update is installed but the old proxy is still running (or Windows must restart
-first); 3 means the outcome needs a look (an installer that did not finish in time, or an
-interrupted update); 77 means this account lacks the rights to install. A proxy started from
+first); 3 means the outcome needs a look (an installer that did not finish in time, an interrupted
+update, a `dpkg` failure, or a version that could not be confirmed as installed); 77 means this
+account lacks the rights to install. A proxy started from
 another installation is never stopped; the message names it and says how to restart it. The tray
 app itself keeps running its previous version until you quit and reopen it. An AppImage is updated
 by the app's own updater only.

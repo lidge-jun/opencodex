@@ -156,30 +156,28 @@ test.each(["startIdleWindows", "creditsLast"] as const)("config validation accep
   if (!invalid.ok) expect(invalid.error).toContain(`codexPool.${key}`);
 });
 
-test("a malformed Ultra Fast account list disables only Ultra Fast Pool dispatch on load", () => {
-  const config = {
-    ...candidate(undefined),
-    port: 12345,
-    ultraFastTier: true,
-    apiKeys: [{ id: "preserved", name: "preserved", key: "fixture-key", createdAt: "2026-01-01" }],
-  };
-  for (const ultraFastAccountIds of ["pool-b", ["pool-b", ""], null]) {
-    const raw = { ...config, ultraFastAccountIds };
+test("Ultra Fast account lists salvage intent and report changes without values", () => {
+  const cases: Array<[unknown, string[] | undefined, boolean, boolean]> = [
+    [undefined, undefined, false, true], [[], [], false, true], [["pool-b"], ["pool-b"], false, true],
+    [null, [], true, false], ["   ", [], true, false], [["   "], [], true, false],
+    [[1, {}], [], true, false], [42, [], true, false], [{}, [], true, false],
+    [" pool-b ", ["pool-b"], true, false], [[" pool-b ", "pool-b", 1, ""], ["pool-b"], true, false],
+    [["pool-b", "pool-b"], ["pool-b"], true, true],
+  ];
+  for (const [value, expected, warning, valid] of cases) {
+    const raw = { ...candidate(undefined), ultraFastAccountIds: value };
     writeFileSync(getConfigPath(), JSON.stringify(raw));
-    expect(loadConfig()).toMatchObject({
-      port: config.port,
-      providers: { xai: { note: "keep me" } },
-      apiKeys: config.apiKeys,
-      ultraFastTier: true,
-      ultraFastAccountIds: [],
-    });
-    expect(validateConfigCandidate(raw)).toMatchObject({ ok: false, error: expect.stringContaining("ultraFastAccountIds") });
-  }
-  for (const ultraFastAccountIds of [undefined, [], ["pool-b"]]) {
-    const raw = { ...config, ultraFastAccountIds };
-    writeFileSync(getConfigPath(), JSON.stringify(raw));
-    expect(loadConfig().ultraFastAccountIds).toEqual(ultraFastAccountIds);
-    expect(validateConfigCandidate(raw).ok).toBe(true);
+    expect(loadConfig().ultraFastAccountIds).toEqual(expected);
+    for (const routingProfiles of [undefined, { bad: { candidates: [] } }]) {
+      writeFileSync(getConfigPath(), JSON.stringify({ ...raw, routingProfiles }));
+      const diagnostics = readConfigDiagnostics({ passive: true });
+      expect(diagnostics.source).toBe(routingProfiles ? "fallback" : "file");
+      expect(diagnostics.config.ultraFastAccountIds).toEqual(expected);
+      const warnings = diagnostics.warnings?.filter(w => w.startsWith("ultraFastAccountIds")) ?? [];
+      expect(warnings.length > 0).toBe(warning);
+      expect(warnings.join(" ")).not.toContain("pool-b");
+    }
+    expect(validateConfigCandidate(raw).ok).toBe(valid);
   }
 });
 
@@ -329,7 +327,11 @@ test("model capability writes stay strict while load preserves independent restr
 test("model capabilities round-trip all explicit axes without expanding inference", () => {
   const raw = { ...candidate(undefined), providers: { xai: {
     ...candidate(undefined).providers.xai,
-    modelCapabilities: { ModelA: { inputModalities: ["text", "image"], contextTier: "long_context", video: { processing: "agentic" }, supportsReasoning: true, supportsThinkingToggle: true, supportsReasoningEffort: false, defaultThinkingEnabled: false } },
+    modelCapabilities: { ModelA: {
+      inputModalities: ["text", "image"], contextTier: "long_context", video: { processing: "agentic" },
+      supportsReasoning: true, supportsThinkingToggle: true, supportsReasoningEffort: false, defaultThinkingEnabled: false,
+      responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: true,
+    } },
   } } };
   const validated = validateConfigCandidate(raw);
   expect(validated.ok).toBe(true);

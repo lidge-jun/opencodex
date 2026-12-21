@@ -63,9 +63,10 @@ olsun veya olmasın, atomik `web_search` kararı için yalnızca arama kararı
 olayları (araç çağrıları ve ilk araç çağrısı sınırından sonraki her şey)
 arabelleğe alınmış olarak kalır.
 
-Enjekte edilen sonuç, güvenilmeyen bir veri sınırına sarılır, uzunlukla
-sınırlandırılır ve kaynak URL'ye göre tekilleştirilir. Yapılandırılmış çıktı
-turlarında (`json_schema` / `json_object`), düzyazı yerine kompakt JSON olarak
+opencodex arama sonuçlarını güvenilmeyen veri olarak işaretler ve uzunluklarını sınırlar.
+Birlikte işlenen sorguların sonuçlarında aynı URL birden fazla kez görünebilir. Bu sorgular için
+ayrıca oluşturulan kaynak listesinde her URL yalnızca bir kez yer alır. Yapılandırılmış çıktı
+turlarında (`json_schema` / `json_object`) sonuçlar kompakt JSON olarak
 teslim edilir. Salt metin yönlendirilen modeller için arama modeline ilgili
 görselleri kelimelerle açıklaması ve kaynak URL'lerini eklemesi de söylenir.
 

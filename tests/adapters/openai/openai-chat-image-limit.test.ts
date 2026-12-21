@@ -1,18 +1,28 @@
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
 import { readFileSync } from "node:fs";
-import { limitMistralChatImages, mistralMaxImages, MISTRAL_DEFAULT_MAX_IMAGES } from "../../src/adapters/openai-chat/mistral-image-limit";
-import { buildOpenAIChatPassthroughRequest } from "../../src/adapters/openai-chat/passthrough";
-import { handleResponses } from "../../src/server/responses/core";
-import { providerConfigSeed } from "../../src/providers/derive";
-import { getProviderRegistryEntry } from "../../src/providers/registry";
-import { resetProviderRequestPacingForTest } from "../../src/providers/request-pacing";
-import type { OcxConfig, OcxProviderConfig } from "../../src/types";
-import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
-import { repoPath } from "../helpers/repo-root";
+import { chatMaxImages, MISTRAL_DEFAULT_MAX_IMAGES, prepareChatImages } from "../../../src/adapters/openai-chat/image-limit";
+import { buildOpenAIChatPassthroughRequest } from "../../../src/adapters/openai-chat/passthrough";
+import { handleResponses } from "../../../src/server/responses/core";
+import { providerConfigSeed } from "../../../src/providers/derive";
+import { getProviderRegistryEntry } from "../../../src/providers/registry";
+import { resetProviderRequestPacingForTest } from "../../../src/providers/request-pacing";
+import type { OcxConfig, OcxProviderConfig } from "../../../src/types";
+import * as destinationPolicy from "../../../src/lib/destination-policy";
+import { acquireOwnedSpendHome } from "../../helpers/owned-spend-home";
+import { repoPath } from "../../helpers/repo-root";
 
 const mistral = (overrides: Partial<OcxProviderConfig> = {}): OcxProviderConfig =>
   ({ ...providerConfigSeed(getProviderRegistryEntry("mistral")!), apiKey: "test-mistral-images", ...overrides });
 const image = (n: number) => ({ type: "image_url", image_url: { url: `data:image/png;base64,${Buffer.from(`image-${n}`).toString("base64")}` } });
+/** A self-hosted OpenAI-compatible Chat server, such as vLLM behind its own hostname. */
+const gateway = (overrides: Partial<OcxProviderConfig> = {}): OcxProviderConfig =>
+  ({ adapter: "openai-chat", baseUrl: "https://vllm.example/v1", apiKey: "test-gateway-images", ...overrides });
+const capped = { modelCapabilities: { "vision-model": { maxImagesPerRequest: 16 } } };
+/** The `detail` of every image part left in Chat messages, oldest first. */
+function details(messages: unknown): unknown[] {
+  return (messages as Array<{ content: unknown }>).flatMap(message => Array.isArray(message.content)
+    ? message.content.filter(part => part.type === "image_url").map(part => part.image_url.detail) : []);
+}
 /** Image numbers left in Chat messages, oldest first. */
 function kept(messages: unknown): number[] {
   return (messages as Array<{ content: unknown }>).flatMap(message => Array.isArray(message.content)
@@ -30,18 +40,18 @@ function messages(count: number): unknown[] {
   return out;
 }
 
-describe("Mistral image count limit", () => {
+describe("Chat image count limit and detail", () => {
   test("messages at or under the cap, other destinations and malformed shapes are returned as they are", () => {
     const atCap = messages(8);
-    expect(limitMistralChatImages(atCap, mistral(), "mistral-medium-latest")).toBe(atCap);
+    expect(prepareChatImages(atCap, mistral(), "mistral-medium-latest")).toBe(atCap);
     const many = messages(21);
-    expect(limitMistralChatImages(many, mistral({ baseUrl: "https://gateway.example/v1" }), "mistral-medium-latest")).toBe(many);
-    expect(limitMistralChatImages("not messages", mistral(), "mistral-medium-latest")).toBe("not messages");
+    expect(prepareChatImages(many, mistral({ baseUrl: "https://gateway.example/v1" }), "mistral-medium-latest")).toBe(many);
+    expect(prepareChatImages("not messages", mistral(), "mistral-medium-latest")).toBe("not messages");
     const malformed = [null, "text", { role: "user", content: "plain" }, { role: "user", content: [null, { type: "image_url" }] }];
-    expect((limitMistralChatImages(malformed, mistral(), "mistral-medium-latest") as typeof malformed).slice(0, 3)).toEqual(malformed.slice(0, 3));
+    expect((prepareChatImages(malformed, mistral(), "mistral-medium-latest") as typeof malformed).slice(0, 3)).toEqual(malformed.slice(0, 3));
 
     const manyMalformed = [{ role: "user", content: Array.from({ length: 10_000 }, () => ({ type: "image_url" })) }];
-    const sanitized = limitMistralChatImages(manyMalformed, mistral(), "mistral-medium-latest") as typeof manyMalformed;
+    const sanitized = prepareChatImages(manyMalformed, mistral(), "mistral-medium-latest") as typeof manyMalformed;
     expect(sanitized[0].content.every(part => part.type === "text")).toBe(true);
     expect(manyMalformed[0].content.every(part => part.type === "image_url")).toBe(true);
   });
@@ -52,7 +62,7 @@ describe("Mistral image count limit", () => {
       ...Array.from({ length: 9 }, (_, n) => ({ type: "image_url", image_url: `https://example.test/${n}.png` })),
     ];
     const history = [{ role: "user", content }];
-    const out = limitMistralChatImages(history, mistral(), "mistral-medium-latest") as typeof history;
+    const out = prepareChatImages(history, mistral(), "mistral-medium-latest") as typeof history;
     expect(out[0].content.slice(0, 20).every(part => part.type === "text")).toBe(true);
     expect(out[0].content[20]).toEqual({
       type: "text", text: "[image omitted: Mistral accepts at most 8 images per request for this model; older images were dropped]",
@@ -61,8 +71,8 @@ describe("Mistral image count limit", () => {
   });
 
   test("does not reintroduce the historical per-image coordinate collection", () => {
-    const source = readFileSync(repoPath("src/adapters/openai-chat/mistral-image-limit.ts"), "utf8");
-    const start = source.indexOf("export function limitMistralChatImages(");
+    const source = readFileSync(repoPath("src/adapters/openai-chat/image-limit.ts"), "utf8");
+    const start = source.indexOf("export function prepareChatImages(");
     expect(start).toBeGreaterThanOrEqual(0);
     // Narrow source oracle for the old images.push({ message, part }) index, not
     // a heap bound: required copy-on-write message/content arrays remain allowed.
@@ -90,7 +100,7 @@ describe("Mistral image count limit", () => {
     Object.freeze(history);
     const before = JSON.stringify(history);
 
-    const out = limitMistralChatImages(history, mistral(), "mistral-medium-latest") as typeof history;
+    const out = prepareChatImages(history, mistral(), "mistral-medium-latest") as typeof history;
     expect(kept(out)).toEqual([9_992, 9_993, 9_994, 9_995, 9_996, 9_997, 9_998, 9_999]);
     expect(out).not.toBe(history);
     expect(out).toHaveLength(history.length);
@@ -116,7 +126,7 @@ describe("Mistral image count limit", () => {
   test("keeps the newest images across turns, names the cap and leaves the history untouched", () => {
     const history = messages(21);
     const before = structuredClone(history);
-    const out = limitMistralChatImages(history, mistral(), "mistral-medium-latest") as Array<{ content: unknown }>;
+    const out = prepareChatImages(history, mistral(), "mistral-medium-latest") as Array<{ content: unknown }>;
     expect(kept(out)).toEqual([13, 14, 15, 16, 17, 18, 19, 20]);
     expect((out[1].content as unknown[])[0]).toEqual({ type: "text", text: "turn 0" });
     expect((out[1].content as unknown[])[1]).toEqual({
@@ -130,15 +140,22 @@ describe("Mistral image count limit", () => {
     const history = messages(8);
     history.push({ role: "tool", tool_call_id: "c1", content: "see below" });
     history.push({ role: "user", content: [{ type: "text", text: "[ocx] image output from the preceding tool result(s):" }, image(8)] });
-    expect(kept(limitMistralChatImages(history, mistral(), "mistral-medium-latest"))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
+    expect(kept(prepareChatImages(history, mistral(), "mistral-medium-latest"))).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
   });
 
   test("declared caps outrank the registry's measured ones, which outrank the documented default", () => {
-    expect(mistralMaxImages(mistral(), "deepseek-v4-1-flash-1017")).toBe(20);
-    expect(mistralMaxImages(mistral(), "mistral-large-4")).toBe(100);
-    expect(mistralMaxImages(mistral(), "mistral-medium-2604")).toBe(MISTRAL_DEFAULT_MAX_IMAGES);
-    expect(mistralMaxImages(mistral({ modelCapabilities: { "deepseek-v4-1-flash-1017": { mistralMaxImages: 4 } } }), "deepseek-v4-1-flash-1017")).toBe(4);
-    expect(mistralMaxImages(mistral(), "constructor")).toBe(MISTRAL_DEFAULT_MAX_IMAGES);
+    expect(chatMaxImages(mistral(), "deepseek-v4-1-flash-1017")).toBe(20);
+    expect(chatMaxImages(mistral(), "mistral-large-4")).toBe(100);
+    expect(chatMaxImages(mistral(), "mistral-medium-2604")).toBe(MISTRAL_DEFAULT_MAX_IMAGES);
+    expect(chatMaxImages(mistral({ modelCapabilities: { "deepseek-v4-1-flash-1017": { mistralMaxImages: 4 } } }), "deepseek-v4-1-flash-1017")).toBe(4);
+    expect(chatMaxImages(mistral(), "constructor")).toBe(MISTRAL_DEFAULT_MAX_IMAGES);
+    expect(chatMaxImages(mistral({ modelCapabilities: { "mistral-large-4": { maxImagesPerRequest: 50 } } }), "mistral-large-4")).toBe(50);
+    expect(chatMaxImages(mistral({ modelCapabilities: { "deepseek-v4-1-flash-1017": { mistralMaxImages: 4, maxImagesPerRequest: 6 } } }),
+      "deepseek-v4-1-flash-1017")).toBe(6);
+    expect(chatMaxImages(gateway(capped), "vision-model")).toBe(16);
+    expect(chatMaxImages(gateway(), "vision-model")).toBeUndefined();
+    expect(chatMaxImages(gateway(capped), "other-model")).toBeUndefined();
+    expect(chatMaxImages(gateway({ modelCapabilities: { "vision-model": { mistralMaxImages: 4 } } }), "vision-model")).toBeUndefined();
   });
 
   test("native Chat replaces missing image references without consuming the valid cap", () => {
@@ -151,7 +168,7 @@ describe("Mistral image count limit", () => {
     expect(sent[0].content.filter((part: { type: string }) => part.type === "image_url")).toHaveLength(8);
     expect(kept(sent)).toEqual([0, 1, 2, 3, 4, 5, 6, 7]);
     expect(JSON.stringify(history)).toBe(before);
-    const other = limitMistralChatImages(history, mistral({ baseUrl: "https://gateway.example/v1" }), "mistral-medium-latest");
+    const other = prepareChatImages(history, mistral({ baseUrl: "https://gateway.example/v1" }), "mistral-medium-latest");
     expect(other).toBe(history);
   });
 
@@ -162,6 +179,57 @@ describe("Mistral image count limit", () => {
     const elsewhere = buildOpenAIChatPassthroughRequest(mistral({ baseUrl: "https://gateway.example/v1" }), { messages: history },
       "deepseek-v4-1-flash-1017", false);
     expect(kept(JSON.parse(elsewhere.body).messages)).toHaveLength(21);
+  });
+
+  test("native Chat Completions to another destination honors a declared cap and omitImageDetail", () => {
+    const history = (messages(21) as Array<{ role: string; content: unknown }>).map(message => Array.isArray(message.content)
+      ? { ...message, content: message.content.map(part => part.type === "image_url"
+        ? { ...part, image_url: { ...part.image_url, detail: "original" } } : part) }
+      : message);
+    const before = JSON.stringify(history);
+    const sent = (provider: OcxProviderConfig) =>
+      JSON.parse(buildOpenAIChatPassthroughRequest(provider, { messages: history }, "vision-model", false).body).messages;
+
+    const both = sent(gateway({ ...capped, omitImageDetail: true }));
+    expect(kept(both)).toEqual(Array.from({ length: 16 }, (_, n) => n + 5));
+    expect(both[1].content[1]).toEqual({
+      type: "text", text: "[image omitted: the provider accepts at most 16 images per request for this model; older images were dropped]",
+    });
+    expect(details(both)).toEqual(Array(16).fill(undefined));
+    expect(details(sent(gateway(capped)))).toEqual(Array(16).fill("original"));
+    const omitOnly = sent(gateway({ omitImageDetail: true }));
+    expect(kept(omitOnly)).toHaveLength(21);
+    expect(details(omitOnly)).toEqual(Array(21).fill(undefined));
+    expect(details(sent(gateway()))).toEqual(Array(21).fill("original"));
+    expect(JSON.stringify(history)).toBe(before);
+  });
+
+  test("translated turns to another destination honor a declared cap and omitImageDetail", async () => {
+    const restoreFetch = globalThis.fetch;
+    const releaseSpend = acquireOwnedSpendHome();
+    const resolved = spyOn(destinationPolicy, "providerDestinationResolvedError").mockResolvedValue(null);
+    const sent: string[] = [];
+    globalThis.fetch = (async (url, init) => {
+      if (String(url) === "https://vllm.example/v1/chat/completions") sent.push(String(init?.body));
+      return Response.json({ object: "error", message: "stop here" }, { status: 400 });
+    }) as typeof fetch;
+    const send = async (provider: OcxProviderConfig) => {
+      const content = Array.from({ length: 21 }, (_, n) => ({ type: "input_image", image_url: image(n).image_url.url, detail: "original" }));
+      const response = await handleResponses(new Request("http://localhost/v1/responses", { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "vllm/vision-model", input: [{ type: "message", role: "user", content }] }) }),
+        { providers: { vllm: provider } } as OcxConfig, { model: "", provider: "" });
+      await response.text();
+      return JSON.parse(sent.at(-1)!).messages;
+    };
+    try {
+      const both = await send(gateway({ ...capped, omitImageDetail: true }));
+      expect(kept(both)).toEqual(Array.from({ length: 16 }, (_, n) => n + 5));
+      expect(details(both)).toEqual(Array(16).fill(undefined));
+      const neither = await send(gateway());
+      expect(kept(neither)).toHaveLength(21);
+      expect(details(neither)).toEqual(Array(21).fill("high"));
+    } finally { globalThis.fetch = restoreFetch; resolved.mockRestore(); resetProviderRequestPacingForTest(); releaseSpend(); }
   });
 
   test("the outbound request honors measured, declared and default caps, also under a custom provider name", async () => {

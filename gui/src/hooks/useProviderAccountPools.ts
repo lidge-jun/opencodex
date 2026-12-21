@@ -46,6 +46,8 @@ export interface OAuthAccount extends AccountQuotaReading {
   autoSwitchThresholdOverride?: number | null;
   autoSwitchThreshold?: number;
   effectiveAutoSwitchThreshold?: number;
+  /** Selection order; present only where the pool can be ordered (Anthropic OAuth). */
+  priority?: number;
   expiresAt?: number;
   plan?: string | null;
   health?: { status: "healthy" | "cooldown" | "reauth_required" | "warning"; reason?: string; until?: string };
@@ -566,47 +568,58 @@ export function useProviderAccountPools(deps: {
     }
   };
 
-  const setAccountThreshold = async (provider: string, account: OAuthAccount, threshold: number | null): Promise<boolean> => {
+  /**
+   * One per-account routing-policy write (usage threshold, selection order). Every such write
+   * shares the same guards: it is refused while a switch, pause or other selection mutation is
+   * in flight, its response is validated before the row is patched, and the roster is re-read
+   * afterwards so the row shows what the server confirmed.
+   */
+  const writeAccountPolicy = async <T,>(provider: string, account: OAuthAccount, write: {
+    path: string; body: Record<string, unknown>;
+    parse: (json: unknown) => T | null; apply: (row: OAuthAccount, result: T) => OAuthAccount;
+    failedKey: "accountPool.autoSwitchUpdateFailed" | "accountPool.priorityUpdateFailed";
+  }): Promise<boolean> => {
     const capture = renderCapture;
     const key = `oauth:${provider}`;
-    if (switchingAccountRef.current.has(provider) || pausingAccountRef.current.has(provider) || selectionMutationsRef.current.has(key)) return false;
+    const label = accountLabel(provider, account);
+    if (switchingAccountRef.current.has(provider) || pausingAccountRef.current.has(provider) || selectionMutationsRef.current.has(key)) {
+      // Another write still owns this pool: say so instead of dropping the edit silently.
+      notify(t(write.failedKey, { email: label }), false);
+      return false;
+    }
     const mutationKey = invalidateSelectionReads(provider, "oauth");
     const mutation = Symbol();
     selectionMutationsRef.current.set(mutationKey, mutation);
     const currentMutation = () => aliveRef.current && mountedRef.current && serverRef.current === serverIdentity
       && captureIsCurrent(capture) && selectionMutationsRef.current.get(mutationKey) === mutation;
-    const label = accountLabel(provider, account);
     try {
       const bounded = createBoundedFetch(20_000);
       requestsRef.current.add(bounded.controller);
-      let result: Pick<OAuthAccount, "autoSwitchThresholdOverride" | "autoSwitchThreshold" | "effectiveAutoSwitchThreshold">;
+      let result: T | null;
       try {
-        const res = await targetFetch(capture, `${apiBase}/api/oauth/accounts/auto-switch`, {
+        const res = await targetFetch(capture, `${apiBase}${write.path}`, {
           method: "PUT", headers: { "Content-Type": "application/json" }, signal: bounded.signal,
-          body: JSON.stringify({ provider, accountId: account.id, threshold }),
+          body: JSON.stringify({ provider, accountId: account.id, ...write.body }),
         });
-        if (!res.ok) throw new Error("account threshold write failed");
-        result = await res.json() as typeof result;
-        if (bounded.signal.aborted) throw new Error("account threshold deadline exceeded");
+        if (!res.ok) throw new Error("account policy write failed");
+        result = write.parse(await res.json());
+        if (bounded.signal.aborted) throw new Error("account policy deadline exceeded");
       } finally {
         bounded.clear();
         requestsRef.current.delete(bounded.controller);
       }
-      const validPercent = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100;
-      if (!result || (result.autoSwitchThresholdOverride !== null && !validPercent(result.autoSwitchThresholdOverride))
-        || !validPercent(result.autoSwitchThreshold) || !validPercent(result.effectiveAutoSwitchThreshold)) throw new Error("invalid threshold response");
+      if (result === null) throw new Error("invalid account policy response");
       if (!currentMutation()) return false;
       invalidateSelectionReads(provider, "oauth");
+      const confirmed = result;
       setAccountSets(current => {
         const existing = current[provider];
         return !existing ? current : { ...current, [provider]: { ...existing,
-          accounts: existing.accounts.map(row => row.id === account.id ? { ...row,
-            autoSwitchThresholdOverride: result.autoSwitchThresholdOverride,
-            autoSwitchThreshold: result.autoSwitchThreshold, effectiveAutoSwitchThreshold: result.effectiveAutoSwitchThreshold } : row) } };
+          accounts: existing.accounts.map(row => row.id === account.id ? write.apply(row, confirmed) : row) } };
       });
       return true;
     } catch {
-      if (currentMutation()) notify(t("accountPool.autoSwitchUpdateFailed", { email: label }), false);
+      if (currentMutation()) notify(t(write.failedKey, { email: label }), false);
       return false;
     } finally {
       if (currentMutation()) {
@@ -616,6 +629,32 @@ export function useProviderAccountPools(deps: {
       }
     }
   };
+
+  const setAccountThreshold = (provider: string, account: OAuthAccount, threshold: number | null): Promise<boolean> => {
+    type Result = Required<Pick<OAuthAccount, "autoSwitchThresholdOverride" | "autoSwitchThreshold" | "effectiveAutoSwitchThreshold">>;
+    const validPercent = (value: unknown) => typeof value === "number" && Number.isInteger(value) && value >= 0 && value <= 100;
+    return writeAccountPolicy<Result>(provider, account, {
+      path: "/api/oauth/accounts/auto-switch", body: { threshold }, failedKey: "accountPool.autoSwitchUpdateFailed",
+      parse: json => {
+        const result = json as Result | null;
+        return !result || (result.autoSwitchThresholdOverride !== null && !validPercent(result.autoSwitchThresholdOverride))
+          || !validPercent(result.autoSwitchThreshold) || !validPercent(result.effectiveAutoSwitchThreshold) ? null : result;
+      },
+      apply: (row, result) => ({ ...row, autoSwitchThresholdOverride: result.autoSwitchThresholdOverride,
+        autoSwitchThreshold: result.autoSwitchThreshold, effectiveAutoSwitchThreshold: result.effectiveAutoSwitchThreshold }),
+    });
+  };
+
+  /** Selection order for one account; `priority` is the value the server confirmed. */
+  const setAccountPriority = (provider: string, account: OAuthAccount, priority: number): Promise<boolean> =>
+    writeAccountPolicy<number>(provider, account, {
+      path: "/api/oauth/accounts/priority", body: { priority }, failedKey: "accountPool.priorityUpdateFailed",
+      parse: json => {
+        const value = (json as { priority?: unknown } | null)?.priority;
+        return typeof value === "number" && Number.isInteger(value) && value >= -100 && value <= 100 ? value : null;
+      },
+      apply: (row, value) => ({ ...row, priority: value }),
+    });
 
   const pauseAccount = async (provider: string, account: OAuthAccount, paused: boolean, retryAffinityReset = false) => {
     const capture = renderCapture;
@@ -1175,7 +1214,7 @@ export function useProviderAccountPools(deps: {
     keyPools: accountStateTarget === accountTarget ? keyPools : {},
     addingKeyFor, newKeyValue,
     setAccountSets, setAccountLoadStates, setSwitchingAccount, setOpenAccounts, setKeyPools, setAddingKeyFor, setNewKeyValue,
-    fetchAccountSets, fetchKeyPools, refreshAccountRosters, beginAccountLogout, switchAccount, pauseAccount, setAccountPoolThreshold, setAccountThreshold, switchApiKey, pauseApiKey, removeApiKey, addApiKeyValue, addApiKey, editCredentialAlias, removeAccount,
+    fetchAccountSets, fetchKeyPools, refreshAccountRosters, beginAccountLogout, switchAccount, pauseAccount, setAccountPoolThreshold, setAccountThreshold, setAccountPriority, switchApiKey, pauseApiKey, removeApiKey, addApiKeyValue, addApiKey, editCredentialAlias, removeAccount,
     oauthCardProviders, keyCardProviders, activeAccountNeedsReauth,
   };
 }

@@ -26,12 +26,15 @@ env reference or foreign keychain entry makes it unusable). The row's `authMode`
 Destinations targeting Vercel AI Gateway (`ai-gateway.vercel.sh`) normalize automatically to `/decisions`
 via `jevDecisionEndpointUrl` in `src/combos/jev-decision-contract.ts` and `systemOneEndpoint` in
 `src/server/management/decision-discovery.ts` (stripping trailing `/systemone` or slashes).
+An explicitly configured `https://api.openai.com/v1/decisions` row uses the same Decisions wire
+format without URL rewriting; use `gpt-6-luna` and the row’s own OpenAI API credential. Other custom
+HTTPS endpoints retain the System One format.
 Shared validation rejects public HTTP hosts; the local-literal check is tested against the transport allowlist. `allowLocalCleartextPost` in
 `src/lib/provider-outbound.ts` admits `http:` only with the row's explicit `allowPrivateNetwork`, a
 `localhost`/loopback/RFC 1918/ULA host whose answers stay in that set, and no proxy. Options go out as
 strings (Ollama requires them); under 2 fail open locally (`no_choices`). For option ceilings, Ollama
 System One endpoints allow 2..26 options (`SELF_HOSTED_MIN_OPTIONS = 2`, `SELF_HOSTED_MAX_OPTIONS = 26`),
-while Vercel Decisions endpoints admit 2..255 options (`DECISIONS_MIN_OPTIONS = 2`, `DECISIONS_MAX_OPTIONS = 255`).
+while supported Decisions endpoints admit 2..255 options (`DECISIONS_MIN_OPTIONS = 2`, `DECISIONS_MAX_OPTIONS = 255`).
 Option counts exceeding the endpoint's maximum fail open locally (`invalid`), unusable rows reuse `missing_key`,
 and `decisionTimeoutMs` (1000..120000) replaces the 4 s default.
 
@@ -118,6 +121,61 @@ array/object answers, and duplicate-probability refusal) without live vendor net
 
 ## Loaded advisory quota
 
+`jevQuotaSignalsWanted` in `src/combos/jev-quota-activation.ts` keeps the shared sink active while
+global Auto speed is enabled or any live JEV combo has `decisionQuotaSignals: true`. Removing the
+last such combo leaves the rosters and windows intact while Auto remains enabled. A Combo
+that opts in can immediately use a fresh reading collected for Auto.
+
+Only Auto collects pacing history. `src/combos/jev-quota-pacing-history.ts` keeps samples per
+account lineage and window. Only a usable sample can evict another account. A send alone cannot.
+Withdrawing a lineage schedules a save even on an idle proxy. On a config root change the
+outgoing history flushes to its own directory. If directory hardening delays the write, reactivation
+uses that root's newest pending snapshot with the same roster and lineage checks as a disk load.
+The 8 MiB limit trims older samples on disk. Loading uses the bounded regular-file reader.
+A same-period decrease or two reset-bearing samples with different percentages at the same
+timestamp restart just that window before thinning. Without a reset time, only a decrease
+clears the trend, and no new rate sample is added. The account keeps the last known reset
+and observation or break time separately per window, even across restarts. An omitted window
+blocks acceleration until that reset. Older samples cannot re-anchor a broken trend.
+Rate samples expire after eight days. A period can outlive them, up to 32 days for a calendar month.
+An expired period cannot evict another account. The new anchor has no measured tier.
+Repeated identical readings do not change the series.
+Each interval includes native compaction and sends up to and including 15 minutes before its
+start. It uses the slowest observed tier. Unknown tiers or lost sends leave it unlabelled.
+An interval can establish a model's rate only when every send names the same wire model.
+The store keeps a 96-bit SHA-256 prefix of that exact identifier alongside the tier.
+No raw model names or individual sends are persisted. A v1 sample without this key, including
+older Fast traffic, retains its contribution to account usage but cannot attest a model.
+Both age and capacity pruning advance the last lost send time, including for late windows.
+Physical sends follow the captured account identity across a token refresh. A Pool send without a
+matching writer leaves a timed unknown marker even if the generation changed while queued. A known
+different Pool lineage or main login is excluded. Quota publication still requires a live credential.
+`src/combos/jev-quota-pacing.ts` projects usage from the observation time through reset using
+loaded evidence alone. An already full window precludes acceleration even at zero reserve.
+Each current-period tail needs two or more matching intervals totalling at least 30 minutes
+for a five-hour window or six hours for weekly and monthly windows. Count the time between
+the readings that bound each matching interval. Exclude gaps between those intervals.
+The forecast uses the higher of the full and recent rates. The recent slice covers a quarter
+of the time from observation to reset, at least the minimum span, back to the nearest
+reading at or before that boundary. If usage rose in this slice, some of the increase must
+fall in a matching interval. The first reading anchors the slice and its label belongs to
+the preceding interval. Missing evidence in any window keeps Auto at Standard.
+The Standard forecast uses all observed consumption. For an accelerated forecast, matching
+intervals at that tier or faster count at their measured rate. Slower intervals use the planning factors of 3 for
+Fast and 8 for Ultrafast, except that GPT-6.3 Astra Standard to Fast uses 2. Other intervals
+use the larger of their consumption scaled by the generic factor and the selected model's
+estimated consumption over the same duration. An unlabelled interval with no increase
+adds elapsed time and zero consumption. Neither the observed percentage nor the usage
+delta gets a cross-model discount.
+
+The serializer binds the model and service tier to the exact HTTP body. A rebuild replaces the binding.
+Turn-state redemption and history slimming preserve it across their exact replacements.
+A body with no matching evidence leaves the interval unlabelled. The HTTP observer runs after
+local admission and before the executor, using the JSON before compression. WebSocket observations
+follow accepted create frames, including native successors and cache-miss recovery. A frame that
+fails locally before any response activity adds no observation. An HTTP fallback supplies its own
+if dispatched. The Auto report records a sent tier only with evidence of that send.
+
 `decisionQuotaSignals: true` is the per-Combo opt-in across TypeSafe, System One and model
 backends. `src/combos/jev-quota-config.ts` merges partial `decisionQuotaTiers` over limited 70 /
 nearlyExhausted 90; optional moderate is explicit, finite 0–100 values strictly ascend. The
@@ -133,11 +191,12 @@ binding, so if it completes after activation it publishes nothing (unknown) inst
 live config through `registerLiveConfigObserver` in `src/lib/state-store-registrations.ts`
 (notified by live adoption, live reconciliation and published-but-unreconciled combo writes, never
 by detached reads), is started last by `src/server/index/optional-listeners.ts` and stopped with
-it. The first live JEV combo with `decisionQuotaSignals: true` registers the snapshot-backed sink and
+it. The first consumer registers the snapshot-backed sink and
 replays the stores once through observe-only reads (`peekAuthStore`, `peekCodexAccountRecordStore`,
-in-memory `peekMainDecisionRow`) with no hardening, backup, write, credential resolution or probe;
-the last one turning off, deletion, or a config-root change detaches the sink first and then
-withdraws every roster and window. Evidence observed while inactive is not retained, so it starts
+in-memory `peekMainDecisionRow`) with no hardening, backup, write, credential resolution or probe.
+Losing the last consumer detaches the sink before withdrawing all rosters and windows. A config-root
+change or an Auto toggle restarts the owner if demand remains. Activation replays rosters and
+loads saved history only for Auto. Live windows need fresh publications. Evidence observed while inactive is not retained, so it starts
 accumulating at activation. With no retained main credential the native-main row is known-unusable, as
 before. A retained credential counts only for the root whose identity/credential observation claimed
 it; for any other root the row is unknown, and its writers stale, until the next owned observation. `tests/routing/jev-quota-core-boundary.test.ts` keeps the snapshot and activation
@@ -151,6 +210,11 @@ reads, account selectors or network work. Normal decision-backend credential res
 The sole-key policy fingerprint stays private; multiple-key/current-account reports do not supply
 pool evidence. Root/generation changes and account deletion retire rows. No timer or refresher is
 activated by evidence reads. Credential changes become visible through existing owners.
+
+Codex Pool and main probes timestamp WHAM windows before the optional Team balance lookup.
+Within one credential generation, a later header wins for its window even if an older
+probe finishes last. Other windows from the probe keep their original observation time.
+Only the accepted rows feed Auto history. Anthropic retains its separate replacement rules.
 
 `src/providers/quota-decision-publication.ts` projects measured quota windows. Anthropic raw
 usage/header projections and Codex raw reset validity/producer clocks stay separate from unchanged display and hard-policy parsing; scoped family

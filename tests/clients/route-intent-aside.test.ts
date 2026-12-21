@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { mkdirSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { materializeRouteIntent, cleanupRouteIntent } from "../../src/integrations/route-intent";
 import { createIntegrationStateStore } from "../../src/integrations/store";
@@ -34,6 +34,23 @@ beforeEach(() => {
   manifest([{ id: 0, userId: "other-user" }, { id: 7, userId: "selected-user" }]);
 });
 afterEach(() => home.remove());
+
+test("removed file-less Aside profiles retire their ownership before selecting userIds", async () => {
+  profile(1, "one"); profile(2, "two");
+  manifest([{ id: 0, userId: "other-user" }, { id: 1, userId: "one" }, { id: 2, userId: "two" }]);
+  input.document.clients.aside.accounts = "all";
+  expect((await materializeRouteIntent(input)).outcomes.find(row => row.client === "aside")?.outcome).toBe("current");
+  writeFileSync(home.path("device", ".aside", "accounts.json"), JSON.stringify({ currentAccountId: 0, accounts: [{ id: 0, name: "Personal" }] }));
+  for (const slot of [0, 1, 2]) rmSync(path(slot));
+  input.document.clients.aside.accounts = ["some-home-user-id"];
+  const outcome = (await materializeRouteIntent(input)).outcomes.find(row => row.client === "aside")!;
+  expect(outcome.outcome).toBe("not_installed");
+  expect(outcome.message).toBe("No local Aside profile matches the requested userIds");
+  for (const slot of [1, 2]) {
+    expect(createIntegrationStateStore(join(input.store!.root, "aside-profiles", String(slot))).readRecordsStrict().aside).toBeUndefined();
+  }
+  expect((await cleanupRouteIntent(input)).find(row => row.client === "aside")?.outcome).toBe("current");
+});
 
 test("Aside selects local userIds instead of Home slot numbers, and refreshes exact served ids", async () => {
   input.document.clients.aside.accounts = ["selected-user"];
@@ -103,3 +120,89 @@ test("aside on --accounts none records no target, so a linked Child can persist 
   expect(() => writeHomeRouteIntentRecord(record, recordPath)).not.toThrow();
   expect(readHomeRouteIntentRecord(input.linkId, recordPath)?.routeClientOutcomes.find(row => row.client === "aside")?.outcome).toBe("current");
 });
+
+function removeFromManifest(): void { manifest([{ id: 0, userId: "other-user" }]); }
+function profileRecord(slot: number) {
+  return createIntegrationStateStore(join(input.store!.root, "aside-profiles", String(slot))).readRecordsStrict().aside;
+}
+async function asideOutcome() { return (await materializeRouteIntent(input)).outcomes.find(row => row.client === "aside")!; }
+
+test("a legacy root ownership record for a removed file-less Aside profile is retired", async () => {
+  input.document.clients.aside.accounts = "all";
+  await materializeRouteIntent(input);
+  const profileStore = createIntegrationStateStore(join(input.store!.root, "aside-profiles", "7"));
+  input.store!.putRecord(profileStore.readRecordsStrict().aside!);
+  profileStore.dropRecord("aside");
+  removeFromManifest(); rmSync(path(7));
+  const outcome = await asideOutcome();
+  expect(outcome.message).toBeUndefined();
+  expect(outcome.outcome).toBe("current");
+  expect(input.store!.readRecordsStrict().aside).toBeUndefined();
+});
+
+test("an off intent whose only stale owners are removed file-less profiles is current", async () => {
+  input.document.clients.aside.accounts = "all";
+  await materializeRouteIntent(input);
+  removeFromManifest(); rmSync(path(7));
+  input.document.clients.aside = { enabled: false };
+  expect((await asideOutcome()).outcome).toBe("current");
+  expect(profileRecord(7)).toBeUndefined();
+  expect(read(0).providers.opencodex).toBeUndefined();
+});
+
+test("a removed profile directory retires its file-less ownership", async () => {
+  input.document.clients.aside.accounts = "all";
+  await materializeRouteIntent(input);
+  removeFromManifest(); rmSync(join(path(7), ".."), { recursive: true });
+  expect((await asideOutcome()).outcome).toBe("current");
+  expect(profileRecord(7)).toBeUndefined();
+});
+
+test("a removed profile whose owned model file still exists stays protected with a specific reason", async () => {
+  input.document.clients.aside.accounts = "all";
+  await materializeRouteIntent(input);
+  removeFromManifest();
+  const before = readFileSync(path(7), "utf8");
+  const outcome = await asideOutcome();
+  expect(outcome.outcome).toBe("failed");
+  expect(outcome.message).toContain("still has an OpenCodex-managed model file");
+  expect(readFileSync(path(7), "utf8")).toBe(before);
+  expect(profileRecord(7)?.configPath).toBe(path(7));
+});
+
+test("a removed profile folder replaced by a link keeps its ownership", async () => {
+  input.document.clients.aside.accounts = "all";
+  await materializeRouteIntent(input);
+  removeFromManifest(); rmSync(join(path(7), ".."), { recursive: true });
+  symlinkSync(home.path("device", "unmounted-volume", "7"), join(path(7), ".."), process.platform === "win32" ? "junction" : "dir");
+  const outcome = await asideOutcome();
+  expect(outcome.outcome).toBe("failed");
+  expect(outcome.message).toContain("could not be checked safely");
+  expect(profileRecord(7)?.configPath).toBe(path(7));
+});
+
+test("a model file recreated after the absence proof keeps its ownership", async () => {
+  input.document.clients.aside.accounts = "all";
+  await materializeRouteIntent(input);
+  removeFromManifest(); rmSync(path(7));
+  // With only Aside applied, call 1 precedes its apply and call 2 is the commit fence right before
+  // the record is dropped, after the absence was first proved.
+  input.onlyClients = ["aside"];
+  let calls = 0;
+  input.beforeWrite = () => { if (++calls === 2) writeFileSync(path(7), JSON.stringify({ providers: {} })); };
+  const outcome = await asideOutcome();
+  expect(outcome.outcome).toBe("failed");
+  expect(outcome.message).toContain("changed while");
+  expect(profileRecord(7)?.configPath).toBe(path(7));
+});
+
+test("Aside missing entirely while ownership is recorded is refused with a specific reason", async () => {
+  input.document.clients.aside.accounts = "all";
+  await materializeRouteIntent(input);
+  rmSync(home.path("device", ".aside"), { recursive: true });
+  const outcome = await asideOutcome();
+  expect(outcome.outcome).toBe("failed");
+  expect(outcome.message).toContain("Aside is not installed");
+  expect(profileRecord(7)?.configPath).toBe(path(7));
+});
+

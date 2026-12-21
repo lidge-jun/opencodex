@@ -67,11 +67,15 @@ that consumes its materialized argument list; orchestration closures are not ope
 `guardedExecFile` alone permits its documented final completion callback, which the native API
 invokes on a later event. Synchronous updater/report callbacks run before their guarded leaves.
 `src/update/guarded-runtime-ops.ts` owns Bun runtime state, PID, TCP and service-stop adapters;
+its Windows PID kill, like `killProxy` in `src/lib/process-control.ts`, judges the target after
+`taskkill` rather than by its exit code (#9704): the stop succeeds once the PID is unused (ESRCH) or
+names a process whose creation identity differs from the one read before the kill, which is never
+signalled again; a refused probe (EPERM) or the same live process reports the `taskkill` failure.
 `src/update/guarded-tray-ops.ts` owns the dynamically loaded Windows tray adapters.
 The worker prepares its latest stored job snapshot, directory and serialized payload before
 the success-write adapter in `src/update/job.ts`; publishing `succeeded` without an authorizer
 refuses even when reached through an ordinary job-store helper.
-For a Windows npm or pnpm dashboard update, the Node launcher attaches a per-invocation marker to a checked pre-update stop refusal. The marker carries only a recognized `serviceStopReason` from its own failed `ocx stop --json` child. The worker renders fixed guidance for a matching marker and keeps raw stop and installer output out of the job record.
+For a Windows npm or pnpm dashboard update, the Node launcher attaches a per-invocation marker to a checked pre-update stop refusal. The marker carries a recognized `serviceStopReason` from its own failed `ocx stop --json` child when present, the launcher's own `proxy-down=service|direct` finding only when the failed stop left a freshly proved dead endpoint, and `proxy-restored=service` when certified recovery restored and verified the previous service; without a recognized reason, `unclassified` stands in only with one of those findings. The worker renders the matching reason's fixed safe recovery step, appends the proxy-down recovery, or reports restoration and the untouched package, while keeping raw stop and installer output out of the job record ([recovery contract](service-and-sidecars.md#bun-updater-ownership-transaction)).
 The package updater requests the [Windows process snapshot allowance](windows-checked-stop.md#part-a-and-part-b) only for its own pre-replacement stop.
 The adapter carries the same synchronous gate through the atomic writer's
 `validateBeforeRename` hook, after temp preparation and before every native rename attempt,

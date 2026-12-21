@@ -44,6 +44,19 @@ shipped v1 config는 marker 2의 단일 옵션 행으로 자동 이관됩니다.
 
 [Claude OAuth 클라이언트 버전 오류](/ko/guides/claude-code/#claude-oauth-클라이언트-버전-오류)
 
+## xAI에서 이전 추론을 복호화할 수 없는 경우
+
+xAI가 이전 추론을 복호화하지 못해 HTTP 400을 반환하고 재시도를 금지하면 OpenCodex는 요청을 다시 보내지 않습니다.
+그 거절을 받으면 거절된 발신 요청에 포함된 모든 추론 암호문의 지문을 기록합니다. 같은 대화에서 동일한 전송 대상, 모델, 계정으로 나중에 요청을 보낼 때 기록이 유효하면 일치하는 항목과 해당 ID를 제외합니다. xAI는 어떤 암호문이 실패했는지 식별하지 않으므로, 거절된 암호문과 함께 전송된 유효한 암호문도 제외될 수 있습니다.
+지문은 거절을 기록한 때부터 5분간 최대 256개까지 기억합니다. 새 기록을 더해 한도를 넘으면 기존 기록을 그대로 유지하므로
+같은 오류가 다시 발생할 수 있습니다. 한도 안에 드는 나중의 거절은 합쳐진 기록의 공용 5분 기한을 연장합니다.
+같은 기록은 `/v1/responses/compact`에도 적용됩니다. 같은 대화와 제공 경로의
+다음 독립 압축 요청은 일치하는 암호문과 해당 ID를 빼고 압축합니다. 읽을 수 없는 추론이나 이 대상이 디코딩할 수 없는
+불투명한 압축 체크포인트만 남으면 프록시는 원래 프로바이더에서 대화를 재개하거나 읽을 수 있는 요약으로 시작하라는
+안내와 함께 `context_length_exceeded`를 반환합니다.
+`/v1/responses/compact`에서 발생한 이 추론 복호화 거절도 같은 기록을 남깁니다. 불투명한 압축 항목을 디코딩할 때
+발생한 오류는 이 기록에 추가하지 않습니다.
+
 ## 인증 모드
 
 프로바이더 설정에서 쓸 수 있는 `authMode`는 세 가지이며, 기본값은 `key`입니다. 빌트인 레지스트리는
@@ -212,7 +225,7 @@ Kiro 로그인에는 Kiro CLI가 필요합니다. Unix에서는 `curl -fsSL http
 
 ## 3. API 키 카탈로그
 
-opencodex에는 빌트인 프리셋이 115개 들어 있습니다. 키 방식 93개, OAuth 18개, 로컬 3개,
+opencodex에는 빌트인 프리셋이 121개 들어 있습니다. 키 방식 97개, OAuth 18개, 로컬 5개,
 기본 ChatGPT 포워드 프리셋 1개입니다. 대시보드의 **Add provider** 선택기는 키 발급 페이지를 열고,
 입력한 키를 검증한 뒤 저장합니다(검증은 프로바이더별로 다릅니다). 주요 항목은 다음과 같습니다:
 
@@ -360,13 +373,13 @@ Bearer 헤더를 사용하는 Chat Completions를 쓰지만, `claude-*` ID에는
 Anthropic Messages를 씁니다. Command Code가 해당 모델을 `/provider/v1/messages`에서만 제공하기
 때문입니다. 다른 엔드포인트에 `commandcode`라는 이름을 재사용한 프로바이더는 자체 통신 방식을
 유지합니다. OAuth 프리셋(`command-code`)은 저장된 계정 bearer로 인증된 모델 검색을 수행하고,
-`/alpha/generate`에서 생성 결과를 NDJSON으로 스트리밍합니다. 게이트웨이가 실제 도구 호출과 중복된
+`/v1/generate`에서 생성 결과를 NDJSON으로 스트리밍합니다. 게이트웨이가 실제 도구 호출과 중복된
 MiMo 도구 호출 마크업을 텍스트로 되돌리면 해당 마크업을 제거합니다. MiMo 모델에서 선언된 도구 호출이
 완전하지만 대응하는 네이티브 호출이 없다면, 정상 종료된 뒤에만 이를 복원합니다. 중단되거나 필터링된
 턴에서는 마크업을 텍스트로 남깁니다. Provider API 키는
 [Command Code Studio](https://commandcode.ai/studio/)에서 생성하세요.
 
-**Command Code 할당량:** 대시보드와 `ocx account refresh`는 정규 호스트 `https://api.commandcode.ai`에서 `/alpha/billing/credits` 창(5시간 및 주간)을 조회합니다. OAuth 프리셋(`command-code`)은 저장된 계정 bearer를 사용하고, Provider-API 키 프리셋(`commandcode`)은 현재 설정된 활성 키를 사용합니다. 사용자가 바꾼 유사 base URL은 조회하지 않습니다. Command Code가 기간 사용량을 함께 반환하면 남은 monthly / purchased / free credits가 USD 창으로 표시됩니다.
+**Command Code 할당량:** 대시보드와 `ocx account refresh`는 정규 호스트 `https://api.commandcode.ai`에서 `/v1/billing/credits` 창(5시간 및 주간)을 조회합니다. OAuth 프리셋(`command-code`)은 저장된 계정 bearer를 사용하고, Provider-API 키 프리셋(`commandcode`)은 현재 설정된 활성 키를 사용합니다. 사용자가 바꾼 유사 base URL은 조회하지 않습니다. Command Code가 기간 사용량을 함께 반환하면 남은 monthly / purchased / free credits가 USD 창으로 표시됩니다.
 
 OrcaRouter 브라우저 로그인(`ocx login orcarouter-oauth`)의 키 교환 성공 응답 본문은 64 KiB 이하의
 유효한 UTF-8 JSON이어야 합니다. 해당 키 교환 요청의 기존 30초 제한은 응답 헤더와 전체 본문 수신을
@@ -552,6 +565,8 @@ opencodex를 로컬 OpenAI 호환 서버로 향하게 하세요 — 보통은 �
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (Responses API. 프리셋이 메시지 phase 추론을 켭니다) |
+| Rapid-MLX | `http://localhost:8000/v1` |
 
 ## 모든 OpenAI 호환 엔드포인트
 

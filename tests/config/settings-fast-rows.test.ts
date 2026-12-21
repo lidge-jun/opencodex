@@ -6,7 +6,7 @@
  * reads it back.
  */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
@@ -60,6 +60,45 @@ afterEach(() => {
   if (TEST_DIR && existsSync(TEST_DIR)) {
     try { removeTreeWithRetry(TEST_DIR); } catch { /* Windows handle retention */ }
   }
+});
+
+describe("/api/settings autoSpeed", () => {
+  test("a hand-edited invalid Auto block does not prevent the rest of the config from loading", () => {
+    const config = baseConfig();
+    writeFileSync(join(TEST_DIR, "config.json"), JSON.stringify({ ...config, autoSpeed: { enabled: true, quotaReservePercent: 100 } }));
+    const loaded = loadConfig();
+    expect(loaded.autoSpeed).toBeUndefined();
+    expect(loaded.providers.openai!.baseUrl).toBe(config.providers.openai!.baseUrl);
+  });
+
+  test("opt-in, refresh, strict validation, durable defaults and rollback", async () => {
+    const config = baseConfig();
+    saveConfig(config);
+    expect(await (await settingsRequest(config))!.json()).toMatchObject({
+      autoSpeed: { enabled: false, defaultSpeed: "inherit", quotaReservePercent: 5 },
+      ultraFastAccountIds: null,
+    });
+    let refreshes = 0;
+    const deps = { createManagementConvergeCodex: catalogConvergenceFactory(() => { refreshes++; }) };
+    const autoSpeed = { enabled: true, defaultSpeed: "auto", quotaReservePercent: 9 };
+    const ultraFastAccountIds = ["__main__"];
+    const put = await settingsRequest(config, { autoSpeed, ultraFastAccountIds }, deps);
+    expect(await put!.json()).toMatchObject({ ok: true, autoSpeed, ultraFastAccountIds });
+    expect(refreshes).toBe(1);
+    expect(loadConfig()).toMatchObject({ autoSpeed, ultraFastAccountIds });
+    for (const invalid of [null, true, {}, { enabled: "true" }, { ...autoSpeed, quotaReservePercent: 100 },
+      { ...autoSpeed, defaultSpeed: "fast" }, { ...autoSpeed, allowPaid: true }]) {
+      expect((await settingsRequest(config, { autoSpeed: invalid }, deps))!.status).toBe(400);
+    }
+    expect(refreshes).toBe(1);
+    await expect(settingsRequest(config, { autoSpeed: { enabled: false }, ultraFastAccountIds: null }, {
+      ...deps, saveConfigPreservingClaudeCode: () => { throw new Error("write failed"); },
+    })).rejects.toThrow("write failed");
+    expect(config).toMatchObject({ autoSpeed, ultraFastAccountIds });
+    await settingsRequest(config, { autoSpeed: { enabled: false } }, deps);
+    expect(loadConfig()).toMatchObject({ autoSpeed: { ...autoSpeed, enabled: false }, ultraFastAccountIds });
+    expect(refreshes).toBe(2);
+  });
 });
 
 describe("/api/settings fastRows", () => {

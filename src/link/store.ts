@@ -7,6 +7,8 @@ import { hardenSecretDir } from "../lib/windows-secret-acl";
 import { isLinkPort } from "./ports";
 import { assertSshAlias } from "./ssh-argv";
 import { parseExplicitRoute, type ExplicitRoute } from "./explicit-route";
+import { parseLinkLease, type LinkLease } from "./ephemeral-lease";
+import { parseLinkOverrides, type LinkOverrides } from "./codex-routing";
 
 /**
  * Persisted machine links. The file names hosts, ports, host-key fingerprints and data-key ids.
@@ -47,6 +49,16 @@ export interface LinkRecord {
    * Hub-initiated links only; absent means today's editable route list.
    */
   exclusive?: true;
+  /**
+   * An SSH-free ephemeral link (link.ephemeral/1, src/link/ephemeral-lease.ts): the instance it belongs to, its
+   * generation and when its lease ends. Client-initiated links named by the instance id only; absent on every other link.
+   */
+  lease?: LinkLease;
+  /**
+   * Per-link policy the Home serves this link alone (src/link/codex-routing.ts). Only on ocx-child records
+   * (childKind "ephemeral"); absent means none, and an override that changes nothing is never stored.
+   */
+  overrides?: LinkOverrides;
 }
 
 export interface LinkStore {
@@ -74,7 +86,7 @@ export function newLinkId(): string {
 /** Most routes one link may list, the alias included. */
 export const MAX_LINK_ROUTES = 8;
 
-const RECORD_KEYS = new Set(["id", "alias", "direction", "hostKeyFingerprint", "tunnelPort", "apiKeyId", "createdAt", "remotePlatform", "childKind", "routes", "explicitRoute", "exclusive"]);
+const RECORD_KEYS = new Set(["id", "alias", "direction", "hostKeyFingerprint", "tunnelPort", "apiKeyId", "createdAt", "remotePlatform", "childKind", "routes", "explicitRoute", "exclusive", "lease", "overrides"]);
 const STORE_KEYS = new Set(["version", "listenerPort", "links"]);
 const API_KEY_ID = /^[A-Za-z0-9][A-Za-z0-9_.:-]{0,255}$/;
 const FINGERPRINT = /^[A-Z0-9]+:[A-Za-z0-9+/=]{16,128}$/;
@@ -136,6 +148,16 @@ function parseRecord(value: unknown, index: number): LinkRecord {
   const explicitRoute = raw.explicitRoute === undefined ? undefined : parseExplicitRoute(raw.explicitRoute);
   if (explicitRoute === null) fail("explicitRoute");
   if (explicitRoute && raw.exclusive !== true) fail("exclusive");
+  // A lease belongs to a link the Home never reaches over SSH and is named by its instance: no host key, no route and no
+  // platform an SSH operation could act on. Its Child is an ocx-child, so it is recorded as one (childKind "ephemeral"):
+  // every route-intent path then leaves it alone, and every SSH path stops first at its client-initiated direction.
+  const lease = raw.lease === undefined ? undefined : parseLinkLease(raw.lease);
+  if (lease === null) fail("lease");
+  if (lease && (raw.direction !== "client-initiated" || fingerprint !== null || raw.alias !== lease.instanceId
+    || raw.remotePlatform !== undefined || raw.childKind !== "ephemeral")) fail("lease");
+  // An override is applied by an ocx-child only; a full Child keeps its own Codex routing settings.
+  const overrides = parseLinkOverrides(raw.overrides);
+  if (overrides === null || (overrides && raw.childKind !== "ephemeral")) fail("overrides");
   return {
     id: raw.id as string,
     alias: raw.alias as string,
@@ -149,6 +171,8 @@ function parseRecord(value: unknown, index: number): LinkRecord {
     ...(routes ? { routes } : {}),
     ...(explicitRoute ? { explicitRoute } : {}),
     ...(raw.exclusive === true ? { exclusive: true as const } : {}),
+    ...(lease ? { lease } : {}),
+    ...(overrides ? { overrides } : {}),
   };
 }
 
@@ -164,6 +188,8 @@ export function parseLinkStore(text: string): LinkStore {
   const links = body.links.map(parseRecord);
   const ids = new Set(links.map(link => link.id));
   if (ids.size !== links.length) throw new LinkStoreError("links.json has duplicate link ids");
+  const instances = links.flatMap(link => link.lease ? [link.lease.instanceId] : []);
+  if (new Set(instances).size !== instances.length) throw new LinkStoreError("links.json has two leases for one instance");
   return { version: 1, listenerPort: body.listenerPort as number | null, links };
 }
 

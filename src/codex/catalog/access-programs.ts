@@ -4,12 +4,13 @@ import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import type { CodexModelEntitlementSnapshot, NativeRosterCapabilities } from "../model-entitlements";
 import { clampAutoCompactTokenLimit } from "../../providers/auto-compact-budget";
 import { trustedAccountBoundNativeCatalogSlug } from "./account-models";
-import { BUILT_IN_NATIVE_OPENAI_MODELS } from "./native-models";
+import { BUILT_IN_NATIVE_OPENAI_MODELS, discoveredNativeOpenAiRow } from "./native-models";
 import {
   isNativeAliasCatalogEntry, NATIVE_OPENAI_CONTEXT_OVERRIDES, nativeOpenAiConfiguredContextLimit,
   narrowNativeOpenAiContextWindow, pinnedNativeCapabilityFlag, SUPPORTED_NATIVE_OPENAI_SLUGS, type NativeContextLimits,
 } from "./metadata";
 import type { RawEntry } from "./parsing";
+import { applyNativeCompactionBudget } from "./native-compaction";
 
 function applyBuiltInCapabilities(
   entry: RawEntry, slug: string, roster: NativeRosterCapabilities | undefined, limits: NativeContextLimits,
@@ -30,13 +31,12 @@ function applyBuiltInCapabilities(
   if (defaultWindow === undefined || maximum === undefined) return;
   const configured = nativeOpenAiConfiguredContextLimit(slug, limits);
   const window = Math.min(narrowNativeOpenAiContextWindow(defaultWindow, slug, limits) ?? defaultWindow, maximum);
-  const retained = incoming.context_window === window ? incoming.auto_compact_token_limit : undefined;
+  const retained = incoming.context_window === window ? incoming : undefined;
   const maxInputTokens = roster.max_context_window !== undefined ? maximum : fallback?.maxInputTokens;
-  const budget = clampAutoCompactTokenLimit(window, maxInputTokens, limits.modelAutoCompactTokenLimits?.[slug]);
+  const ceiling = clampAutoCompactTokenLimit(window, maxInputTokens);
   entry.context_window = window;
   entry.max_context_window = Math.min(configured ?? maximum, maximum);
-  entry.auto_compact_token_limit = typeof retained === "number" && Number.isSafeInteger(retained) && retained > 0
-    ? Math.min(retained, budget) : budget;
+  applyNativeCompactionBudget(entry, retained, window, ceiling, limits.modelAutoCompactTokenLimits?.[slug]);
 }
 
 function nativeRosterTarget(
@@ -52,6 +52,28 @@ function nativeRosterTarget(
   const confirmedAccount = accountId && snapshot.confirmedAccountIds.has(accountId) && snapshot.modelsByAccount.get(accountId)?.has(slug)
     ? accountId : undefined;
   return { slug, bareSlug, confirmedAccount };
+}
+
+function discoveredAccessPrograms(slug: string): RawEntry["available_access_programs"] | undefined {
+  const programs = discoveredNativeOpenAiRow(slug)?.available_access_programs;
+  if (!programs || typeof programs !== "object" || Array.isArray(programs)) return undefined;
+  const record = programs as Record<string, unknown>;
+  if (!Array.isArray(record.cyber) || record.cyber.some(item => typeof item !== "string")) return undefined;
+  return Object.fromEntries(Object.entries(record).filter(([key, value]) =>
+    key === "daybreak_availability"
+      ? typeof value === "string" && ["available", "enrollment_required", "unavailable_for_model", "default"].includes(value)
+      : Array.isArray(value) && value.every(item => typeof item === "string")));
+}
+
+/**
+ * The installed-client roster can omit a model that the high-version discovery already
+ * confirmed. That discovery row is the grant the Desktop picker needs.
+ */
+function keepDiscoveredAccessPrograms(entry: RawEntry, slug: string): boolean {
+  const programs = discoveredAccessPrograms(slug);
+  if (programs === undefined) return false;
+  entry.available_access_programs = programs;
+  return true;
 }
 
 /** Used by both on-disk publication and read-only HTTP discovery. */
@@ -106,7 +128,7 @@ export function applyNativeAccessPrograms(
     // An old on-disk catalog can contain metadata from a previous credential. Until this
     // account has a confirmed roster, that value is no longer evidence of a grant.
     if (!confirmedAccount) {
-      delete entry.available_access_programs;
+      if (!(bareSlug && keepDiscoveredAccessPrograms(entry, bareSlug))) delete entry.available_access_programs;
       continue;
     }
     const accountPrograms = snapshot.accessProgramsByAccount?.get(confirmedAccount);

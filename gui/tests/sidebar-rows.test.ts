@@ -39,7 +39,7 @@ test("the sidebar is eleven group rows in two tiers, owning every sidebar page o
     providers: ["providers"],
     subagents: ["subagents"],
     // Usage leads, so the row opens Usage first.
-    "usage-logs": ["usage", "logs", "storage"],
+    "usage-logs": ["usage", "logs", "sessions", "storage"],
     // Claude is a tab inside the Route page, owned through `embedded`.
     connect: ["integrations", "setup"],
     remote: ["remote", "remote-workspace"],
@@ -55,6 +55,7 @@ test("the sidebar is eleven group rows in two tiers, owning every sidebar page o
   expect(new Set(owned).size).toBe(owned.length);
   expect(new Set(owned)).toEqual(new Set(VALID_PAGES));
   expect(groupForPage("setup")?.id).toBe("connect");
+  expect(groupForPage("sessions")?.id).toBe("usage-logs");
   expect(groupForPage("storage")?.id).toBe("usage-logs");
   expect(groupForPage("dashboard")?.id).toBe("proxy");
   expect(groupForPage("claude")?.id).toBe("connect");

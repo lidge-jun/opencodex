@@ -1,4 +1,5 @@
 import { REQUIRED_TOOL_CONTRACT_CODE, responsesCompletionError } from "../../lib/errors";
+import { sseFieldValue } from "../../lib/sse-fields";
 import { createSseInspector, type SseInspectorHandlers } from "../relay";
 import { inspectResponseLogSsePayloadParsed } from "../request-log";
 import { replaceSseDataPayload, sseDataPayload, type SseBlockRewrite } from "../sse-payload-rewrite";
@@ -24,6 +25,18 @@ const reasoningEvents = new Set([
   "response.reasoning_text.delta", "response.reasoning_text.done",
 ]);
 const controlEvents = new Set(["response.created", "response.in_progress", "response.queued", "response.heartbeat"]);
+function isMinimalKeepalive(event: RecordValue): boolean {
+  const keys = Object.keys(event);
+  return keys.length === 1 && keys[0] === "type" && event.type === "keepalive";
+}
+function lastSseEventName(frame: string): string | undefined {
+  let eventName: string | undefined;
+  for (const line of frame.split(/\r\n|\r|\n/)) {
+    const value = sseFieldValue(line, "event");
+    if (value !== null) eventName = value;
+  }
+  return eventName;
+}
 
 /** Only known reasoning frames may extend a mandatory-tool prelude; other traffic commits. */
 export function requiredToolReasoningPrelude(payload: unknown): boolean {
@@ -50,11 +63,13 @@ function terminalGuard(fulfills: (item: RecordValue, clientCall: boolean) => boo
   };
   return {
     opaque: () => { evidence.replayUnsafe = true; },
-    project(payload: unknown): boolean {
+    project(payload: unknown, sseEventName?: string): boolean {
       const event = record(payload);
       if (!event) { evidence.replayUnsafe = true; return false; }
+      const keepaliveExempt = isMinimalKeepalive(event) && (!sseEventName || sseEventName === "keepalive");
       if (event.type !== "response.completed" && event.type !== "response.failed" && event.type !== "response.incomplete"
         && !(typeof event.type === "string" && controlEvents.has(event.type))
+        && !keepaliveExempt
         && !requiredToolReasoningPrelude(event)) evidence.replayUnsafe = true;
       if (event.type === "response.output_item.added" || event.type === "response.output_item.done") {
         observe(event.item, event.type === "response.output_item.done");
@@ -97,10 +112,21 @@ export function createComboRequiredToolStreamGuard(
     },
     inspectorFactory(handlers: SseInspectorHandlers) {
       const guard = terminalGuard(fulfills, ownership, evidence, normalizeItem);
+      let currentEventName: string | undefined;
       return createSseInspector({
         ...handlers,
-        onOpaquePayload(payload) { if (payload !== "[DONE]") guard.opaque(); handlers.onOpaquePayload?.(payload); },
+        onFrame(frame) {
+          currentEventName = lastSseEventName(frame);
+          handlers.onFrame?.(frame);
+        },
+        onOpaquePayload(payload) {
+          currentEventName = undefined;
+          if (payload !== "[DONE]") guard.opaque();
+          handlers.onOpaquePayload?.(payload);
+        },
         onParsedPayload(payload) {
+          const frameEventName = currentEventName;
+          currentEventName = undefined;
           // Every raw observer, including continuation admission, sees the identity
           // authorized by client restoration rather than an alternate wire spelling.
           const event = record(payload);
@@ -108,7 +134,7 @@ export function createComboRequiredToolStreamGuard(
           const response = record(event?.response);
           if (Array.isArray(response?.output)) response.output = response.output.map(normalizeItem);
           // Inspection has parsed metadata but has not reported a terminal or persisted output yet.
-          if (guard.project(payload) && handlers.logCtx) {
+          if (guard.project(payload, frameEventName) && handlers.logCtx) {
             inspectResponseLogSsePayloadParsed(handlers.logCtx, JSON.stringify(payload), payload);
           }
           handlers.onParsedPayload?.(payload);
@@ -122,7 +148,7 @@ export function createComboRequiredToolStreamGuard(
         if (data === null || data === "[DONE]") return [block];
         let payload: unknown;
         try { payload = JSON.parse(data); } catch { guard.opaque(); return [block]; }
-        if (!guard.project(payload)) return [block];
+        if (!guard.project(payload, lastSseEventName(block))) return [block];
         const rewritten = replaceSseDataPayload(block, JSON.stringify(payload));
         return [rewritten.replace(/^event:[^\r\n]*$/m, "event: response.failed")];
       }) as SseBlockRewrite;

@@ -24,7 +24,7 @@ export function createInferenceSendBudget(
   logCtx: RequestLogContext,
   capturedPolicy?: SpendAdmissionPolicy,
 ): RequestExecutionBudget {
-  const policy = { ...CODEX_TEXT_GUARDED_BUDGET_POLICY };
+  const policy = { ...CODEX_TEXT_GUARDED_BUDGET_POLICY, accountRejectionTraversal: true };
   // The lane's ingress turn (if one is open and unowned) is this budget's replay state.
   const budget = createRequestExecutionBudget(policy, undefined, attachRequestSpendTracker(req, logCtx, undefined, capturedPolicy),
     adoptIngressTurnReplayState());

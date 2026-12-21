@@ -29,7 +29,7 @@ const CALLER = fakeChatGptJwt({ exp: 4_000_000_000, "https://api.openai.com/auth
 const ASSERTION = fakeChatGptJwt({ agent: "runtime-agent-assertion-fixture", "https://api.openai.com/auth": { chatgpt_account_id: ACCOUNT } });
 const ADMISSION_KEY = "ocx_data_agent_assertion_route_fixture";
 
-type Seen = { path: string; authorization: string | null; assertion: string | null };
+type Seen = { path: string; authorization: string | null; assertion: string | null; routing: string | null };
 
 function completed(id: string): Response {
   return Response.json({
@@ -74,6 +74,7 @@ describe("Codex runtime agent assertion routes", () => {
           path: new URL(req.url).pathname,
           authorization: req.headers.get("authorization"),
           assertion: req.headers.get(AGENT_ASSERTION_HEADER),
+          routing: req.headers.get("x-openai-account-routing-override"),
         });
         return completed("resp_agent_assertion");
       },
@@ -148,22 +149,22 @@ describe("Codex runtime agent assertion routes", () => {
   test("dual_header on Direct forwards the caller Bearer with its assertion", async () => {
     const base = start({ defaultProvider: "openai", providers: direct });
     const response = await post(base, {
-      authorization: `Bearer ${CALLER}`, "chatgpt-account-id": ACCOUNT, [AGENT_ASSERTION_HEADER]: ASSERTION,
+      authorization: `Bearer ${CALLER}`, "chatgpt-account-id": ACCOUNT, [AGENT_ASSERTION_HEADER]: ASSERTION, "x-openai-account-routing-override": "workspace",
     });
     expect(response.status).toBe(200);
     await response.text();
-    expect(seen).toEqual([{ path: "/chatgpt/responses", authorization: `Bearer ${CALLER}`, assertion: ASSERTION }]);
+    expect(seen).toEqual([{ path: "/chatgpt/responses", authorization: `Bearer ${CALLER}`, assertion: ASSERTION, routing: "workspace" }]);
     expectNoAssertionPersisted();
   });
 
   test("dual_header on a pooled account sends the pool Bearer and strips the assertion", async () => {
     const base = start({ defaultProvider: "openai", providers: pooled, ...savePoolAccount() });
     const response = await post(base, {
-      authorization: `Bearer ${CALLER}`, "chatgpt-account-id": ACCOUNT, [AGENT_ASSERTION_HEADER]: ASSERTION,
+      authorization: `Bearer ${CALLER}`, "chatgpt-account-id": ACCOUNT, [AGENT_ASSERTION_HEADER]: ASSERTION, "x-openai-account-routing-override": "workspace",
     });
     expect(response.status).toBe(200);
     await response.text();
-    expect(seen).toEqual([{ path: "/chatgpt/responses", authorization: "Bearer pool-account-token", assertion: null }]);
+    expect(seen).toEqual([{ path: "/chatgpt/responses", authorization: "Bearer pool-account-token", assertion: null, routing: null }]);
     expectNoAssertionPersisted();
   });
 
@@ -178,12 +179,51 @@ describe("Codex runtime agent assertion routes", () => {
       apiKeys: [{ id: "agent-key", name: "agent", key: ADMISSION_KEY, createdAt: "2026-10-21T00:00:00.000Z" }],
     } as unknown as Partial<OcxConfig>);
     await waitForNativeMainStartupGate();
-    const response = await post(base, { authorization: `Bearer ${ADMISSION_KEY}`, [AGENT_ASSERTION_HEADER]: ASSERTION });
+    const response = await post(base, { authorization: `Bearer ${ADMISSION_KEY}`, [AGENT_ASSERTION_HEADER]: ASSERTION, "x-openai-account-routing-override": "workspace" });
     expect(response.status).toBe(200);
     await response.text();
     // The assertion was sent beside the admission key, so it never rides with the stored credential.
-    expect(seen).toEqual([{ path: "/chatgpt/responses", authorization: `Bearer ${stored}`, assertion: null }]);
+    expect(seen).toEqual([{ path: "/chatgpt/responses", authorization: `Bearer ${stored}`, assertion: null, routing: null }]);
     expectNoAssertionPersisted();
+  });
+
+  test("a main-pool account never sends the caller routing override", async () => {
+    const stored = fakeChatGptJwt({ exp: 4_000_000_000, "https://api.openai.com/auth": { chatgpt_account_id: "stored-main-account" } });
+    writeFileSync(join(isolatedCodexHome!.path, "auth.json"), JSON.stringify({ tokens: { access_token: stored, account_id: "stored-main-account" } }));
+    const base = start({ hostname: "0.0.0.0", defaultProvider: "openai", providers: pooled, codexMainAccountHardLock: false,
+      apiKeys: [{ id: "agent-key", name: "agent", key: ADMISSION_KEY, createdAt: "2026-10-21T00:00:00.000Z" }],
+      activeCodexAccountId: "__main__", activeCodexAccountPinned: "__main__",
+      codexAccounts: [{ id: "__main__", email: "", isMain: true }] } as Partial<OcxConfig>);
+    await waitForNativeMainStartupGate();
+    const response = await post(base, { authorization: `Bearer ${ADMISSION_KEY}`,
+      "x-openai-account-routing-override": "workspace" });
+    expect(response.status).toBe(200);
+    await response.text();
+    expect(seen).toEqual([{ path: "/chatgpt/responses", authorization: `Bearer ${stored}`, assertion: null, routing: null }]);
+  });
+
+  for (const kind of ["pool", "main-pool"] as const) test(`WS turn ${kind} never sends the caller routing override`, async () => {
+    const stored = fakeChatGptJwt({ exp: 4_000_000_000, "https://api.openai.com/auth": { chatgpt_account_id: "stored-main-account" } });
+    writeFileSync(join(isolatedCodexHome!.path, "auth.json"), JSON.stringify({ tokens: { access_token: stored, account_id: "stored-main-account" } }));
+    const cfg = kind === "pool" ? savePoolAccount() : { activeCodexAccountId: "__main__", activeCodexAccountPinned: "__main__",
+      codexMainAccountHardLock: false, codexAccounts: [{ id: "__main__", email: "", isMain: true }] };
+    const base = start({ hostname: "0.0.0.0", defaultProvider: "openai", providers: pooled, websockets: true,
+      apiKeys: [{ id: "agent-key", name: "agent", key: ADMISSION_KEY, createdAt: "2026-10-21T00:00:00.000Z" }], ...cfg } as Partial<OcxConfig>);
+    await waitForNativeMainStartupGate();
+    base.protocol = "ws:"; base.pathname = "/v1/responses";
+    const socket = new WebSocket(base.toString(), { headers: { authorization: `Bearer ${ADMISSION_KEY}`,
+      "x-openai-account-routing-override": "workspace" } } as unknown as string[]);
+    try {
+      await new Promise<void>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("WS turn timed out")), 5000);
+        socket.addEventListener("error", () => { clearTimeout(timer); reject(new Error("WS connection failed")); }, { once: true });
+        socket.addEventListener("open", () => socket.send(JSON.stringify({ type: "response.create", model: "gpt-5.5", input: "hello" })), { once: true });
+        socket.addEventListener("message", () => { clearTimeout(timer); resolve(); }, { once: true });
+      });
+      expect(seen).toHaveLength(1);
+      expect(seen[0]!.authorization).toBe(kind === "pool" ? "Bearer pool-account-token" : `Bearer ${stored}`);
+      expect(seen[0]!.routing).toBeNull();
+    } finally { socket.close(); }
   });
 
   test("assertion_only on a pooled account is refused without spending the pool credential", async () => {
