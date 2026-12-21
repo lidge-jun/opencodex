@@ -246,7 +246,9 @@ test("dashboard gh spawn receives its scoped environment", async () => {
   }) as typeof Bun.spawn);
   try {
     expect(await spawnGh(["auth", "status"], 1000, () => "/usr/bin/gh")).toEqual({ status: 1 });
-    expect(received?.DBUS_SESSION_BUS_ADDRESS).toBe(process.platform === "linux" ? "disabled:" : undefined);
+    // The decision itself is covered above; here only the wiring. Its result depends on whether
+    // this host has a systemd user bus at /run/user/<uid>/bus (CI runners do).
+    expect(received?.DBUS_SESSION_BUS_ADDRESS).toBe(ghEnvironment().DBUS_SESSION_BUS_ADDRESS);
     expect(process.env.DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
   } finally {
     spy.mockRestore();
