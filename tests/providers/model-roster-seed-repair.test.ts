@@ -124,7 +124,7 @@ describe("stale model roster migration", () => {
       expect(result.changed).toBe(true);
       expect(row.models).toEqual(MINIMAX_MODELS);
       expect(row.baseUrl).toBe(baseUrl);
-      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 123, [PREVIEW]: 1_000_000, "MiniMax-M4": 1_000_000 });
+      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 123, [PREVIEW]: 1_000_000, "DeepSeek-Flash": 1_000_000, "MiniMax-M4": 1_000_000 });
       expect(row.modelMaxOutputTokens).toEqual({ "MiniMax-M3": 456, [PREVIEW]: 524_288, "MiniMax-M4": 262_144 });
       expect(row.modelDefaultReasoningEfforts).toEqual({ "MiniMax-M3": "low", [PREVIEW]: "max", "MiniMax-M4": "max" });
       expect(projectStaleModelRosters(config).changed).toBe(false);
@@ -189,9 +189,9 @@ describe("stale model roster migration", () => {
       expect(projection.changed).toBe(true);
       expect(row.models).toEqual(MINIMAX_MODELS);
       expect(row.models![0]).toBe(PREVIEW);
-      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 1_000_000, [PREVIEW]: 1_000_000, "MiniMax-M4": 1_000_000 });
+      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 1_000_000, [PREVIEW]: 1_000_000, "DeepSeek-Flash": 1_000_000, "MiniMax-M4": 1_000_000 });
       expect(row.modelDefaultReasoningEfforts).toEqual({ "MiniMax-M3": "medium", [PREVIEW]: "max", "MiniMax-M4": "max" });
-      expect(projection.warnings.join(" ")).toContain(`added ${PREVIEW}, MiniMax-M4 to the saved "${provider}" model list`);
+      expect(projection.warnings.join(" ")).toContain(`added ${PREVIEW}, DeepSeek-Flash, MiniMax-M4 to the saved "${provider}" model list`);
     }
   });
 

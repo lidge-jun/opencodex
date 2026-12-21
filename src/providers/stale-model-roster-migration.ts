@@ -35,6 +35,7 @@ import {
   META_MUSE_MODELS,
   META_MUSE_WONDER_MODEL,
   MINIMAX_MODELS,
+  MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH,
   MINIMAX_MODELS_BEFORE_M31,
   MINIMAX_MODELS_BEFORE_M4,
   MINIMAX_MODEL_DEFAULT_REASONING_EFFORTS,
@@ -161,7 +162,7 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
       destinationBaseUrls,
     };
   }),
-  ...["minimax", "minimax-cn"].flatMap(provider => [MINIMAX_MODELS_BEFORE_M4, MINIMAX_MODELS_BEFORE_M31].map(from => ({
+  ...["minimax", "minimax-cn"].flatMap(provider => [MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH, MINIMAX_MODELS_BEFORE_M4, MINIMAX_MODELS_BEFORE_M31].map(from => ({
     provider, from,
     to: MINIMAX_MODELS,
     contextWindows: MINIMAX_MODEL_CONTEXT_WINDOWS,
