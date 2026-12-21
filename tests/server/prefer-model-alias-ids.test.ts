@@ -309,3 +309,28 @@ test("doctor recognizes the native ID retained on an alias row", async () => {
   expect(result.status).toBe("exposed");
   expect(result.source).toBe("proxy");
 });
+
+test("model listing keeps per-model capability metadata on promoted alias rows", async () => {
+  const config = aliasConfig(true);
+  config.providers.seek!.contextWindow = 65_536;
+  config.providers.seek!.modelContextWindows = { "glm-4.7-flash": 32_768 };
+  config.providers.seek!.modelInputModalities = { "glm-4.7-flash": ["text", "image"] };
+  saveConfig(config);
+  const server = startServer(0, { inspectNativeCodexOwnership: ownedServiceHomeInspection("Model alias metadata fixture") });
+  try {
+    const response = await fetch(new URL("/v1/models", server.url));
+    expect(response.status).toBe(200);
+    const body = await response.json() as { object: string; data: { id: string }[] };
+    expect(body.object).toBe("list");
+    expect(body.data.filter(row => row.id === "SEK-glm-4.7-flash")).toEqual([
+      expect.objectContaining({
+        object: "model", native_id: "seek/glm-4.7-flash", context_window: 32_768,
+        capabilities: expect.objectContaining({
+          context_length: 32_768, input_modalities: ["text", "image"], output_modalities: ["text"], supports_vision: true,
+        }),
+      }),
+    ]);
+  } finally {
+    await server.stop(true);
+  }
+});
