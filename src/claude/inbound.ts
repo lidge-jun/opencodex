@@ -36,7 +36,7 @@ import { AnthropicRequestError, isRec, type Rec } from "./inbound-records";
 import { resolveInboundModel, effortForThinkingBudget, effortFromOutputConfig, formatFromOutputConfig } from "./inbound-model-options";
 import { systemToInstructions, toolsToResponses, toolChoiceToResponses } from "./inbound-content-options";
 import { stabilizeClaudeInstructionsForPromptCache } from "./inbound-cache-stabilize";
-import { claudeTranslatedMessages } from "./compact-guidance";
+import { claudeCompactGuidanceText } from "./compact-guidance";
 import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
 import { inlineDocumentMarker } from "../responses/inline-document";
 import { createTranslatorBudget, type TranslatorBudget } from "../lib/translator-budget";
@@ -269,20 +269,24 @@ export function systemMessageText(content: unknown): string {
   return parts.join("\n\n");
 }
 
-function userMessageToItems(content: unknown, input: Rec[], elide: SkillElisionContext = NO_ELISION): void {
+function userMessageToItems(content: unknown, input: Rec[], elide: SkillElisionContext = NO_ELISION, finalText?: string): void {
   if (typeof content === "string") {
-    if (content.length > 0) pushUserMessage(input, [{ type: "input_text", text: content }]);
+    if (content.length > 0) pushUserMessage(input, [{ type: "input_text", text: finalText ?? content }]);
     return;
   }
   if (!Array.isArray(content)) return;
   // Preserve block order: tool_result blocks become standalone function_call_output
   // items; contiguous text/image runs become one user message.
   let pending: Rec[] = [];
-  for (const raw of content) {
+  for (let i = 0; i < content.length; i++) {
+    const raw = content[i];
     if (!isRec(raw)) continue;
     switch (raw.type) {
       case "text":
-        if (typeof raw.text === "string") pending.push({ type: "input_text", text: maybeElideSkillText(raw.text, elide.names) });
+        if (typeof raw.text === "string") {
+          const text = i === content.length - 1 ? finalText ?? raw.text : raw.text;
+          pending.push({ type: "input_text", text: maybeElideSkillText(text, elide.names) });
+        }
         break;
       case "image": {
         const img = imageBlockToInputImage(raw);
@@ -474,9 +478,11 @@ function translateAnthropicRequest(
     callIds: blockedSkillCallIds(raw.messages, blockedNames),
     names: blockedNames,
   };
-  for (const msg of claudeTranslatedMessages(raw, cc)) {
+  const finalText = claudeCompactGuidanceText(raw.messages, cc);
+  for (let i = 0; i < raw.messages.length; i++) {
+    const msg = raw.messages[i];
     if (!isRec(msg)) throw markProxyError(new AnthropicRequestError("each message must be an object"));
-    if (msg.role === "user") userMessageToItems(msg.content, input, elide);
+    if (msg.role === "user") userMessageToItems(msg.content, input, elide, i === raw.messages.length - 1 ? finalText : undefined);
     else if (msg.role === "assistant") assistantMessageToItems(msg.content, input, budget, raw.model, nativeReasoningReplay);
     else if (msg.role === "system") {
       const text = systemMessageText(msg.content);

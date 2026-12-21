@@ -37,7 +37,7 @@ import {
   systemMessageText,
 } from "../../claude/inbound";
 import { toolsToResponses } from "../../claude/inbound-content-options";
-import { claudeTranslatedMessages } from "../../claude/compact-guidance";
+import { claudeCompactGuidanceText } from "../../claude/compact-guidance";
 import { AnthropicRequestError, isRec, type Rec } from "../../claude/inbound-records";
 import { hasRoutedIdentity, nameRoutedIdentity } from "../../adapters/identity";
 import type { TranslatorBudget } from "../../lib/translator-budget";
@@ -300,9 +300,9 @@ export function messagesConversationToIr(
     }
   };
 
-  const userContent = (content: unknown): void => {
+  const userContent = (content: unknown, finalText?: string): void => {
     if (typeof content === "string") {
-      if (content.length > 0) pushUser(content);
+      if (content.length > 0) pushUser(finalText ?? content);
       return;
     }
     if (!Array.isArray(content)) return;
@@ -314,13 +314,15 @@ export function messagesConversationToIr(
       parts = [];
       blocks = 0;
     };
-    for (const block of content) {
+    for (let i = 0; i < content.length; i++) {
+      const block = content[i];
       if (!isRec(block)) continue;
       switch (block.type) {
         case "text":
           if (typeof block.text === "string") {
             blocks++;
-            parts.push({ type: "text", text: maybeElideSkillText(block.text, blockedNames) });
+            const text = i === content.length - 1 ? finalText ?? block.text : block.text;
+            parts.push({ type: "text", text: maybeElideSkillText(text, blockedNames) });
           }
           break;
         case "image": {
@@ -431,9 +433,11 @@ export function messagesConversationToIr(
     flush();
   };
 
-  for (const message of claudeTranslatedMessages(raw as Rec & { messages: unknown[] }, cc)) {
+  const finalText = claudeCompactGuidanceText(raw.messages, cc);
+  for (let i = 0; i < raw.messages.length; i++) {
+    const message = raw.messages[i];
     if (!isRec(message)) throw markProxyError(new AnthropicRequestError("each message must be an object"));
-    if (message.role === "user") userContent(message.content);
+    if (message.role === "user") userContent(message.content, i === raw.messages.length - 1 ? finalText : undefined);
     else if (message.role === "assistant") assistantContent(message.content);
     else if (message.role === "system") {
       const text = systemMessageText(message.content);

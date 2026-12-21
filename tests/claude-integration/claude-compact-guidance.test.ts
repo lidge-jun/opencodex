@@ -1,9 +1,8 @@
 import { describe, expect, test } from "bun:test";
 import {
   CLAUDE_COMPACT_GUIDANCE,
-  claudeTranslatedMessages,
+  claudeCompactGuidanceText,
   isClaudeCodeCompactPrompt,
-  withClaudeCompactGuidance,
 } from "../../src/claude/compact-guidance";
 import { anthropicToResponsesTranslation, nativeAnthropicProjection } from "../../src/claude/inbound";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
@@ -56,8 +55,7 @@ const body = (content: unknown) => ({
     { role: "user", content },
   ],
 });
-const lastText = (content: unknown): string => typeof content === "string" ? content
-  : (content as Array<{ type: string; text?: string }>).filter(part => part.type === "text").map(part => part.text).join("\n");
+const guided = (source: { messages: unknown[] }) => claudeCompactGuidanceText(source.messages, { compactGuidance: true });
 
 describe("Claude Code compact recognition", () => {
   test("recognizes the plain and argument forms", () => {
@@ -83,12 +81,12 @@ describe("Claude Code compact recognition", () => {
 
 describe("compact guidance placement", () => {
   test("goes before the closing reminder of a plain compact", () => {
-    const text = lastText(withClaudeCompactGuidance(body(compactPrompt()))!.messages.at(-1)!.content);
+    const text = guided(body(compactPrompt()))!;
     expect(text).toContain(`Record each check that was run.\n\n${CLAUDE_COMPACT_GUIDANCE}\n\nREMINDER: Do NOT call any tools.`);
   });
 
   test("goes before the user's own /compact instructions, which keep the last word", () => {
-    const text = lastText(withClaudeCompactGuidance(body(compactPrompt("keep it under 500 words")))!.messages.at(-1)!.content);
+    const text = guided(body(compactPrompt("keep it under 500 words")))!;
     expect(text).toContain(`${CLAUDE_COMPACT_GUIDANCE}\n\nAdditional Instructions:\nkeep it under 500 words\n\nREMINDER:`);
     expect(text.indexOf(CLAUDE_COMPACT_GUIDANCE)).toBe(text.lastIndexOf(CLAUDE_COMPACT_GUIDANCE));
     // The paragraph itself defers to any length or detail the user asked for.
@@ -97,36 +95,62 @@ describe("compact guidance placement", () => {
 
   test("keeps the same placement with CRLF line endings", () => {
     const crlf = compactPrompt("keep it under 500 words").replaceAll("\n", "\r\n");
-    const text = lastText(withClaudeCompactGuidance(body(crlf))!.messages.at(-1)!.content);
+    const text = guided(body(crlf))!;
     expect(text).toContain(`${CLAUDE_COMPACT_GUIDANCE}\r\n\r\nAdditional Instructions:\r\nkeep it under 500 words\r\n`);
     expect(text.indexOf(CLAUDE_COMPACT_GUIDANCE)).toBeLessThan(text.indexOf("keep it under 500 words"));
   });
 
-  test("edits only the last block of a content array and copies instead of mutating", () => {
+  test("derives only the final text and leaves all source metadata intact", () => {
     const source = body([
       { type: "text", text: "<system-reminder>context</system-reminder>" },
       { type: "text", text: compactPrompt(), cache_control: { type: "ephemeral" } },
     ]);
     const before = structuredClone(source);
-    const guided = withClaudeCompactGuidance(source)!;
+    expect(guided(source)).toContain(CLAUDE_COMPACT_GUIDANCE);
+    const cc = { compactGuidance: true };
+    for (const output of [anthropicToResponsesTranslation(source, cc).body.input,
+      messagesConversationToIr(source, cc, createTranslatorBudget(), MODEL)]) {
+      const serialized = JSON.stringify(output);
+      expect(serialized).toContain("Fix the flaky test.");
+      expect(serialized).toContain("Fixed it.");
+      expect(serialized).toContain("<system-reminder>context</system-reminder>");
+      expect(serialized).toContain(CLAUDE_COMPACT_GUIDANCE);
+    }
     expect(source).toEqual(before);
-    const blocks = guided.messages.at(-1)!.content as Array<{ type: string; text: string; cache_control?: unknown }>;
-    expect(blocks[0]).toEqual(source.messages[2]!.content[0]);
-    expect(blocks[1]!.cache_control).toEqual({ type: "ephemeral" });
-    expect(blocks[1]!.text).toContain(CLAUDE_COMPACT_GUIDANCE);
-    expect(guided.messages.slice(0, 2)).toEqual(source.messages.slice(0, 2));
   });
 
   test("skips a compact that is not the final user block", () => {
-    expect(withClaudeCompactGuidance(body([{ type: "text", text: compactPrompt() }, { type: "text", text: "and one more thing" }]))).toBeUndefined();
+    expect(guided(body([{ type: "text", text: compactPrompt() }, { type: "text", text: "and one more thing" }]))).toBeUndefined();
     const assistantLast = { ...body(compactPrompt()), messages: [...body(compactPrompt()).messages, { role: "assistant", content: "ok" }] };
-    expect(withClaudeCompactGuidance(assistantLast)).toBeUndefined();
+    expect(guided(assistantLast)).toBeUndefined();
     const earlierCompact = { ...body("next question"), messages: [{ role: "user", content: compactPrompt() }, ...body("next question").messages] };
-    expect(withClaudeCompactGuidance(earlierCompact)).toBeUndefined();
+    expect(guided(earlierCompact)).toBeUndefined();
   });
 });
 
 describe("claudeCode.compactGuidance on translated routes", () => {
+  for (const lane of ["bridge", "direct"] as const) {
+    test(`${lane} applies guidance at the final position without copying either input array`, () => {
+      const block = Object.freeze({ type: "text", text: compactPrompt("keep every path") });
+      const content = [block, block];
+      const source = body(content);
+      // Even a shared object must be translated by position, not by identity.
+      source.messages[0] = source.messages[2]!;
+      for (const array of [content, source.messages]) {
+        Object.defineProperty(array, "slice", { value: () => { throw new Error("unexpected input copy"); } });
+        Object.freeze(array);
+      }
+      const cc = { compactGuidance: true };
+      const result = JSON.stringify(lane === "bridge"
+        ? anthropicToResponsesTranslation(source, cc).body.input
+        : messagesConversationToIr(source, cc, createTranslatorBudget(), MODEL));
+      expect(result.split("keep every path")).toHaveLength(5);
+      expect(result.split(CLAUDE_COMPACT_GUIDANCE)).toHaveLength(2);
+      expect(result.indexOf(CLAUDE_COMPACT_GUIDANCE)).toBeGreaterThan(result.lastIndexOf("CRITICAL: Respond"));
+      expect(block.text).toBe(compactPrompt("keep every path"));
+    });
+  }
+
   const raw = body(compactPrompt());
   const bridgeText = (cc: Parameters<typeof anthropicToResponsesTranslation>[1]) =>
     JSON.stringify(anthropicToResponsesTranslation(structuredClone(raw), cc).body.input);
@@ -134,7 +158,7 @@ describe("claudeCode.compactGuidance on translated routes", () => {
   test("is off unless literally true", () => {
     for (const cc of [undefined, {}, { compactGuidance: false }, { compactGuidance: "true" as unknown as boolean }]) {
       expect(bridgeText(cc)).not.toContain("Summary length:");
-      expect(claudeTranslatedMessages(raw, cc)).toBe(raw.messages);
+      expect(claudeCompactGuidanceText(raw.messages, cc)).toBeUndefined();
     }
   });
 
@@ -147,7 +171,7 @@ describe("claudeCode.compactGuidance on translated routes", () => {
 
   test("leaves an ordinary request untouched even when enabled", () => {
     const ordinary = body("Summarize the conversation so far in five bullets.");
-    expect(claudeTranslatedMessages(ordinary, { compactGuidance: true })).toBe(ordinary.messages);
+    expect(guided(ordinary)).toBeUndefined();
   });
 
   test("reaches the final prompt of a long synthetic history on both translated lanes", () => {
