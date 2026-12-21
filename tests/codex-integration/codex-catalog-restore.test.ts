@@ -466,6 +466,8 @@ describe("Codex catalog restore", () => {
       try {
         const partial = await restore();
         if (partial.success || !partial.artifacts.config.retryable || partial.artifacts.catalog.removed !== ${adopted ? 0 : 1}) throw Error(JSON.stringify(partial));
+        const retry = await restore();
+        if (retry.success || !retry.artifacts.config.retryable || retry.artifacts.catalog.changed) throw Error(JSON.stringify(retry));
       } finally { removal.mockRestore(); }
       const result = await restore();
       if (!result.success || result.externalProvider !== "vendor" || require("node:fs").existsSync(journal.JOURNAL_PATH)) throw Error(JSON.stringify(result));

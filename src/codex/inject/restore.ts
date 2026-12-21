@@ -250,7 +250,9 @@ export function failedHistoryRestoreFromOutcome(
 }
 
 export function finishApprovedProviderRestore(result: CodexNativeRestoreResult, revalidateDesiredState = false): CodexNativeRestoreResult {
-  if (!result.success || revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return result;
+  const externalCatalogFailed = result.externalProvider && result.artifacts.catalog.state === "failed"
+    && result.artifacts.config.state !== "failed";
+  if ((!result.success && !externalCatalogFailed) || revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return result;
   try {
     if (!restoreApprovedCodexProviders()) return result;
   } catch (error) {
@@ -261,7 +263,7 @@ export function finishApprovedProviderRestore(result: CodexNativeRestoreResult, 
     } };
   }
   const message = "Approved Codex provider URLs restored; identity, other settings and history preserved.";
-  return { ...result, message: result.externalProvider ? message : `${result.message} ${message}`, artifacts: {
+  return { ...result, message: result.externalProvider && result.success ? message : `${result.message} ${message}`, artifacts: {
     ...result.artifacts,
     config: { ...result.artifacts.config, state: result.artifacts.config.state === "partial" ? "partial" : "ok", changed: true,
       action: result.artifacts.config.changed ? result.artifacts.config.action : "approved-provider-restored",
@@ -274,15 +276,15 @@ function externalProviderRestoreResult(activeProvider: string, options: RestoreC
   const marker = defaultCodexCatalogPathForConfig(activeCodexConfigPath()) + ".preserved-hub";
   let catalog: CodexRestoreCatalogResult | undefined;
   let journalFailure: string | undefined;
-  if (options.stopping || !existsSync(marker)) {
+  if (options.stopping) {
     guardedRestoreWrite(options, () => cleanExternalProviderJournal());
   } else {
     try {
       const locked = withConfigWriteLockHeld(CODEX_CONFIG_PATH, undefined, held => {
         beginCodexWriteSection(held);
         if (currentExternalCodexModelProvider() !== activeProvider) throw new Error("Codex provider changed during restore.");
-        catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, null, undefined, options, true);
-        if (catalog.state !== "failed" && !existsSync(marker)) guardedRestoreWrite(options, () =>
+        if (existsSync(marker)) catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, null, undefined, options, true);
+        if (catalog?.state !== "failed" && !existsSync(marker)) guardedRestoreWrite(options, () =>
           publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => {
             removeJournal(hooks);
             if (existsSync(JOURNAL_PATH)) throw new Error("Journal removal did not complete.");
@@ -685,7 +687,8 @@ function restoreCodexCatalogArtifact(
       }
       if (revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) return null;
       if (!options.stopping && existsSync(preserved)) {
-        if (markerOnly) {
+        const external = markerOnly || currentExternalCodexModelProvider() !== null;
+        if (external) {
           const configPath = activeCodexConfigPath();
           const binding = readCodexCatalogBinding(configPath);
           if (!binding && !hasUnboundCodexCatalog(configPath)) throw new Error("Cannot verify the external provider's catalog binding.");
@@ -700,7 +703,7 @@ function restoreCodexCatalogArtifact(
             return additional ?? "adopted";
           }
         }
-        const defaultSelected = journaledCatalogPath && sameCodexCatalogPath(activeCodexConfigPath(), journaledCatalogPath, defaultPath);
+        const defaultSelected = !external && journaledCatalogPath && sameCodexCatalogPath(activeCodexConfigPath(), journaledCatalogPath, defaultPath);
         if (!defaultSelected) {
           const marker = lstatSync(preserved);
           const version = catalogVersion(defaultPath);
