@@ -1,5 +1,5 @@
 import { describe, expect, test } from "bun:test";
-import { keyLoginDestinationConflict, mergeKeyLoginProviderRow, providerConfigFromKeyLoginProvider } from "../../src/oauth/login-cli";
+import { keyLoginDestinationConflict, keyLoginRowForCommit, mergeKeyLoginProviderRow, providerConfigFromKeyLoginProvider } from "../../src/oauth/login-cli";
 import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import type { OcxProviderConfig } from "../../src/types";
 
@@ -42,6 +42,37 @@ describe("key login preserves a custom destination and disabled state", () => {
       apiKey: "sk-old",
       authMode: "key",
     })).toContain("already configured with a different destination");
+  });
+
+  test("refuses a matching URL saved with an adapter the registry does not declare for it", () => {
+    expect(keyLoginDestinationConflict("subq", {
+      adapter: "google",
+      baseUrl: "https://api.subq.ai/v1",
+      apiKey: "sk-old",
+      authMode: "key",
+    })).toContain("already configured with a different destination");
+    expect(keyLoginDestinationConflict("runapi", {
+      adapter: "anthropic",
+      baseUrl: "https://runapi.co/v1",
+      apiKey: "sk-old",
+      authMode: "key",
+    })).toContain("already configured with a different destination");
+  });
+
+  test("a key rotation on a destination alias keeps the alias URL and adapter", () => {
+    const existing: OcxProviderConfig = {
+      adapter: "openai-chat",
+      baseUrl: "https://runapi.co/v1",
+      apiKey: "sk-old",
+      authMode: "key",
+    };
+    expect(keyLoginDestinationConflict("runapi", existing)).toBeUndefined();
+    const replacement = providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.runapi!, "sk-rotated");
+    expect(replacement.baseUrl).toBe("https://runapi.host/v1");
+    const saved = keyLoginRowForCommit("runapi", replacement, existing);
+    expect(saved.baseUrl).toBe("https://runapi.co/v1");
+    expect(saved.adapter).toBe("openai-chat");
+    expect(saved.apiKey).toBe("sk-rotated");
   });
 
   test("preserves disabled true across a credential update and invents nothing when absent", () => {

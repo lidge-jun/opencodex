@@ -432,7 +432,7 @@ describe("CLI key login preserves a custom destination under a promoted id", () 
     }
     expect(loadConfig().providers["volcengine-coding-plan"]).toMatchObject({
       adapter: "openai-chat",
-      baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
+      baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3/",
       apiKey: "sk-new",
       disabled: true,
       modelAdapters: { "ark-code-latest": "openai-chat" },

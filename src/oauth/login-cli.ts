@@ -331,9 +331,10 @@ export function providerConfigFromKeyLoginProvider(def: KeyLoginProvider, key: s
 
 /**
  * Whether a saved row points at the same fixed destination as a registry entry,
- * including a declared destination alias whose adapter differs. Key rotation is
- * allowed for these rows while their saved adapter is kept; a different host is
- * still a conflict.
+ * including a declared destination alias. The saved adapter must be the one the
+ * registry declares for that exact URL (the entry's own adapter, or the matching
+ * alias's adapter). Key rotation is allowed for these rows while their saved
+ * destination and adapter are kept; anything else is still a conflict.
  */
 function savedKeyLoginMatchesRegistryDestination(
   entry: ProviderRegistryEntry,
@@ -343,9 +344,9 @@ function savedKeyLoginMatchesRegistryDestination(
   if (typeof existing.baseUrl !== "string" || !existing.baseUrl) return false;
   if (existing.authMode !== undefined && existing.authMode !== "key") return false;
   const endpoint = normalizedProviderEndpoint(existing.baseUrl);
-  if (normalizedProviderEndpoint(entry.baseUrl) === endpoint) return true;
+  if (normalizedProviderEndpoint(entry.baseUrl) === endpoint && existing.adapter === entry.adapter) return true;
   return (entry.destinationAliases ?? []).some(alias =>
-    normalizedProviderEndpoint(alias.baseUrl) === endpoint);
+    normalizedProviderEndpoint(alias.baseUrl) === endpoint && alias.adapter === existing.adapter);
 }
 
 /**
@@ -388,6 +389,30 @@ export function mergeKeyLoginProviderRow(
 }
 
 /**
+ * The row a key login saves: the merged preset row, except that a saved row on a
+ * declared destination alias keeps that alias's URL and adapter. Rotating a key must
+ * not silently move the row to the preset's canonical host.
+ */
+export function keyLoginRowForCommit(
+  name: string,
+  provider: OcxProviderConfig,
+  existing: OcxProviderConfig | undefined,
+): OcxProviderConfig {
+  const merged = mergeKeyLoginProviderRow(provider, existing);
+  const entry = getProviderRegistryEntry(name);
+  if (
+    existing
+    && entry?.preserveCustomDestination === true
+    && !providerMatchesRegistryTransport(name, existing)
+    && savedKeyLoginMatchesRegistryDestination(entry, existing)
+  ) {
+    merged.baseUrl = existing.baseUrl;
+    merged.adapter = existing.adapter;
+  }
+  return merged;
+}
+
+/**
  * Commit a fresh key-login provider row: merge operator-owned fields from the
  * existing row (currently the modelCosts overlay), persist the merged row, and
  * push the SAME merged row to a running proxy so its live config cannot diverge
@@ -401,16 +426,7 @@ export async function commitKeyLoginProvider(
   onLiveReload?: (result: LocalProviderReloadResult | null) => void,
 ): Promise<OcxProviderConfig> {
   const existing = config.providers[name];
-  const mergedProvider = mergeKeyLoginProviderRow(provider, existing);
-  const entry = getProviderRegistryEntry(name);
-  if (
-    existing
-    && entry?.preserveCustomDestination === true
-    && !providerMatchesRegistryTransport(name, existing)
-    && savedKeyLoginMatchesRegistryDestination(entry, existing)
-  ) {
-    mergedProvider.adapter = existing.adapter;
-  }
+  const mergedProvider = keyLoginRowForCommit(name, provider, existing);
   initializeProviderModelSelection(name, mergedProvider, existing, config);
   config.providers[name] = mergedProvider;
   saveConfig(config);
