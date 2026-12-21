@@ -206,6 +206,26 @@ describe("anthropic messages wire", () => {
     expect(headers.get("user-agent")).toBe("relay-client");
     expect(headers.get("content-type")).toBe("application/json; charset=utf-8");
   });
+  test("configured Anthropic header env references resolve like the adapter; unset ones are omitted", async () => {
+    const set = "OCX_PROBE_RELAY_TOKEN_FIXTURE";
+    const unset = "OCX_PROBE_RELAY_UNSET_FIXTURE";
+    const previous = process.env[set];
+    process.env[set] = "relay-secret-value";
+    delete process.env[unset];
+    try {
+      const f = fixture({ adapter: "anthropic", headers: { "X-Relay-Auth": `\${${set}}`, "X-Relay-Unset": `\${${unset}}` } },
+        () => new Response(anthropic("test-model")));
+      const result = await f.run();
+      expect(result).toMatchObject({ ok: true, wire: "anthropic" });
+      const headers = new Headers(f.calls[0]!.init!.headers);
+      expect(headers.get("x-relay-auth")).toBe("relay-secret-value");
+      expect(headers.has("x-relay-unset")).toBe(false);
+      expect(JSON.stringify(result)).not.toContain("relay-secret-value");
+    } finally {
+      if (previous === undefined) delete process.env[set];
+      else process.env[set] = previous;
+    }
+  });
   test("EOF after message_delta stop_reason completes like the adapter", async () => {
     const payload = frame({ type: "message_start", message: { model: "test-model" } }, "message_start")
       + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }, "content_block_delta")
