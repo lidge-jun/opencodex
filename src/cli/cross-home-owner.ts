@@ -17,6 +17,7 @@ import { readClientConnectionState } from "../client/state";
 import { findManagedRegion, resolveGrokHome } from "../grok/inject";
 import { providerTableString } from "../codex/injected-marker";
 import { isLocalAttestationSecret } from "../lib/local-management-attestation";
+import { ownerScope, samePidSpace, selfHolderIdentity } from "../lib/process-holder.mjs";
 import { isProtectedHomeUnderTest } from "../lib/test-home-guard";
 import { readOwnerRegistry } from "../config/owner-registry";
 import {
@@ -129,7 +130,14 @@ function recordedOwnerMayBeLive(pid: number, readCommandLine?: typeof readProces
 /** A temporarily vacant port does not release an active process's journal. */
 export function hasLiveStartupJournalOwner(): boolean {
   const owner = journalOwner({ readOnly: true });
-  return owner?.kind === "process" && journalProcessOwnerMayBeLive(owner);
+  if (owner?.kind !== "process") return false;
+  if (owner.pid === process.pid) {
+    const self = selfHolderIdentity();
+    // A same-numbered PID with foreign or unreadable identity is not proof of self.
+    return (owner.startTime !== undefined && owner.startTime !== self.startTime)
+      || (owner.ownerScope !== undefined && !samePidSpace(owner.ownerScope, ownerScope()));
+  }
+  return journalProcessOwnerMayBeLive(owner);
 }
 
 function loopbackPort(raw: string | null): number | null {

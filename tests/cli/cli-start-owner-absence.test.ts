@@ -214,3 +214,39 @@ test.each(["refused port", "Windows connect timeout", "Windows sibling discovery
   expect(existsSync(journalPath)).toBe(false);
   expect(existsSync(join(home, "ocx.pid"))).toBe(false);
 }, watchdogMs(30_000));
+
+test("an adopted update journal does not fence its own replacement process", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-adoption-"));
+  roots.push(root);
+  const codex = join(root, "codex"), home = join(root, "ocx");
+  mkdirSync(codex); mkdirSync(home);
+  const script = join(root, "adoption.ts");
+  writeFileSync(script, `
+    import { writeFileSync, readFileSync } from "node:fs";
+    import { reconcileJournal } from ${JSON.stringify(repoPath("src/codex/journal.ts"))};
+    import { hasLiveStartupJournalOwner } from ${JSON.stringify(repoPath("src/cli/cross-home-owner.ts"))};
+    const path = ${JSON.stringify(join(codex, "opencodex-journal.json"))};
+    writeFileSync(path, JSON.stringify({ version: 1, originalConfig: "", originalProfile: null,
+      pid: 2147483647, owner: { kind: "process", pid: 2147483647 }, timestamp: new Date().toISOString() }));
+    reconcileJournal({ adoptUpdateHandover: true });
+    const adopted = JSON.parse(readFileSync(path, "utf8"));
+    const fenced = hasLiveStartupJournalOwner();
+    writeFileSync(path, JSON.stringify({ ...adopted, owner: { ...adopted.owner, startTime: "different" } }));
+    const mismatch = hasLiveStartupJournalOwner();
+    writeFileSync(path, JSON.stringify({ ...adopted, owner: { kind: "process", pid: ${process.pid} } }));
+    const foreign = hasLiveStartupJournalOwner();
+    console.log(JSON.stringify({ owner: adopted.owner, fenced, mismatch, foreign }));
+  `);
+  const child = Bun.spawn([process.execPath, script], { env: {
+    HOME: root, USERPROFILE: root, OPENCODEX_HOME: home, CODEX_HOME: codex,
+    OCX_OWNER_REGISTRY_DIR: join(root, "registry"), XDG_RUNTIME_DIR: root,
+  }, stdout: "pipe", stderr: "pipe" });
+  children.push(child);
+  const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(exitCode, stderr).toBe(0);
+  const result = JSON.parse(stdout.trim().split("\n").at(-1)!);
+  expect(result.owner.pid).toBe(child.pid);
+  expect(result.fenced).toBe(false);
+  expect(result.mismatch).toBe(true);
+  expect(result.foreign).toBe(true);
+}, watchdogMs(30_000));
