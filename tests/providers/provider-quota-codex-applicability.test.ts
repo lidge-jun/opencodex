@@ -3,7 +3,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
+import { captureMainQuotaWriter, clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
 import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import { listCodexAuthAccountsSnapshot } from "../../src/codex/auth-api/account-list";
@@ -233,4 +233,23 @@ test("provider report revalidates a captured pool absence after a short header",
     if (!result || typeof result !== "object" || !("aggregation" in result)) throw new Error("missing report");
     expect(result.aggregation).toMatchObject({ fiveHour: { includedAccounts: 1, excludedAccounts: 1, incomplete: true } });
   } finally { upstream.mockRestore(); }
+});
+
+test("provider report revalidates a captured Main absence after a short header", async () => {
+  const config = configForPool();
+  const upstream = wham(weeklyOnly, dual);
+  try {
+    const snapshot = await listCodexAuthAccountsSnapshot(config, true);
+    expect(snapshot.accounts.find(account => account.isMain)?.quota?.shortWindowAbsent).toBe(true);
+    const writer = captureMainQuotaWriter("main-wham");
+    expect(writer).toBeDefined();
+    applyAccountQuotaFromUpstreamHeaders("__main__", new Headers({
+      "x-codex-primary-window-minutes": "300", "x-codex-primary-used-percent": "25",
+    }), undefined, writer);
+    const result = await fetchChatGptForwardQuota(config, "openai", config.providers!.openai!, false, Promise.resolve(snapshot));
+    if (!result || typeof result !== "object" || !("aggregation" in result)) throw new Error("missing report");
+    expect(result.aggregation).toMatchObject({ fiveHour: { includedAccounts: 1, excludedAccounts: 1, incomplete: true } });
+  } finally {
+    upstream.mockRestore();
+  }
 });
