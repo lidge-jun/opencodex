@@ -425,15 +425,15 @@ export function createClaudeStructuredOutputEmitter(
         return;
       }
       if (event.type === "text_delta") {
+        if (outputOverflow) {
+          if (event.text.length > 0) emit({ type: "heartbeat" });
+          return;
+        }
         if (!buffering) {
           emit(event);
           return;
         }
         const bytes = Buffer.byteLength(event.text, "utf8");
-        if (outputOverflow) {
-          if (event.text.length > 0) emit({ type: "heartbeat" });
-          return;
-        }
         if (bufferedBytes + bytes > CLAUDE_STRUCTURED_OUTPUT_LIMITS.outputBytes) {
           outputOverflow = true;
           release();

@@ -311,6 +311,7 @@ describe("Claude structured output emit boundary", () => {
     emitter.emit({ type: "tool_call_start", id: "call_overflow", name: "lookup_record" });
     emitter.emit({ type: "tool_call_delta", arguments: '{"id":"demo-1"}' });
     emitter.emit({ type: "tool_call_end" });
+    emitter.emit({ type: "text_delta", text: "must stay hidden" });
     emitter.emit({ type: "done", stopReason: "tool_use", endTurn: false, usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } });
     expect(events.filter(event => event.type === "text_delta")).toEqual([]);
     expect(events).toContainEqual({ type: "tool_call_start", id: "call_overflow", name: "lookup_record" });
