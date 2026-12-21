@@ -580,6 +580,12 @@ Cloud. Поэтому для канонического `ollama-cloud` opencodex
 | oMLX | `http://localhost:8000/v1` (Responses API, пресет включает определение фазы сообщений) |
 | Rapid-MLX | `http://localhost:8000/v1` |
 
+Встроенный провайдер `vllm` по умолчанию использует Chat Completions, даже если сохранить `adapter: "openai-responses"`.
+Для такой комбинации панель запрашивает подтверждение и показывает пояснение в настройках провайдера.
+Для одной модели добавьте `"modelAdapters": { "org/model": "openai-responses" }` в `providers.vllm`.
+Замените `org/model` точным ID из ответа сервера на запрос к `/v1/models`. Чтобы по умолчанию использовать Responses,
+создайте свой провайдер с другим ID, например `vllm-res`, и выберите `openai-responses`.
+
 ## Любая OpenAI-совместимая конечная точка
 
 Если провайдер поддерживает Chat Completions, с ним справится адаптер `openai-chat` — выберите

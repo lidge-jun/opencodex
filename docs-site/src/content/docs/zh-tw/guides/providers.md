@@ -615,6 +615,12 @@ opencodex 會以明確的錯誤拒絕結構化輸出請求（`text.format`），
 | oMLX | `http://localhost:8000/v1`（Responses API，預設會開啟訊息 phase 推斷） |
 | Rapid-MLX | `http://localhost:8000/v1` |
 
+內建供應商 ID `vllm` 預設使用 Chat Completions，即使儲存了 `adapter: "openai-responses"` 也一樣。
+設定此組合時，儀表板會在儲存前要求確認，並在供應商設定中說明原因。
+如要為單一模型啟用 Responses，請在 `providers.vllm` 加入 `"modelAdapters": { "org/model": "openai-responses" }`。
+將 `org/model` 換成上游 `/v1/models` 傳回的完整 ID。如要預設使用 Responses，請使用其他 ID（例如 `vllm-res`）
+建立自訂供應商，並選取 `openai-responses`。
+
 ## 任意 OpenAI-compatible endpoint
 
 若 provider 使用 Chat Completions，`openai-chat` adapter 就能處理。可在儀表板選 **Custom**，或在

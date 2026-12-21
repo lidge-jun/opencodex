@@ -886,6 +886,12 @@ Point opencodex at a local OpenAI-compatible server — usually with a blank key
 | oMLX | `http://localhost:8000/v1` (Responses API, the preset turns on message phase inference) |
 | Rapid-MLX | `http://localhost:8000/v1` |
 
+The built-in `vllm` ID uses Chat Completions by default even if you save `adapter: "openai-responses"`.
+The dashboard asks for confirmation when you set this combination and explains it in provider settings.
+For one model, add `"modelAdapters": { "org/model": "openai-responses" }` to `providers.vllm`.
+Replace `org/model` with the exact ID from the upstream `/v1/models`. For a Responses default across
+models, use a custom ID such as `vllm-res` with `adapter: "openai-responses"`.
+
 ## Any OpenAI-compatible endpoint
 
 If a provider speaks Chat Completions, the `openai-chat` adapter handles it — choose **Custom** in the

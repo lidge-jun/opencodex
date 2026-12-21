@@ -549,6 +549,12 @@ opencodex をローカルの OpenAI 互換サーバーに向けてください �
 | oMLX | `http://localhost:8000/v1`（Responses API。プリセットでメッセージ phase の推定が有効になります） |
 | Rapid-MLX | `http://localhost:8000/v1` |
 
+組み込み ID `vllm` は、`adapter: "openai-responses"` を保存しても既定で Chat Completions を使用します。
+この組み合わせを設定すると、ダッシュボードに確認画面が表示され、プロバイダー設定にも理由が表示されます。
+特定のモデルには `providers.vllm` に `"modelAdapters": { "org/model": "openai-responses" }` を追加します。
+`org/model` は上流サーバーの `/v1/models` が返す正確な ID に置き換えてください。Responses を既定にするには、
+`vllm-res` など別の ID でカスタムプロバイダーを作成し、`openai-responses` を選択します。
+
 ## すべての OpenAI 互換エンドポイント
 
 プロバイダーが Chat Completions を使うなら `openai-chat` アダプターが処理します — ダッシュボードで

@@ -713,6 +713,12 @@ Faites pointer opencodex vers un serveur local compatible OpenAI, généralement
 | oMLX | `http://localhost:8000/v1` (API Responses, le préréglage active l'inférence de phase des messages) |
 | Rapid-MLX | `http://localhost:8000/v1` |
 
+Le fournisseur intégré `vllm` utilise Chat Completions par défaut même si vous enregistrez `adapter: "openai-responses"`.
+Le tableau de bord demande confirmation pour cette combinaison et l’explique dans les paramètres du fournisseur.
+Pour un modèle, ajoutez `"modelAdapters": { "org/model": "openai-responses" }` à `providers.vllm`.
+Remplacez `org/model` par l’identifiant exact renvoyé par le serveur amont sur `/v1/models`. Pour utiliser Responses
+par défaut, créez un fournisseur personnalisé avec un autre identifiant comme `vllm-res` et choisissez `openai-responses`.
+
 ## Tout point de terminaison compatible OpenAI
 
 Si un fournisseur prend en charge Chat Completions, l'adaptateur `openai-chat` peut le gérer. Choisissez

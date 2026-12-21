@@ -591,6 +591,12 @@ opencodex 会以明确的错误拒绝结构化输出请求（`text.format`），
 | oMLX | `http://localhost:8000/v1`（Responses API，预设会开启消息 phase 推断） |
 | Rapid-MLX | `http://localhost:8000/v1` |
 
+内置提供商 ID `vllm` 默认使用 Chat Completions，即使保存了 `adapter: "openai-responses"` 也一样。
+设置此组合时，仪表板会在保存前请求确认，并在提供商设置中说明原因。
+如需为单个模型启用 Responses，请在 `providers.vllm` 中添加 `"modelAdapters": { "org/model": "openai-responses" }`。
+将 `org/model` 替换为上游 `/v1/models` 返回的完整 ID。如需默认使用 Responses，请使用其他 ID（例如 `vllm-res`）
+创建自定义提供商，并选择 `openai-responses`。
+
 ## 任意 OpenAI 兼容端点
 
 如果某个提供商使用 Chat Completions，`openai-chat` adapter 即可处理它——在仪表盘中选择 **Custom**，或在 `ocx init` 中选择 `custom` 并输入基础 URL。每个提供商字段（`headers`、`noReasoningModels`、`noVisionModels`、`models`……）请参见 [配置参考](/zh-cn/reference/configuration/)。

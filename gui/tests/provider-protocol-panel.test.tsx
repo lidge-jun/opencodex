@@ -93,6 +93,36 @@ test("the dashboard's own same-origin target (an empty base) still loads the pan
   await unmount();
 });
 
+test("explains the saved vllm adapter mismatch alongside a model exception", async () => {
+  serve(() => info({ provider: { ...SUMMARY, name: "vllm", adapterSource: "registry", authMode: "local" } }));
+  const { container, unmount } = await renderPanel({
+    apiBase: "", providerName: "vllm", savedAdapter: "openai-responses",
+  });
+  const notice = container.querySelector('[role="note"]')!;
+  expect(notice.textContent).toContain("openai-responses");
+  expect(notice.textContent).toContain("openai-chat");
+  expect(notice.textContent).toContain("/v1/chat/completions");
+  expect(notice.textContent).toContain("vllm-res");
+  expect(JSON.parse(notice.querySelector("pre")!.textContent!)).toEqual({ modelAdapters: { "org/model": "openai-responses" } });
+  expect(container.querySelector("table")?.textContent).toContain("wide");
+  expect(calls).toEqual(["/api/protocols?provider=vllm"]);
+  await unmount();
+});
+
+test("only a conflicting registry default warrants a vllm notice", async () => {
+  for (const [name, savedAdapter, adapterSource] of [
+    ["vllm", "openai-chat", "registry"],
+    ["vllm", "openai-responses", "operator"],
+    ["custom", "openai-responses", "registry"],
+  ] as const) {
+    serve(() => info({ provider: { ...SUMMARY, name, adapterSource } }));
+    const { container, unmount } = await renderPanel({ apiBase: "", providerName: name, savedAdapter });
+    expect(container.querySelector("table")?.textContent).toContain("wide");
+    expect(container.querySelector('[role="note"]')).toBeNull();
+    await unmount();
+  }
+});
+
 test("offers no control, so it cannot pass for an API exposure switch", async () => {
   serve(() => info({ provider: SUMMARY }));
   const { container, unmount } = await renderPanel({ apiBase: "http://hub", providerName: "custom", savedAdapter: "openai-chat" });

@@ -768,6 +768,12 @@ anahtarla:
 | oMLX | `http://localhost:8000/v1` (Responses API, önayar mesaj fazı çıkarımını açar) |
 | Rapid-MLX | `http://localhost:8000/v1` |
 
+Yerleşik `vllm` sağlayıcısı, `adapter: "openai-responses"` kaydedilse bile varsayılan olarak Chat Completions kullanır.
+Pano bu birleşimi kaydetmeden önce onay ister ve sağlayıcı ayarlarında nedenini açıklar.
+Tek model için `providers.vllm` alanına `"modelAdapters": { "org/model": "openai-responses" }` ekleyin.
+`org/model` yerine üst sunucunun `/v1/models` uç noktasından dönen kimliği aynen yazın. Responses’ı varsayılan yapmak
+için `vllm-res` gibi farklı bir kimlikle özel sağlayıcı oluşturup `openai-responses` seçin.
+
 ## Herhangi bir OpenAI uyumlu uç nokta
 
 Bir sağlayıcı Chat Completions konuşuyorsa `openai-chat` adaptörü bunu işler —
