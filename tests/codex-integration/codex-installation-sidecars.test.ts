@@ -7,7 +7,7 @@ import { POOL_KEY_CODEX } from "../../src/codex/pool-rotation";
 import * as authContextModule from "../../src/codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { observeMainQuotaCredential } from "../../src/codex/main-account-cache";
+import { noteCommittedMainRefresh, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
 import { isAccountNeedsReauth, clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { getCodexUpstreamHealth, clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
@@ -270,6 +270,24 @@ test("main search rejection still records after an unrelated pool credential upd
   }) as typeof fetch;
   await call("search", config("main-pool", false), false, false, 401);
   expect(isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)).toBe(true);
+});
+
+test("main search honors a named limit across a committed same-login refresh", async () => {
+  globalThis.fetch = (async () => {
+    noteCommittedMainRefresh(storedMainToken, "stored-main-account", "refreshed-token", "stored-main-account");
+    return Response.json({ error: { type: "usage_limit_reached" } }, { status: 429 });
+  }) as typeof fetch;
+  await call("search", config("main-pool", false), false, false, 429);
+  expect(getCodexUpstreamHealth(MAIN_CODEX_ACCOUNT_ID)?.cooldownUntil ?? 0).toBeGreaterThan(Date.now());
+});
+
+test.each(["generations", "live-json"] as const)("%s retains its status-only quota handling across token refresh", async surface => {
+  globalThis.fetch = (async () => {
+    noteCommittedMainRefresh(storedMainToken, "stored-main-account", "refreshed-token", "stored-main-account");
+    return Response.json({ error: "rate limited" }, { status: 429 });
+  }) as typeof fetch;
+  await call(surface, config("main-pool", false), false, false, 429);
+  expect(getCodexUpstreamHealth(MAIN_CODEX_ACCOUNT_ID)?.cooldownUntil ?? 0).toBeGreaterThan(Date.now());
 });
 
 test("late main search quota refusal cannot cool down a replacement login", async () => {

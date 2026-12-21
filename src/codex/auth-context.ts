@@ -56,7 +56,7 @@ import { maskAccountId } from "../lib/privacy";
 import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge";
 import { markProxyError } from "../lib/client-error-body";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
-import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
+import { getAccountQuota, getMainPolicyWindowObservedAt, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
 import { eligibleCodexPoolAccountIdsForModel } from "./routing/selection";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import { codexUltraFastDispatchEligible } from "./ultra-fast-dispatch";
@@ -908,6 +908,8 @@ export function shouldMarkAccountNeedsReauthForCodexAuthFailure(cause: unknown):
 }
 
 export interface ResolveCodexAuthContextOptions {
+  /** Run Pool selection only to establish a policy refusal for fallback-only Search. */
+  verifyPoolHardLockOnly?: boolean;
   serviceTier?: string;
   admission?: Pick<DataPlaneAdmission, "source">;
   /** Live policy owner when the routing config is a caller-specific replay snapshot. */
@@ -1030,7 +1032,15 @@ export async function resolveCodexAuthContext(
     const policy = options.codexAuthPolicy ?? config;
     const hardLock = error instanceof CodexMainAccountHardLockError;
     if (!hardLock && !(error instanceof CodexMainAccountCreditsOffError && codexAccountUsesCreditsAfterLimit(policy, MAIN_CODEX_ACCOUNT_ID))) throw error;
-    const { refreshMainPolicyBeforeRefusal } = await import("./auth-api/main-hard-lock-refusal-read");
+    const { refreshMainPolicyBeforeRefusal, MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS, mainCreditsRefusalReadNeeded } = await import("./auth-api/main-hard-lock-refusal-read");
+    if (options.verifyPoolHardLockOnly) {
+      const now = Date.now();
+      if (hardLock && !mainCreditsRefusalReadNeeded(policy, now) && error.details.windows.some(window => {
+        const observed = getMainPolicyWindowObservedAt(window.period);
+        return observed !== undefined && observed <= now && now - observed < MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS;
+      })) throw error;
+      throw new CodexPoolAuthenticationError("Pool hard-lock verification requires a fresh policy observation");
+    }
     const outcome = await refreshMainPolicyBeforeRefusal(config, policy, hardLock ? { kind: "hard-lock", error, mode } : { kind: "credits-off" }, options.signal, callerOwnedMainRefusal(headers, mode, options));
     if (outcome === "recheck-policy") { assertMainAccountPolicy(policy); throw error; }
     if (outcome !== "released") throw error;
@@ -1319,7 +1329,7 @@ async function resolveCodexAuthContextUnannotated(
   try {
     // A fileless login can change identity even while its previous expiry observation is usable.
     // The selector discovers it before identity-bound quota or hard-lock policy; dispatch still revalidates it.
-    if (selectionAdmission && !nativeMainReadsForbidden && !options.isMainAccountTokenLive
+    if (selectionAdmission && !options.verifyPoolHardLockOnly && !nativeMainReadsForbidden && !options.isMainAccountTokenLive
       && !poolOnlyApplies
       && (fixedAccountId === undefined || fixedAccountId === MAIN_CODEX_ACCOUNT_ID)
       && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
@@ -1553,6 +1563,9 @@ async function resolveCodexAuthContextUnannotated(
     if (options.excludeAccountIds?.has(accountId)) throw new CodexPoolAuthenticationError();
     if (repeatsObservedModelRefusal(fixedAccountId, config.activeCodexAccountPinned, accountId, deniedModelAccountIds, observedDeniedModelAccountIds)) throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
     if (accountId === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy);
+    // The enclosing selection catch returns any transient trial. Do not acquire credentials,
+    // prime quota, or claim a paced quota probe for an OpenAI dispatch this key cannot make.
+    if (options.verifyPoolHardLockOnly) throw new CodexPoolAuthenticationError("Pool selection found no hard-lock refusal");
     if (accountId === MAIN_CODEX_ACCOUNT_ID && nativeMainTrafficBlocked) {
       throw new CodexMainProfileDrainingError();
     }

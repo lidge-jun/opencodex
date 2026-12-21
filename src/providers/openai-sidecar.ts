@@ -16,7 +16,7 @@ import { isCodexAccountGenerationLive, poolQuotaHistoryIdentity } from "../codex
 import { currentManualSelectionRevision, consumeManualPreference } from "../codex/routing/active-account";
 import { codexPoolKeyForScope, codexQuotaScopeForModel } from "../codex/routing/health-store";
 import { releaseTransientProbe } from "../routing/probe-lease";
-import { isMainHealthDispatchLive } from "../codex/main-account-cache";
+import { isMainHealthDispatchLive, isMainSearchQuotaLoginLive } from "../codex/main-account-cache";
 import { recordCodexUpstreamOutcome, type CodexUpstreamOutcome } from "../codex/routing";
 import { codexFailureWindowOutcomeMeta } from "../codex/routing/failure-window";
 import { inspectChatGptDomainClaim } from "../oauth/chatgpt";
@@ -166,24 +166,31 @@ export function resolveCallerOwnedOpenAiSidecar(
 
 function recordSidecarOutcome(
   context: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>,
-  config: OcxConfig, outcome: CodexUpstreamOutcome, namedAccountLimit: boolean, meta: Parameters<typeof recordCodexUpstreamOutcome>[3],
+  config: OcxConfig, outcome: CodexUpstreamOutcome, search: boolean, namedAccountLimit: boolean, meta: Parameters<typeof recordCodexUpstreamOutcome>[3],
 ): void {
+  if (!search) {
+    recordCodexUpstreamOutcome(config, context.accountId, outcome, meta);
+    return;
+  }
   const currentCredential = context.kind === "pool"
     ? isCodexAccountGenerationLive(context.accountId, context.generation)
     : context.mainQuotaDispatch && isMainHealthDispatchLive(context.mainQuotaDispatch);
   if (!currentCredential) {
-    if (typeof outcome === "number" && outcome >= 200 && outcome < 300
-        && meta?.manualSelectionRevision === currentManualSelectionRevision()) {
+    const success = typeof outcome === "number" && outcome >= 200 && outcome < 300;
+    const sameLogin = context.kind === "pool"
+      ? context.poolQuotaWriter && context.poolQuotaWriter.historyIdentity === poolQuotaHistoryIdentity(context.accountId)
+      : context.mainQuotaDispatch && isMainSearchQuotaLoginLive(context.mainQuotaDispatch);
+    if (sameLogin && ((namedAccountLimit && outcome === 429) || (success && context.probeLeaseId))) {
+      // Routing settles only the matching quota lease and cooldown generation. Transient
+      // trials and authentication failures remain bound to the original credential.
+      if (context.transientProbe) releaseTransientProbe(context.transientProbe.lease);
+      recordCodexUpstreamOutcome(config, context.accountId, outcome, meta);
+      return;
+    }
+    if (success && meta?.manualSelectionRevision === currentManualSelectionRevision()) {
       consumeManualPreference(context.accountId, codexPoolKeyForScope(codexQuotaScopeForModel(meta?.modelId)));
     }
     releaseCodexAuthContextProbeLease(context);
-    // A confirmed account limit survives token refresh within the same quota history.
-    if (namedAccountLimit && outcome === 429 && context.kind === "pool" && context.poolQuotaWriter
-      && context.poolQuotaWriter.historyIdentity === poolQuotaHistoryIdentity(context.accountId)) {
-      recordCodexUpstreamOutcome(config, context.accountId, outcome, {
-        ...meta, probeLeaseId: undefined, probeQuotaScope: undefined, transientProbe: undefined,
-      });
-    }
     return;
   }
   let transientProbe = context.transientProbe;
@@ -199,6 +206,7 @@ export async function resolveFirstUsableOpenAiSidecar(
   incomingHeaders: Headers,
   config: OcxConfig,
   options: {
+    searchMode?: "relay" | "verify-hard-lock";
     exactAccount?: ExactOpenAiSidecarAccount;
     admission?: Pick<DataPlaneAdmission, "source">;
     codexAuthPolicy?: CodexAuthPolicyConfig;
@@ -243,7 +251,7 @@ export async function resolveFirstUsableOpenAiSidecar(
         releaseCodexAuthContextProbeLease(authContext);
         throw new CodexPoolAuthenticationError("Selected Codex account is unavailable");
       }
-      const windowMeta = { ...codexFailureWindowOutcomeMeta(authContext), manualSelectionRevision: currentManualSelectionRevision() };
+      const windowMeta = { ...codexFailureWindowOutcomeMeta(authContext), ...(options.searchMode ? { manualSelectionRevision: currentManualSelectionRevision() } : {}) };
       return {
         ...candidate,
         authContext,
@@ -253,6 +261,7 @@ export async function resolveFirstUsableOpenAiSidecar(
           authContext,
           config,
           outcome,
+          options.searchMode !== undefined,
           namedAccountLimit,
           {
             modelId: exactAccount.modelId,
@@ -281,6 +290,7 @@ export async function resolveFirstUsableOpenAiSidecar(
     }
     const authContext = await resolveCodexAuthContext(incomingHeaders, config, candidate.accountMode, {
       codexAuthPolicy: policy,
+      verifyPoolHardLockOnly: options.searchMode === "verify-hard-lock",
       admission: options.admission,
       beginCodexAccountSelection: options.beginCodexAccountSelection,
       signal: options.signal,
@@ -297,7 +307,7 @@ export async function resolveFirstUsableOpenAiSidecar(
       releaseCodexAuthContextProbeLease(authContext);
       continue;
     }
-    const windowMeta = { ...codexFailureWindowOutcomeMeta(authContext), manualSelectionRevision: currentManualSelectionRevision() };
+    const windowMeta = { ...codexFailureWindowOutcomeMeta(authContext), ...(options.searchMode ? { manualSelectionRevision: currentManualSelectionRevision() } : {}) };
     return {
       ...candidate,
       authContext,
@@ -309,6 +319,7 @@ export async function resolveFirstUsableOpenAiSidecar(
             authContext,
             config,
             outcome,
+            options.searchMode !== undefined,
             namedAccountLimit,
             {
               threadId: authContext.affinityKey,

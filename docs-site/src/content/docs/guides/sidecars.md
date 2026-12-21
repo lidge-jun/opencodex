@@ -45,8 +45,9 @@ account. OpenCodex never sends the Hub key upstream. The key's provider/model sc
 attribution still apply. If the selected account is unavailable, search fails without switching to
 another paid search backend. A proven routed session under a main-account hard lock can use its
 configured search backend. A key scoped only to that backend may run Pool selection to verify the
-refusal. If selection finds a usable account, search returns the OpenAI scope denial without sending
-the query.
+refusal using current policy evidence. If selection finds an account, search returns the OpenAI scope
+denial before acquiring its credential. This verification cannot quarantine a shared login or consume
+a paced quota recovery probe.
 
 The default loopback listener requires no admission key. A dedicated `X-OpenCodex-API-Key` header
 on that listener does not enforce key scopes or enable key-based search usage attribution. Sending

@@ -158,7 +158,7 @@ export async function handleSearch(
   if (!accountNamespace) {
     // The canonical OpenAI candidate and requested model are known before Pool selection.
     // A backend-only routed session may run selection to prove a hard-lock refusal.
-    // If selection succeeds, release its probe and return the original OpenAI denial.
+    // A selected account ends verification before credential acquisition or dispatch.
     const searchModel = typeof model === "string" && model.trim() ? model : undefined;
     const denial = admissionScopeDenial(config, admission, searchModel, {
       providerName: candidates[0]!.providerName, modelId: searchModel,
@@ -173,6 +173,7 @@ export async function handleSearch(
   try {
     upstream = await resolveFirstUsableOpenAiSidecar(candidates, req.headers, config, {
       exactAccount,
+      searchMode: openAiDenial ? "verify-hard-lock" : "relay",
       signal: req.signal,
       admission,
       beginCodexAccountSelection: codexAccountSelectionForTurn(turnAdmissionLease),
