@@ -274,6 +274,20 @@ function isMigratedBudget(value: unknown): value is MigratedBudget {
     && Array.isArray(aliases) && aliases.every(isUsageAlias);
 }
 
+/** The budgets the migration intent holds, undefined without one. Throws when it is not an intent. */
+function readIntentBudgets(): MigratedBudget[] | undefined {
+  const saved = readJsonFile(migrationIntentPath());
+  if (saved === undefined) return undefined;
+  const { budgets } = asRecord(saved);
+  if (!Array.isArray(budgets) || !budgets.every(isMigratedBudget)) throw new Error(MIGRATION_INTENT_FILENAME + " does not hold a migration intent");
+  return budgets;
+}
+
+/** One re-pointed budget of an intent, as the text that tells it apart from the others. */
+function intentBudgetKey(budget: MigratedBudget): string {
+  return JSON.stringify([budget.keyId, budget.budgetId, budget.provider ?? null, budget.model ?? null]);
+}
+
 /**
  * The aliases of a migration intent whose config change was published: those of each budget the
  * config now names with the provider and model the intent recorded. A change that was refused or
@@ -281,10 +295,8 @@ function isMigratedBudget(value: unknown): value is MigratedBudget {
  * intent. Throws when the intent or the config cannot be read.
  */
 function readMigrationIntent(): KeyUsageAlias[] | undefined {
-  const saved = readJsonFile(migrationIntentPath());
-  if (saved === undefined) return undefined;
-  const { budgets } = asRecord(saved);
-  if (!Array.isArray(budgets) || !budgets.every(isMigratedBudget)) throw new Error(MIGRATION_INTENT_FILENAME + " does not hold a migration intent");
+  const budgets = readIntentBudgets();
+  if (budgets === undefined) return undefined;
   const diagnostics = readConfigDiagnostics({ passive: true });
   if (diagnostics.source === "fallback") throw new Error("the config cannot be read: " + (diagnostics.error ?? "unknown error"));
   return budgets.filter(intent => {
@@ -877,18 +889,37 @@ function migratedBudgets(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConf
  * once it has, in `api-key-budgets.migration.json`. A run that stops between the two finds the intent
  * at its next start and keeps the aliases of each budget the published config names as recorded; a
  * change that was never published left its budgets as they were, so its aliases are dropped. An
- * earlier intent is judged first, against the config its run left. Never throws: an intent that
- * cannot be recorded is reported.
+ * earlier run's intent is judged first, against the config that run left. Budgets this run recorded
+ * and has not carried yet stay in the intent beside the new ones. Throws when the intent cannot be
+ * recorded, so the migration does not publish a config whose aliases a stop could lose.
  */
 export function recordApiKeyBudgetMigrationIntent(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConfig, "apiKeys">): void {
   const budgets = migratedBudgets(before, after);
   if (budgets.length === 0) return;
   currentStore(false);
+  if (savedStateUnreadableAt !== undefined) throw new Error("api-key budget state cannot be read, so the budgets this migration re-points cannot be protected");
+  const pending = readIntentBudgets() ?? [];
+  const recorded = new Set(pending.map(intentBudgetKey));
+  const next = [...pending, ...budgets.filter(budget => !recorded.has(intentBudgetKey(budget)))];
+  atomicWriteFile(migrationIntentPath(), JSON.stringify({ budgets: next }) + "\n");
+}
+
+/**
+ * Remove from the migration intent the budgets a carry made durable, and the intent once none is
+ * left. Budgets of another migration of this run stay until their own carry. Never throws: an
+ * intent left as it was is judged again at the next start.
+ */
+function forgetMigrationIntent(carried: readonly MigratedBudget[]): void {
   try {
-    if (savedStateUnreadableAt !== undefined) throw new Error("saved budget state cannot be read");
-    atomicWriteFile(migrationIntentPath(), JSON.stringify({ budgets }) + "\n");
+    const pending = readIntentBudgets();
+    if (pending === undefined) return;
+    const done = new Set(carried.map(intentBudgetKey));
+    const left = pending.filter(budget => !done.has(intentBudgetKey(budget)));
+    if (left.length === pending.length) return;
+    if (left.length === 0) removeFile(migrationIntentPath());
+    else atomicWriteFile(migrationIntentPath(), JSON.stringify({ budgets: left }) + "\n");
   } catch (error) {
-    console.warn("[api-key-budgets] the budgets this migration re-points could lose earlier consumption if it stops before carrying it: " + errorText(error));
+    console.warn("[api-key-budgets] the migration intent could not be updated and is judged again at the next start: " + errorText(error));
   }
 }
 
@@ -908,7 +939,8 @@ export function recordApiKeyBudgetMigrationIntent(before: Pick<OcxConfig, "apiKe
  * or saved as held.
  */
 export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConfig, "apiKeys">): void {
-  const aliases = migratedBudgets(before, after).flatMap(budget => budget.aliases);
+  const migrated = migratedBudgets(before, after);
+  const aliases = migrated.flatMap(budget => budget.aliases);
   if (aliases.length === 0) return;
   statusCache.clear();
   const store = currentStore(true);
@@ -925,7 +957,7 @@ export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after
       + errorText(error),
     );
   }
-  if (kept) removeFile(migrationIntentPath());
+  if (kept) forgetMigrationIntent(migrated);
 }
 
 /**

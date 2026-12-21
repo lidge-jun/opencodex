@@ -1,16 +1,21 @@
 import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
 import { runAlibabaRegionStartupMigration } from "../../src/providers/alibaba-region-startup";
 import { projectAlibabaRegionMigration } from "../../src/providers/alibaba-region-migration";
+import { providerConfigSeed } from "../../src/providers/derive";
+import { runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
+import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { startServer } from "../../src/server";
 import {
   acceptMissingApiKeyBudgetUsage,
   apiKeyBudgetExclusions,
   apiKeyBudgetHistoryState,
   apiKeyBudgetStatuses,
+  carryApiKeyBudgetUsage,
+  recordApiKeyBudgetMigrationIntent,
   recordApiKeyUsage,
   resetApiKeyBudgetRuntime,
   waitForApiKeyBudgetImportForTests,
@@ -225,5 +230,89 @@ describe("API key budget recovery", () => {
         store.close();
       }
     });
+
+    test("is never published when its intent cannot be recorded", async () => {
+      const config = before();
+      saveConfig(config);
+      apiKeyBudgetStatuses(config.apiKeys![0]!);
+      await waitForApiKeyBudgetImportForTests();
+      // A dangling link makes the intent write fail while the config itself could still be saved.
+      symlinkSync(join(testHome, "missing", "intent.json"), intentFile());
+      const saved: OcxConfig[] = [];
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        expect(() => runAlibabaRegionStartupMigration(config, {
+          project: projectAlibabaRegionMigration, backup: () => {}, save: next => { saved.push(next); },
+        })).toThrow();
+      } finally {
+        warn.mockRestore();
+      }
+      expect(saved).toEqual([]);
+      expect(loadConfig().apiKeys![0]!.budgets![0]!.provider).toBe("alibaba-token-plan");
+    });
+  });
+
+  test("an earlier migration's pending intent survives a later migration until its own aliases land", async () => {
+    const start: OcxConfig = { port: 0, providers: {}, apiKeys: [key({ budgets: [
+      { id: "a", metric: "requests", limit: 10, period: "total", provider: "old-a" },
+      { id: "b", metric: "requests", limit: 10, period: "total", model: "old-b" },
+    ] })] };
+    const first: OcxConfig = { ...start, apiKeys: [key({ budgets: [{ ...start.apiKeys![0]!.budgets![0]!, provider: "new-a" }, start.apiKeys![0]!.budgets![1]!] })] };
+    const second: OcxConfig = { ...first, apiKeys: [key({ budgets: [first.apiKeys![0]!.budgets![0]!, { ...first.apiKeys![0]!.budgets![1]!, model: "new-b" }] })] };
+    saveConfig(start);
+    apiKeyBudgetStatuses(start.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "old-a", model: "x" }));
+    recordApiKeyUsage(row({ provider: "z", model: "old-b" }));
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // The first migration publishes, then neither its aliases nor the held fallback can be written.
+      recordApiKeyBudgetMigrationIntent(start, first);
+      saveConfig(first);
+      symlinkSync(join(testHome, "missing", "unwritten.json"), unwrittenFile());
+      const addAliases = spyOn(ApiKeyBudgetStore.prototype, "addAliases").mockImplementation(() => {
+        throw new Error("SQLITE_BUSY: database is locked");
+      });
+      try {
+        carryApiKeyBudgetUsage(start, first);
+      } finally {
+        addAliases.mockRestore();
+      }
+      // A later migration records, publishes and carries its own budget.
+      recordApiKeyBudgetMigrationIntent(first, second);
+      saveConfig(second);
+      carryApiKeyBudgetUsage(first, second);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(existsSync(intentFile())).toBe(true);
+    rmSync(unwrittenFile());
+    resetApiKeyBudgetRuntime();
+    expect(apiKeyBudgetStatuses(second.apiKeys![0]!).map(status => status.used)).toEqual([1, 1]);
+    expect(existsSync(intentFile())).toBe(false);
+  });
+
+  test("a model rename whose intent cannot be recorded applies in memory only and keeps the old usage", async () => {
+    const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
+    const config: OcxConfig = {
+      port: 0,
+      defaultProvider: "alibaba-token-plan-intl",
+      providers: { "alibaba-token-plan-intl": { ...providerConfigSeed(intl), models: ["qwen3.8-max-preview"] } },
+      apiKeys: [key({ budgets: [{ id: "total", metric: "tokens", limit: 10_000, period: "total", model: "qwen3.8-max-preview" }] })],
+    };
+    saveConfig(config);
+    apiKeyBudgetStatuses(config.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "alibaba-token-plan-intl", model: "qwen3.8-max-preview" }));
+    symlinkSync(join(testHome, "missing", "intent.json"), intentFile());
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      runModelRenameStartupMigration(config);
+    } finally {
+      warn.mockRestore();
+    }
+    expect(config.apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max");
+    expect(loadConfig().apiKeys![0]!.budgets![0]!.model).toBe("qwen3.8-max-preview");
+    expect(apiKeyBudgetStatuses(config.apiKeys![0]!)[0]?.used).toBe(120);
   });
 });
