@@ -751,7 +751,8 @@ for (const enforced of [false, true]) for (const failure of ['503', 'reset'] as 
       const response = await run([message('a'.repeat(17 * 1024 * 1024))], shared, undefined, runConfig);
       const body = await response.text();
       expect(httpSends).toBe(2);
-      expect(Socket.all).toHaveLength(0);
+      // Each retry checks its own handshake. Neither upgrade spends a generation.
+      expect(Socket.all.map(socket => socket.frames.length)).toEqual([0, 0]);
       expect(shared.used).toBe(2);
       if (enforced) expect(shared.physicalStarted).toBe(2);
       expect(response.status).toBe(failure === '503' ? 503 : 429);

@@ -2,6 +2,8 @@ import { createHash } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { jcsStringify } from "../../lab/digest";
+import { EMBEDDED_COMPATIBILITY_MANIFEST } from "../../generated/compatibility-embedded.gen";
+import { isStandaloneBinary } from "../../lib/standalone";
 
 const VERSION_DOMAIN = "ocx-lab:compatibility-version:v1";
 let cachedVersion: string | null | undefined;
@@ -19,14 +21,14 @@ function isSha256Hex(value: string): boolean {
   return /^[0-9a-f]{64}$/.test(value);
 }
 
-function hashManifest(manifest: unknown): string {
+export function hashManifest(manifest: unknown): string {
   const hash = createHash("sha256");
   hash.update(new TextEncoder().encode(`${VERSION_DOMAIN}\0`));
   hash.update(new TextEncoder().encode(jcsStringify(manifest)));
   return hash.digest("hex");
 }
 
-function parseEmbeddedManifest(raw: unknown): CompatibilityVersionManifest | null {
+export function parseEmbeddedManifest(raw: unknown): CompatibilityVersionManifest | null {
   if (!raw || typeof raw !== "object" || Array.isArray(raw)) return null;
   const record = raw as Record<string, unknown>;
   if (record.schemaVersion !== 1
@@ -59,6 +61,7 @@ function parseEmbeddedManifest(raw: unknown): CompatibilityVersionManifest | nul
 }
 
 function readEmbeddedManifest(): CompatibilityVersionManifest | null {
+  if (isStandaloneBinary()) return parseEmbeddedManifest(EMBEDDED_COMPATIBILITY_MANIFEST);
   const candidates = [
     join(import.meta.dir, "..", "..", "generated", "compatibility-version.json"),
     join(import.meta.dir, "..", "..", "..", "src", "generated", "compatibility-version.json"),

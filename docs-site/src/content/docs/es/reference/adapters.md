@@ -119,6 +119,11 @@ Las llamadas a herramientas de streaming conservan su identidad cuando un provee
 
 **Objetivos:** el OpenAI **Responses API**. **`passthrough: true`** - normalmente reenvía el cuerpo de la solicitud sin procesar y la respuesta, con estrechas reescrituras de compatibilidad para puertas de enlace enrutadas. **Auth:** canónica OpenAI `forward` retransmite solo la lista de permisos de llamada segura; no canónico `forward` utiliza cabeceras estáticas configuradas sin retransmitir la autorización de llamada; `key` utiliza la clave de proveedor configurada.
 
+Si una pasarela devuelve un nombre como `multi_agent_v1__spawn_agent` con `"namespace": null`
+u omite el campo, OpenCodex restaura el espacio de nombres y el nombre de la herramienta en
+las respuestas JSON y en streaming. Solo lo hace para los alias autorizados por la solicitud
+actual. Si la pasarela indica otro espacio de nombres, OpenCodex lo conserva.
+
 Cuando el historial de Google se reproduce al canónico ChatGPT Codex o al oficial OpenAI Responses API, el adaptador elimina el nivel de elemento `extra_content` de la solicitud HTTP saliente o WebSocket crea. Native `/responses/compact` aplica la misma proyección. La historia original mantiene la firma de pensamiento Google para Google giros posteriores. Otras Responses pasarelas conservan sus extensiones.
 
 Los destinos operados por OpenAI reciben las anotaciones `url_citation` del historial con los títulos

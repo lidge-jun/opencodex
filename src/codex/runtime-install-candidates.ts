@@ -4,6 +4,14 @@ import { delimiter, join } from "node:path";
 // Type-only: runtime.ts imports this module, so a value import here would close an import cycle.
 import type { ResolveCodexRuntimeDeps } from "./runtime";
 
+/** Injected Windows environments can be plain objects with the original key casing. */
+export function windowsInstallRoot(env: NodeJS.ProcessEnv, name: "LOCALAPPDATA" | "APPDATA"): string | undefined {
+  const direct = env[name];
+  if (direct !== undefined) return direct;
+  const key = Object.keys(env).find(key => key.toUpperCase() === name);
+  return key ? env[key] : undefined;
+}
+
 /** Release directory names carry a plain x.y.z prefix (the regex below), so numeric order is exact. */
 function compareReleaseVersions(a: string, b: string): number {
   const left = a.split(".").map(Number), right = b.split(".").map(Number);
@@ -16,7 +24,7 @@ function compareReleaseVersions(a: string, b: string): number {
  * link). Releases are capped at three per root; if those three are broken, older releases are
  * deliberately not considered. npm global roots are per platform: Windows never looks under POSIX
  * prefixes, which would add probes for paths that cannot hold a Windows install. */
-export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {}): string[] {
+export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {}, includePath = true): string[] {
   const platform = deps.platform ?? process.platform;
   const arch = deps.arch ?? process.arch;
   const env = deps.env ?? process.env;
@@ -46,10 +54,11 @@ export function nativeCodexInstallCandidates(deps: ResolveCodexRuntimeDeps = {})
     const triple = `${cpu}-${os}`;
     const pkg = `@openai/codex-${platform === "win32" ? "win32" : platform}-${arch}`;
     const binary = platform === "win32" ? "codex.exe" : "codex";
-    const pathRoots = (env.PATH ?? "").split(delimiter).filter(Boolean).flatMap(dir => platform === "win32"
-      ? [dir, join(dir, "node_modules")] : [join(dir, "..", "lib", "node_modules")]);
+    const pathRoots = includePath ? (env.PATH ?? "").split(delimiter).filter(Boolean).flatMap(dir => platform === "win32"
+      ? [dir, join(dir, "node_modules")] : [join(dir, "..", "lib", "node_modules")]) : [];
+    const appData = platform === "win32" ? windowsInstallRoot(env, "APPDATA") : undefined;
     const roots = platform === "win32"
-      ? [...pathRoots, ...(env.APPDATA ? [join(env.APPDATA, "npm", "node_modules")] : [])]
+      ? [...pathRoots, ...(appData ? [join(appData, "npm", "node_modules")] : [])]
       : [...pathRoots, join(home, ".npm-global/lib/node_modules"), join(home, ".local/lib/node_modules"),
         "/usr/local/lib/node_modules", "/opt/homebrew/lib/node_modules", "/usr/lib/node_modules"];
     for (const root of roots) {
