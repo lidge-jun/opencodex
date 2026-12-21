@@ -3,6 +3,7 @@
   "anthropic2-responses-parity.test.ts": "responses",
   "apply-patch-envelope.test.ts": "responses",
   "bare-echo-alias.test.ts": "responses",
+  "canonical-forward-sampling.test.ts": "responses",
   "chat-anthropic-reasoning-details.test.ts": "responses",
   "chat-completions-deferred-tools.test.ts": "responses",
   "chat-completions-endpoint.test.ts": "responses",

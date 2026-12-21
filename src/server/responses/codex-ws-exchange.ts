@@ -327,10 +327,10 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       }
     };
 
-    // A wrapped 4xx refusal is finalized by the same attempt diagnostics as a
+    // A precommit WS refusal is finalized by the same attempt diagnostics as a
     // committed response: record the websocket wire and stage so usage.jsonl
     // does not report wire=null/codexWsStage=null for these rejections.
-    const markWrappedRejection = (rejection: Response): Response => {
+    const markWsRejection = (rejection: Response): Response => {
       markCodexWsPreludeProjection(rejection);
       markCodexWsStage(rejection, stageRecord(sentFrame?.bytes ?? null));
       markWsWire(rejection);
@@ -849,7 +849,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               ) })
               : retainReplayRefusal(projection);
             if (cacheMissStatus === 429) rejection.headers.set(REPLAY_REFUSAL_NO_RETRY_HEADER, REPLAY_REFUSAL_NO_RETRY_VALUE);
-            markCodexWsPreludeProjection(rejection);
+            noteTerminalEvent(type, normalized.payload);
+            markWsRejection(rejection);
             resolve(rejection);
             return;
           }
@@ -881,6 +882,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               options.onPhysicalDispatch?.(frameText);
               if (terminal || signal?.aborted) return;
               recoveryAdmissionPending = false;
+              firstFrameAt = null;
+              firstResponseAt = null;
               ws.send(frameText);
               noteFrameSent(incrementalPlan, frameText);
               options.onFrameSent?.(prepared.serviceTier, prepared.model);
@@ -897,7 +900,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
                 error: normalized.payload.error, headers: normalized.payload.headers }, metadata?.snapshot() ?? new Headers(), metadataContext);
               if (!rejection) throw new Error("Invalid cache-miss refusal");
               noteTerminalEvent(type, normalized.payload);
-              markWrappedRejection(rejection);
+              markWsRejection(rejection);
               resolve(rejection);
             }
           })().catch(error => { if (terminal && !responseCommitted) reject(error); else failStream(error); });
@@ -920,7 +923,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
             try { controller.close(); } catch { /* unused stream already closed */ }
             session.dispose();
             noteTerminalEvent(type, normalized.payload);
-            markWrappedRejection(rejection);
+            markWsRejection(rejection);
             resolve(rejection);
             return;
           }

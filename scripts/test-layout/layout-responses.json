@@ -1,5 +1,6 @@
 {
   "advisor-web-search.test.ts": "advisor",
+  "canonical-forward-sampling.test.ts": "responses",
   "chat-inbound-tool-strict-defaults.test.ts": "responses",
   "chat-video-input-refusal.test.ts": "responses",
   "codex-eager-tool-catalog.test.ts": "responses",

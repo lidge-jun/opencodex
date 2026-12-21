@@ -473,8 +473,9 @@ The same canonical boundary removes nested client-only `prompt_cache_breakpoint`
 `metadata` is removed on every forward route for compatibility with the canonical ChatGPT backend, which rejects it. `max_output_tokens`
 is removed only on that canonical route, which rejects the field outright; every other forward destination
 receives the caller's output cap unchanged, but the cap bounds the turn only when the destination enforces it.
-The canonical route also removes `presence_penalty` and `frequency_penalty` for every model; other forward
-destinations receive them unchanged, subject to per-model `noPenaltyModels` opt-outs.
+The canonical route also removes `presence_penalty` and `frequency_penalty` for every model. Other
+`authMode: forward` destinations preserve these fields; translated, non-forward routes apply per-model
+`noPenaltyModels` opt-outs at the adapter.
 
 Image file IDs are provider-scoped references, not portable image bytes. Responses passthrough
 retains them; translating adapters receive an `[image: file_id]` text marker for file-only image

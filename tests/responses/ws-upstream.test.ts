@@ -13,6 +13,7 @@ import { shouldRetryCodexPoolAccountModel400 } from "../../src/server/responses/
 import { CodexWsSession } from "../../src/server/responses/codex-ws-session";
 import { prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";
 import { readCodexWsStage } from "../../src/server/responses/codex-ws-wire";
+import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 import { CodexWsMetadata, CODEX_WS_METADATA_MAX_BYTES, CODEX_WS_METADATA_MAX_VALUE_BYTES } from "../../src/server/responses/codex-ws-metadata";
 import {
   bunSupportsBoundedCodexWsRelay,
@@ -941,6 +942,10 @@ describe("codexWsUpstreamFetch", () => {
         terminalEvent: "error",
         terminalErrorStatus: 429,
       });
+      expect(readAttemptWire(response)).toMatchObject({
+        transport: "wss",
+        requestBytes: Buffer.byteLength(sent, "utf8"),
+      });
       expect(await response.json()).toEqual({ error: refusal.error });
     });
 
@@ -1029,6 +1034,10 @@ describe("codexWsUpstreamFetch", () => {
         requestBytes: Buffer.byteLength(sent, "utf8"),
         terminalEvent: "error",
         terminalErrorStatus: 429,
+      });
+      expect(readAttemptWire(response)).toMatchObject({
+        transport: "wss",
+        requestBytes: Buffer.byteLength(sent, "utf8"),
       });
       expect(await response.json()).toEqual({ error: refusal.error });
     });
