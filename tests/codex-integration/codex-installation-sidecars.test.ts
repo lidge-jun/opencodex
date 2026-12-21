@@ -22,6 +22,7 @@ import * as requestBodyModule from "../../src/server/request-decompress";
 import type { OcxConfig } from "../../src/types";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
+import { hasUnrecoveredCodexQuotaRefusal } from "../../src/codex/routing/health-store";
 
 const install = "x-codex-installation-id";
 const turn = "x-codex-turn-metadata";
@@ -358,6 +359,11 @@ for (const kind of ["pool", "main-pool"] as const) {
       expect(sawLease).toBe(true);
       expect(!!getCodexUpstreamHealth(id)?.cooldownUntil).toBe(event === "replacement" || event === "new cooldown");
       expect(getCodexUpstreamHealth(id)?.probeLeaseId).toBeUndefined();
+      if (event === "refresh" || event === "default cooldown") {
+        // The recovered refusal must not keep the account looking quota-refused to affinity checks.
+        expect(getCodexUpstreamHealth(id)?.lastFailureStatus).toBeUndefined();
+        expect(hasUnrecoveredCodexQuotaRefusal(id)).toBe(false);
+      }
     },
   );
 }

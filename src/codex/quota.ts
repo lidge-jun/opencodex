@@ -472,7 +472,7 @@ export function setAccountQuotaFromParsed(
       const previous = accountQuota.get(accountId);
       if (previous?.shortWindowAbsent === true) {
         const { shortWindowAbsent: _absent, ...retained } = previous;
-        accountQuota.set(accountId, retained);
+        accountQuota.set(accountId, stampCodexQuotaUsageObservation(retained, {}, previous));
         schedulePersistAccountQuotas();
       }
     }

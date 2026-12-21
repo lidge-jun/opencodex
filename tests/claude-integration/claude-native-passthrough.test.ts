@@ -1226,7 +1226,7 @@ test("an upstream that never sends headers logs the header timeout as the reason
     expect(row.failureDetail).toEqual({ code: "header_timeout", value: 250 });
     expect(row.terminalSource).toBe("synthetic");
     expect(row.failureCause).toBe("transport-ambiguous");
-    expect(row.errorCode).not.toBe("rate_limit_exceeded");
+    expect(row.errorCode).toBe("upstream_reset_replay_refused");
   } finally {
     for (const settle of pending) settle(new Response(null, { status: 499 }));
     await silent.stop(true);

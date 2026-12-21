@@ -86,6 +86,8 @@ export default function AddProviderModal({
   const previousFocusRef = useRef<HTMLElement | null>(null);
   const dialogRef = useRef<HTMLDivElement>(null);
   const overlayRef = useRef<HTMLDivElement>(null);
+  const addButtonRef = useRef<HTMLButtonElement>(null);
+  const confirmedVllmSubmissionRef = useRef(false);
   // The full-note popup is owned here, not in the catalog: it has to render as a sibling
   // of this overlay, and its open state has to be visible to the Escape handler below.
   const [notePreset, setNotePreset] = useState<Preset | null>(null);
@@ -134,6 +136,14 @@ export default function AddProviderModal({
     oauthDeviceCode, oauthInstructions, oauthBrowserLaunch,
     manualCode, manualCodeBusy, manualCodeMsg, manualCodeOk, endpointChoice, oauthTosPending,
   } = state;
+
+  // A confirmed vLLM save disables Add while it runs; return focus to it if the save fails.
+  useEffect(() => {
+    if (!confirmedVllmSubmissionRef.current || saving || !error) return;
+    confirmedVllmSubmissionRef.current = false;
+    const add = addButtonRef.current;
+    if (add && !add.disabled) add.focus({ preventScroll: true });
+  }, [saving, error]);
 
   useEffect(() => {
     aliveRef.current = true;
@@ -422,6 +432,7 @@ export default function AddProviderModal({
               onSubmit={() => { void submit(); }}
               onUseOauthLogin={() => dispatch({ type: "use-oauth-login", form: { ...form, authMode: "oauth" } })}
               onBack={() => dispatch({ type: "back" })}
+              addButtonRef={addButtonRef}
             />
           )
         )}
@@ -443,8 +454,8 @@ export default function AddProviderModal({
     )}
     {confirmVllm && (
       <VllmAdapterDialog
-        onBack={() => setConfirmVllm(false)}
-        onConfirm={() => { setConfirmVllm(false); void submit(false, true); }}
+        onBack={() => { confirmedVllmSubmissionRef.current = false; setConfirmVllm(false); }}
+        onConfirm={() => { confirmedVllmSubmissionRef.current = true; setConfirmVllm(false); void submit(false, true); }}
       />
     )}
     {notePreset?.note && (

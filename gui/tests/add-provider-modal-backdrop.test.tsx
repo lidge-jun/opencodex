@@ -166,6 +166,32 @@ test.each([["vllm", "openai-chat"], ["vllm-res", "openai-responses"]])(
   },
 );
 
+test("a failed confirmed vLLM save restores focus to the enabled Add button", async () => {
+  const { add } = await fillProvider(" vllm ");
+  let settlePost!: (response: Response) => void;
+  const priorFetch = globalThis.fetch;
+  globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+    const url = new URL(String(input), "http://localhost");
+    if (url.pathname === "/api/providers" && init?.method === "POST") {
+      return await new Promise<Response>(resolve => { settlePost = resolve; });
+    }
+    return priorFetch(input, init);
+  }) as typeof fetch;
+
+  add.focus();
+  await act(async () => { add.click(); });
+  const confirm = host.querySelector<HTMLDialogElement>("dialog[open] .btn-primary")!;
+  await act(async () => { confirm.click(); });
+  expect(add.disabled).toBe(true);
+
+  await act(async () => {
+    settlePost(Response.json({ error: "save failed" }, { status: 500 }));
+    await new Promise(resolve => setTimeout(resolve, 0));
+  });
+  expect(add.disabled).toBe(false);
+  expect(document.activeElement).toBe(add);
+});
+
 test("clicking the backdrop neither closes the modal nor discards entered form data", async () => {
   await mountModal();
 

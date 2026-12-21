@@ -281,8 +281,14 @@ function settleCooldownRecoveryLease(claim: CooldownRecoveryLease, recovered: bo
       quotaAvoidUntil: _avoid,
       ...rest
     } = health;
+    const healthAfterRecovery = source === "search"
+      ? (() => {
+        const { lastFailureStatus: _status, lastFailureAt: _at, ...withoutRefusal } = rest;
+        return withoutRefusal;
+      })()
+      : rest;
     setAccountHealth(claim.accountId, {
-      ...rest,
+      ...healthAfterRecovery,
       cooldownGeneration: claim.cooldownGeneration + 1,
       lastProbeAt: now,
     });

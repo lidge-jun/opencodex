@@ -132,12 +132,27 @@ test("translated Chat route sends a comment while the Responses upstream is sile
     });
     expect(response.status).toBe(200);
     const reader = response.body!.getReader();
-    const first = await reader.read();
-    expect(dec.decode(first.value)).toContain('"role":"assistant"');
     const timeout = setTimeout(() => { void reader.cancel("test timeout"); }, 17_000);
+    const decoder = new TextDecoder();
+    let pending = "";
+    let sawAssistantRole = false;
+    let sawKeepalive = false;
     try {
-      const second = await reader.read();
-      expect(dec.decode(second.value)).toContain(": opencodex keepalive\n\n");
+      while (!sawAssistantRole || !sawKeepalive) {
+        const next = await reader.read();
+        if (next.done) break;
+        pending += decoder.decode(next.value, { stream: true });
+        while (true) {
+          const separator = /\r?\n\r?\n/.exec(pending);
+          if (!separator || separator.index === undefined) break;
+          const frame = pending.slice(0, separator.index);
+          pending = pending.slice(separator.index + separator[0].length);
+          if (frame.includes('"role":"assistant"')) sawAssistantRole = true;
+          if (frame.includes(": opencodex keepalive")) sawKeepalive = true;
+        }
+      }
+      expect(sawAssistantRole).toBe(true);
+      expect(sawKeepalive).toBe(true);
     } finally {
       clearTimeout(timeout);
       await reader.cancel();

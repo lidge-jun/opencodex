@@ -223,6 +223,7 @@ function diagnoseAccount(account: PoolWindowDiagnosticAccount, now: number): Poo
 
   const shortPoints: ShortPoint[] = [];
   const weeklyPoints: WeeklyPoint[] = [];
+  let latestAuthoritativeShortAbsenceAt: number | undefined;
   for (const sample of samples) {
     let bestShort: ShortPoint | undefined;
     for (const window of sample.windows) {
@@ -247,8 +248,15 @@ function diagnoseAccount(account: PoolWindowDiagnosticAccount, now: number): Poo
       }
     }
     if (bestShort) shortPoints.push(bestShort);
+    // A complete WHAM sample with a nonempty topology and no short window supersedes an
+    // earlier short point. Response headers are partial observations and may omit it without
+    // proving that the upstream window disappeared.
+    if (sample.source === "wham" && sample.windows.length > 0 && !sample.windows.some(window => window.window === "short")) {
+      latestAuthoritativeShortAbsenceAt = sample.observedAt;
+    }
   }
-  const short = latestShort(shortPoints);
+  const short = latestShort(shortPoints.filter(point => latestAuthoritativeShortAbsenceAt === undefined
+    || point.observedAt > latestAuthoritativeShortAbsenceAt));
   const weekly = latestWeekly(weeklyPoints);
   const weeklyEvidence = weekly ? {
     weeklyUsedPercent: weekly.usedPercent,

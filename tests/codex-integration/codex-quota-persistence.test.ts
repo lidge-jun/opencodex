@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { codexQuotaHasFreshUsage } from "../../src/codex/quota-observation-freshness";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const previousHome = process.env.OPENCODEX_HOME;
@@ -74,6 +75,27 @@ describe("Codex quota snapshot persistence", () => {
     expect(restored && hasCurrentPoolShortWindowAbsence(restored, readCodexAccountRecord("pool-a"))).toBe(true);
     expect(getAccountQuota("legacy")).toMatchObject({ weeklyPercent: 30 });
     expect(getAccountQuota("legacy")).not.toHaveProperty("shortWindowAbsent");
+  });
+
+  test("an empty WHAM read removes absence without losing usage freshness", () => {
+    saveCodexAccountCredential("pool-a", {
+      accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
+      expiresAt: Date.now() + 3600_000,
+    });
+    const usage = { rate_limit: { allowed: true,
+      primary_window: { limit_window_seconds: 604800, used_percent: 30 }, secondary_window: null } };
+    const parsed = parseUsageQuota(usage)!;
+    setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed));
+    const before = getAccountQuota("pool-a")!;
+    expect(codexQuotaHasFreshUsage(before, "team", Date.now(), 300_000)).toBe(true);
+
+    setAccountQuotaFromParsed("pool-a", null, undefined, undefined, null, undefined, false, true, null, {
+      data: { rate_limit: { allowed: false } },
+    });
+
+    const retained = getAccountQuota("pool-a")!;
+    expect(retained).not.toHaveProperty("shortWindowAbsent");
+    expect(codexQuotaHasFreshUsage(retained, "team", Date.now(), 300_000)).toBe(true);
   });
 
   test("a short burst keeps the 250 ms idle debounce and writes the latest quota", () => {
