@@ -421,7 +421,7 @@ class CatalogRestoreReenabled extends Error {
 }
 
 /** Caller holds the config lock. Publish the catalog under K, then retire its recovery evidence. */
-function finishPendingCatalog(pending: PendingCatalogRestore, options: RestoreConfigOptions, held: LockHandle, config: CodexRestoreConfigResult): void {
+function finishPendingCatalog(pending: PendingCatalogRestore, options: RestoreConfigOptions & { revalidateDesiredState?: boolean }, held: LockHandle, config: CodexRestoreConfigResult): void {
   const result = withCatalogWriteSerialization(getCodexHome(), permit => guardedRestoreWrite(options, () => {
     const clean = () => { pending.progress = restoreCodexCatalogWithPermit(permit, getCodexHome(), pending.path, true); };
     if (!options.revalidateDesiredState) return clean();
