@@ -110,7 +110,7 @@ import {
   markTrustedHubManagementRequest,
   jsonResponse,
   admissionFields,
-  resolveApiAuth,
+  resolveApiAuth, linkAdmissionOptions,
   resolveResponsesApiAuth,
   resolveFilteredReplayPrincipal,
   resolveContextPrincipal,
@@ -162,11 +162,8 @@ import {
 import { clearableDeadline } from "../../lib/abort";
 import { handleSearch } from "../search";
 import { handleContextHistory } from "../context-history";
-import {
-  codexCompatibleUrl,
-  contextEndpoint,
-  contextRelayActivated,
-} from "../../codex/context-compat";
+import { handleMemories } from "../memories";
+import { codexCompatibleUrl, contextEndpoint, contextRelayActivated } from "../../codex/context-compat";
 import {
   fetchAllModels,
   handleManagementAPI,
@@ -357,7 +354,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }
       }
       const url = requestUrl;
-      const admissionOptions = { linkIngress: policy.linkIngress?.allowedKeyIds };
+      const admissionOptions = linkAdmissionOptions(policy);
       markActivity(`${req.method} ${url.pathname}`);
 
       // Readiness is exact-GET on the literal /readyz path. Compare the DECODED
@@ -782,7 +779,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           return withCors(formatErrorResponse(403, "origin_rejected", "cross-origin data-plane request blocked"), req, policy);
         }
         const { serializePersistedCatalog, persistedCodexVersion, MAX_REMOTE_CATALOG_BYTES } = await import("../catalog-download");
-        const serialized = await serializePersistedCatalog();
+        const serialized = await serializePersistedCatalog(config);
         if (serialized.body === null) {
           // Built directly rather than through formatErrorResponse: that helper derives
           // `code` from the status and message via classifyError, and these two need stable,
@@ -852,7 +849,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const { handleHubUsage } = await import("../hub-usage");
         return handleHubUsage(req, config, policy);
       }
-
+      if (url.pathname === "/v1/upstream-account" && req.method === "GET") return (await import("../hub-upstream-account")).handleHubUpstreamAccount(req, config, policy);
       if (url.pathname === "/v1/usage/windows" && req.method === "GET") {
         const { handleHubUsageWindows } = await import("../hub-usage-windows");
         return handleHubUsageWindows(req, config, policy);
@@ -964,10 +961,10 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return runAdmittedHttpTurn(req, policy, async turnAdmissionLease => {
           let response: Response;
           try {
-            response = await handleResponsesCompact(req, config, logCtx, turnAdmissionLease, admission, {
+            response = await (await import("../hub-upstream-account")).settleExternalResponsesTurn(admission, async () => await handleResponsesCompact(req, config, logCtx, turnAdmissionLease, admission, {
               advisorAdmissionPolicy,
               onRequestBodyRead: () => disableResponsesRequestTimeout(req, requestServer),
-            });
+            }));
           } catch (error) {
             response = reasoningArchiveErrorResponse(error)
               ?? formatErrorResponse(500, "server_error", "Unexpected compact request failure");
@@ -1066,7 +1063,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         }), req, policy);
       }
 
-      if (contextEndpoint(url.pathname) !== undefined && req.method === "POST" && contextRelayActivated()) {
+      if ((url.pathname === "/v1/memories/trace_summarize" || (contextEndpoint(url.pathname) !== undefined && contextRelayActivated())) && req.method === "POST") {
         // No timeout disable here. The relay is a bounded JSON round trip that owns one deadline
         // from entry; removing the idle timeout first would let an unfinished body hold an
         // admitted turn slot indefinitely, before that deadline ever starts.
@@ -1081,14 +1078,16 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         const start = Date.now();
         const requestId = nextRequestLogId(start);
         const logCtx: RequestLogContext = {
-          model: "context_history",
+          model: url.pathname === "/v1/memories/trace_summarize" ? "memories" : "context_history",
           provider: "unknown",
           ...requestMetricsLogContext, ...usageClientLogContext(req.headers),
           ...admissionFields(admission),
         };
         return runAdmittedHttpTurn(req, policy, async turnAdmissionLease => {
-          const response = await handleContextHistory(req, config, logCtx, contextEndpoint(url.pathname)!,
-            turnAdmissionLease, admission, () => resolveApiAuth(req, ingress === "hub-link" ? linkPolicy() : policy));
+          const revalidate = () => resolveApiAuth(req, ingress === "hub-link" ? linkPolicy() : policy);
+          const response = url.pathname === "/v1/memories/trace_summarize"
+            ? await handleMemories(req, config, logCtx, turnAdmissionLease, admission, revalidate)
+            : await handleContextHistory(req, config, logCtx, contextEndpoint(url.pathname)!, turnAdmissionLease, admission, revalidate);
           logCtx.errorCode = proxyErrorCode(response) ?? logCtx.errorCode;
           addFinalRequestLog(requestId, start, logCtx, response.status,
             response.status === 499 ? { closeReason: "client_cancel" } : undefined);
@@ -1155,7 +1154,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return runAdmittedHttpTurn(sessionReq, policy, async turnAdmissionLease => {
           let response: Response;
           try {
-            response = await handleResponses(sessionReq, config, logCtx, {
+            response = await (await import("../hub-upstream-account")).settleExternalResponsesTurn(admission, async () => await handleResponses(sessionReq, config, logCtx, {
               turnAdmissionLease,
               admission,
               advisorAdmissionPolicy,
@@ -1172,7 +1171,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
               onNativePassthroughCancel: () => {
                 finalizeNativePassthroughLog(499, { closeReason: "client_cancel" });
               },
-            });
+            }));
           } catch (error) {
             const archiveError = reasoningArchiveErrorResponse(error);
             if (archiveError) return withRequestLogId(
@@ -1578,6 +1577,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
         return withCors(formatErrorResponse(426, "upgrade_required", "WebSocket upgrade failed"), req, policy);
       }
 
+      if (url.pathname === "/v1/embeddings" && req.method === "POST") return (await import("../embeddings")).handleEmbeddingsRoute({ req, config, policy, requestServer, drainingResponse, runAdmittedHttpTurn, requestMetricsLogContext });
       // Data-plane guard: unknown /v1/* and /v1beta/* paths must fail with JSON 404, never fall through to the
       // GUI static handler (extensionless paths would get index.html with HTTP 200 and codex-rs
       // endpoint clients — memories/*, realtime/* — would surface confusing

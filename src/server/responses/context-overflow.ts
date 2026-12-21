@@ -5,6 +5,7 @@ import { isDefiniteContextOverflow } from "../../combos/failover";
 import { classifyError, MODEL_NOT_IN_PLAN_STREAM_CODE } from "../../lib/errors";
 import type { TranslatorBudget } from "../../lib/translator-budget";
 import type { AdapterEvent, OcxUsage } from "../../types";
+import { normalizeUpstreamErrorText } from "./core-errors";
 
 /**
  * The Ollama late-attribution refusal as a client response: the existing translator-budget
@@ -33,6 +34,55 @@ export function jsonContextOverflowResponse(message = PROVIDER_INPUT_TOO_LARGE_M
       code: "context_length_exceeded",
     },
   }, { status: 413, headers: { "Cache-Control": "no-store" } });
+}
+
+/**
+ * The provider's own wording when a direct adapter route answers HTTP 400/422 with a definite
+ * context overflow, or `undefined` for any other failure.
+ *
+ * Anthropic refuses an oversized history with HTTP 400 (`prompt is too long: N tokens > M maximum`).
+ * Combo routes already read that verdict, but a direct route formatted it as a plain
+ * `invalid_request_error`, so Codex showed a fatal error without marking its context full and the
+ * next turn resent the same history. The verdict is the one combo failover trusts, so overflow
+ * wording quoted inside a parameter validation error and rate-window wording ("too many tokens per
+ * minute") stay ordinary failures.
+ */
+export function providerContextOverflowMessage(status: number, errorText: string): string | undefined {
+  if ((status !== 400 && status !== 422) || !errorText) return undefined;
+  if (isThroughputLimitText(errorText) || !isDefiniteContextOverflow(status, errorText)) return undefined;
+  return normalizeUpstreamErrorText(errorText, "").message || PROVIDER_INPUT_TOO_LARGE_MESSAGE;
+}
+
+/**
+ * Non-streaming form of a provider's worded overflow. HTTP 400 keeps it a request verdict:
+ * Codex reads `context_length_exceeded` as a full context only on a 400 (or inside a stream).
+ */
+export function jsonProviderContextOverflowResponse(message: string): Response {
+  return Response.json({
+    error: { message, type: "invalid_request_error", code: "context_length_exceeded" },
+  }, { status: 400, headers: { "Cache-Control": "no-store" } });
+}
+
+/**
+ * How a direct adapter route ends on a provider's worded 400/422 overflow, or `undefined` for any
+ * other failure. The compaction-recovery event keeps the upstream status; streaming clients get the
+ * terminal `response.failed` and other clients HTTP 400, both with `context_length_exceeded`.
+ */
+export function providerContextOverflowExit(
+  status: number,
+  errorText: string,
+  stream: boolean,
+  modelId: string,
+  translatorBudget: TranslatorBudget,
+): { event: Extract<AdapterEvent, { type: "error" }>; response: Response } | undefined {
+  const message = providerContextOverflowMessage(status, errorText);
+  if (!message) return undefined;
+  return {
+    event: { ...contextOverflowEvent(message), status },
+    response: stream
+      ? streamingContextOverflowResponse(modelId, translatorBudget, message)
+      : jsonProviderContextOverflowResponse(message),
+  };
 }
 
 /** The terminal error event every context overflow is reported as, streaming or in-stream. */

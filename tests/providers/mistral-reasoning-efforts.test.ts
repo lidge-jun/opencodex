@@ -43,6 +43,7 @@ describe("Mistral reasoning effort ladders (#8254)", () => {
     const expected: Record<string, string[]> = {
       "zai-glm-5-3": ["low", "high", "max"],
       "zai-glm-5-3-flash": ["low", "high", "max"],
+      "zai-glm-5-4": ["low", "high", "max"],
       "mistral-large-4": ["low", "medium", "high"],
       "mistral-large-4-0": ["low", "medium", "high"],
       "deepseek-v4-1-flash-1017": ["low", "high", "xhigh", "max"],
@@ -52,10 +53,11 @@ describe("Mistral reasoning effort ladders (#8254)", () => {
     }
   });
 
-  test("native Chat clamps medium to the existing rung at or below it", () => {
-    for (const id of ["deepseek-v4-1-flash-1017", "zai-glm-5-3", "zai-glm-5-3-flash"]) {
+  test("native Chat clamps medium and xhigh to the existing rung at or below it", () => {
+    for (const id of ["deepseek-v4-1-flash-1017", "zai-glm-5-3", "zai-glm-5-3-flash", "zai-glm-5-4"]) {
       expect(wireEffort(mistral(), id, "medium")).toBe("low");
     }
+    expect(wireEffort(mistral(), "zai-glm-5-4", "xhigh")).toBe("high");
     expect(wireEffort(mistral(), "mistral-large-4", "medium")).toBe("medium");
     expect(wireEffort(mistral(), "deepseek-v4-1-flash-1017", "none")).toBe("none");
     for (const effort of ["low", "high", "xhigh", "max"]) {
@@ -65,14 +67,22 @@ describe("Mistral reasoning effort ladders (#8254)", () => {
   });
 
   test("an operator ladder for a model still replaces the shipped one", () => {
-    const provider = mistral({ modelReasoningEfforts: { "zai-glm-5-3": ["low", "medium", "high"] } });
+    const provider = mistral({ modelReasoningEfforts: { "zai-glm-5-3": ["low", "medium", "high"], "zai-glm-5-4": ["low", "medium", "high"] } });
     expect(exportedVariants(provider, "zai-glm-5-3").v2).toEqual(["low", "medium", "high"]);
+    expect(exportedVariants(provider, "zai-glm-5-4").v2).toEqual(["low", "medium", "high"]);
     expect(exportedVariants(provider, "zai-glm-5-3-flash").v2).toEqual(["low", "high", "max"]);
+  });
+
+  test("zai-glm-5-4 keeps native vision support (not restricted to text-only)", () => {
+    const provider = mistral();
+    expect(provider.modelInputModalities?.["zai-glm-5-3"]).toEqual(["text"]);
+    expect(provider.modelInputModalities?.["zai-glm-5-4"]).toBeUndefined();
   });
 
   test("native Chat folds ultra to the highest declared rung at or below max", () => {
     const provider = mistral();
     expect(wireEffort(provider, "zai-glm-5-3", "ultra")).toBe("max");
+    expect(wireEffort(provider, "zai-glm-5-4", "ultra")).toBe("max");
     expect(wireEffort(provider, "deepseek-v4-1-flash-1017", "ultra")).toBe("max");
     expect(wireEffort(provider, "mistral-large-4", "ultra")).toBe("high");
     // No declared ladder: ultra is still never a Chat wire value.

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearAccountNeedsReauth, clearAccountQuota } from "../../src/codex/auth-api";
+import { clearAccountNeedsReauth, clearAccountQuota, getAccountQuota, isAccountNeedsReauth } from "../../src/codex/auth-api";
+import { loadConfig } from "../../src/config";
 import { resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexUpstreamHealth } from "../../src/codex/routing";
 import { resetDebugLogBufferForTests } from "../../src/lib/debug-log-buffer";
@@ -89,6 +90,21 @@ afterEach(() => {
 });
 
 describe("server local API auth", () => {
+  test("strong-session 403 is returned without rotating or marking pool accounts", async () => {
+    const body = JSON.stringify({ error: { code: "daybreak_red_strong_session_required" } });
+    const harness = await startPoolRetryHarness(() => new Response(body, { status: 403, headers: { "content-type": "application/json" } }));
+    try {
+      const before = structuredClone(getAccountQuota("pool-a"));
+      const response = await harness.request();
+      expect(response.status).toBe(403);
+      expect(await response.text()).toBe(body);
+      expect(harness.dispatches).toEqual(["acct-pool-a"]);
+      expect(getCodexUpstreamHealth("pool-a")).toBeNull();
+      expect(getAccountQuota("pool-a")).toEqual(before);
+      expect(isAccountNeedsReauth("pool-a")).toBe(false);
+      expect(loadConfig().pausedCodexAccountIds ?? []).not.toContain("pool-a");
+    } finally { await stopPoolRetryHarness(harness); }
+  });
   test.each([429, 402] as const)(
     "a same-workspace caller main is bound by its workspace id and never sees a %i scoped refusal",
     async rejection => {

@@ -135,7 +135,7 @@ const creationIdentity: Partial<Record<NodeJS.Platform, RegExp>> = {
   win32: /^win32:([1-9]\d{0,18})$/,
 };
 
-function validCreationIdentity(value: unknown): boolean {
+export function validCreationIdentity(value: unknown): boolean {
   if (typeof value !== "string" || value.length > 80) return false;
   const platform = windowsProcessPlatform();
   const ticks = creationIdentity[platform]?.exec(value)?.[1];

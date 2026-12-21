@@ -11,6 +11,7 @@ import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from 
 import { delimiter, dirname, join, resolve } from "node:path";
 import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
 import { isProviderApiKeyPaused } from "../../providers/api-key-pause";
+import { isDeclaredEmbeddingModel } from "../../providers/embedding-models";
 import { resolveProviderApiKey } from "../../providers/key-store";
 import { captureOAuthAccountSelection, credentialGeneration, getAccountCredentialWithStatus, getAccountSet } from "../../oauth/store";
 import { readKiroAccountModels, kiroObservedContextWindow } from "../../providers/kiro-model-catalog";
@@ -119,6 +120,7 @@ import {
   type VertexDiscoveryAuth,
 } from "../../providers/google-vertex-model-discovery";
 import { applyConfiguredHeadersLast, fetchOllamaShowEnrichment, ollamaShowEnrichable } from "../../providers/ollama-show";
+import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { createAdmissionGate, ResourceAdmissionError, type AdmissionMetrics } from "../../lib/admission";
 import { CODEX_CUSTOM_MODEL_CATALOG_KIND, JAWCODE_CATALOG_AUGMENT_PROVIDERS, catalogModelSlug, isOpenAiResponsesCatalogModel, shouldExposeRoutedModel } from "./parsing";
@@ -138,6 +140,7 @@ import type {
 } from "../convergence-types";
 import type { CapturedProviderGather, CatalogGatherProviderAuthOutcome, CatalogGatherProviderModelOutcome, ModelsAuthResolution, ModelsAuthResolver } from "./gather-capture";
 import { workBuddyCatalogIdentity } from "../../providers/workbuddy";
+import { kimiCatalogAuthority } from "../../providers/kimi-catalog-authority";
 import { fetchM365CopilotCatalog } from "./m365-copilot-models";
 import { QUIET_AUTHORITATIVE_CATALOG_PROVIDERS, applyConfigHintsToCachedModels, applyProviderConfigHints, boundedOwnedBy, catalogHintsFromModelsApiItem, catalogHintsFromProviderConfig, withVisionSidecarInput } from "./model-hints";
 import { mergeConfiguredModelsIntoLiveCatalog, shouldExposeProviderModel, warnDroppedConfiguredIdsOnce } from "./model-visibility";
@@ -213,6 +216,33 @@ export async function withProviderDiscoveryInFlight<T>(name: string, run: () => 
   }
 }
 
+/**
+ * Ordered dedupe union: implicit default seed, then `models`, then `retainModels`. This is the
+ * single seed for the static path, the degraded fallback, drop diagnostics, and provider hints,
+ * so a retain-only id must enter here or it never exists to be retained (#1690).
+ */
+export function configuredProviderModelIds(prov: OcxProviderConfig): string[] {
+  const unseeded = (prov.models?.length ?? 0) === 0 && Boolean(prov.defaultModel);
+  const seedVertexDefault = prov.adapter === "google" && prov.googleMode === "vertex" && unseeded;
+  const seedStaticDefault = prov.liveModels === false && unseeded;
+  return [...new Set([
+    ...((seedVertexDefault || seedStaticDefault) && prov.defaultModel ? [prov.defaultModel] : []),
+    ...(prov.models ?? []),
+    ...(prov.retainModels ?? []),
+  ])].filter(id => !isDeclaredEmbeddingModel(prov, id));
+}
+
+/**
+ * The roster a passive read (a Remote Link Child's `/api/models`, #9865) can show without
+ * discovery: each routed provider's configured ids, as the gather would seed them. It reads no
+ * credential, cache or upstream; a forward provider lists nothing, as its gather does.
+ */
+export function configuredProviderRoster(config: OcxConfig): CatalogModel[] {
+  return Object.entries(config.providers)
+    .filter(([, prov]) => prov.disabled !== true && prov.adapter !== "jev-decision" && prov.authMode !== "forward")
+    .flatMap(([name, prov]) => configuredProviderModelIds(prov).map(id => ({ id, provider: name })));
+}
+
 /** Project provider evidence without synthetic sidecar image input, which belongs to each gather. */
 export function fetchProviderModelsWithAuth(
   captured: CapturedProviderGather,
@@ -263,17 +293,7 @@ async function fetchProviderModelsUncached(
     && prov.googleMode === "vertex"
     && (prov.models?.length ?? 0) === 0
     && Boolean(prov.defaultModel);
-  const seedStaticDefault = prov.liveModels === false
-    && (prov.models?.length ?? 0) === 0
-    && Boolean(prov.defaultModel);
-  // Ordered dedupe union: implicit default seed, then `models`, then `retainModels`. `configured` is the
-  // single seed for the static path, the degraded fallback, drop diagnostics, and provider hints,
-  // so a retain-only id must enter here or it never exists to be retained (#1690).
-  const configuredIds = [...new Set([
-    ...((seedVertexDefault || seedStaticDefault) && prov.defaultModel ? [prov.defaultModel] : []),
-    ...(prov.models ?? []),
-    ...(prov.retainModels ?? []),
-  ])];
+  const configuredIds = configuredProviderModelIds(prov);
   const configured: CatalogModel[] = configuredIds.map(id => applyProviderConfigHints(
     name, prov, { id, provider: name }, contextCap, metadataModelIdCaseFold,
     captured.effectiveAlias, metadataConfigDir, false,
@@ -307,7 +327,8 @@ async function fetchProviderModelsUncached(
   };
   // Static catalogs never need an OAuth refresh or an upstream model request. Clear any
   // discovery failure left by an older live configuration even when the account is logged out.
-  if (prov.liveModels === false) {
+  // The local Mistral Vibe ACP adapter has no model listing at all: its URL is identity only.
+  if (prov.liveModels === false || prov.adapter === "vibe-acp") {
     clearProviderDiscoveryStatus(name);
     if (name === "kiro") {
       const ids = [...configuredIds];
@@ -319,7 +340,7 @@ async function fetchProviderModelsUncached(
         if (account.needsReauth === true || account.paused === true) continue;
         for (const row of readKiroAccountModels(account) ?? []) {
           if (observedAdded >= KIRO_OBSERVED_CATALOG_MAX) break;
-          if (!KIRO_PUBLISHABLE_MODEL_ID.test(row.modelId) || ids.includes(row.modelId)) continue;
+          if (!KIRO_PUBLISHABLE_MODEL_ID.test(row.modelId) || ids.includes(row.modelId) || isDeclaredEmbeddingModel(prov, row.modelId)) continue;
           ids.push(row.modelId);
           observedAdded += 1;
         }
@@ -334,6 +355,28 @@ async function fetchProviderModelsUncached(
       }), "authoritative");
     }
     return observed(configured, "authoritative");
+  }
+  if (prov.adapter === "cursor-acp") {
+    const project = (rows: CatalogModel[]) => withConfiguredRetention(applyConfigHintsToCachedModels(
+      name, prov, rows, contextCap, metadataModelIdCaseFold, captured.effectiveAlias, metadataConfigDir, false,
+    ));
+    const fresh = getFreshCached(name, ttlMs);
+    if (fresh) return observed(project(fresh), "authoritative");
+    if (!isModelsFetchCoolingDown(name)) {
+      const { discoverCursorAcpModels } = await import("../../adapters/cursor-acp/probe");
+      const live = await discoverCursorAcpModels({ proxy: prov.proxy, noProxy: prov.noProxy, apiKey: prov.apiKey });
+      if (live.ok) {
+        const rows = live.models.map(model => ({ id: model.id, provider: name }));
+        if (!publishCache(rows)) return supersededSuccess(project(rows));
+        markProviderDiscoveryOk(name, rows.length);
+        return observed(project(rows), "authoritative");
+      }
+      if (claimPublication()) {
+        markModelsFetchFailure(name);
+        markProviderDiscoveryFailed(name, { reason: live.reason });
+      }
+    }
+    return observed(project(getStaleCached(name) ?? configured), "degraded");
   }
   if (prov.adapter === "agy-acp") {
     const { agyCatalogSelection } = await import("../../adapters/agy-acp/profiles");
@@ -760,9 +803,18 @@ async function fetchProviderModelsUncached(
   const cloudCodeAssist = effectiveGoogleMode(name, prov) === "cloud-code-assist";
   const project = prov.project ?? auth.oauthProjectId;
   if (cloudCodeAssist && !project) return observed(configured, "degraded");
-  // WorkBuddy model entitlements belong to the captured account and tenant.
+  // WorkBuddy model entitlements belong to the captured account and tenant. Kimi Coding
+  // discovery is likewise bound to the origin, account and credential generation that produced it.
   const catalogAuthority = name === "workbuddy-ai"
-    ? workBuddyCatalogIdentity(apiKey!, auth.workbuddy) : undefined;
+    ? workBuddyCatalogIdentity(apiKey!, auth.workbuddy)
+    : kimiCatalogAuthority({
+        providerName: name,
+        adapter: prov.adapter,
+        baseUrl: prov.baseUrl,
+        ...(auth.oauthAccountId !== undefined ? { accountId: auth.oauthAccountId } : {}),
+        ...(auth.oauthGeneration !== undefined ? { credentialGeneration: auth.oauthGeneration } : {}),
+        ...(apiKey !== undefined ? { apiKey } : {}),
+      });
   const fresh = getFreshCached(name, ttlMs, Date.now(), catalogAuthority);
   if (fresh) {
     return observed(
@@ -802,7 +854,7 @@ async function fetchProviderModelsUncached(
   // provider.headers LAST (configured wins, case-insensitive collapse). Reapply the configured
   // provider headers here so the whole Ollama request family shares that one authority.
   if (ollamaShowEnrichable(name, prov)) {
-    headers = applyConfiguredHeadersLast(headers, prov.headers);
+    headers = applyConfiguredHeadersLast(headers, resolveProviderHeaders(prov.headers));
   }
   const urlClass = new URL(url).hostname.endsWith("aiplatform.googleapis.com")
     ? "vertex-aiplatform"
@@ -1049,7 +1101,7 @@ async function fetchProviderModelsUncached(
         ...discoveredHints,
       };
     })
-      .filter(m => shouldExposeProviderModel(name, m.id));
+      .filter(m => shouldExposeProviderModel(name, m.id) && !isDeclaredEmbeddingModel(prov, m.id));
     const live = applyConfigHintsToCachedModels(name, prov, upstream, contextCap, metadataModelIdCaseFold, captured.effectiveAlias, metadataConfigDir, false);
     // Capture the count BEFORE the alias/configured augmentation below pushes extra rows into
     // `live`; otherwise configured entries would be reported as discovered ones.

@@ -59,7 +59,8 @@ import type { OcxClaudeCodeConfig, OcxClaudeDesktopProfile, OcxConfig, OcxCustom
 import type { DesktopProfileModel } from "../../claude/desktop-profile";
 import { drainAndShutdown } from "../lifecycle";
 import { filterRequestLogs, getRequestLogEntries, type RequestLogEntry } from "../request-log";
-import { creditChargeUnrepresentable, estimateAttemptCost, estimateComboCost, estimateRequestCost, serviceTierContext, normalizeCostTokens, tokensPerSecond, type MatchedPrice } from "../../usage/cost";
+import { creditChargeUnrepresentable, estimateAttemptCost, estimateComboCost, estimateRequestCost, isMeasuredStatus, serviceTierContext, normalizeCostTokens, tokensPerSecond, type MatchedPrice } from "../../usage/cost";
+import { isValidTotalOnlyTokens } from "../../usage/totals";
 import { costTokensWithinBound, isRepresentableCreditCount } from "../../usage/credit-billing";
 import type { PersistedUsageAttempt } from "../../usage/log";
 import { usageModelPriceOptions } from "../../usage/model-identity";
@@ -85,7 +86,7 @@ export function parseDebugLogQuery(url: URL): { after: number; limit: number } {
 
 export type MetricUnavailableReason =
   | "usage_missing" | "usage_unsupported" | "output_missing" | "invalid_duration"
-  | "price_unmatched" | "invalid_cache_breakdown"
+  | "price_unmatched" | "pricing_inputs_missing" | "invalid_cache_breakdown"
   | "invalid_usage" | "combo_attempt_unavailable"
   | "ttft_missing" | "decode_window_missing" | "decode_window_too_short"
   // The row is credit-priced, but `providerCredits x creditPriceUsd` cannot be represented (an
@@ -119,7 +120,7 @@ export type CostResult =
   | { kind: "partial"; subtotalUsd: number; unpricedAttempts: number }
   | { kind: "unavailable"; reason: MetricUnavailableReason };
 
-export type MetricSource = Pick<RequestLogEntry, "provider" | "model" | "durationMs" | "firstOutputMs" | "genStartMs" | "lastOutputMs" | "protocolTrace" | "usageStatus" | "usage" | "requestedServiceTier" | "configuredServiceTier" | "responseServiceTier" | "tierOutcome" | "routeDecision" | "cacheProvenance"> & {
+export type MetricSource = Pick<RequestLogEntry, "provider" | "model" | "durationMs" | "firstOutputMs" | "genStartMs" | "lastOutputMs" | "protocolTrace" | "usageStatus" | "usage" | "totalTokens" | "requestedServiceTier" | "configuredServiceTier" | "responseServiceTier" | "tierOutcome" | "routeDecision" | "cacheProvenance"> & {
   /** Request time; selects dated tier prices such as the Ultrafast schedule. */
   timestamp?: number;
   attempts?: readonly PersistedUsageAttempt[];
@@ -217,7 +218,10 @@ export function unavailableCostReason(entry: MetricSource): MetricUnavailableRea
   // Normalizer-first classification: the landed normalizer recovers legacy
   // cachedInputTokens=read+write rows via retry, so a raw read+write>input
   // pre-check would misclassify recoverable rows (020 audit blocker #2).
-  if (!entry.usage && !entry.attempts?.length) return "usage_missing";
+  if (!entry.usage && !entry.attempts?.length) {
+    return isMeasuredStatus(entry.usageStatus) && isValidTotalOnlyTokens(entry.totalTokens)
+      ? "pricing_inputs_missing" : "usage_missing";
+  }
   if (entry.usageStatus === "unsupported") return "usage_unsupported";
   // A Combo is unpriced when ANY attempt is, and the generic reason covers every other cause.
   // An attempt whose credit charge cannot be represented is a different fact: the operator set a
@@ -267,36 +271,33 @@ export function costResult(entry: MetricSource): CostResult {
     }
     return { kind: "unavailable", reason: unavailableCostReason(entry) };
   }
-  // Provenance follows the basis that produced the amount. A credit charge is
-  // `providerCredits x creditPriceUsd`; the token rates were resolved only to decide whether the
-  // row falls back to them, so anything derived from those rates — a cache-detail caveat, a price
-  // overlay, a Priority floor — describes a price nobody was charged. A `mixed` combo asks the
-  // same question per attempt: only its token-priced legs may contribute token provenance, and
-  // the parent's usage is a synthesized sum that priced nothing.
+  // Cache detail and price overlays qualify token-rate estimates. For combos that include
+  // credit billing or reported USD charges, use only the attempts that were priced by token rate.
   const creditOnly = estimate.billing?.source === "provider-credits";
+  const chargeOnly = creditOnly || (estimate.reportedCost && !estimate.attempts);
   // `estimateComboCost` walks the attempts in order and fails closed on any unpriced leg, so the
   // estimate roster lines up with the stored one and the persisted cache provenance stays reachable.
-  const tokenPricedLegs = estimate.billing?.source === "mixed"
+  const tokenPricedLegs = estimate.billing?.source === "mixed" || (estimate.reportedCost && estimate.attempts)
     ? (estimate.attempts ?? [])
       .map((attempt, index) => ({ attempt, source: attempts?.[index] }))
-      .filter(leg => leg.attempt.billing === undefined)
+      .filter(leg => leg.attempt.billing === undefined && !leg.attempt.reportedCost)
     : undefined;
   // A cost estimate is qualified by cache detail it can TRUST. A detail object that exists only
   // because a strict client requires the field carries no cache reading, so it qualifies the
   // estimate exactly as a missing one does — reading it as a measured zero prices the request
   // as an uncached send that nothing observed.
-  const cacheDetailMissing = creditOnly
+  const cacheDetailMissing = chargeOnly
     ? false
     : tokenPricedLegs
       ? tokenPricedLegs.some(leg =>
         cacheObservationFromUsage(leg.source?.usage, leg.source?.cacheProvenance).provenance !== "observed")
       : !!entry.usage && cacheObservationFromUsage(entry.usage, entry.cacheProvenance).provenance !== "observed";
-  const tokenPrices: MatchedPrice[] = creditOnly
+  const tokenPrices = (chargeOnly
     ? []
     : tokenPricedLegs
       ? tokenPricedLegs.map(leg => leg.attempt.price)
-      : [estimate.price, ...(estimate.attempts?.map(attempt => attempt.price) ?? [])]
-        .filter((price): price is MatchedPrice => price !== undefined);
+      : [estimate.price, ...(estimate.attempts?.map(attempt => attempt.price) ?? [])])
+    .filter((price): price is MatchedPrice => price !== undefined);
   const priceSources = tokenPrices.map(price => price.source);
   const estimateReasons = [
     // The row's own usage reading still qualifies a credit charge: the credits came from it.

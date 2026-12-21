@@ -1,11 +1,15 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
-import { mkdtempSync } from "node:fs";
+import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
-import { createResetCreditWhamClient } from "../../src/codex/auth-api/reset-credit-service";
+import { workspaceToken } from "../helpers/native-workspace-token";
+import { resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
+import { clearAccountQuota } from "../../src/codex/quota";
+import { clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
+import { consumeResetCredits, createResetCreditWhamClient } from "../../src/codex/auth-api/reset-credit-service";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import type { OcxConfig } from "../../src/types";
@@ -20,7 +24,7 @@ const payload = {
   credits: [
     { id: "fixture-credit-1", granted_at: granted, expires_at: null, reset_type: "weekly", status: "available", title: "x".repeat(205), description: "Reset detail", ignored: "private" },
     { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
-    { granted_at: granted, status: 42 },
+    { id: "has space", granted_at: granted, status: 42 },
     { expires_at: expires },
   ],
 };
@@ -57,14 +61,54 @@ describe("reset-credit safe DTO", () => {
       { granted_at: granted, expires_at: null },
     ] });
   });
+  test("manual reset publishes the fresh remaining count for the rollover workspace", async () => {
+    const priorCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = home;
+    const headers: (string | null)[] = [];
+    try {
+      writeFileSync(join(home, "auth.json"), JSON.stringify({ tokens: { account_id: "current",
+        id_token: workspaceToken("previous", "plus"), access_token: workspaceToken("current", "team") } }));
+      globalThis.fetch = (async (input, init) => {
+        headers.push(new Headers(init?.headers).get("chatgpt-account-id"));
+        switch (new URL(String(input)).pathname) {
+          case "/backend-api/wham/rate-limit-reset-credits/consume": return Response.json({ code: "already_redeemed" });
+          case "/backend-api/wham/usage": return Response.json({ plan_type: "team",
+            rate_limit_reset_credits: { available_count: 2 } });
+          default: throw new Error("Unexpected reset-credit fixture request");
+        }
+      }) as typeof fetch;
+      const result = await consumeResetCredits(config, "__main__", undefined);
+      expect(await result.json()).toEqual({ code: "already_redeemed", remaining: 2 });
+      expect(headers).toEqual(["current", "current"]);
+    } finally {
+      clearAccountQuota(); clearMainAccountInfoCache(); resetMainCodexAccountIdentityTrackingForTests();
+      if (priorCodexHome === undefined) delete process.env.CODEX_HOME; else process.env.CODEX_HOME = priorCodexHome;
+    }
+  });
   test("auto-redeemer sees every row, non-expiring ones included, without display fields", async () => {
     const result = await createResetCreditWhamClient(config, "dto-pool").inspect();
     expect(result.credits).toEqual([
-      { granted_at: granted, expires_at: null },
-      { granted_at: granted, expires_at: expires },
+      { id: "fixture-credit-1", granted_at: granted, expires_at: null },
+      { id: "fixture-credit-2", granted_at: granted, expires_at: expires },
       { granted_at: granted, expires_at: null },
       // No usable grant time: passed on as unorderable so the redeemer stands down.
       { granted_at: "", expires_at: expires },
+    ]);
+  });
+  test("auto-redeemer consume forwards a validated credit_id and rejects an invalid one before fetch", async () => {
+    const bodies: unknown[] = [];
+    globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+      if (String(input) !== "https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume") throw new Error("unexpected fetch");
+      bodies.push(JSON.parse(String(init?.body)));
+      return Response.json({ code: "reset" });
+    }) as typeof fetch;
+    const client = createResetCreditWhamClient(config, "dto-pool");
+    expect(await client.consume("req-1", "fixture-credit-2")).toEqual({ code: "reset" });
+    expect(await client.consume("req-2")).toEqual({ code: "reset" });
+    await expect(client.consume("req-3", "has space")).rejects.toThrow("invalid reset-credit id");
+    expect(bodies).toEqual([
+      { redeem_request_id: "req-1", credit_id: "fixture-credit-2" },
+      { redeem_request_id: "req-2" },
     ]);
   });
 });

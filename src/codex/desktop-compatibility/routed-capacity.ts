@@ -1,22 +1,28 @@
 import type { OcxConfig } from "../../types";
 import { loadConfig } from "../../config";
-import { hasOwnProvider } from "../../config/provider-name";
 import { cachedProviderQuotaIsExhausted } from "../../combos/resolve";
-import { fetchProviderQuotaReports } from "../../providers/quota";
+import { fetchProviderQuotaReports, providerApiKeyQuotaMode } from "../../providers/quota";
 import { isBuiltInChatGptForwardProvider, type ProviderQuotaReport } from "../../providers/quota/report-cache";
+import { routedProviderConfig } from "../../providers/routed-config";
 
 /**
  * Whether a provider other than the native ChatGPT/Codex account can still serve a turn.
- * Only a configured, enabled provider with a report that is not exhausted counts; a provider
- * without quota evidence is unknown and never unlocks the Desktop composer.
+ * A report takes precedence. Key routes without a quota probe can still be selected;
+ * the provider enforces its own billing and limits when the turn is sent.
  */
 export function routedCapacityFromReports(config: Pick<OcxConfig, "providers">, reports: readonly ProviderQuotaReport[], now: number): boolean {
-  return reports.some(report => {
-    if (!hasOwnProvider(config.providers, report.provider)) return false;
-    const provider = config.providers[report.provider]!;
-    return provider.disabled !== true
-      && !isBuiltInChatGptForwardProvider(report.provider, provider)
-      && !cachedProviderQuotaIsExhausted(report.quota, now);
+  return Object.entries(config.providers).some(([name, provider]) => {
+    if (provider.disabled === true || isBuiltInChatGptForwardProvider(name, provider)) return false;
+    const report = reports.find(report => report.provider === name);
+    if (report) return !cachedProviderQuotaIsExhausted(report.quota, now);
+    if ((provider.authMode ?? "key") !== "key" || !provider.apiKey?.trim()) return false;
+    if (provider.apiKeyPool?.length && !provider.apiKeyPool.some(entry => entry.key === provider.apiKey && !entry.disabled)) return false;
+    try {
+      const route = routedProviderConfig(name, provider);
+      const key = route.apiKey?.trim();
+      return (route.authMode ?? "key") === "key" && !!key && key !== "N/A" && !key.startsWith("<")
+        && providerApiKeyQuotaMode(name, route) === "unsupported";
+    } catch { return false; }
   });
 }
 

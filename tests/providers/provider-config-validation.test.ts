@@ -74,22 +74,82 @@ describe("provider config validation leaf", () => {
     )).toEqual({ claude: { inputModalities: ["text"] } });
   });
 
-  test("Mistral image caps are bounded integers that PATCH can clear", () => {
+  test("Responses output and web-search compatibility are strict model-scoped booleans", () => {
+    const model = "global.amazon.ergo-1.0";
+    const otherCase = model.toUpperCase();
+    const valid = {
+      adapter: "openai-responses",
+      baseUrl: "https://bedrock-runtime.us-east-1.amazonaws.com/openai/v1",
+      authMode: "key",
+      modelCapabilities: {
+        [model]: { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: true },
+        [otherCase]: { responsesOutputEncryptedContent: true },
+      },
+    };
+    expect(providerConfigSchema.safeParse(valid).success).toBe(true);
+    expect(providerManagementConfigError("bedrock", valid)).toBeNull();
+
+    for (const axis of ["responsesOutputEncryptedContent", "responsesWebSearchContentTypes"]) {
+      expect(modelCapabilitiesConfigError({ [model]: { [axis]: "false" } })).toContain("must be a boolean");
+      expect(modelCapabilitiesConfigError({ [model]: { [axis]: null } })).not.toBeNull();
+      expect(modelCapabilitiesConfigError({ [model]: { [axis]: null } }, true)).toBeNull();
+    }
+
+    expect(mergeModelCapabilities(
+      {
+        [model]: { responsesOutputEncryptedContent: false, responsesWebSearchContentTypes: false },
+        [otherCase]: { inputModalities: ["text"] },
+      },
+      { [model]: { responsesOutputEncryptedContent: null } },
+    )).toEqual({
+      [model]: { responsesWebSearchContentTypes: false },
+      [otherCase]: { inputModalities: ["text"] },
+    });
+    expect(sanitizeModelCapabilitiesForLoad({
+      [model]: { responsesOutputEncryptedContent: "false", responsesWebSearchContentTypes: false },
+      [otherCase]: { responsesOutputEncryptedContent: true },
+    })).toEqual({
+      [model]: { responsesWebSearchContentTypes: false },
+      [otherCase]: { responsesOutputEncryptedContent: true },
+    });
+  });
+
+  test("image caps are bounded integers that PATCH can clear", () => {
     const base = { adapter: "openai-chat", baseUrl: "https://api.mistral.ai/v1", authMode: "key" };
-    for (const value of [{ "deepseek-v4-1-flash-1017": { mistralMaxImages: 20 } }, { "mistral-medium-latest": { mistralMaxImages: 1 } }]) {
-      const candidate = { ...base, modelCapabilities: value };
+    for (const axis of ["mistralMaxImages", "maxImagesPerRequest"] as const) {
+      for (const value of [{ "deepseek-v4-1-flash-1017": { [axis]: 20 } }, { "mistral-medium-latest": { [axis]: 1 } }]) {
+        const candidate = { ...base, modelCapabilities: value };
+        expect(providerConfigSchema.safeParse(candidate).success).toBe(true);
+        expect(providerManagementConfigError("mistral", candidate)).toBeNull();
+      }
+      for (const declaration of [0, 1001, 8.5, "20", null]) {
+        const candidate = { ...base, modelCapabilities: { "m": { [axis]: declaration } } };
+        expect(providerConfigSchema.safeParse(candidate).success).toBe(false);
+        expect(providerManagementConfigError("mistral", candidate)).toContain(`modelCapabilities ${axis}`);
+      }
+      expect(mergeModelCapabilities({ m: { [axis]: 20, contextTier: "default" } }, { m: { [axis]: null } }))
+        .toEqual({ m: { contextTier: "default" } });
+      expect(sanitizeModelCapabilitiesForLoad({ m: { [axis]: 20 }, broken: { [axis]: -1, contextTier: "default" } }))
+        .toEqual({ m: { [axis]: 20 }, broken: { contextTier: "default" } });
+    }
+  });
+
+  test("toolCalling is a boolean declaration that PATCH can clear (#9556)", () => {
+    const base = { adapter: "openai-chat", baseUrl: "https://api.gbcloud.ai/v1", authMode: "key" };
+    for (const declaration of [false, true]) {
+      const candidate = { ...base, modelCapabilities: { "NIA/qwen4-35b-a3b": { toolCalling: declaration } } };
       expect(providerConfigSchema.safeParse(candidate).success).toBe(true);
-      expect(providerManagementConfigError("mistral", candidate)).toBeNull();
+      expect(providerManagementConfigError("nia", candidate)).toBeNull();
     }
-    for (const mistralMaxImages of [0, 1001, 8.5, "20", null]) {
-      const candidate = { ...base, modelCapabilities: { "m": { mistralMaxImages } } };
+    for (const declaration of ["false", 0, null, {}]) {
+      const candidate = { ...base, modelCapabilities: { m: { toolCalling: declaration } } };
       expect(providerConfigSchema.safeParse(candidate).success).toBe(false);
-      expect(providerManagementConfigError("mistral", candidate)).toContain("modelCapabilities");
+      expect(providerManagementConfigError("nia", candidate)).toContain("modelCapabilities toolCalling must be a boolean");
     }
-    expect(mergeModelCapabilities({ m: { mistralMaxImages: 20, contextTier: "default" } }, { m: { mistralMaxImages: null } }))
-      .toEqual({ m: { contextTier: "default" } });
-    expect(sanitizeModelCapabilitiesForLoad({ m: { mistralMaxImages: 20 }, broken: { mistralMaxImages: -1, contextTier: "default" } }))
-      .toEqual({ m: { mistralMaxImages: 20 }, broken: { contextTier: "default" } });
+    expect(mergeModelCapabilities({ m: { toolCalling: false, maxImagesPerRequest: 4 } }, { m: { toolCalling: null } }))
+      .toEqual({ m: { maxImagesPerRequest: 4 } });
+    expect(sanitizeModelCapabilitiesForLoad({ m: { toolCalling: false }, broken: { toolCalling: "no", contextTier: "default" } }))
+      .toEqual({ m: { toolCalling: false }, broken: { contextTier: "default" } });
   });
 
   test("accepts only credential-free HTTP(S) base URLs", () => {

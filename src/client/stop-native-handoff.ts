@@ -7,7 +7,7 @@ import { getConfigDir } from "../config/paths";
 import { isLikelyOcxProcess, type ClientStopOwner, type RuntimePortState } from "../config/process-state";
 import { readBoundedRegularFileSync } from "../lib/bounded-file-read";
 import { isProcessAlive } from "../lib/process-control";
-import { readSyncRuntime } from "./sync-runtime";
+import { readSyncRuntime } from "./sync-runtime-record";
 import { observeClientStopOwner, readClientStopProcessStart, type ClientStopOwnerStatus } from "./stop-teardown-owner";
 
 export type LinkStopRuntime = Required<Pick<RuntimePortState, "pid" | "port" | "attestationSecret">>;

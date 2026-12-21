@@ -448,6 +448,21 @@ describe("managed native Messages", () => {
     expect(seen).toHaveLength(2);
   });
 
+  for (const enabled of [false, true]) test(`direct native Messages treats Auto as a local choice only when enabled (${enabled})`, async () => {
+    const config = fixtureConfig(startUpstream());
+    config.autoSpeed = { enabled };
+    const { requestId, response } = await send(config, { ...SOURCE_BODY, stream: false, service_tier: "auto", speed: "fast" });
+    expect(response.status).toBe(200);
+    expect(seen).toHaveLength(1);
+    const row = rowFor(requestId);
+    expect(row.requestedServiceTier).toBe("auto");
+    expect(seen[0]!.body.service_tier).toBe(enabled ? undefined : "auto");
+    if (enabled) expect(seen[0]!.body.speed).toBeUndefined();
+    const report = row.attempts?.[0]?.tierOutcome?.jevQuotaPacing;
+    expect(report).toEqual(enabled ? { requestedTier: "auto", sentTier: "standard", reason: "native_wire_standard" } : undefined);
+    expect(row.tierOutcome?.jevQuotaPacing).toEqual(report);
+  });
+
   test("sends exactly the allowlisted source body with the provider key and no caller credential", async () => {
     const config = fixtureConfig(startUpstream());
     const { requestId, response, text } = await send(config, { ...SOURCE_BODY, stream: false }, {
@@ -509,15 +524,21 @@ describe("managed native Messages", () => {
     expect(config.providers.anth!.apiKey).toBe("fixture-key-alpha");
   });
 
-  test("an exhausted distributed pool refuses the next native request without an upstream send", async () => {
+  for (const auto of [false, true]) test(`an exhausted distributed pool refuses the next native request without an upstream send (Auto ${auto})`, async () => {
     const config = fixtureConfig(startUpstream(() => Response.json({ type: "error", error: { type: "rate_limit_error", message: "fixture cooldown" } },
       { status: 429, headers: { "retry-after": "30" } })), { pool: true });
     config.providers.anth!.requestPacing = { enabled: true, keySelection: "round-robin" };
+    if (auto) config.autoSpeed = { enabled: true };
     forgetApiKeyRotationCursor("anth"); saveConfig(config);
-    expect((await send(config, { ...SOURCE_BODY, stream: false })).response.status).toBe(429);
+    const body = { ...SOURCE_BODY, stream: false, ...(auto ? { service_tier: "auto" } : {}) };
+    const sent = await send(config, body);
+    expect(sent.response.status).toBe(429);
     expect(seen).toHaveLength(2);
-    const next = await send(config, { ...SOURCE_BODY, stream: false });
+    expect(rowFor(sent.requestId).tierOutcome?.jevQuotaPacing?.sentTier).toBe(auto ? "standard" : undefined);
+    const next = await send(config, body);
     expect(next.response.status).toBe(429); expect(seen).toHaveLength(2);
+    expect(rowFor(next.requestId).tierOutcome?.jevQuotaPacing).toBeUndefined();
+    expect(rowFor(next.requestId).attempts?.some(item => item.tierOutcome?.jevQuotaPacing)).toBeFalsy();
     expect(Number(next.response.headers.get("retry-after"))).toBeGreaterThan(0);
   });
 
@@ -604,7 +625,7 @@ describe("managed native Messages", () => {
     expect(rowFor(requestId).protocolTrace).toMatchObject({ inbound: "messages", mode: "legacy-bridge" });
   });
 
-  test("caller-forward passthrough is decided first and keeps the caller's credential", async () => {
+  for (const mode of ["omitted", "disabled", "enabled"]) test(`caller-forward passthrough keeps the caller credential with Auto ${mode}`, async () => {
     callerForward = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
       callerForwardSeen.push({ path: new URL(req.url).pathname, headers: req.headers, body: await req.json() as Record<string, unknown> });
       return Response.json(MESSAGE_JSON);
@@ -612,12 +633,17 @@ describe("managed native Messages", () => {
     const config = fixtureConfig(startUpstream(), {
       claudeCode: { anthropicBaseUrl: `http://127.0.0.1:${callerForward.port}` } as OcxConfig["claudeCode"],
     });
-    const { response } = await send(config, { model: "claude-haiku-4-5", max_tokens: 16, stream: false,
+    if (mode !== "omitted") config.autoSpeed = { enabled: mode === "enabled" };
+    const { response, requestId } = await send(config, { model: "claude-haiku-4-5", max_tokens: 16, stream: false,
+      ...(mode !== "omitted" ? { service_tier: "auto", speed: "fast" } : {}),
       messages: [{ role: "user", content: "fixture" }] }, { "x-api-key": "sk-ant-fixture-caller" });
     expect(response.status).toBe(200);
     expect(seen).toHaveLength(0);
     expect(callerForwardSeen).toHaveLength(1);
     expect(callerForwardSeen[0]!.headers.get("x-api-key")).toBe("sk-ant-fixture-caller");
+    expect(callerForwardSeen[0]!.body.service_tier).toBe(mode === "disabled" ? "auto" : undefined);
+    expect(callerForwardSeen[0]!.body.speed).toBe(mode === "disabled" ? "fast" : undefined);
+    expect(rowFor(requestId).tierOutcome?.jevQuotaPacing?.sentTier).toBe(mode === "enabled" ? "standard" : undefined);
   });
 
   test("a mid-stream upstream reset ends the relayed stream with an Anthropic error event and a failed row", async () => {

@@ -7,6 +7,13 @@ opencodex installs two equivalent command names, `ocx` and `opencodex`. Both lau
 local HTTP server (built on Bun). Model requests go to the provider selected by routing; optional
 vision and web-search sidecars can also use your ChatGPT login when a routed model needs them.
 
+## Updating OpenCodex Desktop on macOS
+
+After an update, opening OpenCodex Desktop automatically restarts a verified launchd service
+that still runs the previous version of the app's bundled proxy. The dashboard opens after
+the replacement serves the new version on the same port. If the restart cannot be verified,
+the startup page shows the manual recovery command and a Retry button.
+
 ## Desktop terminal command
 
 A stable OpenCodex Desktop install configures `ocx` for new terminals when the app starts. Open a new terminal and run `ocx status` or `ocx doctor` to inspect the first executable on PATH. On macOS and Linux deb installs, a managed block at the end of zsh, bash and fish startup files puts `~/.opencodex-desktop/bin` first on PATH and uses the Desktop-owned shim. Windows puts the bundled `ocx.exe` install directory first in the user `Path`. Existing terminals, aliases, shell caches and later PATH changes can still select another command; a conflicting Windows system PATH entry can also win. Use the app’s Terminal command settings to repair, disable or remove this configuration. AppImage is excluded.
@@ -45,7 +52,7 @@ install-scripts ... blocked because they are not covered by allowScripts`),
 which leaves the bundled Bun runtime unprepared. After trying permitted bundled-runtime
 recovery, the launcher can use an executable Bun from an absolute PATH directory if its
 stable version has the pinned major and a version at least the pinned version. With the current
-1.4.4 dependency, that means 1.4.4 or newer within major 1. Bounded version-policy and identity
+1.5.0 dependency, that means 1.5.0 or newer within major 1. Bounded version-policy and identity
 checks require `bun --version` to match `bun -e`'s `Bun.version`. On POSIX, the launcher checks
 the whole candidate path, including ancestor directories and components reached through
 symlinks. Each traversed directory and symlink, and the resolved executable, must be owned by
@@ -76,6 +83,11 @@ On Windows a running proxy keeps `node_modules\bun\bin` open, so a manual
 for a manual reinstall, stop it first (`ocx stop`), install, then restart through the owning service
 (`ocx service restart`) or `ocx start` when unmanaged. `ocx doctor` prints this sequence when it finds
 a package install whose bundled runtime never unpacked.
+
+When a supervised service starts after an update and finds a strictly older OpenCodex proxy on its
+port, it stops that proxy only after verifying that it is an `ocx start` process belonging to the same
+home and not run by the desktop app. If ownership or shutdown cannot be confirmed, the service stays
+out of the way and logs the reason.
 :::
 
 Verify both command aliases are on your `PATH`:

@@ -872,6 +872,183 @@ describe("Issue #702 expired forward replay state", () => {
     }
   }, SERVER_BUDGET_MS);
 
+  test.each(["high", "max"] as const)(
+    "keyless native Sol in v2-plaintext expands a live continuation with the compiled wire shape (%s)",
+    async effort => {
+      const upstreamRequests: Array<{
+        model?: unknown;
+        reasoning?: unknown;
+        store?: unknown;
+        stream?: unknown;
+        previous_response_id?: unknown;
+        tools?: unknown;
+        input: unknown[];
+      }> = [];
+      const config = forwardConfig();
+      config.apiKeys = [];
+      config.websockets = true;
+      config.multiAgentMode = "v2-plaintext";
+      config.plaintextV2AgentMessages = false;
+      config.providers.openai!.upstreamWebsocket = false;
+      saveConfig(config);
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.hostname === "127.0.0.1") return originalFetch(input, init);
+        expect(url.href).toBe("https://chatgpt.com/backend-api/codex/responses");
+        upstreamRequests.push(JSON.parse(String(init?.body)) as (typeof upstreamRequests)[number]);
+        return new Response(completedSse(`resp_sol_${upstreamRequests.length}`, "answer"), {
+          headers: { "content-type": "text/event-stream" },
+        });
+      }) as typeof fetch;
+      const server = startServer(0);
+      let socket: WebSocket | undefined;
+      try {
+        const headers = {
+          "thread-id": "native-sol-plaintext-shape-fixture",
+          originator: "Codex Desktop",
+          authorization: `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "acct-sol-plaintext-shape-fixture" })}`,
+          "chatgpt-account-id": "acct-sol-plaintext-shape-fixture",
+        };
+        const turn = { model: "gpt-6.1-sol", reasoning: { effort }, store: false, tools: [{
+          type: "namespace", name: "collaboration", tools: [{ type: "function", name: "spawn_agent",
+            parameters: { type: "object", properties: { message: { type: "string", encrypted: true } } } }],
+        }] };
+        const history = [inputMessage(HISTORICAL_USER_SENTINEL), {
+          type: "agent_message", author: "earlier-child", recipient: "main-task",
+          content: [{ type: "encrypted_content", encrypted_content: "Earlier plaintext agent reply." }],
+        }, { type: "reasoning", summary: [], encrypted_content: "fixture-opaque-reasoning" }];
+        const delta = [inputMessage(CURRENT_USER_SENTINEL)];
+        socket = await openResponseSocket(server.url, headers);
+        const first = await sendSocketTurn(socket, { ...turn, input: history });
+        expect(first).toMatchObject({ type: "response.completed", response: { id: "resp_sol_1" } });
+        const second = await sendSocketTurn(socket, { ...turn, previous_response_id: "resp_sol_1", input: delta });
+        expect(second).toMatchObject({ type: "response.completed", response: { id: "resp_sol_2" } });
+        expect(upstreamRequests).toHaveLength(2);
+
+        const body = upstreamRequests[1]!;
+        expect(body).toMatchObject({
+          model: "gpt-6.1-sol",
+          reasoning: { effort },
+          store: false,
+          stream: true,
+        });
+        expect(body.previous_response_id).toBeUndefined();
+        expect(body.tools).toEqual([{
+          type: "namespace",
+          name: PLAINTEXT_V2_COLLABORATION_NAMESPACE,
+          tools: [{
+            type: "function",
+            name: "start_delegated_task",
+            parameters: { type: "object", properties: { message: { type: "string" } } },
+          }],
+        }]);
+        // The proxy may prepend catalog guidance before the client's conversation.
+        const trailingInput = body.input.slice(-5);
+        expect(trailingInput.slice(0, 3)).toEqual([
+          history[0],
+          { type: "message", role: "user", content: [{ type: "input_text", text: "Earlier plaintext agent reply." }] },
+          history[2],
+        ]);
+        expect(trailingInput[3]).toMatchObject({
+          type: "message",
+          role: "assistant",
+          status: "completed",
+          content: [{ type: "output_text", text: "answer" }],
+        });
+        expect(trailingInput.slice(-1)).toEqual(delta);
+      } finally {
+        socket?.close();
+        await server.stop(true);
+      }
+    },
+    SERVER_BUDGET_MS,
+  );
+
+  test.each(["json", "empty", "malformed"] as const)(
+    "keyless native Sol upstream 400 stays an upstream payload rejection (%s)",
+    async bodyKind => {
+      const upstreamRequests: Record<string, unknown>[] = [];
+      const config = forwardConfig();
+      config.apiKeys = [];
+      config.websockets = true;
+      config.multiAgentMode = "v2-plaintext";
+      config.plaintextV2AgentMessages = false;
+      config.providers.openai!.upstreamWebsocket = false;
+      saveConfig(config);
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        const url = new URL(input instanceof Request ? input.url : String(input));
+        if (url.hostname === "127.0.0.1") return originalFetch(input, init);
+        expect(url.href).toBe("https://chatgpt.com/backend-api/codex/responses");
+        upstreamRequests.push(JSON.parse(String(init?.body)));
+        if (bodyKind === "json") {
+          return Response.json({
+            error: { message: "upstream rejected", type: "invalid_request_error", code: "invalid_request_error" },
+          }, { status: 400 });
+        }
+        if (bodyKind === "empty") return new Response(null, { status: 400 });
+        return new Response("not json", { status: 400, headers: { "content-type": "text/plain" } });
+      }) as typeof fetch;
+      const server = startServer(0);
+      let socket: WebSocket | undefined;
+      try {
+        const headers = {
+          "thread-id": "native-sol-plaintext-fixture",
+          originator: "Codex Desktop",
+          authorization: `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "acct-sol-plaintext-fixture" })}`,
+          "chatgpt-account-id": "acct-sol-plaintext-fixture",
+        };
+        const turn = {
+          model: "gpt-6.1-sol", reasoning: { effort: "high" }, store: false,
+          tools: [{
+            type: "namespace", name: "collaboration", tools: [{ type: "function", name: "spawn_agent",
+              parameters: { type: "object", properties: { message: { type: "string", encrypted: true } } } }],
+          }],
+        };
+        socket = await openResponseSocket(server.url, headers);
+        const result = await sendSocketTurn(socket, { ...turn, input: [inputMessage(CURRENT_USER_SENTINEL)] });
+        expect(result).toMatchObject({ type: "error", status: 400 });
+        expect(upstreamRequests).toHaveLength(1);
+
+        const row = readRecentUsageEntries(1, testHome)[0]!;
+        expect(row).toMatchObject({
+          status: 400,
+          requestedModel: "gpt-6.1-sol",
+          requestedEffort: "high",
+          provider: "openai",
+          model: "gpt-6.1-sol",
+          errorCode: "invalid_request_error",
+          failureStage: "headers-only",
+          failureCause: "payload-rejected",
+          usageStatus: "unreported",
+        });
+        expect(row.terminalSource).not.toBe("synthetic");
+        expect(row).not.toHaveProperty("localTerminalReason");
+        expect(row.usage).toBeUndefined();
+        expect(row.attempts).toHaveLength(1);
+        expect(row.attempts![0]).toMatchObject({
+          provider: "openai",
+          model: "gpt-6.1-sol",
+          status: 400,
+          sendCount: 1,
+          failureStage: "headers-only",
+          failureCause: "payload-rejected",
+          usageStatus: "unreported",
+        });
+        expect(row.attempts![0]!.usage).toBeUndefined();
+        expect(summarizeUsage([row], "30d", Date.now()).summary).toMatchObject({
+          requests: 1,
+          pricedRequests: 0,
+          unpricedRequests: 0,
+          unmeteredRequests: 1,
+        });
+      } finally {
+        socket?.close();
+        await server.stop(true);
+      }
+    },
+    SERVER_BUDGET_MS,
+  );
+
   test.each(["single send", "ambiguous retry"] as const)("native fallback continuation refusal accounts for recovery usage: %s", async scenario => {
     const retry = scenario === "ambiguous retry";
     const primary = "routed/test-model";

@@ -1,5 +1,6 @@
 import { describe, expect, test } from "bun:test";
 import { formatMainHardLockMessage, type MainHardLockRefusalDetails } from "../../src/codex/main-account-hard-lock-message";
+import { isValidDateTimestampMs, validResetAtToMs } from "../../src/codex/quota-types";
 
 describe("main account hard-lock message", () => {
   const details: MainHardLockRefusalDetails = {
@@ -28,5 +29,23 @@ describe("main account hard-lock message", () => {
       "You can also allow both windows up to 100% until their reset from the main account card or with `ocx system settings --main-account-hard-lock-unlock both`.");
     const weekly = formatMainHardLockMessage({ windows: [{ kind: "long", period: "weekly", percent: 99, threshold: 98 }], mode: "direct", recheck: "not-needed" }, 0);
     expect(weekly).toContain("You can also allow this window up to 100% until its reset from the main account card or with `ocx system settings --main-account-hard-lock-unlock long`.");
+  });
+});
+
+describe("quota deadline date arithmetic", () => {
+  test("the JavaScript Date upper bound is inclusive", () => {
+    const lastDateMs = 100_000_000 * 24 * 60 * 60 * 1000;
+    expect(isValidDateTimestampMs(lastDateMs)).toBe(true);
+    expect(isValidDateTimestampMs(lastDateMs + 1)).toBe(false);
+    expect(validResetAtToMs(lastDateMs)).toBe(lastDateMs);
+    expect(validResetAtToMs(lastDateMs + 1)).toBeUndefined();
+  });
+
+  test("numeric seconds and milliseconds normalize to the same date", () => {
+    const milliseconds = Date.UTC(2026, 0, 1);
+    expect(validResetAtToMs(milliseconds / 1000)).toBe(milliseconds);
+    expect(validResetAtToMs(milliseconds)).toBe(milliseconds);
+    expect(isValidDateTimestampMs(undefined)).toBe(false);
+    expect(validResetAtToMs(undefined)).toBeUndefined();
   });
 });

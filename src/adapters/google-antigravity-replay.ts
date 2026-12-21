@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
-import { chmodSync, existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, readFileSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { atomicWriteFileAsync, getConfigDir, type AtomicWriteAsyncTestSeam } from "../config";
+import { atomicWriteFileAsync, chmodIfDrifted, getConfigDir, type AtomicWriteAsyncTestSeam } from "../config";
 import { enforceAppOwnedMemoryBudget } from "../lib/app-owned-memory";
 
 /**
@@ -277,7 +277,7 @@ async function persistReplaySnapshotNow(): Promise<void> {
       throw new Error("Antigravity replay snapshot exceeded its configured byte cap.");
     }
     mkdirSync(dirname(replaySnapshotPath()), { recursive: true, mode: 0o700 });
-    try { chmodSync(dirname(replaySnapshotPath()), 0o700); } catch { /* best-effort (e.g. Windows) */ }
+    try { chmodIfDrifted(dirname(replaySnapshotPath()), 0o700); } catch { /* best-effort (e.g. Windows) */ }
     await atomicWriteFileAsync(
       replaySnapshotPath(),
       document,

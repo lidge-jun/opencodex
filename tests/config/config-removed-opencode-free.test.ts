@@ -265,33 +265,43 @@ test.skipIf(process.platform !== "win32")("explicit SYSTEM and Administrators gr
 test.skipIf(process.platform !== "win32")("a single-ACE unprotected recovery is preserved and gets a protected sibling", () => {
   withLegacyConfig({}, bytes => {
     const backup = `${getConfigPath()}.pre-opencode-free-removal.bak`;
-    writeFileSync(backup, bytes);
-    // A non-inheritable parent ACE keeps the file at exactly one explicit ACE.
+    // Isolate the non-inheritable parent ACE. Applying it to the config home
+    // would also strip access to config.json and change how new files inherit.
+    const staging = join(process.env.OPENCODEX_HOME!, "legacy");
+    mkdirSync(staging);
+    const staged = join(staging, "recovery.bak");
+    writeFileSync(staged, bytes);
     const script = String.raw`
       $ErrorActionPreference='Stop'
       $sid=[Security.Principal.WindowsIdentity]::GetCurrent().User
       $parent=[Environment]::GetEnvironmentVariable('OCX_TEST_ACL_PARENT')
       $file=[Environment]::GetEnvironmentVariable('OCX_TEST_ACL_FILE')
-      $d=[Security.AccessControl.DirectorySecurity]::new()
-      $d.SetOwner($sid)
-      $d.SetAccessRuleProtection($true,$false)
-      $d.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))
-      [IO.Directory]::SetAccessControl($parent,$d)
+      $target=[Environment]::GetEnvironmentVariable('OCX_TEST_ACL_TARGET')
       $f=[Security.AccessControl.FileSecurity]::new()
       $f.SetOwner($sid)
       $f.SetAccessRuleProtection($false,$false)
       $f.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))
       [IO.File]::SetAccessControl($file,$f)
-      $read=[Security.AccessControl.FileSecurity]::new($file,[Security.AccessControl.AccessControlSections]'Owner,Group,Access')
-      [Console]::WriteLine(('protected={0};aceCount={1}' -f $read.AreAccessRulesProtected,$read.Access.Count))
+      $d=[Security.AccessControl.DirectorySecurity]::new()
+      $d.SetOwner($sid)
+      $d.SetAccessRuleProtection($true,$false)
+      $d.AddAccessRule([Security.AccessControl.FileSystemAccessRule]::new($sid,'FullControl','Allow'))
+      [IO.Directory]::SetAccessControl($parent,$d)
+      [IO.File]::Move($file,$target)
+      [IO.Directory]::Delete($parent)
+      $read=[Security.AccessControl.FileSecurity]::new($target,[Security.AccessControl.AccessControlSections]'Owner,Group,Access')
+      $rules=$read.GetAccessRules($true,$true,[Security.Principal.SecurityIdentifier])
+      $userOnly=$rules.Count -eq 1 -and !$rules[0].IsInherited -and $rules[0].IdentityReference -eq $sid -and
+        $rules[0].AccessControlType -eq 'Allow' -and $rules[0].FileSystemRights -eq 'FullControl'
+      [Console]::WriteLine(('protected={0};aceCount={1};explicitUser={2}' -f $read.AreAccessRulesProtected,$rules.Count,$userOnly))
     `;
     const ps = join(process.env.SystemRoot!, "System32/WindowsPowerShell/v1.0/powershell.exe");
     const setup = Bun.spawnSync([ps, "-NoLogo", "-NoProfile", "-NonInteractive", "-EncodedCommand", Buffer.from(script, "utf16le").toString("base64")], {
-      env: { ...process.env, OCX_TEST_ACL_PARENT: process.env.OPENCODEX_HOME!, OCX_TEST_ACL_FILE: backup },
+      env: { ...process.env, OCX_TEST_ACL_PARENT: staging, OCX_TEST_ACL_FILE: staged, OCX_TEST_ACL_TARGET: backup },
       timeout: 5_000, windowsHide: true,
     });
     expect(setup.exitCode).toBe(0);
-    expect(setup.stdout.toString().trim()).toBe("protected=False;aceCount=1");
+    expect(setup.stdout.toString().trim()).toBe("protected=False;aceCount=1;explicitUser=True");
     const icacls = join(process.env.SystemRoot!, "System32/icacls.exe");
     const before = Bun.spawnSync([icacls, backup]);
     expect(before.exitCode).toBe(0);

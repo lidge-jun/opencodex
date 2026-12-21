@@ -1,8 +1,9 @@
 import { namespacedToolName, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig, type OcxUsage, type TierDecision } from "../../types";
-import { catalogModelSupportsReasoningSummaries } from "../../codex/catalog";
-import { decodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
+import { catalogModelSupportsReasoningSummaries, nativeEffortClamp } from "../../codex/catalog";
+import { decodeReasoningEnvelope, isReasoningDisplayCopy, OCX_REASONING_PREFIX } from "../../responses/reasoning-envelope";
 import type { TranslatorBudget } from "../../lib/translator-budget";
-import { configuredReasoningEfforts, mapReasoningEffort, modelRecordValue } from "../../reasoning-effort";
+import { configuredReasoningEfforts, isPersistentReasoningEffort, mapReasoningEffort, modelRecordValue } from "../../reasoning-effort";
+import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-forward-destination";
 import { isPlainObject } from "./internal";
 import { isModelToolCallType } from "../../responses/client-tool-items";
 
@@ -28,13 +29,7 @@ function restoreRawReasoningChannel(rec: Record<string, unknown>, budget?: Trans
   if (typeof rec.encrypted_content !== "string" || !rec.encrypted_content.startsWith(OCX_REASONING_PREFIX)
     || !Array.isArray(rec.summary) || rec.summary.length === 0) return rec;
   const envelope = decodeReasoningEnvelope(rec.encrypted_content, budget);
-  if (envelope?.txt === undefined) return rec;
-  // Older bridge output used a txt-only envelope and a single verbatim display part.
-  const [part] = rec.summary;
-  const legacyDisplayCopy = rec.summary.length === 1 && isPlainObject(part)
-    && part.type === "summary_text" && part.text === envelope.txt
-    && Object.keys(envelope).length === 1;
-  if (envelope.rawSummary !== true && !legacyDisplayCopy) return rec;
+  if (envelope?.txt === undefined || !isReasoningDisplayCopy(rec, envelope)) return rec;
   const content = hasPlaintextReasoningContent(rec.content)
     ? rec.content : [{ type: "reasoning_text", text: envelope.txt }];
   return { ...rec, summary: [], content };
@@ -395,9 +390,17 @@ export function mapRoutedResponsesReasoningEffort(
   provider: OcxProviderConfig,
   modelId: string,
 ): unknown {
-  if (provider.authMode === "forward") return body;
-  if (configuredReasoningEfforts(provider, modelId) === undefined) return body;
   if (!isPlainObject(body) || !isPlainObject(body.reasoning)) return body;
+  // Forward-auth endpoints keep their effort untouched, except Codex Persistent. On the canonical
+  // ChatGPT destination it takes the native clamp here too, because a provider entry under another
+  // name skips the server's native clamp; elsewhere only a routed per-model opt-in receives it.
+  if (provider.authMode === "forward") {
+    if (!isPersistentReasoningEffort(body.reasoning.effort)) return body;
+    if (isCanonicalOpenAiForwardProvider(provider)) {
+      const clamped = nativeEffortClamp(modelId, body.reasoning.effort);
+      return clamped ? { ...body, reasoning: { ...body.reasoning, effort: clamped } } : body;
+    }
+  }
   const declaredEfforts = modelRecordValue(provider.modelReasoningEfforts, modelId) ?? provider.reasoningEfforts;
   // An explicitly empty ladder means no effort control, not no reasoning output.
   // Omit only effort so the upstream default applies; unknown/non-rankable ladders stay untouched.
@@ -407,8 +410,13 @@ export function mapRoutedResponsesReasoningEffort(
   }
   const requested = body.reasoning.effort;
   if (typeof requested !== "string") return body;
+  if (configuredReasoningEfforts(provider, modelId) === undefined && !isPersistentReasoningEffort(requested)) return body;
 
   const mapped = mapReasoningEffort(provider, modelId, requested);
+  if (!mapped && isPersistentReasoningEffort(requested)) {
+    const { effort: _effort, ...reasoning } = body.reasoning;
+    return { ...body, reasoning: Object.keys(reasoning).length > 0 ? reasoning : undefined };
+  }
   if (!mapped || mapped === requested) return body;
   return { ...body, reasoning: { ...body.reasoning, effort: mapped } };
 }

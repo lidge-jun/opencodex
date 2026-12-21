@@ -33,6 +33,11 @@ export function getConfigPath(): string {
   return join(getConfigDir(), "config.json");
 }
 
+/** chmod only when the mode drifted: an unchanged chmod still bumps ctime and wakes the credential observer (#9477). */
+export function chmodIfDrifted(path: string, mode: number): void {
+  if ((statSync(path).mode & 0o7777) !== mode) chmodSync(path, mode);
+}
+
 export function hardenConfigDir(): void {
   // A passive read (a Remote Link Child's, #6959) repairs nothing on this machine.
   if (isPassiveRead()) return;

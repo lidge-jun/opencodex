@@ -20,6 +20,13 @@ const inputVideoBlockSchema = z.object({
   // and the request silently degrades to frame-by-frame decoding.
   processing: z.string().min(1).optional(),
 });
+// OpenAI video understanding (#9564): a Files API reference read through the hosted video_read tool.
+// Loose so execution-specific fields reach native passthrough's raw body; no translated carrier exists.
+const inputVideoReferenceBlockSchema = z.object({
+  type: z.literal("input_video_reference"),
+  execution: z.enum(["server", "client"]).optional(),
+  file_id: z.string().min(1).optional(),
+}).loose();
 const inputFileBlockSchema = z.object({
   type: z.literal("input_file"),
   file_id: z.string().optional(),
@@ -42,7 +49,7 @@ const reasoningTextSchema = z.object({ type: z.literal("reasoning_text"), text: 
 // codex-rs FunctionCallOutputContentItem (protocol/src/models.rs): input_text | input_image | encrypted_content.
 const encryptedContentBlockSchema = z.object({ type: z.literal("encrypted_content"), encrypted_content: z.string() });
 
-const inputContentBlockSchema = z.union([inputTextSchema, plainTextSchema, inputImageBlockSchema, inputVideoBlockSchema, inputAudioBlockSchema, inputFileBlockSchema]);
+const inputContentBlockSchema = z.union([inputTextSchema, plainTextSchema, inputImageBlockSchema, inputVideoBlockSchema, inputVideoReferenceBlockSchema, inputAudioBlockSchema, inputFileBlockSchema]);
 const outputContentBlockSchema = z.union([outputTextSchema, plainTextSchema, outputRefusalSchema]);
 // Tool outputs on the wire mix codex-rs FunctionCallOutputContentItem with legacy output blocks.
 const toolOutputContentBlockSchema = z.union([
@@ -94,7 +101,7 @@ export const nativeCompactResponseSchema = z.object({
     if (isCompactionItemType(item.type)) return true;
     if (!("role" in item)) return false;
     return typeof item.content === "string" ? item.content.trim().length > 0
-      : item.content.some(part => "text" in part && part.text.trim().length > 0);
+      : item.content.some(part => "text" in part && typeof part.text === "string" && part.text.trim().length > 0);
   })),
 });
 
@@ -163,7 +170,7 @@ const builtinToolSchema = z.object({ type: z.string() }).loose();
  */
 export const HOSTED_TOOL_TYPES = [
   "web_search", "web_search_preview", "file_search", "computer_use_preview",
-  "code_interpreter", "image_generation", "mcp", "tool_search", "computer_use", "image_gen",
+  "code_interpreter", "image_generation", "mcp", "tool_search", "computer_use", "image_gen", "video_read",
 ] as const;
 
 const hostedToolType = z.enum(HOSTED_TOOL_TYPES);

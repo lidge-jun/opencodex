@@ -17,7 +17,7 @@ import { CodexMainAccountHardLockError, cooldownErrorMessage, cooldownErrorRespo
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
 import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
 import { setMainAccountPlan } from "../../src/codex/main-account";
-import { clearAccountQuota, getAccountQuota, getMainPolicyUsageObservedAt, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { clearAccountQuota, getAccountQuota, getMainPolicyUsageObservedAt, parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { resetQuotaQueryBackoffForTests } from "../../src/codex/quota-query-backoff";
 import { clearCodexUpstreamHealth } from "../../src/codex/routing";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
@@ -322,6 +322,35 @@ test("a caller-owned refusal read is not stopped by the stored main's pause or q
     { bearer: callerToken, accountId })).toBe(true);
   expect(calls.authorizations).toEqual([`Bearer ${callerToken}`]);
 });
+
+test.each([false, true])("a null-quota caller read never fences out older reads; contradictory topology=%s revokes proof", async contradictory => {
+  observeMainQuotaCredential(mainToken, accountId);
+  const writer = captureMainQuotaWriter(accountId)!;
+  const complete = { rate_limit: { allowed: true,
+    primary_window: { used_percent: 20, limit_window_seconds: 18_000, reset_at: Math.floor(clock / 1000) + 3600 },
+    secondary_window: null, tertiary_window: null,
+  } };
+  setAccountQuotaFromParsed(MAIN, parseUsageQuota(complete), undefined, writer, parseMainPolicyUsageQuota(complete));
+  block();
+  expect(getAccountQuota(MAIN)?.shortOnlyObservedAt).toBeNumber();
+  const observed = getAccountQuota(MAIN)?.shortOnlyObservedAt;
+  const olderDispatch = nextQuotaDispatchSequence();
+  expect(isQuotaDispatchCurrent(olderDispatch)).toBe(true);
+  wham(() => Response.json(contradictory
+    ? { rate_limit: { primary_window: { used_percent: "abc", limit_window_seconds: 604800 } } }
+    : { rate_limit: {} }), undefined, false);
+  age(MAIN_HARD_LOCK_REFUSAL_READ_AGE_MS + 1);
+  expect(await refreshMainHardLockBeforeRefusal(config(), config(), undefined, { bearer: mainToken, accountId })).toBe(false);
+  expect(getAccountQuota(MAIN)?.shortOnlyObservedAt).toBe(contradictory ? undefined : observed);
+  // Without a measurement the read must not fence out an older read's measurement.
+  expect(isQuotaDispatchCurrent(olderDispatch)).toBe(true);
+  if (!contradictory) return;
+  // The older read still publishes, but cannot re-establish the proof the newer read withdrew.
+  setAccountQuotaFromParsed(MAIN, parseUsageQuota(complete), undefined, writer, parseMainPolicyUsageQuota(complete),
+    undefined, false, false, null, { data: complete as never, dispatchSequence: olderDispatch });
+  expect(getAccountQuota(MAIN)?.shortOnlyObservedAt).toBeUndefined();
+});
+
 test("a credential commit during a caller-owned read keeps the refusal", async () => {
   const gate = Promise.withResolvers<void>();
   const calls = wham(() => usage(0), gate.promise, false);

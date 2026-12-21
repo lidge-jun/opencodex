@@ -38,14 +38,29 @@ ocx status
 
 For Windows npm and pnpm installs, a dashboard update can stop before replacing the package.
 If the service stop reports access denied, unreadable service or process state, unverified wrapper
-ownership, or insufficient time to verify the stop, the dashboard shows that reason. Run `ocx stop`
-in the same Windows account. Once it confirms the stop, run `ocx update`.
+ownership, or insufficient time to verify the stop, the dashboard shows that reason and its recovery
+step: run `ocx stop` from an elevated terminal for access denied, end only the `wscript.exe`/`cmd.exe`
+wrapper whose command line names this home's service script for unverified wrapper ownership (the
+stop message gives no PID; check the command-line column in Task Manager, or
+`Get-CimInstance Win32_Process` in PowerShell, before ending it), check `ocx service status` and
+follow the stop message for unreadable state, or give `ocx stop` a longer `--deadline-ms` total
+deadline for insufficient time. Run it in the same Windows account. Once it confirms the stop, run
+`ocx update`. See [Windows service stop](/reference/cli/lifecycle/#windows-service-stop).
 
 If the stop fails after the proxy has already stopped answering, the updater says so: the proxy is
-down and Codex can still be routed to it. It does not start the proxy again by itself, because a
-service manager can still start it on its own. Run `ocx service restart` (or `ocx start` without a
-background service) to serve again, or `ocx stop` to return Codex to its native setup, then check
-`ocx status` and retry the update.
+down and Codex can still be routed to it. On a Windows service installation, when the stop
+report's `settlement` certifies verified ownership, a settled service manager, certified teardown
+and a dead endpoint, the updater restores the previous service once and verifies a healthy proxy
+at the unchanged version; failed recovery is reported without starting a direct fallback.
+Otherwise it does not start the proxy again by itself, because a service manager can still start
+it on its own. Check `ocx status` first: the service may already be serving after an attempted
+recovery. If the proxy remains down, run `ocx service restart` (or `ocx start` without a background
+service) to serve again, or `ocx stop` to return Codex to its native setup, then check `ocx status`
+and retry the update.
+If the dashboard says the update did not finish within its time limit, it ended the update before
+the update could finish or recover, so a proxy it had already stopped stays down. The limit allows
+for the update's stop, package install, one service repair and status check; a pnpm update that has
+to roll back can take longer. Check `ocx status` and recover the same way.
 For other failures, run `ocx update` in a terminal for details. The dashboard withholds raw
 installer output because it can contain local paths.
 

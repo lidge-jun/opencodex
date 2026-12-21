@@ -8,6 +8,7 @@ import { setLiveStateStoreConfig } from "../../src/lib/state-store-registrations
 import { OutboundCredentialRegistry, setOutboundCredentialRegistryForTests } from "../../src/lib/outbound-credential-registry";
 import { registerUpstreamRewriter, resetUpstreamRewritersForTests } from "../../src/plugins/upstream-hooks";
 import { providerFetch, sendWithConnectionPolicy } from "../../src/server/responses/fetch-helpers";
+import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 import {
   bindUpstreamRequestCompressionConfig,
   compressUpstreamRequestBody,
@@ -143,6 +144,19 @@ describe("final HTTP send compression", () => {
       expect(headers).toEqual(headersBefore);
     });
   }
+
+  test("#9434: the send's wire record counts the bytes that left, in the coding they left in", async () => {
+    bind("zstd");
+    const capture = captureFetch();
+    const body = JSON.stringify({ input: "é🦊 history ".repeat(2000) });
+    const coded = await sendWithConnectionPolicy(capture.execute, endpoint, { method: "POST", body });
+    expect(readAttemptWire(coded)).toMatchObject({ transport: "https", bodyEncoding: "zstd",
+      requestBytes: (capture.calls[0]!.init?.body as Buffer).byteLength });
+    expect(readAttemptWire(coded)!.requestBytes).toBeLessThan(Buffer.byteLength(body, "utf8"));
+    bind("off");
+    const plain = await sendWithConnectionPolicy(capture.execute, endpoint, { method: "POST", body });
+    expect(readAttemptWire(plain)).toMatchObject({ bodyEncoding: "identity", requestBytes: Buffer.byteLength(body, "utf8") });
+  });
 
   test("gzip preserves UTF-8 encoding across string representations", () => {
     for (const input of ["ASCII tool history ", "éàÿ Latin-1 ", "한글 日本語 🦊 ", "unpaired \ud800 / \udc00 "]) {

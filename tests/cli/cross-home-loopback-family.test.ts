@@ -119,6 +119,21 @@ test.each(["available", "unknown"] as const)("IPv6 %s plus timeout still refuses
   expect(probe.requests).toContain("[::1]");
 });
 
+test.each(["timeout", "unclassified response"] as const)(
+  "an indeterminate managed port reports unverified listener status (%s)", async outcome => {
+    const { home } = fixture();
+    const fetchFn = outcome === "timeout"
+      ? localConnectTimeoutFetch(() => "timeout")
+      : (async () => new Response(null, { status: 503 })) as typeof fetch;
+
+    expect(await findCrossHomeOwnerDetailed({
+      homeDir: home,
+      loopbackAvailabilityFn: host => host === "127.0.0.1" ? "available" : "unavailable",
+      io: { platform: "linux", wslRuntimeFn: () => false, attempts: 1, timeoutMs: 100, fetchFn },
+    })).toEqual({ kind: "indeterminate", port, reason: "could not verify a listener on a managed client port" });
+  },
+);
+
 test("an unregistered live IPv4 listener still blocks startup when IPv6 is unavailable", async () => {
   const fx = fixture();
   await expect(markCrossHomeSibling({ homeDir: fx.home, ...probes("unavailable", "127.0.0.1") }))

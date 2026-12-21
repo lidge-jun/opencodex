@@ -3,6 +3,7 @@ import type { AdapterFetchContext, AdapterRequest, IncomingMeta, ProviderAdapter
 import { debugDroppedFrame, debugProviderDiagnosticLazy } from "../lib/debug";
 import { createToolCallIdAllocator } from "./tool-call-id";
 import { openCodeGoGeminiEndpoint } from "../types/opencode-go";
+import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 import { withProviderFailureFacts } from "../lib/failure-detail";
 import { createImageBudget, materializeInlineImage, MAX_ENCODED_BYTES_PER_IMAGE, artifactHttpUrl } from "../images/artifacts";
 import type {
@@ -568,11 +569,15 @@ function messagesToGeminiFormat(
           responseParts.push(...trailingImages);
           const orphanParts = orphanResults.flatMap(geminiOrphanToolResultParts);
           contents.push({ role: "user", parts: responseParts });
-          // Orphan images cannot share Argon's response batch or claim another call's ownership.
-          if (nestToolResultImages && orphanParts.some(part => typeof part === "object" && part !== null && "inline_data" in part)) {
-            contents.push({ role: "user", parts: orphanParts });
-          } else {
-            responseParts.push(...orphanParts);
+          // Vertex Gemini 3+ rejects any non-functionResponse sibling part (text or image)
+          // beside a functionResponse as "Requests ending with a model turn are not supported."
+          // Keep all adjacent orphan results in a following user turn without claiming another call's ownership.
+          if (orphanParts.length > 0) {
+            if (nestToolResultImages) {
+              contents.push({ role: "user", parts: orphanParts });
+            } else {
+              responseParts.push(...orphanParts);
+            }
           }
           i = j - 1;
         }
@@ -1124,7 +1129,13 @@ export function createGoogleAdapter(provider: OcxProviderConfig): ProviderAdapte
       const method = parsed.stream ? "streamGenerateContent" : "generateContent";
       const streamParam = parsed.stream ? "?alt=sse" : "";
       const headers: Record<string, string> = { "Content-Type": "application/json" };
-      if (provider.headers) Object.assign(headers, provider.headers);
+      const providerHeaders = resolveProviderHeaders(provider.headers);
+      for (const name of Object.keys(providerHeaders)) {
+        for (const existing of Object.keys(headers)) {
+          if (existing.toLowerCase() === name.toLowerCase() && existing !== name) delete headers[existing];
+        }
+      }
+      Object.assign(headers, providerHeaders);
 
       if (provider.googleMode === "cloud-code-assist") {
         // Google Antigravity (Cloud Code Assist): wrap the flat Gemini body in the CCA envelope.

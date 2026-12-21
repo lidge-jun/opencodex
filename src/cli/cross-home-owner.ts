@@ -306,7 +306,7 @@ export async function findCrossHomeOwnerDetailed(options: CrossHomeOwnerOptions 
           if (verdict === "dead") continue;
         }
         if (bindProof === true) continue;
-        noteIndeterminate(port, "a managed client port answered but its listener could not be classified");
+        noteIndeterminate(port, "could not verify a listener on a managed client port");
         continue;
       }
       if (identity.pid === null) {

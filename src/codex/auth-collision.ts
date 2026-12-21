@@ -2,7 +2,7 @@ import { join } from "node:path";
 import { getCodexAccountCredential } from "./account-store";
 import { loadConfig } from "../config";
 import { resolveCodexHomeDir } from "./home";
-import { extractAccountId } from "../oauth/chatgpt";
+import { resolveNativeWorkspace } from "./native-workspace";
 import { isSelectableCodexPoolAccount, MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import { codexPlanKey } from "./plan";
 import { getObservedMainCodexCollisionIdentity, sameCodexCollisionIdentity, type CodexCollisionIdentity } from "./collision-identity";
@@ -83,7 +83,7 @@ export function readCodexTokens(): CodexTokens | null {
 export function getMainChatgptAccountId(): string | null {
   const tokens = readCodexTokens();
   if (!tokens) return null;
-  return extractAccountId(tokens.id_token, tokens.access_token) ?? (tokens.account_id || null);
+  return resolveNativeWorkspace(tokens).accountId ?? null;
 }
 
 function normalizedEmail(email: string | undefined | null): string | null {
@@ -128,7 +128,15 @@ export function checkAccountIdCollision(
 
 export type MainAuth = CodexTokenReadResult | { status: "api-key-only" };
 
-/** A valid API-key login has no ChatGPT identity; anything else unreadable stays unknown. */
+/**
+ * A valid API-key login has no ChatGPT identity; anything else unreadable stays unknown.
+ *
+ * Why both `"api_key"` and `"apikey"`: Codex CLI writes `"auth_mode": "apikey"` (no underscore)
+ * for API-key logins, whereas legacy envelopes and fixtures use `"api_key"` or omit `auth_mode`.
+ * Any other `auth_mode` (such as `"chatgpt"` without tokens) or non-null `tokens` still fails
+ * closed as `invalid` so malformed or half-written ChatGPT auth never clears collision evidence
+ * or bypasses the native-main guard.
+ */
 export function readMainAuth(authPath = join(resolveCodexHomeDir(), "auth.json")): MainAuth {
   const main = readCodexTokensResult(authPath, { bounded: true });
   if (main.status !== "invalid") return main;
@@ -137,7 +145,7 @@ export function readMainAuth(authPath = join(resolveCodexHomeDir(), "auth.json")
     if (j === null || typeof j !== "object" || Array.isArray(j)) return main;
     const envelope = j as { auth_mode?: unknown; OPENAI_API_KEY?: unknown; tokens?: unknown };
     const apiKeyOnly = envelope.tokens == null
-      && (envelope.auth_mode === undefined || envelope.auth_mode === "api_key")
+      && (envelope.auth_mode === undefined || envelope.auth_mode === "api_key" || envelope.auth_mode === "apikey")
       && typeof envelope.OPENAI_API_KEY === "string" && envelope.OPENAI_API_KEY.trim() !== "";
     return apiKeyOnly ? { status: "api-key-only" } : main;
   } catch {

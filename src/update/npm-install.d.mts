@@ -1,5 +1,7 @@
 import type { NpmInvocation } from "./npm-invocation.mjs";
 
+/** How long a Windows package install may run before the installer supervisor ends it. */
+export declare const WINDOWS_NPM_INSTALL_TIMEOUT_MS: number;
 export declare function runWindowsInstallerSync(invocation: NpmInvocation, options?: {
   env?: NodeJS.ProcessEnv;
   cwd?: string;

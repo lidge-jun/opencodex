@@ -26,6 +26,8 @@ pub struct MockHomeState {
     pub fast_mode: Mutex<Option<bool>>,
     pub catalog_slug: Mutex<String>,
     pub catalog_status: AtomicU16,
+    pub routing_mode: AtomicU8,
+    pub responses_headers: Mutex<Vec<(String, String)>>,
     pub settings_status: AtomicU16,
     pub used_nonces: Mutex<HashSet<String>>,
     pub parity_reports: Mutex<Vec<LinkChildParityReport>>,
@@ -56,6 +58,8 @@ impl MockHomeServer {
             fast_mode: Mutex::new(None),
             catalog_slug: Mutex::new("home-initial".to_owned()),
             catalog_status: AtomicU16::new(200),
+            routing_mode: AtomicU8::new(0),
+            responses_headers: Mutex::default(),
             settings_status: AtomicU16::new(200),
             used_nonces: Mutex::new(HashSet::new()),
             parity_reports: Mutex::new(Vec::new()),
@@ -240,6 +244,25 @@ fn handle_mock_home_socket(
                 b.len()
             );
         }
+        ("GET", "/v1/link-management/codex-routing") => {
+            assert_eq!(
+                data_req.header("authorization"),
+                Some(format!("Bearer {raw_token}").as_str())
+            );
+            let (status,body)=match st.routing_mode.load(Ordering::SeqCst){
+                0 => (404,String::new()),
+                mode @ (1|2) => (200,serde_json::json!({"version":1,"mode":if mode==1 {"default"} else {"authless"},"provider":"opencodex"}).to_string()),
+                3 => (503,String::new()),
+                4 => (200,"{}".into()),
+                5 => (403,String::new()),
+                _ => (200," ".repeat(4097)),
+            };
+            let _ = write!(
+                writer,
+                "HTTP/1.1 {status} Mock\r\nContent-Length: {}\r\nConnection: close\r\n\r\n{body}",
+                body.len()
+            );
+        }
         ("GET", "/v1/link-management/codex-settings") => {
             let status = st.settings_status.load(Ordering::SeqCst);
             if status != 200 {
@@ -283,6 +306,7 @@ fn handle_mock_home_socket(
             );
         }
         ("POST", "/v1/responses") => {
+            *st.responses_headers.lock().unwrap() = data_req.headers.clone();
             let _ = writer.write_all(b"HTTP/1.1 200 OK\r\nContent-Type: text/event-stream\r\nTransfer-Encoding: chunked\r\nConnection: close\r\n\r\n");
             let ev1 = b"event: response.created\ndata: {\"id\":\"resp_1\"}\n\n";
             let ev2 = b"event: response.completed\ndata: {\"ok\":true}\n\n";
@@ -310,14 +334,7 @@ pub fn run_bin(
     args: &[&str],
     stdin_bytes: Option<&[u8]>,
 ) -> (i32, String, String) {
-    let exe = env!("CARGO_BIN_EXE_ocx-child");
-    let mut cmd = Command::new(exe);
-    cmd.args(args)
-        .env("OPENCODEX_HOME", ocx_home)
-        .env("CODEX_HOME", codex_home)
-        .env("OCX_CHILD_LISTEN_PORT", listen_port.to_string())
-        .stdout(Stdio::piped())
-        .stderr(Stdio::piped());
+    let mut cmd = child_command(ocx_home, codex_home, listen_port, args);
     if stdin_bytes.is_some() {
         cmd.stdin(Stdio::piped());
     } else {
@@ -458,6 +475,8 @@ pub fn child_command(
     args: &[&str],
 ) -> Command {
     let mut cmd = Command::new(env!("CARGO_BIN_EXE_ocx-child"));
+    #[cfg(all(windows, debug_assertions))]
+    cmd.env("OCX_CHILD_TEST_KEEP_JOB", "1");
     cmd.args(args)
         .env("OPENCODEX_HOME", ocx_home)
         .env("CODEX_HOME", codex_home)

@@ -51,6 +51,32 @@ afterEach(() => {
 });
 
 describe("serving runtime census", () => {
+  test("refuses a census write when the publisher no longer owns the runtime", () => {
+    const dir = freshDir();
+    const old = record([fakeBinary(dir, "old")], "2.67.0");
+    const current = record([fakeBinary(dir, "current")], "2.68.0");
+    recordServingRuntime(old, dir);
+    recordServingRuntime(current, dir, () => false);
+    expect(readServingRuntimes(dir)).toEqual([old]);
+    recordServingRuntime(current, dir, () => true);
+    expect(readServingRuntimes(dir)).toEqual([current, old]);
+  });
+
+  test("a later publication wins even when it occurs after an older ownership check", () => {
+    const dir = freshDir();
+    const a = record([fakeBinary(dir, "a")], "2.67.0");
+    const b = record([fakeBinary(dir, "b")], "2.68.0");
+    let generation = "A";
+    recordServingRuntime(a, dir, () => {
+      const owns = generation === "A";
+      generation = "B";
+      return owns;
+    });
+    recordServingRuntime(b, dir, () => generation === "B");
+    recordServingRuntime(a, dir, () => generation === "A");
+    expect(readServingRuntimes(dir)).toEqual([b, a]);
+  });
+
   test("round-trips a recorded runtime", () => {
     const dir = freshDir();
     const exe = fakeBinary(dir, "ocx.exe");

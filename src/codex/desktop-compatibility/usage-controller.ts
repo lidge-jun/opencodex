@@ -1,3 +1,4 @@
+import { isDesktopUsagePersonalPlan } from '../plan';
 import { UsageActivation, type ApplyScope } from './usage-activation';
 import { UsageRefreshRegistry } from './usage-refresh';
 import { evaluateUsageRewrite, type UsageRewriteContext } from './usage-policy';
@@ -24,7 +25,7 @@ export class UsageRelayController {
     verifyFreshIdentity: () => Promise<UsageIdentity | null>, private readonly clock: () => number,
     private readonly expiresAt: number, timeoutMs = 180000, private readonly contextValid: () => boolean | Promise<boolean> = () => true,
     private readonly routedCapacity: () => Promise<boolean> = async () => false) {
-    if (!account.id || !account.userId || !['plus', 'pro'].includes(account.plan)
+    if (!account.id || !account.userId || !isDesktopUsagePersonalPlan(account.plan)
       || account.structure !== 'personal' || !Number.isFinite(expiresAt) || expiresAt <= clock()) {
       throw new Error('A verified supported identity and finite safety deadline are required');
     }

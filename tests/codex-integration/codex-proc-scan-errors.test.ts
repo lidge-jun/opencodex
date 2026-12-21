@@ -13,6 +13,8 @@ import { createCodexCliUpdatePlan } from "../../src/codex/cli-update-plan";
 const OWN_UID = 1000;
 const io = { platform: "linux" as const, getuid: () => OWN_UID };
 const APP_SERVER = { pid: 41, commandLine: "/bin/codex app-server" };
+// The listing also carries the executable read from procfs, so a path with spaces keeps its identity.
+const LISTED_APP_SERVER = { ...APP_SERVER, executable: "/bin/codex" };
 const restore: Array<() => void> = [];
 afterEach(() => {
   for (const undo of restore.splice(0).reverse()) undo();
@@ -55,7 +57,7 @@ describe("procfs process read failures", () => {
         expect(collectCodexAppServerCatalogState({ ...io, catalogMtimeMs: () => 1000 }).state).toBe("unknown");
         // Unrelated unreadable processes block complete observations, but do
         // not suppress verified same-user restart targets.
-        expect(listCodexAppServerProcesses(io)).toEqual([APP_SERVER]);
+        expect(listCodexAppServerProcesses(io)).toEqual([LISTED_APP_SERVER]);
         const signals: number[] = [];
         restartCodexAppServers([APP_SERVER, { ...APP_SERVER, pid: 42 }, { ...APP_SERVER, pid: 43 }], {
           ...io, kill: pid => { signals.push(pid); }, isAlive: () => true, waitExit: () => true,
@@ -73,7 +75,7 @@ describe("procfs process read failures", () => {
       expect(scanCodexSessionProcesses(io)).toEqual({
         kind: "observed", processes: [APP_SERVER, { pid: 44, commandLine: "/bin/codex" }],
       });
-      expect(listCodexAppServerProcesses(io)).toEqual([APP_SERVER]);
+      expect(listCodexAppServerProcesses(io)).toEqual([LISTED_APP_SERVER]);
       const signals: number[] = [];
       restartCodexAppServers([APP_SERVER, { ...APP_SERVER, pid: 43 }, { pid: 44, commandLine: "/bin/codex" }], {
         ...io, kill: pid => { signals.push(pid); }, isAlive: () => true, waitExit: () => true,

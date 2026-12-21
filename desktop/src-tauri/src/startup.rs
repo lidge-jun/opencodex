@@ -882,6 +882,51 @@ async fn run(app: &AppHandle, started: Instant) {
             }
         }),
     );
+    if cfg!(target_os = "macos")
+        && answer.restart_bundled_service
+        && answer.liveness.role.as_deref() != Some("client")
+        && app
+            .try_state::<Startup>()
+            .is_some_and(|startup| startup.mode() == Mode::Launch)
+    {
+        report(
+            app,
+            started,
+            Phase::Attaching,
+            Some("restarting the background service to load this app's version".to_owned()),
+        );
+        match crate::service_resume::restart_stale_service(app, answer, deadline).await {
+            Ok(()) => {
+                attach_as_guest(
+                    app,
+                    started,
+                    &target,
+                    &registration,
+                    &watch,
+                    &proxy,
+                    endpoint,
+                    deadline,
+                    "the background service restarted with this app's version".to_owned(),
+                )
+                .await
+            }
+            Err(reason) => {
+                let guidance = answer
+                    .version_refusal()
+                    .unwrap_or("Choose Retry to check the proxy again.");
+                fail(
+                    app,
+                    started,
+                    Some(&target),
+                    &registration,
+                    &watch,
+                    Phase::Attaching,
+                    format!("Automatic background service restart failed ({reason}). {guidance}"),
+                );
+            }
+        }
+        return;
+    }
     let mut took_over = false;
     // The service an update stopped already serves again: its stop never landed, or its manager
     // started it. Nothing is left to resume, and a later deliberate stop must stay stopped (#8938).
@@ -1997,7 +2042,7 @@ mod tests {
     use crate::resolve::{
         Liveness, Port, Resolution, Resolved, Status, Takeover, VersionRelation, VersionSkew,
     };
-    use crate::runtime_stop::{self, StopResult};
+    use crate::runtime_stop::{self, StopFailure, StopResult};
     use crate::tray_availability::TrayAvailability;
     use std::cell::Cell;
     use std::sync::atomic::Ordering;
@@ -2032,6 +2077,7 @@ mod tests {
                 pid: Some(42),
                 port: Some(10100),
                 hostname: None,
+                source: None,
                 version: Some("2.61.0".to_owned()),
                 role: None,
             },
@@ -2046,6 +2092,7 @@ mod tests {
             takeover,
             version_skew: None,
             service: None,
+            restart_bundled_service: false,
         }
     }
 
@@ -2079,7 +2126,7 @@ mod tests {
                 &Resolution::Answered(Box::new(changed)),
                 || async {
                     called.set(true);
-                    StopResult::Failed("called".to_owned())
+                    StopResult::Failed(StopFailure::unknown("called"))
                 },
             )
             .await;
@@ -2090,7 +2137,7 @@ mod tests {
                 &Resolution::Answered(Box::new(approved.clone())),
                 || async {
                     called.set(true);
-                    StopResult::Failed("called".to_owned())
+                    StopResult::Failed(StopFailure::unknown("called"))
                 },
             )
             .await;
@@ -2154,10 +2201,10 @@ mod tests {
             let answer = Resolution::Answered(Box::new(approved.clone()));
             let called = Cell::new(false);
             for result in [
-                StopResult::ApprovalChanged("moved".to_owned()),
-                StopResult::ManagerStillActive("active".to_owned()),
+                StopResult::ApprovalChanged(StopFailure::unknown("moved")),
+                StopResult::ManagerStillActive(StopFailure::unknown("active")),
                 runtime_stop::read(Some(1), b"{", b""),
-                StopResult::Failed("the bundled CLI timed out".to_owned()),
+                StopResult::Failed(StopFailure::unknown("the bundled CLI timed out")),
             ] {
                 let stopped = stop_after_approval(&approved, &answer, || async { result })
                     .await
@@ -2171,7 +2218,7 @@ mod tests {
                 assert!(claimed.is_none());
                 assert!(!called.get());
             }
-            let history = StopResult::HistoryIncomplete("history-incomplete".to_owned());
+            let history = StopResult::HistoryIncomplete(StopFailure::unknown("history-incomplete"));
             let claimed = claim_after_silence(&history, true, || async {
                 called.set(true);
                 ClaimResult::Failed("called".to_owned())

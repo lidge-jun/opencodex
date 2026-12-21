@@ -1,0 +1,25 @@
+[package]
+name = "ocx-acp"
+version = "0.0.0"
+edition = "2024"
+rust-version = "1.90"
+license = "MIT"
+publish = false
+
+[dependencies]
+serde = { version = "1", features = ["derive"] }
+serde_json = { version = "1", features = ["float_roundtrip"] }
+sha2 = "0.10"
+tokio = { version = "1", features = ["io-util", "macros", "process", "rt-multi-thread", "sync", "time"] }
+url = "2"
+
+[target.'cfg(unix)'.dependencies]
+rustix = { version = "1", features = ["fs", "process"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.dev]
+# Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
+debug = false
+incremental = false

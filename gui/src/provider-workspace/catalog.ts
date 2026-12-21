@@ -82,6 +82,9 @@ export interface WorkspaceProvider {
   /** OpenRouter provider routing (canonical OpenRouter rows only). */
   openRouterRouting?: OpenRouterProviderRouting;
   modelOpenRouterRouting?: Record<string, OpenRouterProviderRouting>;
+  /** Provider-wide and per-model auto-review reviewer selectors (#9489). */
+  autoReviewModel?: string;
+  autoReviewModelOverrides?: Record<string, string>;
 }
 
 /** Three-way pricing/ownership tier for a ready provider row. */

@@ -342,7 +342,7 @@ describe("update config pre-flight", () => {
     });
 
     expect(passingResult).toBe(0);
-    expect(stops).toEqual(["stop"]);
+    expect(stops).toEqual(["stop --json"]);
 
     const cases = [
       { raw: JSON.stringify({ port: -1 }), source: "fallback", stop: false },

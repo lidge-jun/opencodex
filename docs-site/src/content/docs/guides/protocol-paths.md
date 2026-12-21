@@ -192,3 +192,14 @@ These paths still use the internal Responses bridge or are not covered:
   Pairing uses the final header, including operator-configured betas; a beta alone is valid for
   [thinking transformation diagnostics](https://platform.claude.com/docs/en/build-with-claude/preserved-thinking).
   Dropped beta names appear once in the proxy log as `anthropic-beta-dropped=<names>`.
+- Every other route sends neither `dangerous-tool-use-2026-09-03` nor `safeguards`: translated
+  routes (OpenAI, Gemini and other non-Anthropic providers), native routes to an
+  Anthropic-compatible host, and managed first-party requests from a client OpenCodex does not
+  recognize as Claude Code. No review verdict can come back, so Claude Desktop reports
+  `no_verdict` with reason `server_no_result`. OpenCodex never invents a verdict. It records
+  `auto-mode-review-unavailable` in the request's protocol trace, sets
+  `x-opencodex-auto-mode-review: unavailable` on the response, and logs one
+  `auto-mode-review=unavailable` line per lane. Select a first-party Anthropic route for server
+  review, or set `inferenceGatewayAutoModeServerChecks` to `false` in the Claude Desktop gateway
+  profile and restart Claude Desktop so Claude Code uses its built-in check
+  ([gateway requirements](https://claude.com/docs/third-party/claude-desktop/gateway#gateway-requirements-for-auto-mode-checks)).

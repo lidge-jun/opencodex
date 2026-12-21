@@ -1,5 +1,8 @@
 # Codex Round-Robin Placement
 
+Exact model refusals and the current request's visited accounts are eligibility exclusions before
+the ring, priority tier or headroom preference. An empty automatic candidate set stays empty.
+
 `accountPoolStrategy: "round-robin"` uses the effective per-account `autoSwitchThreshold` only when it
 places a conversation that has no live binding. The threshold resolution itself is described under
 [per-account auto-switch thresholds](openai-accounts.md#per-account-auto-switch-thresholds).

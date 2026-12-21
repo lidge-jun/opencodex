@@ -132,7 +132,7 @@ for (const sealed of [false, true]) test(`a sealed iteration pays for no media c
     },
     async parseResponse() { throw new Error("parseResponse must be unreachable"); },
   };
-  // Under bun test (1.4.4) a case that runs the image bridge inside the turn's AsyncLocalStorage
+  // Under bun test (1.5.0) a case that runs the image bridge inside the turn's AsyncLocalStorage
   // scope never finishes, so the loop is handed the turn state directly.
   const scoped = spyOn(turnReplayGate, "currentTurnReplayState").mockReturnValue(state);
   try {

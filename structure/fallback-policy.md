@@ -1,5 +1,7 @@
 # Fallback Policy
 
+`src/combos/failover.ts` stops a structured `daybreak_red_strong_session_required` 403 instead of hopping to another target.
+
 OCX-11. One resolver decides whether a request may be served from a different **model** or a
 different **provider** than the one chosen or requested, and every site that would make such a hop
 asks it first. Absent configuration allows every hop, which is the behavior before this policy existed.
@@ -28,6 +30,14 @@ copy of the upstream error body before recovery so a recognized refusal code can
 even without `x-should-retry: false`. Native Messages and native Responses apply the same check
 before same-key 429 recovery, including when Messages uses the reset-only helper. These paths
 retain the original response for quota observation.
+
+A JEV decision from any supported decision service, including OpenAI Decisions, chooses among
+request-eligible candidates; it does not grant permission to bypass this fallback policy.
+
+[Auto speed](providers/jev-decision.md#loaded-advisory-quota) changes only the tier for the selected account.
+Missing evidence for the selected wire model in a still-running window keeps Auto at Standard on that account.
+An unavailable speed cannot enable a paid fallback. If a queued Auto upgrade loses its grant,
+the local refusal stops that send without cooling the Combo target or authorizing a hop.
 
 ## Configuration and precedence
 
@@ -67,7 +77,11 @@ held by a rate pause alone. A generic
 OAuth pool advances once no account other than the refused one is eligible for the model and the
 last refusal of every unavailable sibling proved a spent quota. An Antigravity sibling whose model
 roster omits the model does not count. A key pool advances once every
-enabled key refused with a spent quota or credit. Both verdicts come from the refusal body on the
+enabled key refused with a spent quota or credit. The exception is a matching OpenRouter 402
+budget refusal (weight_exceeds_budget, or its maximum-cost wording on a 402). It proves only
+that this request exceeds the remaining balance, so a quota-only combo advances request-locally
+with no target or provider cooldown and no spent-key proof. A bare 402 keeps the ordinary rule.
+Both verdicts come from the refusal body on the
 adapter send path and last as long as the cooldown of that refusal. A rotation on another send path
 records none, which keeps the Combo on the pool. A committed output ceiling does not cool a quota-only target. Scoped fallback policy, consent, account selection and replay
 safeguards remain in force. Destinations outside recognized subscription channels and configured

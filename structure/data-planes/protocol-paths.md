@@ -181,8 +181,8 @@ covers the source mapping, the cap, the 404 and the parameter bounds.
 `src/protocols/envelope.ts` (server side; it charges the translator budget) wraps the body an
 ingress parsed. It keeps that body by reference for the request only, scans its features on the
 first `features()` call and caches them, and hands out `freshBody()` copies, each a
-`structuredClone` charged under `request_copies`, so a consumer that rewrites its body cannot
-leak the rewrite into another consumer's input; `releaseBody(copy)` hands that charge back. `readBody()` returns the source itself, uncharged, for read-only checks, so combo judging charges no copy; only a dispatched native child holds one.
+`structuredClone` charged under `request_copies`. Candidate checks use the uncharged `readBody()`. Each native Chat or Messages child applies Auto to its own copy in place.
+On a failed response or exception, `releaseBody(copy)` needs that same object to return its charge before the next target takes a copy. The original body remains unchanged.
 
 `src/protocols/codecs/{chat,messages,responses}.ts` are named entry points over the existing
 translators — `chatToResponsesBody` is `chatCompletionsToResponsesBody`,
@@ -499,7 +499,7 @@ advisor, scoped-cache and context-management schemas. The table in
 `src/adapters/anthropic/beta-body-pairs.ts` owns admission and final-header pairing for
 `context_management`, `safeguards` and `thinking.block_binding`. First-party key and OAuth requests admit
 `thinking-binding-controls-2026-08-01` for every caller; `context-management-2025-06-27` and `dangerous-tool-use-2026-09-03` (auto mode's server review: context in `safeguards`, verdicts relayed unchanged in `message_delta.delta.safeguard_results`) retain
-the observed-native-client requirement. After caller and operator betas merge, the builder removes
+the observed-native-client requirement; a request asking for that review on a route that does not send `safeguards` (translated, compatible host, unrecognized client) gets the `auto-mode-review-unavailable` trace reason, `x-opencodex-auto-mode-review: unavailable` and one log line per lane from `src/claude/auto-mode-review.ts`, and no verdict is synthesized. After caller and operator betas merge, the builder removes
 unsupported or unpaired fields copy-on-write; binding also requires adaptive or enabled thinking.
 Operator betas can enable first-party fields; compatible and cloud destinations receive neither caller
 beta nor paired field. Header-only thinking controls remain valid for transformation diagnostics. OAuth rewrites context edits' `exclude_tools`

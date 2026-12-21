@@ -1,3 +1,4 @@
+import { CHATGPT_PLAN_TYPES } from "../../codex/plan";
 import {
   CODEX_QUOTA_FAMILIES, isSafeResponseHeader, normalizeSafeResponseHeader, safeResponseHeaders, type ResponseMetadataContext,
 } from "../safe-response-headers";
@@ -96,8 +97,6 @@ function boundedInteger(value: unknown, max: number): value is number {
 const NATIVE_LIMIT_IDS = new Map<string, string>([
   ["codex", "codex"], ...CODEX_QUOTA_FAMILIES.map(family => [`codex-${family}`, `codex_${family}`] as [string, string]),
 ]);
-// ChatGPT plan labels relayed in the native frame; anything else is omitted.
-const PLAN_TYPES = new Set(["free", "go", "plus", "pro", "team", "business", "enterprise", "edu"]);
 
 /** Canonical native limit id, undefined when absent, null when present but not a known id. */
 function nativeLimitId(raw: unknown): string | null | undefined {
@@ -137,7 +136,8 @@ function writeWindow(headers: Headers, prefix: string, window: QuotaWindow | und
  */
 function rateLimitsFrame(event: Record<string, unknown>): Record<string, unknown> {
   const frame: Record<string, unknown> = { type: "codex.rate_limits" };
-  if (typeof event.plan_type === "string" && PLAN_TYPES.has(event.plan_type)) frame.plan_type = event.plan_type;
+  // Known ChatGPT plan labels are relayed in the native frame; anything else is omitted.
+  if (typeof event.plan_type === "string" && CHATGPT_PLAN_TYPES.has(event.plan_type)) frame.plan_type = event.plan_type;
   for (const field of ["metered_limit_name", "limit_name"] as const) {
     const id = nativeLimitId(event[field]);
     if (id) frame[field] = id;

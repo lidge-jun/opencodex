@@ -283,3 +283,38 @@ El socket debe ser un App Server Unix local, existente y de confianza, que infor
 Incluso cuando estas comprobaciones pasan, el resultado es `not_resumed` con `resume_atomicity_unsupported`. No se envía `thread/resume`. Otro cliente podría cargar la conversación y desuscribirse entre la lectura de metadatos y la reanudación; el servidor nativo revisado puede reemplazar esa entrada inactiva de la caché usando los permisos suministrados. Un bloqueo del lado del cliente o una segunda lectura no eliminan esta ventana. La ejecución requiere una condición nativa de «solo no cargado» aplicada de forma atómica antes de cambiar un hilo activo; no existe una API de reanudación condicional compatible en la versión revisada. No eludas este rechazo, no deduzcas seguridad de una cadena de versión ni trates un acuse de recibo como una forma de deshacer trabajo ya iniciado.
 
 `executionVerified` siempre es false. La herramienta no inicia ninguna conversación ni turno, no cambia ningún permiso y no responde a ninguna solicitud de aprobación. Cada llamada comparte un presupuesto de 20 segundos y el límite de cuatro operaciones del host; las llamadas superpuestas para un mismo UUID se rechazan. La desconexión cierra solo la conexión del puente. Los endpoints de red/SSH y Windows quedan fuera del alcance de esta herramienta.
+
+
+## Entregar una tarea a un hilo cargado
+
+`--allow-handoff` permite que otro agente, como Antigravity, entregue una tarea a un hilo exacto de Codex que tu App Server local de Codex ya tiene abierto, en el espacio de trabajo al que pertenece ese hilo. Nunca reanuda un hilo no cargado ni inicia uno nuevo o el más reciente. Para un hilo no cargado, la respuesta es `not_resumed` con `not_loaded_no_turn_started`; abre primero la conversación en Codex y vuelve a intentarlo.
+
+Añade `--allow-handoff` junto con `--handoff-socket`, el socket de control del App Server que ya está en ejecución para el mismo directorio de Codex (por ejemplo, `/absolute/path/to/.codex/app-server-control/app-server-control.sock`). Añade `--allow-reply-read` para que el agente pueda esperar la respuesta. Para registrar el host en Antigravity, agrégalo a `~/.gemini/config/mcp_config.json` (o al `.agents/mcp_config.json` de un proyecto):
+
+```json
+{
+  "mcpServers": {
+    "opencodex-codex-handoff": {
+      "command": "/absolute/path/to/ocx",
+      "args": [
+        "message", "mcp",
+        "--codex", "/absolute/path/to/codex",
+        "--codex-home", "/absolute/path/to/.codex",
+        "--allow-reply-read",
+        "--allow-handoff",
+        "--handoff-socket", "/absolute/path/to/.codex/app-server-control/app-server-control.sock"
+      ]
+    }
+  }
+}
+```
+
+`codex_handoff_task` recibe `threadId` (un UUID exacto), `workspace` (el directorio absoluto al que pertenece el hilo) y `task` (como máximo 16 KiB con su etiqueta fija). OpenCodex comprueba, en este orden:
+
+1. El socket es un App Server Unix local, existente y de confianza, que informa del mismo directorio canónico de Codex. No se inicia ningún servidor.
+2. El hilo exacto existe y está sano. Un hilo ausente o no saludable se rechaza.
+3. El directorio de trabajo guardado del hilo y `workspace` son el mismo directorio tras resolver los enlaces. Cualquier otro directorio, o uno que no se pueda leer, se rechaza con `handoff_workspace_mismatch`.
+4. El servidor tiene el hilo cargado (`idle` o `active`). Si no, el resultado es `not_resumed`, sin iniciar ningún turno y sin poner nada en cola.
+5. La tarea se pone en cola una sola vez con un `clientMessageId` nuevo, igual que con `codex_queue_message`.
+
+`queued` significa almacenamiento, **no procesamiento ni finalización**. Llama a `codex_wait_reply` con el mismo `threadId` y `clientMessageId` para leer el texto final guardado. Un rechazo explícito es `not_sent`; una respuesta perdida o inválida después de escribir en la cola es `unknown`, que conserva el `clientMessageId`. Nunca repitas una entrega incierta. El hilo puede descargarse entre la comprobación y la escritura en la cola; en ese caso, la tarea permanece en cola hasta que la conversación vuelva a ejecutarse. La tarea lleva una etiqueta fija que la marca como entrada de un par, no como aprobación del usuario. Las entregas superpuestas a un mismo hilo se rechazan con `handoff_busy`. La herramienta no usa `thread/resume`, `turn/start`, cambios de modelo ni cambios de permisos, y comparte el presupuesto de 20 segundos y el límite de cuatro operaciones del host.
