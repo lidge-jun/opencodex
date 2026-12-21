@@ -62,7 +62,7 @@ export function detectWindowsPathShadowing(options = {}) {
     .split(";")
     .map(ext => ext.trim().toLowerCase())
     .filter(ext => /^\.[a-z0-9]+$/.test(ext));
-  const extensions = [...new Set([...(parsedExts.length > 0 ? parsedExts : [".com", ".exe", ".bat", ".cmd"]).slice(0, MAX_PATHEXT_ENTRIES), ".ps1", ""])];
+  const extensions = [...new Set(parsedExts.slice(0, MAX_PATHEXT_ENTRIES))];
   const rawDirs = rawPath.split(";").map(cleanPathEntry).filter(Boolean).slice(0, MAX_PATH_ENTRIES);
 
   /** @type {Array<{ path: string; realpath: string; dir: string; extension: string; kind: "native-exe" | "script-shim" }>} */

@@ -104,22 +104,22 @@ export function probeInstallDirectoryWritable(dir, options = {}, open = openSync
       message: installDirWriteRemediation({ code, systemDir, platform }),
     };
   }
-  try {
-    close(fd);
-  } catch { /* best-effort close before cleanup */ }
-  try {
-    remove(probePath);
-  } catch (error) {
-    const code = typeof error?.code === "string" ? error.code : "EPERM";
-    if (code !== "ENOENT") {
-      return {
-        ok: false,
-        dir,
-        code,
-        systemDir,
-        message: installDirWriteRemediation({ code, systemDir, platform }),
-      };
+  let closeError;
+  try { close(fd); } catch (error) { closeError = error; }
+  let unlinkError;
+  for (let attempt = 0; attempt < 3; attempt++) {
+    try { remove(probePath); unlinkError = undefined; break; }
+    catch (error) {
+      if (error?.code === "ENOENT") { unlinkError = undefined; break; }
+      unlinkError = error;
     }
+  }
+  if (closeError || unlinkError) {
+    const error = closeError ?? unlinkError;
+    const code = typeof error?.code === "string" ? error.code : "EIO";
+    const closeMessage = closeError ? `Could not close the install directory probe (${code}).` : "";
+    const unlinkMessage = unlinkError ? ` Could not remove the probe file; remove it manually: ${probePath}.` : "";
+    return { ok: false, dir, code, systemDir, message: `${closeMessage}${unlinkMessage}`.trim() };
   }
   return { ok: true, dir };
 }

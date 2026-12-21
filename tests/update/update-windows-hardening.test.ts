@@ -75,6 +75,17 @@ describe("Windows install-directory writability preflight", () => {
     ]);
   });
 
+  test("reports close failure and the residual probe path when cleanup fails", () => {
+    const failure = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
+    let removed = false;
+    const closeFailure = probeInstallDirectoryWritable("/install", { nonce: () => "test" }, () => 42, failure("EIO"), () => { removed = true; });
+    expect(removed).toBe(true);
+    expect(closeFailure).toMatchObject({ ok: false, code: "EIO" });
+    const unlinkFailure = probeInstallDirectoryWritable("/install", { nonce: () => "test" }, () => 42, () => {}, failure("EPERM"));
+    expect(unlinkFailure).toMatchObject({ ok: false, code: "EPERM" });
+    if (!unlinkFailure.ok) expect(unlinkFailure.message).toContain(`/install/.ocx-write-probe-${process.pid}-test.tmp`);
+  });
+
   test("distinguishes protected Windows system dirs from user-owned folders on EACCES", () => {
     expect(isWindowsSystemInstallDir("C:\\Program Files\\OpenCodex")).toBe(true);
     expect(isWindowsSystemInstallDir("C:\\Program Files (x86)\\nodejs\\node_modules\\@bitkyc08")).toBe(true);
@@ -171,6 +182,13 @@ describe("Windows PATH shadowing detection", () => {
     expect(result.shadowed).toBe(true);
     expect(result.first?.path).toBe("C:\\Tools\\ocx.exe");
     expect(result.others.map(entry => entry.path)).toEqual(["C:\\Tools\\ocx.cmd"]);
+  });
+
+  test("ignores PowerShell and extensionless shims absent from PATHEXT", () => {
+    const result = detectWindowsPathShadowing({ platform: "win32", env: { PATH: "C:\\First;C:\\Second", PATHEXT: ".EXE;.CMD" },
+      exists: existsIn(["C:\\First\\ocx.ps1", "C:\\First\\ocx", "C:\\Second\\ocx.cmd"]), realpath: path => path });
+    expect(result.shadowed).toBe(false);
+    expect(result.first?.path).toBe("C:\\Second\\ocx.cmd");
   });
 
   test("is a no-op outside Windows", () => {

@@ -10,8 +10,8 @@ import { resolvePnpmGlobalOwner } from "./pnpm-global-install.mjs";
 import { parseOrchestratedUpdateArgs } from "./orchestrated-arguments.mjs";
 
 const BOUND = 900_000;
-const sameInstallPath = (left, right) => (process.platform === "win32"
-  ? typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase()
+const sameInstallPath = (left, right, platform = process.platform) => (platform === "win32"
+  ? left === right || (typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase())
   : left === right);
 
 /** Parent retains stdout and independently verifies all child-reported effects. */
@@ -47,7 +47,7 @@ export async function applyNodeOrchestratedUpdate(request, deps) {
     const before = deps.identity(bun);
     const live = before.kind === "live" ? before : null;
     if ((before.kind !== "live" && before.kind !== "absent") || !plan.targetVersion
-      || Boolean(live) !== plan.restartRequired || !sameInstallPath(live?.servingRoot ?? null, plan.servingPath)
+      || Boolean(live) !== plan.restartRequired || !sameInstallPath(live?.servingRoot ?? null, plan.servingPath, deps.platform)
       || createUpdatePlanToken({ currentVersion: plan.currentVersion, targetVersion: plan.targetVersion,
         installer: plan.installer, cliRoot: plan.cliPath, servingRoot: live?.servingRoot ?? null,
         runtimeOwner: plan.runtimeOwner, runtime: live?.runtime ?? null }) !== plan.planToken) return fail("plan-changed");
