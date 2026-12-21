@@ -408,6 +408,10 @@ export function keyLoginRowForCommit(
   ) {
     merged.baseUrl = existing.baseUrl;
     merged.adapter = existing.adapter;
+    // The alias row's own endpoint paths go with its URL: a per-model Responses override on a
+    // Chat alias still needs the saved `responsesPath` (CodeRabbit on #9990).
+    if (existing.responsesPath !== undefined) merged.responsesPath = existing.responsesPath;
+    if (existing.chatCompletionsPath !== undefined) merged.chatCompletionsPath = existing.chatCompletionsPath;
   }
   return merged;
 }

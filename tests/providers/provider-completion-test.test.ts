@@ -226,6 +226,21 @@ describe("anthropic messages wire", () => {
       else process.env[set] = previous;
     }
   });
+  test("a padded header env value echoed as the upstream model is masked in its transmitted spelling", async () => {
+    const name = "OCX_PROBE_RELAY_PADDED_FIXTURE";
+    const previous = process.env[name];
+    process.env[name] = "  opaque-relay-credential  ";
+    try {
+      const f = fixture({ adapter: "anthropic", headers: { "X-Relay-Auth": `\${${name}}` } },
+        () => new Response(anthropic("opaque-relay-credential")));
+      const result = await f.run();
+      expect(new Headers(f.calls[0]!.init!.headers).get("x-relay-auth")).toBe("opaque-relay-credential");
+      expect(JSON.stringify(result)).not.toContain("opaque-relay-credential");
+    } finally {
+      if (previous === undefined) delete process.env[name];
+      else process.env[name] = previous;
+    }
+  });
   test("EOF after message_delta stop_reason completes like the adapter", async () => {
     const payload = frame({ type: "message_start", message: { model: "test-model" } }, "message_start")
       + frame({ type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "OK" } }, "content_block_delta")

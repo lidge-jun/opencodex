@@ -254,8 +254,10 @@ export async function runProviderCompletionTest(
   try { authority = derive(config, name, row, model, probeKey); } catch { return fail("network"); }
   // The Anthropic adapter refuses an empty key even on local or keyOptional rows.
   if (authority.wire === "anthropic" && !authority.routed.apiKey?.trim()) return fail("credential_missing");
+  // Headers normalization trims values, so mask the transmitted (trimmed) spelling as well as the raw one.
+  const resolvedHeaderValues = Object.values(resolveProviderHeaders(authority.routed.headers));
   const secrets = [authority.routed.apiKey, ...Object.values(authority.routed.headers ?? {}),
-    ...Object.values(resolveProviderHeaders(authority.routed.headers)),
+    ...resolvedHeaderValues, ...resolvedHeaderValues.map(value => value.trim()).filter(Boolean),
     ...[...authority.headers].filter(([name]) => name === "authorization" || name === "x-api-key").map(([, value]) => value)];
   result.wire = authority.wire;
   result.wireModel = authority.wireModel;

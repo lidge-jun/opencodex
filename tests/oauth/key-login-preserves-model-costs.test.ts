@@ -75,6 +75,27 @@ describe("key login preserves a custom destination and disabled state", () => {
     expect(saved.apiKey).toBe("sk-rotated");
   });
 
+  test("a key rotation on a destination alias keeps the alias row's saved endpoint paths", () => {
+    const existing: OcxProviderConfig = {
+      adapter: "openai-chat",
+      baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
+      apiKey: "sk-old",
+      authMode: "key",
+      responsesPath: "/responses",
+      modelAdapters: { "ark-code-latest": "openai-responses" },
+    };
+    expect(keyLoginDestinationConflict("volcengine-coding-plan", existing)).toBeUndefined();
+    const replacement = providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS["volcengine-coding-plan"]!, "sk-rotated");
+    const saved = keyLoginRowForCommit("volcengine-coding-plan", replacement, existing);
+    expect(saved).toMatchObject({
+      adapter: "openai-chat",
+      baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3",
+      responsesPath: "/responses",
+      modelAdapters: { "ark-code-latest": "openai-responses" },
+      apiKey: "sk-rotated",
+    });
+  });
+
   test("preserves disabled true across a credential update and invents nothing when absent", () => {
     const replacement = providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.umans, "sk-rotated");
     const merged = mergeKeyLoginProviderRow(replacement, {
