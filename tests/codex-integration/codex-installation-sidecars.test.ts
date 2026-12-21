@@ -2,6 +2,8 @@ import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from 
 import { createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tryAcquireTransientProbe, transientProbeDiagnostics, clearPoolRecoveryState } from "../../src/routing/probe-lease";
+import { unspentManualPreference } from "../../src/codex/routing/active-account";
+import { POOL_KEY_CODEX } from "../../src/codex/pool-rotation";
 import * as authContextModule from "../../src/codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
@@ -317,3 +319,26 @@ test("successful stored search settles the selected transient recovery trial", a
     clearPoolRecoveryState();
   }
 });
+
+for (const rotate of [false, true]) {
+  test(`late search preserves a reselected one-shot, credential rotated=${rotate}`, async () => {
+    const cfg = config("pool", false);
+    const search = () => handleSearch(new Request("http://localhost/v1/alpha/search", {
+      method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+    }), cfg, { model: "", provider: "" });
+    resetCodexRoutingForManualSelection("sidecar-a");
+    globalThis.fetch = (async () => {
+      if (rotate) saveCodexAccountCredential("sidecar-a", {
+        accessToken: "new-fixture", refreshToken: "fixture", expiresAt: Date.now() + 3_600_000,
+        chatgptAccountId: "canonical-sidecar-a",
+      });
+      resetCodexRoutingForManualSelection("sidecar-a");
+      return Response.json({ ok: true });
+    }) as typeof fetch;
+    expect((await search()).status).toBe(200);
+    expect(unspentManualPreference(POOL_KEY_CODEX)).toBe("sidecar-a");
+    globalThis.fetch = (async () => Response.json({ ok: true })) as typeof fetch;
+    expect((await search()).status).toBe(200);
+    expect(unspentManualPreference(POOL_KEY_CODEX)).toBeUndefined();
+  });
+}

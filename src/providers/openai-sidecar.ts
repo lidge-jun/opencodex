@@ -199,7 +199,6 @@ export async function resolveFirstUsableOpenAiSidecar(
     signal?: AbortSignal;
   } = {},
 ): Promise<ResolvedOpenAiForwardSidecar | undefined> {
-  const manualSelectionRevision = currentManualSelectionRevision();
   const { exactAccount } = options;
   const policy = options.codexAuthPolicy ?? config;
   let callerBearerMayBeForwarded = true;
@@ -237,7 +236,7 @@ export async function resolveFirstUsableOpenAiSidecar(
         releaseCodexAuthContextProbeLease(authContext);
         throw new CodexPoolAuthenticationError("Selected Codex account is unavailable");
       }
-      const windowMeta = codexFailureWindowOutcomeMeta(authContext);
+      const windowMeta = { ...codexFailureWindowOutcomeMeta(authContext), manualSelectionRevision: currentManualSelectionRevision() };
       return {
         ...candidate,
         authContext,
@@ -253,7 +252,7 @@ export async function resolveFirstUsableOpenAiSidecar(
             probeLeaseId: authContext.probeLeaseId,
             probeQuotaScope: authContext.probeQuotaScope,
             writerGeneration: authContext.writerGeneration,
-            ...windowMeta, manualSelectionRevision,
+            ...windowMeta,
             // 401/403 here is evidence about this exact stored credential; without the generation a
             // replacement inherits the quarantine (#2892 gap 4).
             ...(authContext.kind === "pool" ? { credentialGeneration: authContext.generation } : {}),
@@ -290,7 +289,7 @@ export async function resolveFirstUsableOpenAiSidecar(
       releaseCodexAuthContextProbeLease(authContext);
       continue;
     }
-    const windowMeta = codexFailureWindowOutcomeMeta(authContext);
+    const windowMeta = { ...codexFailureWindowOutcomeMeta(authContext), manualSelectionRevision: currentManualSelectionRevision() };
     return {
       ...candidate,
       authContext,
@@ -306,7 +305,7 @@ export async function resolveFirstUsableOpenAiSidecar(
               threadId: authContext.affinityKey,
               probeLeaseId: authContext.probeLeaseId,
               writerGeneration: authContext.writerGeneration,
-              ...windowMeta, manualSelectionRevision,
+              ...windowMeta,
               // Same fence as the exact-account recorder above (#2892 gap 4).
               ...(authContext.kind === "pool" ? { credentialGeneration: authContext.generation } : {}),
             },
