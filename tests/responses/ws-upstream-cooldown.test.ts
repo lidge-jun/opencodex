@@ -1411,6 +1411,44 @@ describe("canonical pooled Codex integration", () => {
     expect(FakeWebSocket.instances.at(-1)!.options?.headers?.authorization).toBe("Bearer other-access");
   });
 
+  test("a successful probe turn clears the HTTP preference and returns the next turn to WebSocket", async () => {
+    const http = installPoolHttpStub(completedSse);
+    installFakeWebSocket(openAndFail());
+    at(0);
+    const config = poolConfig();
+    for (let turn = 0; turn < 2; turn++) {
+      const outcome = await sendPool(config);
+      expect(outcome).toMatchObject({ status: 502, ws: 1, wsSends: 1, http: 0 });
+    }
+    expect(http).toHaveLength(0);
+    expect(codexWsCooldown.snapshot(Date.now()).preferences).toBe(1);
+
+    // Plain turns inside the preference window stay on HTTP/SSE without adding WS evidence.
+    const httpTurn = await sendPool(config);
+    expect(httpTurn).toMatchObject({ status: 200, ws: 0, http: 1 });
+    expect(httpTurn.text).toContain("response.completed");
+    expect(codexWsCooldown.snapshot(Date.now()).preferences).toBe(1);
+
+    // The first turn at expiry is the single probe and its success clears the preference.
+    at(CODEX_WS_COOLDOWN_PREFERENCE_MS);
+    installFakeWebSocket(openAndSucceed);
+    const wsBeforeProbe = FakeWebSocket.instances.length;
+    const probe = await sendPool(config);
+    expect(probe).toMatchObject({ status: 200, ws: 1, wsSends: 1, http: 0 });
+    expect(probe.text).toContain("response.completed");
+    expect(FakeWebSocket.instances).toHaveLength(wsBeforeProbe + 1);
+    expect(http).toHaveLength(1);
+    expect(codexWsCooldown.snapshot(Date.now())).toEqual({ size: 0, activeLeases: 0, preferences: 0, probes: 0 });
+
+    // The following turn returns to the ordinary WebSocket lane.
+    const returned = await sendPool(config);
+    expect(returned).toMatchObject({ status: 200, ws: 1, wsSends: 1, http: 0 });
+    expect(returned.text).toContain("response.completed");
+    expect(FakeWebSocket.instances).toHaveLength(wsBeforeProbe + 2);
+    expect(http).toHaveLength(1);
+    expect(codexWsCooldown.snapshot(Date.now())).toEqual({ size: 0, activeLeases: 0, preferences: 0, probes: 0 });
+  });
+
   test.each([
     ["absent", undefined],
     ["disabled", { enabled: false }],
