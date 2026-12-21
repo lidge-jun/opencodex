@@ -123,6 +123,8 @@ interface NativeMessagesComboSource {
   readonly inbound: "messages";
   readonly envelope: ProtocolEnvelope;
   readonly selector?: NativeMessagesSelector;
+  /** Called for the accepted Messages or bridge child before the parent log can finalize. */
+  onChildCommitted?(childLog: RequestLogContext, native: boolean): void;
   dispatchNativeChild(input: Omit<NativeComboChildRun, "finishLog"> & { finishLog: NativeMessagesFinishLog }): Promise<Response>;
 }
 

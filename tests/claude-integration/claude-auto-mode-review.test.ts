@@ -12,6 +12,7 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
+import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
 import { AUTO_MODE_REVIEW_HEADER, requestsAutoModeReview, resetAutoModeReviewWarningsForTest } from "../../src/claude/auto-mode-review";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { getRequestLogEntries } from "../../src/server/request-log";
@@ -62,6 +63,8 @@ beforeEach(() => {
   seen = [];
   releaseSpendHome = acquireOwnedSpendHome();
   resetAutoModeReviewWarningsForTest();
+  clearComboSelectionState();
+  clearComboTargetCooldowns();
   upstream = Bun.serve({ hostname: "127.0.0.1", port: 0, async fetch(req) {
     const body = await req.json() as Record<string, unknown>;
     seen.push(body);
@@ -70,6 +73,8 @@ beforeEach(() => {
 });
 
 afterEach(async () => {
+  clearComboSelectionState();
+  clearComboTargetCooldowns();
   releaseSpendHome?.();
   releaseSpendHome = undefined;
   await upstream?.stop(true);
@@ -112,6 +117,26 @@ function firstPartyConfig(): OcxConfig {
   return config;
 }
 
+function combo(...providers: string[]): OcxConfig {
+  const config = localConfig();
+  if (providers.includes("first")) config.providers.first = firstPartyConfig().providers.first!;
+  config.combos = { review: { strategy: "failover", targets: providers.map(provider => ({
+    provider, model: provider === "gpt" ? "g" : "claude-x",
+  })) } };
+  saveConfig(config);
+  return config;
+}
+
+function failoverTo(provider: "gpt" | "first") {
+  const config = combo("anth", provider);
+  let count = 0;
+  Object.assign(config.providers.anth!, { fetch: async () => {
+    count++;
+    return Response.json({ type: "error", error: { type: "overloaded_error", message: "busy" } }, { status: 529 });
+  } });
+  return { config, attempts: () => count };
+}
+
 async function send(config: OcxConfig, model: string, extra: Record<string, unknown>, headers: Record<string, string>) {
   const requestId = `auto-mode-review-${crypto.randomUUID()}`;
   const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
@@ -119,9 +144,11 @@ async function send(config: OcxConfig, model: string, extra: Record<string, unkn
     headers: { "content-type": "application/json", ...headers },
     body: JSON.stringify({ model, max_tokens: 64, stream: false, messages: [{ role: "user", content: "fixture question" }], ...extra }),
   }), config, { model: "", provider: "" }, { requestId, start: Date.now() });
+  const reviewHeader = response.headers.get(AUTO_MODE_REVIEW_HEADER);
   const text = await response.text();
   const row = getRequestLogEntries().find(entry => entry.requestId === requestId);
-  return { response, text, reasons: row?.protocolTrace?.reasonCodes ?? [] };
+  expect(row).toBeDefined();
+  return { response, text, reviewHeader, reasons: row?.protocolTrace?.reasonCodes ?? [] };
 }
 
 describe("Auto mode server review on routes that cannot perform it", () => {
@@ -175,6 +202,59 @@ describe("Auto mode server review on routes that cannot perform it", () => {
     expect(seen[0]!.safeguards).toEqual(SAFEGUARDS);
     expect(result.response.headers.get(AUTO_MODE_REVIEW_HEADER)).toBeNull();
     expect(result.reasons).not.toContain("auto-mode-review-unavailable");
+  });
+
+  for (const [provider, lane] of [["anth", "native"], ["gpt", "translated"]] as const) {
+    test(`a ${lane} combo winner reports the missing review on the parent`, async () => {
+      const warn = spyOn(console, "warn").mockImplementation(() => {});
+      try {
+        const result = await send(combo(provider), "combo/review", { safeguards: SAFEGUARDS }, { ...CLAUDE_CODE, "anthropic-beta": REVIEW });
+        expect(result.response.status).toBe(200);
+        expect(seen).toHaveLength(1);
+        expect(seen[0]).not.toHaveProperty("safeguards");
+        expect(result.text).not.toContain("safeguard_results");
+        expect(result.response.headers.get(AUTO_MODE_REVIEW_HEADER)).toBe("unavailable");
+        expect(result.reasons).toContain("auto-mode-review-unavailable");
+        expect(warn.mock.calls.filter(call => String(call[0]).includes(`auto-mode-review=unavailable lane=${lane}`))).toHaveLength(1);
+      } finally { warn.mockRestore(); }
+    });
+  }
+
+  test("a translated combo without a review request stays quiet", async () => {
+    const result = await send(combo("gpt"), "combo/review", {}, CLAUDE_CODE);
+    expect(result.response.status).toBe(200);
+    expect(result.response.headers.get(AUTO_MODE_REVIEW_HEADER)).toBeNull();
+    expect(result.reasons).not.toContain("auto-mode-review-unavailable");
+  });
+
+  test("a streaming bridge winner reports the requested beta before the first body read", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { config, attempts } = failoverTo("gpt");
+      const result = await send(config, "combo/review", { stream: true }, { ...CLAUDE_CODE, "anthropic-beta": REVIEW });
+      expect(attempts()).toBeGreaterThan(0);
+      expect(result.response.status).toBe(200);
+      expect(result.reviewHeader).toBe("unavailable");
+      expect(result.text).toContain("message_stop");
+      expect(result.reasons).toContain("auto-mode-review-unavailable");
+      const lines = warn.mock.calls.map(call => String(call[0])).filter(line => line.includes("auto-mode-review=unavailable"));
+      expect(lines).toHaveLength(1);
+      expect(lines[0]).toContain("lane=translated");
+    } finally { warn.mockRestore(); }
+  });
+
+  test("a discarded compatible attempt cannot taint a first-party winner", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { config, attempts } = failoverTo("first");
+      const result = await send(config, "combo/review", { safeguards: SAFEGUARDS }, { ...CLAUDE_CODE, "anthropic-beta": REVIEW });
+      expect(result.response.status).toBe(200);
+      expect(attempts()).toBeGreaterThan(0);
+      expect(seen.at(-1)?.safeguards).toEqual(SAFEGUARDS);
+      expect(result.response.headers.get(AUTO_MODE_REVIEW_HEADER)).toBeNull();
+      expect(result.reasons).not.toContain("auto-mode-review-unavailable");
+      expect(warn.mock.calls.some(call => String(call[0]).includes("auto-mode-review=unavailable"))).toBe(false);
+    } finally { warn.mockRestore(); }
   });
 
   test("only the review beta or the safeguards field asks for review", () => {

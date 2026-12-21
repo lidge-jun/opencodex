@@ -1593,6 +1593,9 @@ export async function executeComboResponses(
         if (status !== "failed" && !hostedWebSearchStream) settleServingSuccess();
         terminalRecorder?.(status, httpStatusOverride);
       });
+      if (options.protocolSource?.inbound === "messages") {
+        options.protocolSource.onChildCommitted?.(childLog, clientWireOf(response) === "messages");
+      }
       callbackGate.commit();
       childCommitted = true;
       forwardChildUsage();
