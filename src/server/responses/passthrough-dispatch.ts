@@ -85,7 +85,6 @@ import {
 import { restoreMuseToolNames } from "../../responses/muse-tool-name-alias";
 import { restorePlaintextV2AgentMessageCalls } from "../../responses/plaintext-v2-agent-messages";
 import {
-  usageFromResponsesPayload,
   recordAdapterReasoning,
   recordAdapterTier,
   sealRequestAttemptIdentity,
@@ -181,6 +180,7 @@ import {
 import type { RequestLogContext } from "../request-log";
 import { preflightComboStreamResponse } from "./combo-stream-preflight";
 import { captureCurrentPhysicalSendUsage } from "../../lib/request-execution-budget";
+import { failedTerminalUsage } from "../request-log-payload";
 import type { RequestFailureStage } from "../../lib/request-failure-model";
 import {
   ambiguousResendAllowanceFor, ambiguousResendAuthorizer, UnsafePhysicalReplacement,
@@ -587,12 +587,8 @@ export async function preparePassthroughExchange(
       if (isFirstTerminal) {
         inspectedTerminal = terminal;
         // A failed target's raw usage belongs to this send. The next target reports only its own.
-        if (recordComboSpend && terminal === "failed" && payload && typeof payload === "object") {
-          const source = "response" in payload ? payload.response : payload;
-          const usage = source && typeof source === "object" && "usage" in source
-            ? usageFromResponsesPayload(source.usage) : undefined;
-          if (usage) recordComboSpend(usage);
-        }
+        const failedUsage = recordComboSpend && terminal === "failed" ? failedTerminalUsage(payload) : undefined;
+        if (failedUsage) recordComboSpend?.(failedUsage);
         // The client boundary accepts a terminal by event type, even without a
         // response object. Such a terminal must permanently decline recall.
         if (terminal === "completed" && payload && typeof payload === "object"
