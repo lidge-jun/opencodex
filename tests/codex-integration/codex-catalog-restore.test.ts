@@ -21,13 +21,13 @@ function backupPathForTestCatalog(codexHome: string, opencodexHome: string, cata
   return join(opencodexHome, `catalog-backup-${backupId}.json`);
 }
 
-function runScript(codexHome: string, opencodexHome: string, script: string): { stdout: string; status: number } {
+function runScript(codexHome: string, opencodexHome: string, script: string): { stdout: string; stderr: string; status: number } {
   const result = spawnSync(process.execPath, ["--eval", script], {
     cwd: repoRoot,
     env: { ...process.env, CODEX_HOME: codexHome, OPENCODEX_HOME: opencodexHome },
     encoding: "utf8",
   });
-  return { stdout: result.stdout?.trim() ?? "", status: result.status ?? 1 };
+  return { stderr: result.stderr?.trim() ?? "", stdout: result.stdout?.trim() ?? "", status: result.status ?? 1 };
 }
 
 describe("Codex catalog restore", () => {
@@ -143,11 +143,12 @@ describe("Codex catalog restore", () => {
           JSON.parse((await serializePersistedCatalog(after)).body).models,
           JSON.parse((await serializePersistedCatalog({ ...after, disabledModels: ["gpt-6-astra"] })).body).models,
           JSON.parse((await serializePersistedCatalog({ ...config, codexAccountNamespaces: { personal: "@main" } })).body).models.find(row => row.slug === "gpt-6-astra").visibility,
+          JSON.parse((await serializePersistedCatalog(config)).body).models.find(row => row.slug === "work/gpt-5").visibility,
           JSON.parse((await serializePersistedCatalog(config)).body).models.find(row => row.slug === "gpt-6-astra").visibility
         ]));
       `);
       expect(changed.status).toBe(0);
-      expect(JSON.parse(changed.stdout)).toEqual([true, true, [models[0], { ...hidden, visibility: "list" }], [models[0], hidden], "list", "hide"]);
+      expect(JSON.parse(changed.stdout)).toEqual([true, true, [models[0], { ...hidden, visibility: "list" }], [models[0], hidden], "list", "list", "hide"]);
       writeFileSync(catalogPath, JSON.stringify({ models }));
 
       const binding = join(codexHome, "custom.json");
@@ -189,6 +190,7 @@ describe("Codex catalog restore", () => {
       const config = { ...loadConfig(), runtimeRole: "hub", combos: {} };
       const enabled = { ...config, providers: { ...config.providers, combo: { disabled: false } } };
       const catalog = { models: [
+        { slug: "deleted/test", description: "Routed via opencodex → deleted (test)." },
         { slug: "combo/test", description: "Routed via opencodex → combo (test)." },
         { slug: "fast", opencodex_routed_origin: "combo-v1" },
         { slug: "old/alias", description: "Routed via opencodex → combo (old)." },
@@ -267,6 +269,25 @@ describe("Codex catalog restore", () => {
       const { readFileSync, writeFileSync } = await import("node:fs");
       const target = readCodexCatalogPath();
       const saved = readFileSync(target);
+      if ("${mode}" === "async") {
+        const { openCodexCoordinatorTransaction } = require("./src/codex/transition-state");
+        const { resolveCodexCoordinatorDatabasePath, resolveEffectiveUserIdentity } = require("./src/codex/user-identity");
+        const db = resolveCodexCoordinatorDatabasePath(resolveEffectiveUserIdentity(), require("./src/codex/paths").getCodexHome());
+        const tx = openCodexCoordinatorTransaction(db, { direction: "remove" });
+        tx.commit();
+        tx.close();
+        const { setBeforeCoordinatorCommitForTests } = require("./src/codex/codex-write-lock");
+        const { JOURNAL_PATH } = await import("./src/codex/journal");
+        const journal = readFileSync(JOURNAL_PATH);
+        let observed = false;
+        setBeforeCoordinatorCommitForTests(() => { observed = true; throw Error("injected commit failure"); });
+        try { await restoreNativeCodexAsync(); } catch (error) {
+          if (!String(error).includes("injected commit failure")) throw error;
+        } finally { setBeforeCoordinatorCommitForTests(undefined); }
+        if (!observed || !saved.equals(readFileSync(target)) || !journal.equals(readFileSync(JOURNAL_PATH))) {
+          throw Error("failed coordinator commit lost catalog recovery evidence");
+        }
+      }
       writeFileSync(target, "{");
       const restore = ${mode === "sync" ? "restoreNativeCodex" : "restoreNativeCodexAsync"};
       const failed = await restore();
@@ -275,7 +296,7 @@ describe("Codex catalog restore", () => {
       const result = await restore();
       console.log(JSON.stringify(result.artifacts.catalog));
     `);
-    expect(stopped.status).toBe(0);
+    expect(stopped.status, stopped.stderr).toBe(0);
     expect(JSON.parse(stopped.stdout).removed).toBe(2);
     expect(JSON.parse(readFileSync(preserved, "utf8")).models).toEqual([]);
     expect(readFileSync(configPath, "utf8").trim()).toBe(binding);

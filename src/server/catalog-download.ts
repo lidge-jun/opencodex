@@ -22,7 +22,7 @@ import type { OcxConfig } from "../types";
 import type { RawCatalog, RawEntry } from "../codex/catalog/parsing";
 
 import { discoveredNativeOpenAiModels } from "../codex/catalog/native-models";
-import { applyFullModelPickerOrder, buildCatalogEntriesFromObservedState } from "../codex/catalog/build-entries";
+import { isOcxAuthoredRoutedEntry, applyFullModelPickerOrder, buildCatalogEntriesFromObservedState } from "../codex/catalog/build-entries";
 import { isNativeAliasCatalogEntry, applyNativeVisibility, desktopAllowlistSuppressedNativeSlugs, nativeContextLimits,
     shouldIncludeNativeOpenAi, shouldIncludeAccountBoundNativeOpenAi, upstreamNativeEntry } from "../codex/catalog/metadata";
 import { websocketsEnabled } from "../config/feature-flags";
@@ -57,7 +57,7 @@ function enabledComboSlugs(config: OcxConfig): string[] {
 export function catalogProjectionKey(config: OcxConfig): string {
   if (config.runtimeRole !== "hub") return "persisted";
   return JSON.stringify(["hub", discoveredNativeModelsGeneration(), nativeContextLimits(config),
-    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), enabledComboSlugs(config), preservesPhysicalComboProvider(config), staticPhysicalComboSlugs(config),
+    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), Object.keys(config.providers).sort(), enabledComboSlugs(config), preservesPhysicalComboProvider(config), staticPhysicalComboSlugs(config),
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
     config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
@@ -136,9 +136,11 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
     const native = trustedAccountBoundNativeCatalogSlug(entry);
     const owner = slug.split("/", 1)[0]!;
     if (native !== undefined && !eligibleSelectors.has(owner)) return [];
-    if (native !== undefined && (disabled.has(slugEquivalenceKey(native)) || disabled.has(slugEquivalenceKey(slug)))) {
-      return [{ ...entry, visibility: "hide" }];
+    if (native !== undefined) {
+      const hidden = disabled.has(slugEquivalenceKey(native)) || disabled.has(slugEquivalenceKey(slug));
+      return [{ ...entry, visibility: hidden ? "hide" : "list" }];
     }
+    if (isOcxAuthoredRoutedEntry(entry) && !Object.hasOwn(config.providers, owner)) return [];
     return native === undefined && isRoutedCatalogEntry(entry) && (disabled.has(slugEquivalenceKey(slug))
       || (slug.includes("/") && disabledProviders.has(owner))) ? [] : [entry];
   });
