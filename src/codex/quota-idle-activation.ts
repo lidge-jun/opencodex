@@ -1,6 +1,7 @@
+import { mutatePersistedConfig } from "../config";
 import { normalizeResetAt } from "../providers/quota-wire";
 import type { OcxConfig } from "../types";
-import type { CodexQuotaAutoRefreshWindows } from "./quota-auto-refresh-state";
+import { scheduledByAccount, type CodexQuotaAutoRefreshWindows } from "./quota-auto-refresh-state";
 import type { ReadonlyQuotaHistorySample } from "./quota-history";
 import type { StoredAccountQuota } from "./quota-types";
 
@@ -14,10 +15,6 @@ const FRESH = 5 * 60_000;
 // Passive account refresh can be six minutes apart. Bound the whole pair, not just the gap.
 const PAIR_AGE = 15 * 60_000;
 const GAP = 60_000;
-
-export function attemptKey(key: ActivationWindow) {
-  return key === "weekly" ? "idleWeeklyAttempt" : "idleFiveHourAttempt";
-}
 
 /** Use only actual account windows, never a carried display field or another quota family. */
 function reading(sample: ReadonlyQuotaHistorySample, key: ActivationWindow) {
@@ -41,6 +38,7 @@ function sliding(sample: ReadonlyQuotaHistorySample, key: ActivationWindow): boo
 export function observedActivation(
   rows: readonly ReadonlyQuotaHistorySample[], generation: number, quota: StoredAccountQuota | null,
   setting: ActivationSetting, retained: CodexQuotaAutoRefreshWindows, now: number,
+  holds: CodexQuotaAutoRefreshWindows = {},
 ) {
   const start: CodexQuotaAutoRefreshWindows = {};
   const anchored: CodexQuotaAutoRefreshWindows = {};
@@ -64,17 +62,107 @@ export function observedActivation(
     if (prior.observedAt <= last) continue;
     if ((latest.source === "response-header" || prior.source === "response-header")
       && current.used >= previous.used && current.reset > due && current.reset === previous.reset
-      && (current.used > 0 || latest.observedAt - prior.observedAt >= GAP)
-      && latest.observedAt - (current.reset - span[key]) <= 30 * 60_000) {
+      && (current.used > 0 || latest.observedAt - prior.observedAt >= GAP)) {
       anchored[key] = current.reset;
       continue;
     }
     if (due <= now + FRESH || latest.observedAt - prior.observedAt < GAP
       || !sliding(prior, key) || !sliding(latest, key)) continue;
-    const attempt = setting[attemptKey(key)];
-    if (attempt?.generation === generation && (prior.observedAt <= attempt.at || now - attempt.at < FRESH
-      || (last >= attempt.at && now < attempt.at + span[key]))) continue;
+    if ((holds[key] ?? 0) > now) continue;
     start[key] = current.reset;
   }
   return { start, anchored };
+}
+
+/** Adopt the winning deadlines without enabling anything absent from the live policy. */
+export function adoptActivationSchedule(
+  config: OcxConfig, id: string, row: ActivationSetting, holds?: CodexQuotaAutoRefreshWindows,
+) {
+  const live = config.codexQuotaAutoRefresh?.[id];
+  if (!live) return;
+  const adopted = { ...row };
+  for (const key of activationWindows) if (row[key] && !live[key]) adopted[key] = false;
+  config.codexQuotaAutoRefresh = { ...config.codexQuotaAutoRefresh, [id]: adopted };
+  if (holds?.fiveHour || holds?.weekly) {
+    config.codexQuotaActivationHolds = { ...config.codexQuotaActivationHolds, [id]: holds };
+  }
+  scheduledByAccount.set(id, {
+    fiveHour: adopted.fiveHour ? normalizeResetAt(row.nextFiveHourResetAt) : undefined,
+    weekly: adopted.weekly ? normalizeResetAt(row.nextWeeklyResetAt) : undefined,
+  });
+}
+
+/** Recheck each window against the same policy snapshot. Only early starts need a reservation. */
+export function preparePoolStart(
+  config: OcxConfig, id: string, due: CodexQuotaAutoRefreshWindows | null,
+  start: CodexQuotaAutoRefreshWindows, now: number,
+  authorized: (candidate: OcxConfig) => boolean,
+) {
+  const expected = config.codexQuotaAutoRefresh?.[id];
+  if (!expected) return;
+  try {
+    const outcome = mutatePersistedConfig(disk => {
+      const current = disk.codexQuotaAutoRefresh?.[id];
+      if (!current || !authorized(disk)) return { changed: false, value: null };
+      const next = { ...current };
+      const accepted: CodexQuotaAutoRefreshWindows = {};
+      const early: CodexQuotaAutoRefreshWindows = {};
+      const holds = { ...disk.codexQuotaActivationHolds?.[id] };
+      const prior: CodexQuotaAutoRefreshWindows = {};
+      for (const key of activationWindows) {
+        if (!current[key] || !expected[key] || (holds[key] ?? 0) > now) continue;
+        const saved = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
+        const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
+        if (current[saved] !== expected[saved] || current[last] !== expected[last]) continue;
+        if (due?.[key] !== undefined) {
+          accepted[key] = due[key];
+          continue;
+        }
+        const boundary = start[key];
+        if (!boundary) continue;
+        // Advance the old deadline in the same durable claim. A crash may leave delivery
+        // unknown, never completed. An older binary also sees the safe next deadline.
+        prior[key] = normalizeResetAt(current[saved]);
+        holds[key] = next[saved] = early[key] = boundary;
+      }
+      const changed = !!(early.weekly || early.fiveHour);
+      if (changed) disk.codexQuotaActivationHolds = { ...disk.codexQuotaActivationHolds, [id]: holds };
+      disk.codexQuotaAutoRefresh![id] = next;
+      return { changed, value: { next, accepted, early, holds, prior } };
+    });
+    if (outcome.status === "unavailable" || !outcome.value) return;
+    adoptActivationSchedule(config, id, outcome.value.next, outcome.value.holds);
+    return outcome.value;
+  } catch {
+    return;
+  }
+}
+
+/** A known refusal preserves regular activation at the original time. Lost responses keep the claim. */
+export function restoreRejectedStart(
+  config: OcxConfig, id: string, early: CodexQuotaAutoRefreshWindows, prior: CodexQuotaAutoRefreshWindows,
+) {
+  try {
+    const result = mutatePersistedConfig(disk => {
+      const next = disk.codexQuotaAutoRefresh?.[id];
+      const holds = disk.codexQuotaActivationHolds?.[id];
+      if (!next || !holds) return { changed: false, value: null };
+      let changed = false;
+      for (const key of activationWindows) {
+        const field = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
+        const original = prior[key];
+        const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
+        if (!original || !early[key] || !next[key] || next[field] !== early[key] || holds[key] !== early[key]
+          || next[last] !== config.codexQuotaAutoRefresh?.[id]?.[last]) continue;
+        holds[key] = next[field] = original;
+        changed = true;
+      }
+      return { changed, value: { next, holds } };
+    });
+    if (result.status !== "unavailable" && result.value) {
+      adoptActivationSchedule(config, id, result.value.next, result.value.holds);
+    }
+  } catch {
+    // An unavailable store cannot safely release a claim.
+  }
 }

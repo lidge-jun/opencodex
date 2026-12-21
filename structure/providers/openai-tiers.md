@@ -223,15 +223,21 @@ retrying usage must not require another credit. Reset-credit selection: a manual
 `codexQuotaAutoRefresh` defaults off. The minute sweep sends one minimal non-stored warmup on the opted-in
 account at the retained reset. Added pool accounts may also start an idle window from two recent passive
 WHAM samples of one live credential showing 0% and the full moving interval. A fixed 0% clock cannot trigger it.
-The worker rechecks consent and evidence before dispatch and persists a per-window attempt. An idle success
-or matching observations of normal traffic replace stale `nextFiveHourResetAt` / `nextWeeklyResetAt`.
+The worker checks each window again after token preparation. Either a scheduled or early start on an
+added account observes the live and persisted credit policy before transport. A credit hold defers the
+whole request. Matching evidence of normal activity, including a response header, replaces a stale
+deadline even when the active window began more than 30 minutes ago.
+An early start advances the stored deadline and reserves its interval before the single transport
+attempt. The reservation survives credential refreshes, restart and missing responses. A definitive
+model, authentication or rate-limit rejection restores the original scheduled deadline. An ambiguous
+result stays reserved until the new boundary. Only a completed request writes a completion marker.
 Warmups patch completion markers and publish headers under the captured credential and identity.
 Known deadlines suppress activation-owned WHAM queries regardless of snapshot age, including
 when only persisted deadlines survive a restart. Missing enabled-window deadlines use the existing
 WHAM recovery path after the five-minute freshness guard; unresolved discovery backs off from
 five minutes to an hour (5, 10, 20, 40, 60 minutes). Passive headers can satisfy discovery without
 a query. Completed warmups seed the next deadlines from response headers; missing next-window
-headers use the same discovery path. Due retries are process-local. Early starts require fresh evidence after a failed attempt.
+headers use the same discovery path. Due retries are process-local.
 Dashboard queries and reset-notification polling are separate owners and retain their behavior.
 Inference 401s quarantine the rejected credential; failures log an opaque label and safe reason.
 Paused and reauthentication-required accounts are skipped. Simultaneous five-hour and weekly starts

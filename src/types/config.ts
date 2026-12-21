@@ -1071,10 +1071,9 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
     /** Observed boundaries retained until activation, even if an idle upstream clock moves. */
     nextFiveHourResetAt?: number;
     nextWeeklyResetAt?: number;
-    /** Per-window replay guards for a passively detected idle start (epoch ms). */
-    idleFiveHourAttempt?: { at: number; generation: number };
-    idleWeeklyAttempt?: { at: number; generation: number };
   }>;
+  /** Internal, per-account no-replay deadlines in ms. Older readers require strict policy entries. */
+  codexQuotaActivationHolds?: Record<string, { fiveHour?: number; weekly?: number }>;
   /**
    * Selection order per account id, higher used earlier; absent = 0. Keyed by id
    * rather than stored on `codexAccounts` rows so the Desktop login (`__main__`),

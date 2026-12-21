@@ -21,6 +21,8 @@ export interface CodexWarmupOptions {
   accessToken: string;
   chatgptAccountId: string;
   model?: string;
+  /** A speculative window start has a single transport budget, including provider rejections. */
+  allowModelFallback?: boolean;
   timeoutMs?: number;
   /** Publish quota headers only after a completed inference, never on a failed stream. */
   onCompleted?: (headers: Headers) => void;
@@ -304,7 +306,7 @@ export async function warmCodexAccount(options: CodexWarmupOptions): Promise<voi
     return;
   } catch (err) {
     // Retry with fallback models on 400 or 404 (model may not be provisioned or available for this account).
-    if (!(err instanceof CodexWarmupError) || !isRetryableWarmupStatus(err.status)) throw err;
+    if (options.allowModelFallback === false || !(err instanceof CodexWarmupError) || !isRetryableWarmupStatus(err.status)) throw err;
     let lastErr = err;
     for (const fallback of FALLBACK_MODELS) {
       if (fallback === primaryModel) continue;

@@ -234,6 +234,12 @@ export function deleteCodexAccount(runtimeConfig: OcxConfig, accountId: string):
       if (Object.keys(retained).length > 0) runtimeConfig.codexQuotaAutoRefresh = retained;
       else deleteConfigTopLevelKey(runtimeConfig, "codexQuotaAutoRefresh");
     }
+    if (runtimeConfig.codexQuotaActivationHolds?.[accountId]) {
+      const holds = { ...runtimeConfig.codexQuotaActivationHolds };
+      delete holds[accountId];
+      if (Object.keys(holds).length > 0) runtimeConfig.codexQuotaActivationHolds = holds;
+      else deleteConfigTopLevelKey(runtimeConfig, "codexQuotaActivationHolds");
+    }
     clearCodexAccountPin(runtimeConfig, accountId);
     if (runtimeConfig.activeCodexAccountId === accountId) runtimeConfig.activeCodexAccountId = undefined;
 

@@ -5,6 +5,7 @@ import { normalizeResetAt } from "../providers/quota-wire";
 import { providerCodexAccountMode } from "../providers/registry";
 import type { OcxConfig } from "../types";
 import { isSelectableCodexPoolAccount } from "./account-id";
+import { isCodexAccountHeldForCredits } from "./account-credit-use";
 import { reconcileMainCodexAccountRuntimeState } from "./account-lifecycle";
 import { isCodexAccountPaused } from "./account-pause";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "./account-runtime-state";
@@ -17,7 +18,7 @@ import { withNativeMainSharedClaim } from "./native-main-claim";
 import { resolveNativeProfileContext } from "./native-profile-store";
 import { getMainQuotaCredentialGeneration, observeMainQuotaCredential } from "./main-account-cache";
 import { applyAccountQuotaFromUpstreamHeaders, getAccountQuota, recentPoolActivationSamples, type StoredAccountQuota } from "./quota";
-import { activationWindows, attemptKey, observedActivation } from "./quota-idle-activation";
+import { activationWindows, adoptActivationSchedule, observedActivation, preparePoolStart, restoreRejectedStart } from "./quota-idle-activation";
 import { CodexWarmupError, codexWarmupFailureReason, warmCodexAccount } from "./warmup";
 import { codexAccountFetch } from "./account-egress-runtime";
 import {
@@ -137,9 +138,11 @@ export function dueCodexQuotaAutoRefreshWindows(
       ? { fiveHour: saved.nextFiveHourResetAt, weekly: saved.nextWeeklyResetAt } : undefined
   );
   const due: CodexQuotaAutoRefreshWindows = {};
+  const holds = config.codexQuotaActivationHolds?.[accountId];
   const shortResetAt = normalizeResetAt(scheduled ? scheduled.fiveHour : quota?.shortResetAt);
   const weeklyResetAt = normalizeResetAt(scheduled ? scheduled.weekly : quota?.weeklyResetAt);
   if (saved?.fiveHour === true
+    && (holds?.fiveHour ?? 0) <= now
     && (scheduled?.fiveHour !== undefined || saved.nextFiveHourResetAt !== undefined
       || quota?.shortWindowSeconds === FIVE_HOUR_WINDOW_SECONDS)
     && shortResetAt !== undefined
@@ -149,6 +152,7 @@ export function dueCodexQuotaAutoRefreshWindows(
     due.fiveHour = shortResetAt;
   }
   if (saved?.weekly === true
+    && (holds?.weekly ?? 0) <= now
     && weeklyResetAt !== undefined
     && weeklyResetAt <= now
     && weeklyResetAt > (normalizeResetAt(saved.lastWeeklyResetAt) ?? -1)
@@ -181,7 +185,9 @@ function rememberWindows(
     const candidates = [normalizeResetAt(previous[window]), observed]
       .filter((value): value is number => value !== undefined && (done === undefined || value > done));
     const replacement = rearmed[window];
+    const held = config.codexQuotaActivationHolds?.[accountId]?.[window];
     if (replacement !== undefined && (done === undefined || replacement > done)) next[window] = replacement;
+    else if (held && held === previous[window] && (done === undefined || held > done)) next[window] = held;
     else if (candidates.length) next[window] = Math.min(...candidates);
   }
   scheduledByAccount.set(accountId, next);
@@ -192,16 +198,22 @@ function rememberWindows(
       const current = persisted.codexQuotaAutoRefresh?.[accountId];
       if (!current) return { changed: false, value: null };
       const setting = { ...current };
-      // A settings change that raced this sweep remains authoritative.
-      delete setting.nextFiveHourResetAt;
-      delete setting.nextWeeklyResetAt;
-      if (current.fiveHour && next.fiveHour !== undefined) setting.nextFiveHourResetAt = next.fiveHour;
-      if (current.weekly && next.weekly !== undefined) setting.nextWeeklyResetAt = next.weekly;
+      // A stale sweep cannot restore an old deadline over another worker's reservation.
+      for (const key of activationWindows) {
+        const dueKey = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
+        const lastKey = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
+        if (current[dueKey] !== saved[dueKey] || current[lastKey] !== saved[lastKey]
+          || current[key] !== saved[key]) continue;
+        if (current[key] && next[key] !== undefined) setting[dueKey] = next[key];
+        else delete setting[dueKey];
+      }
       persisted.codexQuotaAutoRefresh = { ...persisted.codexQuotaAutoRefresh, [accountId]: setting };
-      return { changed: true, value: setting };
+      const changed = setting.nextFiveHourResetAt !== current.nextFiveHourResetAt
+        || setting.nextWeeklyResetAt !== current.nextWeeklyResetAt;
+      return { changed, value: { setting, holds: persisted.codexQuotaActivationHolds?.[accountId] } };
     });
     if (outcome.status !== "unavailable" && outcome.value) {
-      config.codexQuotaAutoRefresh = { ...config.codexQuotaAutoRefresh, [accountId]: outcome.value };
+      adoptActivationSchedule(config, accountId, outcome.value.setting, outcome.value.holds);
     }
   } catch {
     // Keep the in-memory deadline and retry its narrow persistence on the next tick.
@@ -222,7 +234,7 @@ function mainWarmupRestricted(config: OcxConfig): boolean {
 }
 
 /** Warm the exact account and fence quota/reauth publication to the dispatched credential. */
-async function warmAccount(config: OcxConfig, accountId: string, beforeSend?: (writerLive: boolean) => boolean): Promise<void | false> {
+async function warmAccount(config: OcxConfig, accountId: string, beforeSend?: (writerLive: boolean) => false | "idle" | "due"): Promise<void | false> {
   const writerGeneration = captureConfigGeneration();
   if (accountId !== MAIN_CODEX_ACCOUNT_ID) {
     if (readCodexAccountRecord(accountId)?.codexValidationPending) return false;
@@ -232,9 +244,10 @@ async function warmAccount(config: OcxConfig, accountId: string, beforeSend?: (w
       || record.generation !== token.generation) return false;
     if (isCodexAccountPaused(config, accountId) || isAccountNeedsReauth(accountId)) return false;
     const poolWriter = capturePoolQuotaWriter(accountId, token);
-    if (beforeSend && !beforeSend(!!poolWriter)) return false;
+    const mode = beforeSend?.(!!poolWriter);
+    if (!mode) return false;
     try {
-      await warmCodexAccount({ ...token, transport: codexAccountFetch(accountId), onCompleted: headers => {
+      await warmCodexAccount({ ...token, allowModelFallback: mode === "due", transport: codexAccountFetch(accountId), onCompleted: headers => {
         if (isCodexAccountGenerationLive(accountId, token.generation)) {
           applyAccountQuotaFromUpstreamHeaders(accountId, headers, writerGeneration, undefined, { poolWriter, poolResponse: true });
         }
@@ -301,18 +314,25 @@ function persistCompleted(
     const outcome = mutatePersistedConfig(persisted => {
       const saved = persisted.codexQuotaAutoRefresh?.[accountId];
       if (!saved) return { changed: false, value: null };
-      const next = {
-        ...saved,
-        ...(completed.fiveHour !== undefined ? { lastFiveHourResetAt: completed.fiveHour } : {}),
-        ...(completed.weekly !== undefined ? { lastWeeklyResetAt: completed.weekly } : {}),
-        ...(saved.fiveHour && rearmed.fiveHour !== undefined ? { nextFiveHourResetAt: rearmed.fiveHour } : {}),
-        ...(saved.weekly && rearmed.weekly !== undefined ? { nextWeeklyResetAt: rearmed.weekly } : {}),
-      };
+      const next = { ...saved };
+      const holds = persisted.codexQuotaActivationHolds?.[accountId];
+      for (const key of activationWindows) {
+        const done = completed[key];
+        const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
+        const due = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
+        if (done === undefined || (normalizeResetAt(saved[last]) ?? -1) >= done
+          || holds?.[key] !== config.codexQuotaActivationHolds?.[accountId]?.[key]) continue;
+        next[last] = done;
+        if (saved[key] && rearmed[key] !== undefined && saved[due] === config.codexQuotaAutoRefresh?.[accountId]?.[due]) {
+          next[due] = rearmed[key];
+          if (holds) holds[key] = rearmed[key];
+        }
+      }
       persisted.codexQuotaAutoRefresh = { ...persisted.codexQuotaAutoRefresh, [accountId]: next };
-      return { changed: true, value: next };
+      return { changed: true, value: { next, holds } };
     });
     if (outcome.status === "unavailable" || !outcome.value) return false;
-    config.codexQuotaAutoRefresh = { ...config.codexQuotaAutoRefresh, [accountId]: outcome.value };
+    adoptActivationSchedule(config, accountId, outcome.value.next, outcome.value.holds);
     return true;
   } catch {
     return false;
@@ -332,48 +352,6 @@ function retryPendingMarkers(
       && (completed.weekly === undefined
         || normalizeResetAt(saved.lastWeeklyResetAt) === normalizeResetAt(completed.weekly))) continue;
     persist(config, accountId, completed);
-  }
-}
-
-/** Recheck each window against the same policy snapshot. Only early starts need a reservation. */
-function preparePoolStart(
-  config: OcxConfig, id: string, due: CodexQuotaAutoRefreshWindows | null,
-  start: CodexQuotaAutoRefreshWindows, now: number,
-  generation: number,
-  authorized: (candidate: OcxConfig) => boolean,
-) {
-  const expected = config.codexQuotaAutoRefresh?.[id];
-  if (!expected) return;
-  try {
-    const outcome = mutatePersistedConfig(disk => {
-      const current = disk.codexQuotaAutoRefresh?.[id];
-      if (!current || !authorized(disk)) return { changed: false, value: null };
-      const next = { ...current };
-      const accepted: CodexQuotaAutoRefreshWindows = {};
-      const early: CodexQuotaAutoRefreshWindows = {};
-      for (const key of activationWindows) {
-        if (!current[key] || !expected[key]) continue;
-        const attempt = attemptKey(key);
-        const saved = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
-        const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
-        if (current[saved] !== expected[saved] || current[last] !== expected[last]) continue;
-        if (due?.[key] !== undefined) {
-          accepted[key] = due[key];
-          continue;
-        }
-        if (!start[key] || current[attempt]?.at !== expected[attempt]?.at
-          || current[attempt]?.generation !== expected[attempt]?.generation) continue;
-        next[attempt] = { at: now, generation };
-        early[key] = start[key];
-      }
-      disk.codexQuotaAutoRefresh![id] = next;
-      return { changed: !!(early.weekly || early.fiveHour), value: { next, accepted, early } };
-    });
-    if (outcome.status === "unavailable" || !outcome.value) return;
-    config.codexQuotaAutoRefresh = { ...config.codexQuotaAutoRefresh, [id]: outcome.value.next };
-    return outcome.value;
-  } catch {
-    return;
   }
 }
 
@@ -433,7 +411,7 @@ export async function runCodexQuotaAutoRefresh(
         const evidence = record ? recentPoolActivationSamples(accountId, record) : [];
         const decisionAt = clock();
         const { start, anchored } = observedActivation(evidence, record?.generation ?? -1, current,
-          setting, scheduledByAccount.get(accountId) ?? {}, decisionAt);
+          setting, scheduledByAccount.get(accountId) ?? {}, decisionAt, config.codexQuotaActivationHolds?.[accountId]);
         rememberWindows(config, accountId, current, anchored);
         // Backoff from a replaced credential is dropped here, so reauthenticating or rotating an
         // account never waits out the failures of the credential it replaced.
@@ -443,9 +421,10 @@ export async function runCodexQuotaAutoRefresh(
         if (!due && !start.fiveHour && !start.weekly) return;
         let windows = { ...due };
         let early: CodexQuotaAutoRefreshWindows = {};
+        let prior: CodexQuotaAutoRefreshWindows = {};
         // Token preparation can refresh credentials or race ordinary activity. Claim an
         // early start only after that await, and keep an independently due sibling live.
-        const beforeSend = (writerLive: boolean) => {
+        const beforeSend = (writerLive: boolean): false | "idle" | "due" => {
           if (!record || !eligible(accountId)) return false;
           const at = clock();
           const live = readCodexAccountRecord(accountId);
@@ -453,20 +432,28 @@ export async function runCodexQuotaAutoRefresh(
           const observed = quotaFor(accountId);
           const pair = recentPoolActivationSamples(accountId, live);
           const check = observedActivation(pair, live.generation, observed, config.codexQuotaAutoRefresh![accountId]!,
-            scheduledByAccount.get(accountId) ?? {}, at);
+            scheduledByAccount.get(accountId) ?? {}, at, config.codexQuotaActivationHolds?.[accountId]);
           rememberWindows(config, accountId, observed, check.anchored);
           due = dueCodexQuotaAutoRefreshWindows(config, accountId, observed, at);
           const unchanged = (policy: OcxConfig) => eligible(accountId, policy)
-            && credentialGeneration(accountId) === generation;
-          const idle = writerLive && pair.at(-1) === evidence.at(-1)
-            && activationWindows.every(key => start[key] === check.start[key]) ? start : {};
-          const ready = preparePoolStart(config, accountId, due, idle, at, live.generation, unchanged);
+            && credentialGeneration(accountId) === generation
+            && !isCodexAccountHeldForCredits(policy, accountId, observed,
+              policy.codexAccounts?.find(account => account.id === accountId)?.plan, at);
+          if (!unchanged(config)) return false;
+          const idle: CodexQuotaAutoRefreshWindows = {};
+          if (writerLive && pair.at(-1) === evidence.at(-1)) {
+            for (const key of activationWindows) {
+              if (start[key] && start[key] === check.start[key]) idle[key] = start[key];
+            }
+          }
+          const ready = preparePoolStart(config, accountId, due, idle, at, unchanged);
           if (!ready) return false;
           due = ready.accepted.weekly || ready.accepted.fiveHour ? ready.accepted : null;
           windows = { ...due };
           early = ready.early;
+          prior = ready.prior;
           for (const key of activationWindows) if (early[key]) windows[key] = at;
-          return !!(due || early.fiveHour || early.weekly);
+          return early.fiveHour || early.weekly ? "idle" : due ? "due" : false;
         };
         const verify = record ? beforeSend : undefined;
         try {
@@ -489,6 +476,10 @@ export async function runCodexQuotaAutoRefresh(
           // A failure that raced a credential replacement describes the old credential; the next
           // sweep evaluates the replacement on its own evidence.
           if (credentialGeneration(accountId) !== generation) return;
+          if ((early.weekly || early.fiveHour) && error instanceof CodexWarmupError
+            && error.code === "http_status" && [400, 401, 403, 404, 429].includes(error.status ?? 0)) {
+            restoreRejectedStart(config, accountId, early, prior);
+          }
           // Only an attempted due activation owns the legacy account-wide retry timer.
           if (!due) {
             console.warn(`[codex-quota-auto-refresh] Idle start failed: ${codexWarmupFailureReason(error)}`);

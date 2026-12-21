@@ -3,6 +3,7 @@ import { dashboardTrustedProxySchema } from "../dashboard-trusted-proxy";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { validRemainingQuotaAccountIds } from "../../codex/account-use-remaining";
 import * as z from "zod/v4";
+import { isValidCodexAccountId } from "../../codex/account-id";
 import { autoSpeedSchema } from "./auto-speed";
 import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
@@ -426,6 +427,11 @@ export const configSchema = z.object({
   // Silently ignoring it would be its own trap, so the write path rejects it and loadConfig warns.
   codexPool: codexPoolSchema.optional().catch(undefined),
   codexQuotaAutoRefresh: codexQuotaAutoRefreshSchema.optional().catch(undefined),
+  // Keep operational state separate from the strict map of user choices, including across rollback.
+  codexQuotaActivationHolds: z.record(z.string().refine(isValidCodexAccountId), z.object({
+    fiveHour: z.number().int().positive().optional(),
+    weekly: z.number().int().positive().optional(),
+  }).strict()).optional().catch(undefined),
   codexAccountNamespaces: codexAccountNamespacesSchema.optional(),
   // Selection order is a preference, not a safety control like pause: a malformed
   // map degrades to "no ordering" rather than failing the parse, so a hand-edited

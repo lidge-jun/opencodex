@@ -811,10 +811,6 @@ export const codexAccountPrioritiesSchema = z.custom<Record<string, unknown>>(
   }
 }).pipe(z.record(z.string(), z.number().int()));
 
-const idleAttempt = z.object({
-  at: z.number().int().nonnegative(),
-  generation: z.number().int().nonnegative(),
-}).strict();
 const codexQuotaAutoRefreshEntrySchema = z.object({
   fiveHour: z.boolean().optional(),
   weekly: z.boolean().optional(),
@@ -822,8 +818,6 @@ const codexQuotaAutoRefreshEntrySchema = z.object({
   lastWeeklyResetAt: z.number().finite().nonnegative().optional(),
   nextFiveHourResetAt: z.number().finite().nonnegative().optional(),
   nextWeeklyResetAt: z.number().finite().nonnegative().optional(),
-  idleFiveHourAttempt: idleAttempt.optional(),
-  idleWeeklyAttempt: idleAttempt.optional(),
 }).strict();
 const CODEX_QUOTA_AUTO_REFRESH_KEY_ERROR =
   "quota auto-refresh keys must be a Codex pool-account id or the main Codex account and cannot be reserved JavaScript object keys";

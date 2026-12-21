@@ -58,6 +58,7 @@ function seededConfig(): OcxConfig {
   config.codexAccountPickerEnabled = true;
   config.pausedCodexAccountIds = [ACCOUNT_ID];
   config.codexAccountPriorities = { [ACCOUNT_ID]: 7 };
+  config.codexQuotaActivationHolds = { [ACCOUNT_ID]: { weekly: 1_800_000_000_000 } };
   config.codexAccountAutoSwitchThresholds = { [ACCOUNT_ID]: 65 };
   config.activeCodexAccountPinned = ACCOUNT_ID;
   config.activeCodexAccountId = ACCOUNT_ID;
@@ -124,6 +125,7 @@ describe("Codex account delete persistence ordering", () => {
     const persisted = loadConfig();
     expect(persisted.codexAccountAutoSwitchThresholds).toEqual(expectedThresholds);
     expect(persisted.codexAccounts?.some(account => account.id === ACCOUNT_ID)).toBe(true);
+    expect(persisted.codexQuotaActivationHolds?.[ACCOUNT_ID]?.weekly).toBe(1_800_000_000_000);
     expect(persisted.upstreamFailoverThreshold).toBe(4);
     expect(persisted.configRebaseProvenance).toEqual({ version: 1, deletedTopLevelKeys: ["injectionPrompt"] });
   });
@@ -379,6 +381,8 @@ describe("Codex account delete persistence ordering", () => {
     expect(persisted.codexAccounts?.some(account => account.id === ACCOUNT_ID)).toBe(false);
     expect(persisted.codexAccountNamespaces).toEqual({ stable: ACCOUNT_ID });
     expect(config.codexAccounts?.some(account => account.id === ACCOUNT_ID)).toBe(false);
+    expect(persisted.codexQuotaActivationHolds).toBeUndefined();
+    expect(config.codexQuotaActivationHolds).toBeUndefined();
     expect(config.pausedCodexAccountIds).toBeUndefined();
     expect(config.codexAccountPriorities).toBeUndefined();
     expect(config.codexAccountAutoSwitchThresholds).toBeUndefined();
