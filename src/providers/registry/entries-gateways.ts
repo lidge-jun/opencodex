@@ -82,6 +82,7 @@ import {
   ANTHROPIC_MODEL_REASONING_EFFORTS,
   ANTHROPIC_REASONING_EFFORTS,
   ANTHROPIC_DEFAULT_MAX_OUTPUT_TOKENS,
+  ZAI_GLM_53_REASONING_EFFORTS,
 } from "./model-seeds";
 
 export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
@@ -881,6 +882,37 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     defaultMaxOutputTokens: 32_768,
     modelInputModalities: NODEHELIX_MODEL_INPUT_MODALITIES,
     note: "Pay-as-you-go AI inference gateway operated by PT Trifidia Cipta Korpora with prepaid IDR billing (QRIS and Virtual Account). Create an API key at nodehelix.io/dashboard/ai. Seeds the 12 DeepSeek, GLM, and Seed chat models with deepseek-v4.1-flash as the default; live discovery is off and key validation reports unknown because GET /api/v1/models is public and also lists image and video models. Sends every client through Chat Completions.",
+  },
+  {
+    // Hopscotch (Hopscotch Labs, Canada). Contract checked 2026-12-21: https://docs.hopscotchlabs.ai/.
+    // OpenAI-compatible router; model ids are pinned as provider/model (z-ai/glm-5.3) and a bare id
+    // answers 400 model_id_not_pinned, so routed ids keep their slash. GET /v1/models answers 401
+    // with no key and with an invalid key, so the default discovery URL doubles as key validation.
+    // The list also carries embedding, image, speech and video models; every row has
+    // uniblock.endpoint_families, so discovery keeps the rows that list chat_completions. GLM-5.3
+    // accepts reasoning_effort low, high and max only. Claude 5.5 ids answer 400 when temperature is
+    // sent, so the seeded one is marked no-temperature. Each seeded model answered a Chat Completions
+    // request through this preset on 2026-12-21. The env reference derived from the id is
+    // ${HOPSCOTCH_API_KEY}.
+    id: "hopscotch",
+    label: "Hopscotch",
+    adapter: "openai-chat",
+    baseUrl: "https://api.hopscotchlabs.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://platform.hopscotchlabs.ai/keys",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "z-ai/glm-5.3",
+    models: [
+      "z-ai/glm-5.3", "google-aistudio/gemini-4-neon", "anthropic/claude-sonnet-5-5",
+    ],
+    modelReasoningEfforts: { "z-ai/glm-5.3": ZAI_GLM_53_REASONING_EFFORTS },
+    noTemperatureModels: ["anthropic/claude-sonnet-5-5"],
+    modelDiscovery: {
+      path: "models",
+      filter: { allOf: [{ path: ["uniblock", "endpoint_families"], containsAny: ["chat_completions"] }] },
+    },
+    note: "OpenAI-compatible LLM router with 500+ models at provider rate-card prices. Create an API key at platform.hopscotchlabs.ai/keys. Model ids are pinned as provider/model, for example z-ai/glm-5.3, the default. Live discovery lists the chat models your key can call; embedding, image, speech and video models are left out. Chat Completions only.",
   },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
