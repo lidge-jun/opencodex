@@ -281,6 +281,61 @@ against a genuinely hung proxy for every model routed through it, so prefer a la
 (for example `1800000` for thirty minutes) unless you specifically want no bound. A malformed value
 is dropped and opencode keeps its native default rather than failing to load.
 
+## Interrupted GPT streams
+
+An `upstream_reset` error containing `codex websocket stopped answering after the response started`
+comes from the upstream ChatGPT WebSocket. A peer that previously answered a ping stopped
+sending both response frames and pongs. Response frames count as activity even if later pongs
+are missing, so a response that continues streaming is not supposed to hit this watchdog.
+
+This is separate from OpenCode's header and chunk timeouts above. Increasing those settings
+does not change OCX's upstream liveness check.
+
+OCX ends the failed stream and lets the client decide whether to retry. It does not silently
+resend a request inside an already-started response. Native OpenCode 2.4.3 has been verified
+to retry this failure through the Responses provider: it sends the same main input in a new
+attempt, with the partial text belonging to the interrupted assistant message. A completed
+tool result stays in the client history when a later response is retried.
+
+If this happens repeatedly, inspect the network path between OCX and ChatGPT. You can also
+select HTTP/SSE for the canonical `openai` provider by merging this field into its existing
+configuration:
+
+```json
+{
+  "providers": {
+    "openai": {
+      "upstreamWebsocket": false
+    }
+  }
+}
+```
+
+This changes the upstream transport without changing the account or endpoint. Native mid-turn
+steering and injection require the upstream WebSocket and are unavailable with this setting.
+The client-facing `websockets` setting is separate. See
+[provider configuration](/reference/configuration/providers/).
+
+When reporting a stream failure, include the OCX and OpenCode versions, the model and transport,
+and the diagnostic fields `cause`, `frames`, `relayed`, `elapsed`, `pings` and `pongs`.
+Frame totals do not show when the last frame arrived; they cannot establish that data was still
+flowing when the connection failed.
+
+### Reproduce with the native client
+
+The opt-in regression harness runs an installed OpenCode binary against an actual OCX listener
+and a controllable local WebSocket server. It covers interrupted text, incomplete tool arguments,
+a completed harmless tool followed by a failed response, cancellation, and active streaming with
+missing pongs. The upstream model is a deterministic fixture; no real account is used.
+
+```bash
+OCX_TEST_OPENCODE_BIN=/absolute/path/to/opencode \
+  bun test tests/clients/opencode-interrupted-stream.test.ts
+```
+
+Set `OCX_TEST_STREAM_AUDIT` to a directory to retain the native output, request hashes and timing.
+The watchdog cases use real timers, so allow several minutes for the full opt-in run.
+
 ## Requirements
 
 opencode must be installed and on `PATH`:

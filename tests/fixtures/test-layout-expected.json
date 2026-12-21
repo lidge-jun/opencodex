@@ -1,4 +1,5 @@
 {
+  "opencode-interrupted-stream.test.ts": "clients",
   "anthropic-account-priority.test.ts": "adapters/anthropic",
   "cli-anthropic-account-priority.test.ts": "cli",
   "link-codex-routing.test.ts": "clients",
