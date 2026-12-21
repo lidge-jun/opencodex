@@ -1,3 +1,4 @@
+import { isCanonicalOpenAiAccountProvider } from "../providers/openai-forward-destination";
 import { normalizeJevQuotaTiers, type ResolvedJevQuotaTiers } from "./jev-quota-config";
 import {
   JEV_SESSION_PIN_TTL_MAX_MS,
@@ -509,6 +510,8 @@ export function comboConfigIssues(
         path: ["targets", i, "provider"],
         message: `targets[${i}].provider "${provider}" is a Codex account namespace, but provider "${OPENAI_CODEX_PROVIDER_ID}" is not configured`,
       });
+    } else if (namespaceAccountId !== undefined && (!providerRow || !isCanonicalOpenAiAccountProvider(providerRow))) {
+      issues.push({ path: ["targets", i, "provider"], message: `targets[${i}].provider "${provider}" requires the canonical OpenAI forward provider` });
     } else if (namespaceAccountId === undefined && !Object.hasOwn(providers, provider)) {
       issues.push({
         path: ["targets", i, "provider"],

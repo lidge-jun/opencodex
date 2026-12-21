@@ -117,7 +117,7 @@ Los alias cambian la solicitud de nombre público de los clientes; no cambian el
 
 ## Destinos con espacio de nombres de cuenta Codex
 
-El `provider` de un destino puede ser un selector configurado en `codexAccountNamespaces` en lugar de una clave física de proveedor. OpenCodex lo resuelve mediante el mismo propietario que la ruta directa `<selector>/<model>`: usa el proveedor canónico `openai` solo con la cuenta Codex almacenada asignada y envía el id de modelo nativo sin prefijo. Solo se aceptan ids nativos sin prefijo de la familia OpenAI, y el proveedor canónico `openai` debe estar configurado y habilitado.
+El `provider` de un destino puede ser un selector configurado en `codexAccountNamespaces` en lugar de una clave física de proveedor. OpenCodex lo resuelve mediante el mismo propietario que la ruta directa `<selector>/<model>`: usa el proveedor canónico `openai` solo con la cuenta Codex almacenada asignada y envía el id de modelo nativo sin prefijo. Solo se aceptan ids nativos sin prefijo de la familia OpenAI, y el proveedor canónico `openai` debe estar configurado y habilitado. La validación rechaza destinos con espacio de nombres si `openai` está configurado como proveedor de clave API u otro destino no canónico.
 
 ```json
 {

@@ -138,7 +138,7 @@ A target's `provider` may name a configured `codexAccountNamespaces` selector in
 physical provider key. OpenCodex resolves it through the same account owner as a direct
 `<selector>/<model>` route: the target uses the canonical `openai` provider with only the mapped
 stored Codex account and sends the bare native model id upstream. Only bare native OpenAI-family
-model ids are valid, and the canonical `openai` forward provider must be configured and enabled.
+model ids are valid, and the canonical `openai` forward provider must be configured and enabled. Validation rejects namespace targets when `openai` is configured as an API-key provider or another noncanonical destination.
 
 ```json
 {

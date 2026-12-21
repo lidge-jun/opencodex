@@ -1,3 +1,4 @@
+import { isCanonicalOpenAiAccountProvider } from "./providers/openai-forward-destination";
 import { isBareOpenAiFamilyModel } from "./codex/control-plane-models";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "./types";
 import { createHash } from "node:crypto";
@@ -546,12 +547,7 @@ function routeModelInternal(
       if (!provider || provider.disabled === true) {
         throw new NoEnabledOpenAiProviderError(nativeModelId);
       }
-      // Registry routing backfills an omitted authMode on the built-in OpenAI row to forward.
-      // Mirror only that default here; explicit non-forward modes still fail closed.
-      const providerForCanonicalCheck = provider.authMode === undefined
-        ? { ...provider, authMode: "forward" as const }
-        : provider;
-      if (!isCanonicalOpenAiForwardProvider(providerForCanonicalCheck)) {
+      if (!isCanonicalOpenAiAccountProvider(provider)) {
         throw new NoEnabledOpenAiProviderError(nativeModelId);
       }
       const accountQualified = resolveBlockedModelRedirect(config, modelId);

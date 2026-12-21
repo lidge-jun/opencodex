@@ -176,6 +176,14 @@ describe("combo target Codex account namespace validation", () => {
     expect(repeatedOrdinary.some(issue => issue.message.includes("duplicate combo target"))).toBe(true);
   });
 
+  test("rejects namespace targets when openai is a noncanonical API-key provider", () => {
+    const config = baseConfig();
+    config.providers.openai = { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key", apiKey: "fixture-key" };
+    const issues = comboConfigIssues("dual", config.combos!.dual, config.providers, { codexAccountNamespaces: config.codexAccountNamespaces });
+    expect(issues).toContainEqual(expect.objectContaining({ path: ["targets", 0, "provider"], message: expect.stringContaining("canonical OpenAI forward provider") }));
+    expect(configSchema.safeParse(config).success).toBe(false);
+  });
+
   test("an unknown namespace remains an unconfigured target", () => {
     const config = baseConfig();
     const issues = comboConfigIssues("bad", {
