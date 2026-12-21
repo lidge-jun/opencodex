@@ -1,6 +1,7 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tryAcquireTransientProbe, transientProbeDiagnostics, clearPoolRecoveryState } from "../../src/routing/probe-lease";
 import * as authContextModule from "../../src/codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
@@ -293,4 +294,26 @@ test("late pool search quota refusal cannot cool down a reauthenticated account"
   const result = await handleSearch(req, cfg, { model: "gpt-5", provider: "openai" });
   expect(result.status).toBe(429);
   expect(getCodexUpstreamHealth("sidecar-a")?.cooldownUntil ?? 0).toBe(0);
+});
+
+test("successful stored search settles the selected transient recovery trial", async () => {
+  clearPoolRecoveryState();
+  const resolve = authContextModule.resolveCodexAuthContext;
+  const hook = spyOn(authContextModule, "resolveCodexAuthContext").mockImplementation(async (...args) => {
+    const ctx = await resolve(...args);
+    if (ctx.kind !== "pool") throw new Error("expected a stored Pool account");
+    const lease = tryAcquireTransientProbe(ctx.accountId, Date.now());
+    if (!lease) throw new Error("expected a recovery trial");
+    return { ...ctx, transientProbe: { lease, affinityGeneration: ctx.generation } };
+  });
+  try {
+    const req = new Request("http://localhost/v1/alpha/search", {
+      method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+    });
+    expect((await handleSearch(req, config("pool", false), { model: "", provider: "" })).status).toBe(200);
+    expect(transientProbeDiagnostics("sidecar-a")).toMatchObject({ held: false, lastOutcome: "recovered" });
+  } finally {
+    hook.mockRestore();
+    clearPoolRecoveryState();
+  }
 });

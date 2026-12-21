@@ -163,7 +163,8 @@ export async function handleSearch(
       providerName: candidates[0]!.providerName, modelId: searchModel,
     });
     if (denial) {
-      if (getMainAccountHardLockStatus(config).state === "blocked") {
+      if (candidates[0]?.accountMode === "pool" && !(config.codexAccounts ?? []).some(account => !account.isMain)
+          && getMainAccountHardLockStatus(config).state === "blocked") {
         const alternative = await hardLockSearchAlternative(req, config, body, logCtx, admission, false);
         if (alternative) return alternative;
       }

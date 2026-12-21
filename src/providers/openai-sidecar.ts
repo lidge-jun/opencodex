@@ -13,6 +13,9 @@ import {
   type CodexAuthPolicyConfig,
 } from "../codex/auth-context";
 import { isCodexAccountGenerationLive } from "../codex/account-store";
+import { currentManualSelectionRevision, consumeManualPreference } from "../codex/routing/active-account";
+import { codexPoolKeyForScope, codexQuotaScopeForModel } from "../codex/routing/health-store";
+import { releaseTransientProbe } from "../routing/probe-lease";
 import { isMainHealthDispatchLive } from "../codex/main-account-cache";
 import { recordCodexUpstreamOutcome, type CodexUpstreamOutcome } from "../codex/routing";
 import { codexFailureWindowOutcomeMeta } from "../codex/routing/failure-window";
@@ -169,10 +172,19 @@ function recordSidecarOutcome(
     ? isCodexAccountGenerationLive(context.accountId, context.generation)
     : context.mainQuotaDispatch && isMainHealthDispatchLive(context.mainQuotaDispatch);
   if (!currentCredential) {
+    if (typeof outcome === "number" && outcome >= 200 && outcome < 300
+        && meta?.manualSelectionRevision === currentManualSelectionRevision()) {
+      consumeManualPreference(context.accountId, codexPoolKeyForScope(codexQuotaScopeForModel(meta?.modelId)));
+    }
     releaseCodexAuthContextProbeLease(context);
     return;
   }
-  recordCodexUpstreamOutcome(config, context.accountId, outcome, { ...meta, transientProbe: context.transientProbe });
+  let transientProbe = context.transientProbe;
+  if (transientProbe && context.kind === "pool" && transientProbe.affinityGeneration !== context.generation) {
+    releaseTransientProbe(transientProbe.lease);
+    transientProbe = undefined;
+  }
+  recordCodexUpstreamOutcome(config, context.accountId, outcome, { ...meta, transientProbe });
 }
 
 export async function resolveFirstUsableOpenAiSidecar(
@@ -187,6 +199,7 @@ export async function resolveFirstUsableOpenAiSidecar(
     signal?: AbortSignal;
   } = {},
 ): Promise<ResolvedOpenAiForwardSidecar | undefined> {
+  const manualSelectionRevision = currentManualSelectionRevision();
   const { exactAccount } = options;
   const policy = options.codexAuthPolicy ?? config;
   let callerBearerMayBeForwarded = true;
@@ -240,7 +253,7 @@ export async function resolveFirstUsableOpenAiSidecar(
             probeLeaseId: authContext.probeLeaseId,
             probeQuotaScope: authContext.probeQuotaScope,
             writerGeneration: authContext.writerGeneration,
-            ...windowMeta,
+            ...windowMeta, manualSelectionRevision,
             // 401/403 here is evidence about this exact stored credential; without the generation a
             // replacement inherits the quarantine (#2892 gap 4).
             ...(authContext.kind === "pool" ? { credentialGeneration: authContext.generation } : {}),
@@ -293,7 +306,7 @@ export async function resolveFirstUsableOpenAiSidecar(
               threadId: authContext.affinityKey,
               probeLeaseId: authContext.probeLeaseId,
               writerGeneration: authContext.writerGeneration,
-              ...windowMeta,
+              ...windowMeta, manualSelectionRevision,
               // Same fence as the exact-account recorder above (#2892 gap 4).
               ...(authContext.kind === "pool" ? { credentialGeneration: authContext.generation } : {}),
             },

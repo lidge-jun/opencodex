@@ -131,7 +131,7 @@ import {
 import { mayRebindAffinityForQuota } from "./routing/cache-affinity";
 import {
   clearAllManualPreferences,
-  consumeManualPreference,
+  consumeManualPreference, currentManualSelectionRevision,
   forgetManualPreference,
   forgetRoutingPreferencesOutside,
   forgetRuntimeActiveCodexAccount,
@@ -1309,7 +1309,9 @@ export function recordCodexUpstreamOutcome(
     noteCodexFailureWindowOutcome(config, accountId, false, now, meta);
     // The operator's one-shot is spent by a dispatch that actually worked, and only by that.
     // A failed lookup leaves it unspent so the intent survives the failure.
-    consumeManualPreference(accountId, codexPoolKeyForScope(quotaScope));
+    if (meta.manualSelectionRevision === undefined || meta.manualSelectionRevision === currentManualSelectionRevision()) {
+      consumeManualPreference(accountId, codexPoolKeyForScope(quotaScope));
+    }
     const scopedProbe = meta.probeQuotaScope
       ? scopedHealthFor(accountId, meta.probeQuotaScope)
       : undefined;
