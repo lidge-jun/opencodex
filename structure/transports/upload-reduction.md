@@ -15,6 +15,19 @@ Previously sent input items must match every field of the adapter-prepared input
 positions from acknowledged output use output-to-input normalization for provider-issued
 item IDs, status, selected turn metadata and empty content fields. Ciphertext, call IDs,
 nonempty content and tool arguments remain exact.
+For inline image, audio and video parts in messages and tool results, including
+computer screenshots, the comparison key replaces only base64 payloads larger than
+4 KiB. The shared data URL parser checks the encoding and media type. Bare audio
+requires a supported explicit format and the exact base64 spelling accepted by the
+audio parser. Other strings, the original URL header, format, detail and part order
+stay literal. The replacement starts with `#` outside JSON string quotes, so a
+caller-supplied string cannot impersonate it. It contains the encoded byte length
+and a full HMAC-SHA-256 under a random process-local key. Media equality relies on
+the MAC. A payload change, a different header or a different caller prevents reuse.
+The input size check discounts only the net bytes saved by these replacements.
+Completion charges the actual comparison keys, including acknowledged output,
+against both retention limits. The full frame, dispatch counters and retry data
+keep the original bytes. Disabling incremental uploads clears the key and prefixes.
 Existing stateful lanes, native controls and warmup frames retain their own ownership.
 Unknown, failed or incomplete completions cannot seed a future delta.
 Before any response activity, an unambiguous `previous_response_not_found` refusal of a
