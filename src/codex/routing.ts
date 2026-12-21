@@ -1,3 +1,4 @@
+import { isTransientOnlyAffinityBlock } from "./routing/transient-affinity-block";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import { clearIdleWindowSteering, pickIdleWindowAccount } from "./routing/idle-window";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
@@ -299,24 +300,6 @@ export function reconcileCodexRoutingHealth(context: GenerationContext): number 
  * capacity-first QUOTA routing; it says nothing about how a failure should be attributed, and
  * an operator who prefers capacity-first has not asked for three 503s to cost them a prefix.
  */
-function isTransientOnlyAffinityBlock(
-  config: OcxConfig,
-  entry: ThreadAffinityEntry,
-  now: number,
-  quotaScope?: CodexQuotaScope,
-  selectionOptions?: CodexAccountUsabilityOptions,
-): boolean {
-  if (!isThreadAffinityGenerationLive(entry)) return false;
-  if (hasUnrecoveredCodexQuotaRefusal(entry.accountId, quotaScope)) return false;
-  if (isCodexAccountPaused(config, entry.accountId)) return false;
-  if (isCodexAccountRotationExcluded(config, entry.accountId, now, selectionOptions)) return false;
-  if (!isCodexAccountUsable(config, entry.accountId, selectionOptions)) return false;
-  if (getCodexQuotaHealthSnapshot(entry.accountId, quotaScope, now) !== null) return false;
-  if (isCodexQuotaAvoided(entry.accountId, quotaScope, now)) return false;
-  return shouldFailover(config, entry.accountId, now)
-    || isCodexAccountSoftAvoided(entry.accountId, now)
-    || isCodexPoolRefreshCooling(entry.accountId, now);
-}
 
 /**
  * Is every pin this thread holds on the failing account past its hold window?
