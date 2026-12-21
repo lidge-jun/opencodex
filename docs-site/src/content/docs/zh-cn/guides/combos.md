@@ -88,6 +88,26 @@ modality 和 reasoning metadata；目标显式声明的限制仍然优先，因�
 `visibility: "hide"`，从而防止 Desktop 无视隐藏标记后把它们重新显示出来。账户限定的
 `main/gpt-5.6-sol` 仍是真实 OpenAI 路由。删除 combo 后，下次同步会恢复正常原生身份。
 
+## Codex 账户命名空间目标
+
+目标的 `provider` 可以填写 `codexAccountNamespaces` 中配置的选择器，而不是物理 provider 键。OpenCodex 通过直接 `<selector>/<model>` 路由相同的账户解析所有者解析它：目标使用规范的 `openai` provider，且只使用映射的已保存 Codex 账户，并将裸原生模型 ID 发往上流。只有裸原生 OpenAI 系列模型 ID 有效，并且规范的 `openai` provider 必须已配置并启用。
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+两个选择器可以把同一模型指向不同账户；重复校验会区分不同绑定，而普通重复的 `provider/model` 目标仍视为重复。若映射账户缺失、已删除、已暂停、额度耗尽、冷却中、需要重新认证或不可用，该目标会被视为不可用，只会故障切换到 combo 的其他目标，绝不会回退到默认账户或同一目标内的其他账户。解析出的账户在派发期间保持固定；修改映射从下一次请求生效；从已保存配置中移除选择器会使 combo 校验失败，加载器会像处理未配置的目标 provider 一样丢弃该 combo。物理 provider 目标保持原有行为。
+
 ## 选择策略
 
 无法保留强制 `tool_choice` 的目标会在发送前跳过；如果所有目标都不兼容，则返回说明该限制的错误。判断会考虑仅支持 `auto` 选择的 Chat 模型，以及 OpenAI 虚拟模型实际发送到上游的模型策略。直接 hosted/MCP 选择、`tool_search` 和无效选择值的处理范围请参阅[英文基准说明](/guides/combos/#failover-ordered-primary-and-backups)。

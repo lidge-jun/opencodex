@@ -143,6 +143,26 @@ satırını dürüstçe etiketleyin. Komboyu kaldırmak bir sonraki senkronizasy
 normal yerel yönlendirmeyi ve katalog kimliğini geri yükler.
 :::
 
+## Codex hesap ad alanı hedefleri
+
+Bir hedefin `provider` alanı fiziksel bir sağlayıcı anahtarı yerine `codexAccountNamespaces` içinde yapılandırılmış bir seçiciyi adlandırabilir. OpenCodex bunu doğrudan `<selector>/<model>` rotasıyla aynı hesap çözümleyicisi üzerinden çözer: hedef kanonik `openai` sağlayıcısını yalnızca eşlenen kayıtlı Codex hesabıyla kullanır ve yalın yerel model kimliğini yukarı akışa gönderir. Yalnızca yalın yerel OpenAI ailesi model kimlikleri geçerlidir ve kanonik `openai` sağlayıcısı yapılandırılmış ve etkin olmalıdır.
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+İki seçici aynı modeli farklı hesaplarda adresleyebilir; yinelenen doğrulama farklı bağlamaları ayırır, ancak normal tekrarlanan `provider/model` hedefleri yine yinelenen sayılır. Hesap eksik, kaldırılmış, duraklatılmış, tükenmiş, bekleme süresinde, yeniden kimlik doğrulama gerektiriyor veya kullanılamıyorsa hedef kullanılamaz sayılır ve yalnızca başka bir kombo hedefine yük devreder; varsayılan hesaba veya aynı hedef içindeki başka bir hesaba asla geçmez. Çözülen hesap gönderim boyunca sabit kalır; eşleme değişikliği sonraki istekte uygulanır; seçici kayıtlı yapılandırmadan kaldırılırsa kombo doğrulaması başarısız olur ve yükleyici, yapılandırılmamış herhangi bir hedef sağlayıcıda olduğu gibi bu komboyu düşürür. Fiziksel sağlayıcı hedefleri değişmez.
+
 ## Bir strateji seçin
 
 ### Yük Devretme (Failover): sıralı birincil ve yedekler

@@ -18,7 +18,7 @@
  */
 import { resolveInboundModel } from "../claude/inbound-model-options";
 import { getCombo, preservesPhysicalComboProvider, resolveComboId } from "../combos";
-import { captureRouteStaticPolicy, routeConcreteModel, routeModel, type RouteResult } from "../router";
+import { captureRouteStaticPolicy, routeComboTargetModel, routeModel, type RouteResult } from "../router";
 import { getRoutingProfile, POLICY_NAMESPACE, resolvePolicyProfileId } from "../routing/profile";
 import { resolveWireProtocolOverride } from "../server/adapter-resolve";
 import { nativeChatDeclineReason } from "../server/chat-native-eligibility";
@@ -50,7 +50,7 @@ function concreteRoutes(config: OcxConfig, targets: readonly { provider: string;
   const routes: RouteResult[] = [];
   for (const target of targets) {
     try {
-      routes.push(routeConcreteModel(config, `${target.provider}/${target.model}`));
+      routes.push(routeComboTargetModel(config, target));
     } catch {
       // An unconfigured or disabled target is skipped at dispatch time as well.
     }

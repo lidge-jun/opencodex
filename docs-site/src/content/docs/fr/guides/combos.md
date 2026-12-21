@@ -107,6 +107,26 @@ Les alias modifient le nom public demandé par les clients ; ils ne changent ni 
 sélecteurs concrets fournisseur/modèle qui le composent.
 :::
 
+## Cibles avec espace de noms de compte Codex
+
+Le `provider` d’une cible peut nommer un sélecteur configuré dans `codexAccountNamespaces` au lieu d’une clé de fournisseur physique. OpenCodex le résout comme la route directe `<selector>/<model>` : la cible utilise le fournisseur canonique `openai` avec uniquement le compte Codex stocké associé et envoie l’identifiant de modèle natif nu en amont. Seuls les identifiants natifs nus de la famille OpenAI sont acceptés, et le fournisseur canonique `openai` doit être configuré et activé.
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+Deux sélecteurs peuvent viser le même modèle sur des comptes différents ; la validation des doublons distingue les liaisons différentes, tandis que les cibles répétées `provider/model` ordinaires restent des doublons. Un compte absent, supprimé, en pause, épuisé, en refroidissement, en réauthentification ou inutilisable est considéré comme indisponible et ne bascule que vers une autre cible du combo, jamais vers le compte par défaut ni un autre compte à l’intérieur de la même cible. Le compte résolu reste épinglé pendant l’envoi ; une modification du mappage s’applique à la requête suivante ; supprimer le sélecteur de la configuration enregistrée fait échouer la validation du combo et le chargeur l’écarte, comme pour tout fournisseur de cible non configuré. Les cibles de fournisseur physique restent inchangées.
+
 ## Compatibilité avec la liste d’autorisation native de Codex Desktop
 
 Certaines versions de Codex Desktop appliquent une liste d’autorisation `available_models` réservée aux modèles natifs après que

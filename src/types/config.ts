@@ -1333,6 +1333,10 @@ export type OcxComboReasoningEffortMode = "strict" | "adaptive";
 export type OcxComboCooldownWaitPolicy = "before-last-resort";
 
 export interface OcxComboTarget {
+  /**
+   * Configured provider key, or a configured `codexAccountNamespaces` selector. A namespace
+   * target uses the canonical `openai` provider with that selector's fixed stored account.
+   */
   provider: string;
   model: string;
   /** Relative target weight for round-robin batches and random selection. Default 1; valid range 1..10000. */

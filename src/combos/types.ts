@@ -7,6 +7,9 @@ import {
 } from "./jev-session-pin-config";
 import { isCodexReasoningEffort, isDeclaredReasoningEffort } from "../reasoning-effort";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../codex/catalog/native-models";
+import { codexAccountNamespaceAccountId } from "../codex/account-namespace-match";
+import { isBareOpenAiFamilyModel } from "../codex/control-plane-models";
+import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import { isComboSpeedTiers } from "../types/combo-speed-tier";
 import type { OcxComboCapabilityPolicy, OcxComboConfig, OcxComboContextWindowPolicy, OcxComboCooldownWaitPolicy, OcxComboDefaultEffort, OcxComboDefaultEffortMode, OcxComboJevEffortMode, OcxComboOnUnservable, OcxComboReasoningEffortMode, OcxComboSpeedTier, OcxComboStrategy, OcxComboTarget, OcxProviderConfig } from "../types";
 import { normalizeComboContextWindowPolicy } from "./capability-policy";
@@ -176,6 +179,8 @@ export interface ComboValidationOptions {
   requireUsableDecisionService?: boolean;
   /** Full combos map for alias uniqueness checks; omitted during early config load. */
   combos?: Record<string, OcxComboConfig>;
+  /** Configured Codex account selectors accepted as combo target providers. */
+  codexAccountNamespaces?: Record<string, string>;
   /** Ingress selector grammar, injected so combo validation never imports server routing. */
   normalizeDecisionModel?: (model: string) => string;
   /** Combo being renamed — its stored alias is excluded from uniqueness checks. */
@@ -492,28 +497,42 @@ export function comboConfigIssues(
     const target = rawTarget as Record<string, unknown>;
     const provider = typeof target.provider === "string" ? target.provider.trim() : "";
     const model = typeof target.model === "string" ? target.model.trim() : "";
+    const namespaceAccountId = codexAccountNamespaceAccountId(options.codexAccountNamespaces, provider);
+    const providerRow = namespaceAccountId !== undefined
+      ? providers[OPENAI_CODEX_PROVIDER_ID]
+      : Object.hasOwn(providers, provider) ? providers[provider] : undefined;
 
     if (!provider) {
       issues.push({ path: ["targets", i, "provider"], message: `targets[${i}].provider is required` });
-    } else if (!Object.hasOwn(providers, provider)) {
+    } else if (namespaceAccountId !== undefined && !Object.hasOwn(providers, OPENAI_CODEX_PROVIDER_ID)) {
+      issues.push({
+        path: ["targets", i, "provider"],
+        message: `targets[${i}].provider "${provider}" is a Codex account namespace, but provider "${OPENAI_CODEX_PROVIDER_ID}" is not configured`,
+      });
+    } else if (namespaceAccountId === undefined && !Object.hasOwn(providers, provider)) {
       issues.push({
         path: ["targets", i, "provider"],
         message: `targets[${i}].provider "${provider}" is not configured`,
       });
-    } else if (providers[provider]?.adapter === "jev-decision") {
+    } else if (providerRow?.adapter === "jev-decision") {
       issues.push({
         path: ["targets", i, "provider"],
         message: `targets[${i}].provider "${provider}" is a decision service and cannot be a model target`,
       });
     } else {
       configuredProviderCount += 1;
-      if (providers[provider]?.disabled !== true) enabledProviderCount += 1;
+      if (providerRow?.disabled !== true) enabledProviderCount += 1;
     }
 
     if (!model) {
       issues.push({ path: ["targets", i, "model"], message: `targets[${i}].model is required` });
+    } else if (namespaceAccountId !== undefined && !isBareOpenAiFamilyModel(model)) {
+      issues.push({
+        path: ["targets", i, "model"],
+        message: `targets[${i}].model must be a native OpenAI model id when targets[${i}].provider is a Codex account namespace`,
+      });
     }
-    if (provider && model && providers[provider]?.embeddingModels?.includes(model)) {
+    if (provider && model && providerRow?.embeddingModels?.includes(model)) {
       issues.push({
         path: ["targets", i, "model"],
         message: `targets[${i}].model is an embedding model and cannot be a combo target`,
@@ -591,10 +610,16 @@ export function comboConfigIssues(
 
     if (provider && model) {
       const key = targetKey({ provider, model });
-      if (seen.has(key)) {
+      // Two explicit account bindings for the same model are distinct targets; the same
+      // resolved account (including two aliases of it) is still a duplicate, while ordinary
+      // repeated provider/model targets keep their original duplicate rule.
+      const duplicateKey = namespaceAccountId !== undefined
+        ? `${OPENAI_CODEX_PROVIDER_ID}/${model}\u0000account:${namespaceAccountId}`
+        : key;
+      if (seen.has(duplicateKey)) {
         issues.push({ path: ["targets", i], message: `duplicate combo target "${key}"` });
       } else {
-        seen.add(key);
+        seen.add(duplicateKey);
       }
     }
   }
@@ -699,8 +724,16 @@ export function lexicalDecisionModelBase(model: string, cursorEffortRows: boolea
  * Whether removing `provider` would leave this stored combo invalid: a target uses it, or the
  * combo names it as its JEV decision service. The canonical `jev` id stays valid without a row.
  */
-export function comboDependsOnProvider(combo: OcxComboConfig, provider: string): boolean {
+export function comboDependsOnProvider(
+  combo: OcxComboConfig,
+  provider: string,
+  codexAccountNamespaces?: Record<string, string>,
+): boolean {
   if (combo.targets.some(target => target.provider === provider)) return true;
+  if (provider === OPENAI_CODEX_PROVIDER_ID
+    && combo.targets.some(target => codexAccountNamespaceAccountId(codexAccountNamespaces, target.provider) !== undefined)) {
+    return true;
+  }
   if (typeof combo.decisionModel === "string" && combo.decisionModel.trim().startsWith(`${provider}/`)) return true;
   const decisionProvider = typeof combo.decisionProvider === "string" ? combo.decisionProvider.trim() : "";
   return decisionProvider === provider && provider !== CANONICAL_JEV_DECISION_PROVIDER;

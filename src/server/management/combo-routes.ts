@@ -253,15 +253,17 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       if (selectors.length > 64 || selectors.some(selector => selector.length > 512)) {
         return jsonResponse({ error: "Too many or oversized fallback targets" }, 400);
       }
-      const { routeConcreteModel } = await import("../../router");
+      const { routeComboTargetModel } = await import("../../router");
+      const { resolveComboTargetProvider } = await import("../../combos/target-provider");
       const { comboTargetRequiresConsent } = await import("../responses/combo-admission-snapshot");
       const routes = Object.fromEntries([...new Set(selectors)].map(selector => {
         const slash = selector.indexOf("/");
         const provider = selector.slice(0, slash);
         const model = selector.slice(slash + 1);
-        if (slash < 1 || !model || !Object.hasOwn(config.providers, provider) || config.providers[provider]?.disabled) return [selector, null];
+        const resolved = resolveComboTargetProvider(config, { provider });
+        if (slash < 1 || !model || !resolved.provider || resolved.provider.disabled) return [selector, null];
         try {
-          const route = routeConcreteModel(config, selector);
+          const route = routeComboTargetModel(config, { provider, model });
           return [selector, {
             provider: route.providerName, model: route.modelId,
             requiresConsent: comboTargetRequiresConsent(config, { provider, model }, true, route),
@@ -487,6 +489,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       requireEnabledTarget: true,
       requireUsableDecisionService: true,
       combos: nextCombos,
+      codexAccountNamespaces: config.codexAccountNamespaces,
       excludeComboId: sourceId,
       normalizeDecisionModel: (model: string) => normalizeDecisionModelSelector(prospectiveConfig, model),
     };
@@ -501,6 +504,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       if (typeof combo.decisionModel !== "string") continue;
       const issue = otherId === id ? undefined : comboConfigIssues(otherId, combo, config.providers, {
         combos: nextCombos,
+        codexAccountNamespaces: config.codexAccountNamespaces,
         normalizeDecisionModel: validationOptions.normalizeDecisionModel,
       }).find(issue => issue.path[0] === "decisionModel");
       const routeError = issue?.message ?? decisionModelRouteError(prospectiveConfig, otherId, combo.decisionModel);

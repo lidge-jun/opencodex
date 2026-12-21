@@ -132,6 +132,38 @@ Aliases change the public name clients request; they do not change the combo's s
 concrete provider/model selectors behind it.
 :::
 
+## Codex account namespace targets
+
+A target's `provider` may name a configured `codexAccountNamespaces` selector instead of a
+physical provider key. OpenCodex resolves it through the same account owner as a direct
+`<selector>/<model>` route: the target uses the canonical `openai` provider with only the mapped
+stored Codex account and sends the bare native model id upstream. Only bare native OpenAI-family
+model ids are valid, and the canonical `openai` forward provider must be configured and enabled.
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+The same target shape works with the CLI `--targets-file`, the management API and `config.json`.
+Two selectors can address the same model on different accounts; duplicate validation separates
+different bindings while repeated ordinary `provider/model` targets stay duplicates. A binding
+whose account is missing, removed, paused, spent, cooling, reauthenticating or otherwise unusable
+is treated as unavailable and fails over only to another combo target, never to the default
+account or another account inside the same target. The resolved account stays pinned through
+dispatch. Changing a namespace mapping applies to the next request. Removing the selector from
+saved configuration fails combo validation and the loader drops that combo, as with any
+unconfigured target provider. Physical-provider targets keep their existing behavior.
+
 ## Compaction after switching combos
 
 When a client compacts using a bare model name after switching combos, opencodex can recall the
