@@ -210,6 +210,7 @@ async function readRequestBodyBytesBoxCapped(
   body: ReadableStream<Uint8Array> | null,
   maxBytes: number,
   signal?: AbortSignal,
+  largeJsonLength?: number,
 ): Promise<{ bytes: Uint8Array | undefined }> {
   if (signal?.aborted) {
     cancelStreamWithoutWaiting(body, signal.reason);
@@ -221,6 +222,10 @@ async function readRequestBodyBytesBoxCapped(
   // Keep one geometric buffer instead of one object per transport chunk. A
   // hostile peer can fragment a bounded payload into arbitrarily many chunks.
   let retained = new Uint8Array(Math.min(maxBytes, 64 * 1024));
+  // Limit virtual reservations even if the client lies. Larger bodies still
+  // use the ordinary geometric reader and the same configured byte limit.
+  let reserve = largeJsonLength !== undefined && largeJsonLength <= 16 * 1024 * 1024
+    && typeof ArrayBuffer.prototype.resize === "function" ? largeJsonLength : 0;
   let retainedBytes = 0;
   let aborted = false;
   let abortReason: unknown;
@@ -247,6 +252,10 @@ async function readRequestBodyBytesBoxCapped(
       // original abort reason instead of misclassifying that as a clean body.
       if (aborted) throw abortReason;
       if (done) {
+        // JSON consumes the view locally. Multipart callers still get an exact backing buffer.
+        if (largeJsonLength !== undefined && retainedBytes >= 2 * 1024 * 1024) {
+          return { bytes: retained.subarray(0, retainedBytes) };
+        }
         return {
           bytes: retainedBytes === retained.byteLength
             ? retained
@@ -263,9 +272,25 @@ async function readRequestBodyBytesBoxCapped(
 
       const required = retainedBytes + value.byteLength;
       if (required > retained.byteLength) {
-        const grown = new Uint8Array(Math.min(maxBytes, Math.max(retained.byteLength * 2, required)));
-        grown.set(retained.subarray(0, retainedBytes));
-        retained = grown;
+        // For large JSON streams, commit pages as data arrives. Never trust a
+        // declared length as proof of bytes received or as an admission limit.
+        const capacity = Math.min(maxBytes, Math.max(retained.byteLength * 2, required));
+        if (retained.buffer.resizable && required <= retained.buffer.maxByteLength) {
+          retained.buffer.resize(Math.min(capacity, retained.buffer.maxByteLength));
+        } else {
+          let grown: Uint8Array<ArrayBuffer> | undefined;
+          if (reserve > capacity) {
+            try {
+              grown = new Uint8Array(new ArrayBuffer(capacity, { maxByteLength: reserve }));
+            } catch (error) {
+              if (!(error instanceof RangeError)) throw error;
+            }
+          }
+          reserve = 0;
+          grown ??= new Uint8Array(capacity);
+          grown.set(retained.subarray(0, retainedBytes));
+          retained = grown;
+        }
       }
       retained.set(value, retainedBytes);
       retainedBytes = required;
@@ -355,7 +380,9 @@ export async function readBoundedJsonRequestBody(
     : undefined;
   let rawBox: { bytes: Uint8Array | undefined };
   try {
-    rawBox = await readRequestBodyBytesBoxCapped(req.body, maxBytes, options?.signal ?? req.signal);
+    const largeJsonLength = declaredLength !== null && Number.isSafeInteger(declaredLength)
+      && declaredLength >= 2 * 1024 * 1024 ? declaredLength : undefined;
+    rawBox = await readRequestBodyBytesBoxCapped(req.body, maxBytes, options?.signal ?? req.signal, largeJsonLength);
   } finally {
     releaseReservation?.();
   }
