@@ -174,7 +174,7 @@ describe("Codex catalog restore", () => {
       const slug = "gpt-5.6-sol";
       const catalog = { models: [{ slug, opencodex_catalog_kind: "combo-native-alias-v1", visibility: "list" }] };
       const config = { ...loadConfig(), runtimeRole: "hub", omitDisabledNativeModels: true,
-        combos: { saved: { alias: slug, nativeAlias: true, targets: [] } } };
+        providers: { ...loadConfig().providers, vendor: {} }, combos: { saved: { alias: slug, nativeAlias: true, targets: [{ provider: "vendor", model: "a" }] } } };
       const disabled = { ...config, disabledModels: ["combo/saved"] };
       const renamed = { ...disabled, combos: { other: config.combos.saved } };
       const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
@@ -185,6 +185,23 @@ describe("Codex catalog restore", () => {
     `);
     expect(projected.status).toBe(0);
     expect(JSON.parse(projected.stdout)).toEqual([["gpt-5.6-sol"], [], ["gpt-5.6-sol"], true, ["gpt-5.6-sol"], []]);
+  });
+
+  test("preserved rows follow current provider selections and available combo targets", () => {
+    const projected = runScript(codexHome, opencodexHome, `
+      import { loadConfig } from "./src/config";
+      import { projectHubDiscoveries, catalogProjectionKey } from "./src/server/catalog-download";
+      const config = { ...loadConfig(), runtimeRole: "hub", providers: { vendor: {} },
+        combos: { saved: { targets: [{ provider: "vendor", model: "a/b" }] } } };
+      const catalog = { models: [{ slug: "vendor/a-b" }, { slug: "vendor/c" },
+        { slug: "combo/saved", opencodex_routed_origin: "combo-v1" }] };
+      const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
+      const selected = { ...config, providers: { vendor: { selectedModels: ["a/b"] } } };
+      console.log(JSON.stringify([rows(selected), rows({ ...config, providers: { vendor: { disabled: true } } }),
+        catalogProjectionKey(config) !== catalogProjectionKey(selected)]));
+    `);
+    expect(projected.status, projected.stderr).toBe(0);
+    expect(JSON.parse(projected.stdout)).toEqual([["vendor/a-b", "combo/saved"], [], true]);
   });
 
   test("hub preserves an enabled physical combo provider", () => {

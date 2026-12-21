@@ -2,6 +2,7 @@ import { comboDisabledModelSelectors, comboPublicModelId, preservesPhysicalCombo
 import { hasComboRoutedOriginMarker, hasOcxComboAuthorship } from "../codex/catalog/ownership";
 import { visibleAccountReplacementNatives, restoreAccountHiddenBareNatives } from "../codex/catalog/account-replacement-visibility";
 import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omission";
+import { initialModelSelectionPending } from "../providers/initial-model-selection";
 import { configuredProviderModelIds } from "../codex/catalog/provider-models";
 import { routedSlug, slugEquivalenceKey } from "../providers/slug-codec";
 import { isRoutedCatalogEntry } from "../codex/catalog/auto-review";
@@ -52,6 +53,7 @@ function staticPhysicalComboSlugs(config: OcxConfig): string[] | undefined {
 function enabledComboSlugs(config: OcxConfig): string[] {
   const disabled = new Set((config.disabledModels ?? []).map(slugEquivalenceKey));
   return Object.entries(config.combos ?? {})
+    .filter(([, combo]) => combo.targets.some(target => Object.hasOwn(config.providers, target.provider) && !config.providers[target.provider]!.disabled))
     .filter(([id, combo]) => !comboDisabledModelSelectors(id, combo).some(key => disabled.has(slugEquivalenceKey(key))))
     .map(([id, combo]) => comboPublicModelId(id, combo)).sort();
 }
@@ -60,7 +62,7 @@ function enabledComboSlugs(config: OcxConfig): string[] {
 export function catalogProjectionKey(config: OcxConfig): string {
   if (config.runtimeRole !== "hub") return "persisted";
   return JSON.stringify(["hub", discoveredNativeModelsGeneration(), nativeContextLimits(config),
-    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), Object.keys(config.providers).sort(), enabledComboSlugs(config), preservesPhysicalComboProvider(config), staticPhysicalComboSlugs(config),
+    config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), Object.keys(config.providers).sort().map(name => [name, config.providers[name]!.selectedModels, initialModelSelectionPending(config.providers[name])]), enabledComboSlugs(config), preservesPhysicalComboProvider(config), staticPhysicalComboSlugs(config),
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
     config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
@@ -121,6 +123,9 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
   const eligibleSelectors = new Set(selectors);
   const disabledProviders = new Set(disabledProviderNames(config));
+  const selectedByProvider = new Map(Object.entries(config.providers).flatMap(([name, provider]) =>
+    provider.selectedModels?.length
+      ? [[name, new Set(provider.selectedModels.map(id => slugEquivalenceKey(routedSlug(name, id))))] as const] : []));
   const physicalCombo = preservesPhysicalComboProvider(config);
   const staticSlugs = staticPhysicalComboSlugs(config);
   const physicalRoster = staticSlugs && new Set(staticSlugs);
@@ -145,6 +150,10 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
       return [{ ...entry, visibility: hidden ? "hide" : "list" }];
     }
     if (isOcxAuthoredRoutedEntry(entry) && !Object.hasOwn(config.providers, owner)) return [];
+    if (slug.includes("/")) {
+      const allowed = selectedByProvider.get(owner);
+      if (initialModelSelectionPending(config.providers[owner]) || (allowed && !allowed.has(slugEquivalenceKey(slug)))) return [];
+    }
     return native === undefined && isRoutedCatalogEntry(entry) && (disabled.has(slugEquivalenceKey(slug))
       || (slug.includes("/") && disabledProviders.has(owner))) ? [] : [entry];
   });
