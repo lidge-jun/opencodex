@@ -5,7 +5,8 @@ import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omissi
 import { initialModelSelectionPending } from "../providers/initial-model-selection";
 import { projectAntigravitySelectedModels } from "../providers/antigravity-effort-families";
 import { discoveredAntigravityFamilyRows } from "../providers/antigravity-models";
-import { effectiveGoogleMode } from "../providers/registry";
+import { effectiveGoogleMode, getProviderRegistryEntry, providerMatchesRegistryTransport } from "../providers/registry";
+import { OPENAI_API_PROVIDER_ID } from "../providers/openai-tiers";
 import { isEffectiveCodexReserve } from "../codex/loopback-target";
 import { codexAccountNamespaceEntries, isMainCodexAccountTarget } from "../codex/account-namespaces";
 import { isReserveCatalogProjection } from "../codex/catalog/reserve";
@@ -88,11 +89,14 @@ function backedUpNativeSlugs(config: OcxConfig): string[] {
 function staticProviderSlugs(config: OcxConfig, name: string): string[] | undefined {
   const provider = config.providers[name];
   // Kiro's static roster also includes per-account observations unavailable on this read.
-  if (!provider || name === "kiro" || (provider.liveModels === true && provider.adapter !== "vibe-acp")) return undefined;
+  if (!provider || name === "kiro") return undefined;
   const enriched = structuredClone({ ...provider, fetch: undefined });
   enrichProviderFromRegistry(name, enriched);
   if (enriched.liveModels !== false && enriched.adapter !== "vibe-acp") return undefined;
   const ids = new Set(configuredProviderModelIds(enriched));
+  if (name === OPENAI_API_PROVIDER_ID && providerMatchesRegistryTransport(name, enriched)) {
+    for (const id of getProviderRegistryEntry(name)?.models ?? []) ids.add(id);
+  }
   for (const model of config.customModels ?? []) {
     if (model.provider === name) ids.add(model.modelId);
   }

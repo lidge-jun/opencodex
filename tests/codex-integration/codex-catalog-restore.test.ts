@@ -250,6 +250,25 @@ describe("Codex catalog restore", () => {
     expect(JSON.parse(result.stdout)).toEqual([true, false, false, true, true]);
   });
 
+  test("retained provider rosters use registry transport and effective discovery mode", () => {
+    const result = runScript(codexHome, opencodexHome, `
+      import { loadConfig } from "./src/config";
+      import { getProviderRegistryEntry } from "./src/providers/registry";
+      import { projectHubDiscoveries } from "./src/server/catalog-download";
+      function rows(name, liveModels, id) {
+        const registry = getProviderRegistryEntry(name);
+        const cfg = { ...loadConfig(), runtimeRole: "hub", providers: {
+          [name]: { adapter: registry.adapter, baseUrl: registry.baseUrl, models: [registry.models[0]], liveModels } } };
+        const catalog = {models: [{slug: name + "/" + id, description: "Routed via opencodex → " + name + " (" + id + ")."}]};
+        return projectHubDiscoveries(catalog, cfg).models.some(row => row.slug === catalog.models[0].slug);
+      }
+      console.log(JSON.stringify([rows("cline-pass", true, "retired-model"),
+        rows("openai-apikey", false, getProviderRegistryEntry("openai-apikey").models[1])]));
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual([false, true]);
+  });
+
   test("disabling a retained reviewer clears its root stamp from the downloaded catalog", () => {
     const result = runScript(codexHome, opencodexHome, `
       import { loadConfig } from "./src/config";
