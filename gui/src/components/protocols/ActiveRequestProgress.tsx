@@ -135,6 +135,69 @@ function finalRowSummary(value: unknown, requestId: string): FinalRowSummary | u
   return { status: row.status, clientDelivery: row.clientDelivery };
 }
 
+interface LiveRequestPollHandlers {
+  onStale: (stale: boolean) => void;
+  onLive: (snapshot: ClientDeliveryLiveSnapshot) => void;
+  onFinished: (row: FinalRowSummary) => void;
+  onUnavailable: () => void;
+}
+
+/**
+ * Poll one live request until its final row appears. The returned cleanup owns every
+ * allocation (in-flight fetch, its timeout and the next poll timer).
+ */
+function startLiveRequestPolling(apiBase: string, requestId: string, handlers: LiveRequestPollHandlers): () => void {
+  let cancelled = false;
+  let stopped = false;
+  let timer: ReturnType<typeof setTimeout> | undefined;
+  let requestTimeout: ReturnType<typeof setTimeout> | undefined;
+  let controller: AbortController | undefined;
+  const poll = async () => {
+    controller = new AbortController();
+    const currentController = controller;
+    requestTimeout = setTimeout(() => currentController.abort(), LIVE_REQUEST_TIMEOUT_MS);
+    try {
+      const response = await fetch(clientDeliveryLiveRequestUrl(apiBase, requestId), { signal: currentController.signal });
+      if (!response.ok) throw new Error(`${response.status}`);
+      const body = await response.json() as { active?: unknown; logs?: unknown };
+      if (cancelled) return;
+      handlers.onStale(false);
+      const live = Array.isArray(body.active)
+        ? body.active
+          .map(normalizeClientDeliveryLiveSnapshot)
+          .find((item): item is ClientDeliveryLiveSnapshot =>
+            item !== undefined && item.requestId === requestId)
+        : undefined;
+      const finished = Array.isArray(body.logs)
+        ? body.logs
+          .map(value => finalRowSummary(value, requestId))
+          .find((item): item is FinalRowSummary => item !== undefined)
+        : undefined;
+      if (live) handlers.onLive(live);
+      if (finished) {
+        handlers.onFinished(finished);
+        stopped = true;
+        return;
+      }
+      if (!live) handlers.onUnavailable();
+    } catch {
+      // A failed poll keeps the last observed snapshot and marks it stale.
+      if (!cancelled) handlers.onStale(true);
+    } finally {
+      clearTimeout(requestTimeout);
+      if (!cancelled && !stopped) timer = setTimeout(poll, LIVE_REQUEST_POLL_MS);
+    }
+  };
+  void poll();
+  return () => {
+    cancelled = true;
+    controller?.abort();
+    if (requestTimeout !== undefined) clearTimeout(requestTimeout);
+    if (timer !== undefined) clearTimeout(timer);
+  };
+}
+
+
 /**
  * Live request detail (#9692): polls the existing authenticated `/api/logs` read surface for this
  * request id while it is active, then shows the final row's retained counters after completion.
@@ -161,58 +224,18 @@ export function ActiveRequestDetailDialog({
   }, []);
 
   const requestId = snapshot.requestId;
-  useEffect(() => {
-    let cancelled = false;
-    let stopped = false;
-    let timer: ReturnType<typeof setTimeout> | undefined;
-    let controller: AbortController | undefined;
-    const poll = async () => {
-      controller = new AbortController();
-      const currentController = controller;
-      const timeout = setTimeout(() => currentController.abort(), LIVE_REQUEST_TIMEOUT_MS);
-      try {
-        const response = await fetch(clientDeliveryLiveRequestUrl(apiBase, requestId), { signal: currentController.signal });
-        if (!response.ok) throw new Error(`${response.status}`);
-        const body = await response.json() as { active?: unknown; logs?: unknown };
-        if (cancelled) return;
-        setPollStale(false);
-        const live = Array.isArray(body.active)
-          ? body.active
-            .map(normalizeClientDeliveryLiveSnapshot)
-            .find((item): item is ClientDeliveryLiveSnapshot =>
-              item !== undefined && item.requestId === requestId)
-          : undefined;
-        const finished = Array.isArray(body.logs)
-          ? body.logs
-            .map(value => finalRowSummary(value, requestId))
-            .find((item): item is FinalRowSummary => item !== undefined)
-          : undefined;
-        if (live) {
-          setCurrent(live);
-          setUnavailable(false);
-        }
-        if (finished) {
-          setFinalRow(finished);
-          setUnavailable(false);
-          stopped = true;
-          return;
-        }
-        if (!live) setUnavailable(true);
-      } catch {
-        // A failed poll keeps the last observed snapshot and marks it stale.
-        if (!cancelled) setPollStale(true);
-      } finally {
-        clearTimeout(timeout);
-        if (!cancelled && !stopped) timer = setTimeout(poll, LIVE_REQUEST_POLL_MS);
-      }
-    };
-    void poll();
-    return () => {
-      cancelled = true;
-      controller?.abort();
-      if (timer !== undefined) clearTimeout(timer);
-    };
-  }, [apiBase, requestId]);
+  useEffect(() => startLiveRequestPolling(apiBase, requestId, {
+    onStale: setPollStale,
+    onLive: live => {
+      setCurrent(live);
+      setUnavailable(false);
+    },
+    onFinished: row => {
+      setFinalRow(row);
+      setUnavailable(false);
+    },
+    onUnavailable: () => setUnavailable(true),
+  }), [apiBase, requestId]);
 
   const finished = finalRow !== null;
   return (
