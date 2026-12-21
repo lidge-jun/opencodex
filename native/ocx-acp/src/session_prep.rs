@@ -231,8 +231,12 @@ pub(crate) async fn prepare_turn_process(
     let mut child = match ManagedChild::spawn(&spec) {
         Ok(c) => c,
         Err(_) => {
-            let _ = workspace.remove();
-            return Err(AcpError::failure(AcpFailureCode::Unavailable, None));
+            let detail = workspace
+                .remove_after_spawn_error()
+                .await
+                .err()
+                .map(|_| "workspace cleanup could not be confirmed after launch failed");
+            return Err(AcpError::failure(AcpFailureCode::Unavailable, detail));
         }
     };
     let Some(stdout) = child.take_stdout() else {
