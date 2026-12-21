@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { applyPersistentModeToSystem, decodeClaudePersistentSelector } from "../../src/claude/persistent-mode";
 import { buildAnthropicModelInfos } from "../../src/claude/model-info";
+import { renderAnthropicModelListing } from "../../src/server/index/anthropic-model-listing";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 const canonical: OcxProviderConfig = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
@@ -113,6 +114,27 @@ describe("Persistent texts for token counting", () => {
 });
 
 describe("Persistent discovery rows", () => {
+  test("listing excludes native Persistent when destination disables reasoning", async () => {
+    const noReasoning = { ...config, providers: { ...config.providers, openai: { ...canonical, noReasoningModels: ["gpt-6.3-astra"] } } } as OcxConfig;
+    const url = new URL("http://localhost/v1/models?ids=cli");
+    const response = await renderAnthropicModelListing({
+      req: new Request(url), url, policy: noReasoning, config: noReasoning,
+      desktopInputs: { nativeSlugs: ["gpt-6.3-astra"], routedModels: [], nativeContextCap: {} },
+      wantsDesktopConfig: false, canInstallAliases: () => false, fastEligible: () => false,
+    });
+    const payload = await response.json() as { data: Array<{ id: string }> };
+    const ids = payload.data.map(row => row.id);
+    expect(ids).toContain("ocx-claude-native--gpt-6.3-astra");
+    expect(ids).not.toContain("ocx-claude-native--gpt-6.3-astra--persistent");
+    const allowed = await renderAnthropicModelListing({
+      req: new Request(url), url, policy: config, config,
+      desktopInputs: { nativeSlugs: ["gpt-6.3-astra"], routedModels: [], nativeContextCap: {} },
+      wantsDesktopConfig: false, canInstallAliases: () => false, fastEligible: () => false,
+    });
+    const allowedPayload = await allowed.json() as { data: Array<{ id: string }> };
+    expect(allowedPayload.data.map(row => row.id)).toContain("ocx-claude-native--gpt-6.3-astra--persistent");
+  });
+
   test("list a Persistent sibling only for readable natives that support it", () => {
     const readable = buildAnthropicModelInfos(["gpt-6.3-astra", "gpt-6.2-sol"], [], undefined, "readable").map(info => info.id);
     expect(readable.filter(id => id.endsWith("--persistent"))).toEqual(["ocx-claude-native--gpt-6.3-astra--persistent"]);

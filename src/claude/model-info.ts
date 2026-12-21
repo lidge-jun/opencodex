@@ -161,6 +161,7 @@ export function buildAnthropicModelInfos(
   // Operator label for a routed row (`providers.<p>.modelDisplayNames`); undefined keeps the
   // raw-id label. Native rows never consult it, so a configured name cannot rename a native.
   routedDisplayName?: (model: CatalogModel) => string | undefined,
+  nativePersistentEligible?: (slug: string) => boolean,
 ): AnthropicModelInfo[] {
   const out: AnthropicModelInfo[] = [];
   const seen = new Set<string>();
@@ -273,7 +274,7 @@ export function buildAnthropicModelInfos(
     }
     // Readable only: the Claude ingress decodes the marker on readable ids, while a Desktop 3P
     // hash is registered per id and has no Persistent sibling to resolve.
-    if (idStyle === "readable" && nativeModelSupportsPersistent(slug)) {
+    if (idStyle === "readable" && nativeModelSupportsPersistent(slug) && (nativePersistentEligible?.(slug) ?? true)) {
       const persistent = pushPersistentVariant(info);
       if (persistent) push1mVariant(persistent, nativeWindow, nativeMaxInput);
     }
