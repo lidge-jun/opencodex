@@ -138,7 +138,8 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
     }
     const native = trustedAccountBoundNativeCatalogSlug(entry);
     const owner = slug.split("/", 1)[0]!;
-    if (native !== undefined && (!eligibleSelectors.has(owner) || RETIRED_NATIVE_OPENAI_MODELS.has(native))) return [];
+    if (RETIRED_NATIVE_OPENAI_MODELS.has(native ?? slug)) return [];
+    if (native !== undefined && !eligibleSelectors.has(owner)) return [];
     if (native !== undefined) {
       const hidden = disabled.has(slugEquivalenceKey(native)) || disabled.has(slugEquivalenceKey(slug));
       return [{ ...entry, visibility: hidden ? "hide" : "list" }];
@@ -164,7 +165,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
     return { ...catalog, models: omitDisabledNativeCatalogEntries(visibleRows, config) };
   }
   const slugs = shouldIncludeNativeOpenAi(config)
-    ? [...new Set([...discoveredNativeOpenAiModels(), ...retiredNativeAliases])].filter(slug => upstreamNativeEntry(slug) !== null).sort() : [];
+    ? [...new Set([...discoveredNativeOpenAiModels(), ...retiredNativeAliases])].filter(slug => !RETIRED_NATIVE_OPENAI_MODELS.has(slug) && upstreamNativeEntry(slug) !== null).sort() : [];
   if (slugs.length === 0) return finalize(retained);
   const entries = buildCatalogEntriesFromObservedState({
     template: null, gptSlugs: slugs, goModels: [], featured: config.subagentModels,

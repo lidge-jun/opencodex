@@ -416,6 +416,7 @@ class CatalogRestoreReenabled extends Error {
   result(): CodexNativeRestoreResult {
     const result = skippedRestoreEnvelope(true, this.message);
     result.artifacts.config = this.config;
+    if (this.config.retained) result.retainedCodexProviderTable = this.config.retained;
     return result;
   }
 }

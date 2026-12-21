@@ -130,7 +130,7 @@ describe("Codex catalog restore", () => {
       expect(JSON.parse(omitted.stdout).models.map((row: { slug: string }) => row.slug)).not.toContain(native.slug);
       const hidden = { slug: "gpt-6-astra", visibility: "hide", priority: 7 };
       const replacement = { slug: "work/gpt-6-astra", visibility: "list", opencodex_catalog_kind: "account-selector-v1" };
-      writeFileSync(catalogPath, JSON.stringify({ models: [...models, hidden, replacement, native, { ...native, slug: "work/gpt-5.4" }] }));
+      writeFileSync(catalogPath, JSON.stringify({ models: [...models, hidden, replacement, native, { ...native, slug: "work/gpt-5.4" }, { slug: "gpt-5.4", visibility: "list" }] }));
       const changed = runScript(codexHome, opencodexHome, `
         import { loadConfig } from "./src/config";
         import { serializePersistedCatalog, catalogProjectionKey } from "./src/server/catalog-download";
@@ -143,7 +143,7 @@ describe("Codex catalog restore", () => {
           JSON.parse((await serializePersistedCatalog(after)).body).models,
           JSON.parse((await serializePersistedCatalog({ ...after, disabledModels: ["gpt-6-astra"] })).body).models,
           JSON.parse((await serializePersistedCatalog({ ...config, codexAccountNamespaces: { personal: "@main" } })).body).models.find(row => row.slug === "gpt-6-astra").visibility,
-          JSON.parse((await serializePersistedCatalog(config)).body).models.some(row => row.slug === "work/gpt-5.4"),
+          JSON.parse((await serializePersistedCatalog(config)).body).models.some(row => ["work/gpt-5.4", "gpt-5.4"].includes(row.slug)),
           JSON.parse((await serializePersistedCatalog(config)).body).models.find(row => row.slug === "work/gpt-5").visibility,
           JSON.parse((await serializePersistedCatalog(config)).body).models.find(row => row.slug === "gpt-6-astra").visibility
         ]));
@@ -292,20 +292,32 @@ describe("Codex catalog restore", () => {
           throw Error("failed coordinator commit lost catalog recovery evidence");
         }
         const disabled = { ...config, clientIntegrations: { ...config.clientIntegrations, codex: false } };
+        const { Database } = require("bun:sqlite");
+        const { resolveCodexStateDbPath, CODEX_CONFIG_PATH } = require("./src/codex/paths");
+        const history = new Database(resolveCodexStateDbPath());
+        history.run("CREATE TABLE threads (rollout_path TEXT, model_provider TEXT, history_mode TEXT)");
+        history.run("INSERT INTO threads VALUES ('fixture','opencodex','paginated')");
+        history.close();
+        const injectedConfig = readFileSync(CODEX_CONFIG_PATH, "utf8");
+        if (!injectedConfig.includes("[model_providers.opencodex]")) {
+          require("node:fs").appendFileSync(CODEX_CONFIG_PATH, ["", "# Auto-injected by opencodex",
+            "[model_providers.opencodex]", 'name="OpenCodex"', 'base_url="http://127.0.0.1:10100/v1"',
+            'wire_api="responses"', ""].join(String.fromCharCode(10)));
+        }
         saveConfig(disabled);
         setBeforeCoordinatorCommitForTests(() => saveConfig({ ...config, clientIntegrations: { ...config.clientIntegrations, codex: true } }));
         try {
           const skipped = await restoreNativeCodexAsync({ revalidateDesiredState: true });
-          if (!skipped.success || !skipped.artifacts.config.changed || skipped.artifacts.catalog.state !== "skipped"
+          if (!skipped.success || !skipped.retainedCodexProviderTable?.followUp || !skipped.artifacts.config.changed || skipped.artifacts.catalog.state !== "skipped"
               || !saved.equals(readFileSync(target)) || !readFileSync(JOURNAL_PATH).length) throw Error(JSON.stringify(skipped));
         } finally { setBeforeCoordinatorCommitForTests(undefined); saveConfig(disabled); }
       }
       writeFileSync(target, "{");
       const restore = ${mode === "sync" ? "restoreNativeCodex" : "restoreNativeCodexAsync"};
-      const failed = await restore();
+      const failed = await restore({ removeProviderTable: true });
       if (failed.success || !failed.message.includes("catalog")) throw Error("expected failed custom cleanup");
       writeFileSync(target, saved);
-      const result = await restore();
+      const result = await restore({ removeProviderTable: true });
       console.log(JSON.stringify(result.artifacts.catalog));
     `);
     expect(stopped.status, stopped.stderr).toBe(0);
