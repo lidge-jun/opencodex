@@ -105,6 +105,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | Fireworks | `https://api.fireworks.ai/inference/v1` |
 | Moonshot (Kimi API) · Kimi (coding) | `https://api.moonshot.ai/v1` · `https://api.kimi.com/coding/v1` |
 | Morph (Ultra plan) | `https://api.morphllm.com/v1` |
+| SubQ (Subquadratic) | `https://api.subq.ai/v1` |
 | Hugging Face | `https://router.huggingface.co/v1` |
 | NVIDIA NIM | `https://integrate.api.nvidia.com/v1` |
 | Z.AI (GLM Coding) | `https://api.z.ai` — Responses at `/api/v1/responses` by default; Chat Completions at `/api/coding/paas/v4/chat/completions` per model through `modelAdapters` |
@@ -270,6 +271,23 @@ The preset uses Chat Completions and preserves vendor-prefixed model IDs, such a
 to Chat Completions entries. The public catalog cannot validate API keys.
 Requests to the preset destination carry the `X-AIMLAPI-Source` attribution header. It is removed
 when the preset is configured with another origin.
+
+**SubQ (Subquadratic)**, operated by Subquadratic Inc. under its [Terms](https://subq.ai/terms) and
+[Privacy Policy](https://subq.ai/privacy-policy), is an OpenAI-compatible API at
+`https://api.subq.ai/v1`. Create an [API key](https://console.subq.ai/api-keys), then select
+**SubQ (Subquadratic)** in `ocx init` or the dashboard's **Add provider** picker, or run
+`ocx provider add subq`. Provide the key directly or as `${SUBQ_API_KEY}`.
+The preset uses the `openai-responses` adapter by default and seeds `subq-savant-1.4` and its
+`subq-savant-latest` alias with a 4,000,000-token context window, text and image input, and
+`low`, `high`, and `max` reasoning efforts (default `high`). Savant always reasons and fixes
+`temperature` at `1`; the preset maps `none` and `minimal` to `low`, `medium` to `high`, and
+`xhigh` and `ultra` to `max`, and never sends `reasoning_effort: "none"` (the Chat wire also omits
+`temperature`; documented `top_p` and penalties remain forwarded). Live discovery reads
+authenticated `GET /v1/models` and hides decision-only `subq-snap` rows, which are served only at
+`POST /v1/systemone` and are not chat models. See the
+[model reference](https://docs.subq.ai/using-the-api/models/),
+[Responses API](https://docs.subq.ai/endpoints/responses-api/), and
+[Chat Completions API](https://docs.subq.ai/endpoints/chat-completions-api/).
 
 **cheapaimodel** is a pay-per-token API gateway for open-weight models (DeepSeek, GLM, Kimi) and
 Grok, operated by LINKOVA PTE. LTD. Create an [API key](https://console.cheapaimodel.ai/keys) on a

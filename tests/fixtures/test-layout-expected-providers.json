@@ -458,5 +458,6 @@
   "zed-openai-contract.test.ts": "providers",
   "zed-retained-budget.test.ts": "providers",
   "zhipu-bigmodel-provider.test.ts": "providers",
-  "zhipu-bigmodel-responses-quota.test.ts": "providers"
+  "zhipu-bigmodel-responses-quota.test.ts": "providers",
+  "subq-provider.test.ts": "providers"
 }

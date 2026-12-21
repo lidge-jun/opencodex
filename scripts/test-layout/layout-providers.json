@@ -124,5 +124,6 @@
   "volcengine-ark-plan-quota.test.ts": "providers",
   "opencode-go-deepseek-v4-pro.test.ts": "providers",
   "commandcode-provider-session.test.ts": "providers",
-  "provider-header-env-refs.test.ts": "providers"
+  "provider-header-env-refs.test.ts": "providers",
+  "subq-provider.test.ts": "providers"
 }

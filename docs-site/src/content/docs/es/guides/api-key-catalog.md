@@ -76,6 +76,7 @@ No inicia sesión en una cuenta de OpenDesign ni muestra las ventanas de cuota d
 | Fireworks | `https://api.fireworks.ai/inference/v1` |
 | Moonshot (Kimi API) · Kimi (coding) | `https://api.moonshot.ai/v1` · `https://api.kimi.com/coding/v1` |
 | Morph (Ultra plan) | `https://api.morphllm.com/v1` |
+| SubQ (Subquadratic) | `https://api.subq.ai/v1` |
 | Hugging Face | `https://router.huggingface.co/v1` |
 | NVIDIA NIM | `https://integrate.api.nvidia.com/v1` |
 | Z.AI (GLM Coding) | `https://api.z.ai` — Responses en `/api/v1/responses` de forma predeterminada; Chat Completions en `/api/coding/paas/v4/chat/completions` por modelo mediante `modelAdapters` |
@@ -659,6 +660,23 @@ La detección de modelos filtra el catálogo público de `GET /v1/models` para i
 Chat Completions. El catálogo público no permite validar las claves de API.
 Las solicitudes al destino del preajuste incluyen la cabecera de atribución `X-AIMLAPI-Source`.
 Esa cabecera se elimina si el preajuste se configura con otro origen.
+
+**SubQ (Subquadratic)**, operado por Subquadratic Inc. conforme a sus [Términos](https://subq.ai/terms) y
+[Política de privacidad](https://subq.ai/privacy-policy), es una API compatible con OpenAI en
+`https://api.subq.ai/v1`. Crea una [clave API](https://console.subq.ai/api-keys), selecciona
+**SubQ (Subquadratic)** en `ocx init` o en el selector **Añadir proveedor** del panel, o ejecuta
+`ocx provider add subq`. Introduce la clave directamente o como `${SUBQ_API_KEY}`.
+El preajuste usa el adaptador `openai-responses` de forma predeterminada y siembra `subq-savant-1.4` y su
+alias `subq-savant-latest` con una ventana de contexto de 4.000.000 de tokens, entrada de texto e imágenes y
+niveles de razonamiento `low`, `high` y `max` (`high` por defecto). Savant siempre razona y fija
+`temperature` en `1`; el preajuste asigna `none` y `minimal` a `low`, `medium` a `high`, y
+`xhigh` y `ultra` a `max`, y nunca envía `reasoning_effort: "none"` (el cable Chat también omite
+`temperature`; `top_p` y las penalizaciones documentadas se siguen reenviando). El descubrimiento en vivo lee
+`GET /v1/models` autenticado y oculta las filas `subq-snap` exclusivas de decisiones, que solo se sirven en
+`POST /v1/systemone` y no son modelos de chat. Consulta la
+[referencia de modelos](https://docs.subq.ai/using-the-api/models/),
+[API Responses](https://docs.subq.ai/endpoints/responses-api/) y
+[API Chat Completions](https://docs.subq.ai/endpoints/chat-completions-api/).
 
 **cheapaimodel** es una pasarela de pago por token para modelos abiertos DeepSeek, GLM y Kimi, y Grok, operada por LINKOVA PTE. LTD. Crea una [clave API](https://console.cheapaimodel.ai/keys) con saldo prepago USD y elige el preajuste en init/dashboard u `ocx provider add cheapaimodel`, con clave o `${CHEAPAIMODEL_API_KEY}`. Usa `https://api.cheapaimodel.ai/v1` y [Chat Completions](https://cheapaimodel.ai/docs/api/create-chat-completion) para todos los clientes, no sus rutas Responses/Messages. Descubre por [`GET /v1/models`](https://cheapaimodel.ai/docs/api/list-models), que devuelve 401 sin clave válida. Incluye `deepseek-v4-1-flash`, predeterminado, `glm-5.3`, `glm-5.3-flash`, `kimi-k3` y `grok-4.7`. GLM 5.3 es solo texto; sus imágenes van al sidecar. Kimi K3 usa muestreo propio y no recibe `temperature` ni `top_p`. Se aplican sus [términos](https://cheapaimodel.ai/terms) y [privacidad](https://cheapaimodel.ai/privacy).
 
