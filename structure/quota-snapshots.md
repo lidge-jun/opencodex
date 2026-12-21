@@ -29,7 +29,8 @@ Muse key-mint quota probes serialize by account: a caller with a replacement cre
 ## Codex short-window coverage
 
 An accepted WHAM observation can retain positive short-window absence alongside its quota.
-Pool evidence travels with the credential publication identity and original WHAM timestamp. A live
+Main evidence is process-local and bound to the observed Main credential generation; a replacement
+or disk hydration without a new WHAM observation makes coverage unknown. Pool evidence travels with the credential publication identity and original WHAM timestamp. A live
 pool response header without a short-window reading can update usage without replacing or renewing
 that evidence. A declared short window or a new WHAM observation with unknown topology drops the
 proof. Old snapshots without proof or a matching identity do not reduce expected coverage.
@@ -57,4 +58,4 @@ Atomic replacement and account identity checks stay with the existing writer and
 controlled timers: idle debounce, consecutive sustained-update windows, cancellation and
 home reset, removed rows, latest provider callbacks, and recovery after a failed write.
 
-A successful current-credential pool WHAM observation with no usable quota or credits retracts prior short-window absence evidence while retaining last-known usage. Prefetched provider reports revalidate that evidence against the current observation before aggregation.
+A successful current-credential Main or pool WHAM observation with no usable quota or credits retracts prior short-window absence evidence while retaining last-known usage. Prefetched provider reports revalidate that evidence against the current observation before aggregation.

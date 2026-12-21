@@ -11,7 +11,7 @@ import { codexPlanKey, isThirtyDayOnlyCodexPlan } from "./plan";
 import { stampCodexQuotaUsageObservation } from "./quota-observation-freshness";
 import { observeCodexLowQuota } from "./low-quota-observer";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
-import { getObservedMainQuotaIdentityKey, mainDecisionQuotaWriterGeneration, isMainQuotaWriterLive, type MainQuotaWriter } from "./main-account-cache";
+import { getObservedMainQuotaIdentityKey, getMainQuotaCredentialGeneration, mainDecisionQuotaWriterGeneration, isMainQuotaWriterLive, type MainQuotaWriter } from "./main-account-cache";
 import { observeMainHardLockOverrideReading, type MainHardLockResetEvidence } from "./main-account-hard-lock-override";
 
 import { CodexQuotaHistory, QUOTA_HISTORY_LIMITS, type QuotaHistoryWindow, type ReadonlyQuotaHistorySample } from "./quota-history";
@@ -111,6 +111,7 @@ function shortOnlyProofIsLive(accountId: string, proof: ShortOnlyProof): boolean
     : proof.poolIdentity !== undefined && poolQuotaHistoryIdentity(accountId) === proof.poolIdentity;
 }
 const poolShortWindowEvidence = new WeakMap<StoredAccountQuota, PoolShortWindowEvidence>();
+const mainShortWindowEvidence = new WeakMap<StoredAccountQuota, number>();
 const quotaHistory = new CodexQuotaHistory();
 let lastReconciledGeneration = 0;
 let liveAccountIds = new Set<string>();
@@ -466,7 +467,7 @@ export function setAccountQuotaFromParsed(
   if (!quota || (!snapshotHasUsage(quota) && !snapshotHasCredits(quota))) {
     // A complete WHAM read with no usable figures still supersedes absence proof.
     // Keep the last usable usage without retaining its topology assertion.
-    if (wham && mayRevokeTopology && !isMain) {
+    if (wham && mayRevokeTopology) {
       hydrateAccountQuotasFromDisk();
       const previous = accountQuota.get(accountId);
       if (previous?.shortWindowAbsent === true) {
@@ -525,6 +526,9 @@ export function setAccountQuotaFromParsed(
       next.shortWindowAbsent = true;
       poolShortWindowEvidence.set(next, evidence);
     }
+  }
+  if (isMain && wham && mainWriter && next.shortWindowAbsent === true) {
+    mainShortWindowEvidence.set(next, getMainQuotaCredentialGeneration());
   }
   accountQuota.set(accountId, next);
   if (isMain) {
@@ -1146,6 +1150,14 @@ export function getAccountQuota(accountId: string): StoredAccountQuota | null {
   if (proof && shortOnlyProofIsLive(accountId, proof)) return { ...quota, shortOnlyObservedAt: proof.observedAt };
   // A persisted snapshot alone cannot establish the current credential identity.
   return quota.shortOnlyObservedAt === undefined ? quota : { ...quota, shortOnlyObservedAt: undefined };
+}
+
+/** Main absence requires a WHAM observation in this process under the current credential. */
+export function hasCurrentMainShortWindowAbsence(): boolean {
+  hydrateAccountQuotasFromDisk();
+  const quota = accountQuota.get(MAIN_CODEX_ACCOUNT_ID);
+  return !!quota && quota.shortWindowAbsent === true
+    && mainShortWindowEvidence.get(quota) === getMainQuotaCredentialGeneration();
 }
 
 function poolShortWindowObservedAt(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): number | undefined {

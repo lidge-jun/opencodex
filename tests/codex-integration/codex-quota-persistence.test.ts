@@ -3,7 +3,7 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, hasCurrentPoolShortWindowAbsence, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../../src/codex/quota";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const previousHome = process.env.OPENCODEX_HOME;
@@ -46,6 +46,14 @@ afterEach(async () => {
 });
 
 describe("Codex quota snapshot persistence", () => {
+  test("a persisted Main absence without in-process evidence fails closed", () => {
+    writeFileSync(join(home, FILE), JSON.stringify({ version: 1, quotas: {
+      __main__: { weeklyPercent: 30, shortWindowAbsent: true, updatedAt: Date.now() },
+    } }));
+    expect(getAccountQuota("__main__")?.shortWindowAbsent).toBe(true);
+    expect(hasCurrentMainShortWindowAbsence()).toBe(false);
+  });
+
   test("a weekly-only WHAM observation retains absence through the existing disk format", () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",

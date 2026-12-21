@@ -3,8 +3,8 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
-import { captureMainQuotaWriter, clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
-import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
+import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
+import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, getAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import { listCodexAuthAccountsSnapshot } from "../../src/codex/auth-api/account-list";
 import { fetchChatGptForwardQuota } from "../../src/providers/quota/vendor-probes-oauth";
@@ -252,4 +252,25 @@ test("provider report revalidates a captured Main absence after a short header",
   } finally {
     upstream.mockRestore();
   }
+});
+
+
+test.each(["empty WHAM", "credential replacement"])("captured Main absence is invalidated by %s", async change => {
+  const config = configForPool();
+  const upstream = wham(weeklyOnly, dual);
+  try {
+    const snapshot = await listCodexAuthAccountsSnapshot(config, true);
+    expect(snapshot.accounts.find(account => account.isMain)?.quota?.shortWindowAbsent).toBe(true);
+    if (change === "empty WHAM") {
+      upstream.mockRestore();
+      const empty = wham({}, dual);
+      try { await listCodexAuthAccountsSnapshot(config, true); } finally { empty.mockRestore(); }
+      expect(getAccountQuota("__main__")?.shortWindowAbsent).toBeUndefined();
+    } else {
+      expect(observeMainQuotaCredential("fixture-replaced-main-access", "main-wham")).toBeDefined();
+    }
+    const result = await fetchChatGptForwardQuota(config, "openai", config.providers!.openai!, false, Promise.resolve(snapshot));
+    if (!result || typeof result !== "object" || !("aggregation" in result)) throw new Error("missing report");
+    expect(result.aggregation).toMatchObject({ fiveHour: { includedAccounts: 1, excludedAccounts: 1, incomplete: true } });
+  } finally { upstream.mockRestore(); }
 });

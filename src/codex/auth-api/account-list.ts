@@ -4,7 +4,7 @@ import { codexCreditsDtoField, hasCodexCreditsObservation, pruneCodexCredits } f
 import type { CodexCredits } from "../credits";
 import { codexAccountLogLabel } from "../account-label";
 import { codexAccountRecordFromSnapshot, loadCodexAccountRecordSnapshot, poolQuotaHistoryIdentity, poolQuotaHistoryIdentityOf, getCodexAccountCredential, getValidCodexToken, isCodexAccountGenerationLive, readCodexAccountRecord } from "../account-store";
-import { getAccountQuota, getAccountWeeklyQuotaConflicts, hasCurrentPoolShortWindowAbsence, isCodexQuotaExhausted, setAccountQuotaFromParsed, withoutRetiredCodexQuota } from "../quota";
+import { getAccountQuota, getAccountWeeklyQuotaConflicts, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, isCodexQuotaExhausted, setAccountQuotaFromParsed, withoutRetiredCodexQuota } from "../quota";
 import type { StoredAccountQuota } from "../quota";
 import { ConfigMutationLockError, mutatePersistedConfig } from "../../config";
 import { reconcileMainCodexAccountRuntimeState } from "../account-lifecycle";
@@ -90,7 +90,7 @@ export function mainQuotaWithCarriedResetCredits(
   return {
     ...display,
     // A newer accepted quota observation can retract the proof before the next Main WHAM read.
-    ...(shortWindowAbsent === true && stored?.shortWindowAbsent === true ? { shortWindowAbsent: true } : {}),
+    ...(shortWindowAbsent === true && hasCurrentMainShortWindowAbsence() ? { shortWindowAbsent: true } : {}),
     ...(carried !== undefined ? { resetCredits: carried } : {}),
     updatedAt: stored?.updatedAt ?? Date.now(),
   };

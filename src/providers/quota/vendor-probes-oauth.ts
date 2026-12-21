@@ -1,5 +1,5 @@
 import { codexAccountRecordFromSnapshot, peekCodexAccountRecordStore } from "../../codex/account-store";
-import { getAccountQuota, hasCurrentPoolShortWindowAbsence } from "../../codex/quota";
+import { getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence } from "../../codex/quota";
 import { markAnthropicFamilyEnumeration } from "./anthropic-family-headers";
 import { effectiveCodexAuthAccountId, fetchMainAccountInfoSnapshot, listCodexAuthAccountsSnapshot } from "../../codex/auth-api";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
@@ -92,7 +92,7 @@ export async function fetchChatGptForwardQuota(
     // A newer accepted Main observation retracts the stored proof, so a captured Main exemption
     // must still be present in the current store when the report is assembled.
     shortWindowAbsent: account.quota?.shortWindowAbsent && (account.isMain
-      ? getAccountQuota(account.id)?.shortWindowAbsent === true
+      ? hasCurrentMainShortWindowAbsence()
       : (() => {
       const current = getAccountQuota(account.id);
       return !!current && !!records && hasCurrentPoolShortWindowAbsence(current, codexAccountRecordFromSnapshot(records, account.id));
