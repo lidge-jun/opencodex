@@ -249,7 +249,7 @@ describe("Claude structured output emit boundary", () => {
     validEmitter.emit({ type: "text_delta", text: '{"answer":' });
     validEmitter.emit({ type: "text_delta", text: '"ok"}' });
     validEmitter.emit({ type: "text_delta", text: "" });
-    expect(valid).toEqual([{ type: "heartbeat" }, { type: "heartbeat" }]);
+    expect(valid).toEqual([{ type: "heartbeat", replayUnsafe: true }, { type: "heartbeat", replayUnsafe: true }]);
     validEmitter.emit({ type: "done", stopReason: "stop", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } });
     expect(valid.map(event => event.type)).toEqual(["heartbeat", "heartbeat", "text_delta", "text_delta", "text_delta", "done"]);
 
@@ -257,7 +257,7 @@ describe("Claude structured output emit boundary", () => {
     const invalidEmitter = createClaudeStructuredOutputEmitter(spec, event => invalid.push(event));
     invalidEmitter.emit({ type: "text_delta", text: '{"answer":42}' });
     invalidEmitter.emit({ type: "done", stopReason: "stop", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } });
-    expect(invalid).toEqual([{ type: "heartbeat" }, {
+    expect(invalid).toEqual([{ type: "heartbeat", replayUnsafe: true }, {
       type: "incomplete",
       reason: "structured_output_not_conforming",
       message: "The provider's final output did not conform to the requested structured output format.",
@@ -270,7 +270,7 @@ describe("Claude structured output emit boundary", () => {
     const events: AdapterEvent[] = [];
     const emitter = createClaudeStructuredOutputEmitter(spec, event => events.push(event));
     emitter.emit({ type: "text_delta", text: "Checking the record." });
-    expect(events).toEqual([{ type: "heartbeat" }]);
+    expect(events).toEqual([{ type: "heartbeat", replayUnsafe: true }]);
     emitter.emit({ type: "tool_call_start", id: "call_1", name: "lookup_record" });
     expect(events.map(event => event.type)).toEqual(["heartbeat", "text_delta", "tool_call_start"]);
     emitter.emit({ type: "tool_call_delta", arguments: '{"id":"demo-1"}' });
@@ -288,7 +288,7 @@ describe("Claude structured output emit boundary", () => {
     emitter.emit({ type: "text_delta", text: "x".repeat(CLAUDE_STRUCTURED_OUTPUT_LIMITS.outputBytes + 1) });
     emitter.emit({ type: "text_delta", text: "still generating" });
     emitter.emit({ type: "text_delta", text: "" });
-    expect(events).toEqual([{ type: "heartbeat" }, { type: "heartbeat" }]);
+    expect(events).toEqual([{ type: "heartbeat", replayUnsafe: true }, { type: "heartbeat", replayUnsafe: true }]);
     emitter.emit({ type: "done", stopReason: "stop", usage: { inputTokens: 1, outputTokens: 2, totalTokens: 3 } });
     expect(events.at(-1)).toMatchObject({
       type: "incomplete", reason: "structured_output_not_conforming", retryable: false,
@@ -340,7 +340,7 @@ describe("Claude structured output emit boundary", () => {
       const emitter = createClaudeStructuredOutputEmitter(spec, event => events.push(event));
       emitter.emit({ type: "text_delta", text: "partial" });
       emitter.emit(terminal);
-      expect(events).toEqual([{ type: "heartbeat" }, terminal]);
+      expect(events).toEqual([{ type: "heartbeat", replayUnsafe: true }, terminal]);
     }
   });
 });

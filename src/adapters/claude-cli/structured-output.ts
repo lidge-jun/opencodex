@@ -432,18 +432,18 @@ export function createClaudeStructuredOutputEmitter(
         }
         const bytes = Buffer.byteLength(event.text, "utf8");
         if (outputOverflow) {
-          if (event.text.length > 0) emit({ type: "heartbeat" });
+          if (event.text.length > 0) emit({ type: "heartbeat", replayUnsafe: true });
           return;
         }
         if (bufferedBytes + bytes > CLAUDE_STRUCTURED_OUTPUT_LIMITS.outputBytes) {
           outputOverflow = true;
           release();
-          if (event.text.length > 0) emit({ type: "heartbeat" });
+          if (event.text.length > 0) emit({ type: "heartbeat", replayUnsafe: true });
           return;
         }
         buffer.push(event);
         bufferedBytes += bytes;
-        if (event.text.length > 0) emit({ type: "heartbeat" });
+        if (event.text.length > 0) emit({ type: "heartbeat", replayUnsafe: true });
         return;
       }
       if (event.type === "tool_call_start") {

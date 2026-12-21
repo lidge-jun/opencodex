@@ -20,6 +20,7 @@ import {
   responseStatePersistPendingForTests,
 } from "../../src/responses/state";
 import type { ProviderAdapter } from "../../src/adapters/base";
+import { createClaudeStructuredOutputEmitter, prepareClaudeStructuredOutput } from "../../src/adapters/claude-cli/structured-output";
 import type { AdapterEvent, OcxConfig, OcxProviderConfig } from "../../src/types";
 
 // `mock.module` outlives this file: Bun keeps the override below for every file that runs after
@@ -750,6 +751,59 @@ describe("combo zero-output bare Responses error failover", () => {
       expect(body).toContain("partial output before limit");
       expect(body).not.toContain("must not run");
     });
+  }
+
+  for (const stream of [false, true]) {
+    for (const generated of [true, false]) {
+      test(`${stream ? "streaming" : "non-streaming"} structured ${generated ? "buffered text" : "empty"} max_tokens ${generated ? "does not fail over" : "still fails over"}`, async () => {
+        const hits: string[] = [];
+        customRunTurn = async (parsed, _incoming, emit) => {
+          hits.push(parsed.modelId);
+          if (parsed.modelId === "m1") {
+            const spec = prepareClaudeStructuredOutput(parsed);
+            if (!spec) throw new Error("structured fixture request did not parse");
+            const emitter = createClaudeStructuredOutputEmitter(spec, emit);
+            if (generated) emitter.emit({ type: "text_delta", text: '{"answer":"partial"}' });
+            emitter.emit({
+              type: "done",
+              stopReason: "max_tokens",
+              usage: { inputTokens: 8, outputTokens: generated ? 4 : 0, totalTokens: generated ? 12 : 8 },
+            });
+            emitter.finish();
+            return;
+          }
+          emit({ type: "text_delta", text: "structured backup answer" });
+          emit({ type: "done" });
+        };
+        const config = comboConfig({
+          a: provider("test-run-turn", "https://a.test/v1", "key-a"),
+          b: provider("test-run-turn", "https://b.test/v1", "key-b"),
+        });
+        const response = await handleResponses(new Request("http://localhost/v1/responses", {
+          method: "POST",
+          headers: { "content-type": "application/json" },
+          body: JSON.stringify({
+            model: "combo/free",
+            input: "hello",
+            stream,
+            text: { format: { type: "json_schema", name: "answer", schema: {
+              type: "object", properties: { answer: { type: "string" } }, required: ["answer"], additionalProperties: false,
+            } } },
+          }),
+        }), config, { model: "", provider: "" });
+        const body = await response.text();
+        expect(response.status).toBe(200);
+        if (generated) {
+          expect(hits).toEqual(["m1"]);
+          expect(body).not.toContain("structured backup answer");
+          expect(body).not.toContain("zero_output_token_limit");
+          expect(body).toContain("max_output_tokens");
+        } else {
+          expect(hits).toEqual(["m1", "m2"]);
+          expect(body).toContain("structured backup answer");
+        }
+      });
+    }
   }
 
   test("remote compaction zero-output max_output_tokens terminal fails over to backup target", async () => {
