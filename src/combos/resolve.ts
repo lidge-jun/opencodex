@@ -916,15 +916,17 @@ export async function pickComboTargetWithWait(
       console.warn(
         `[combo] ${comboLogLabel(config, comboId)}: deferring last resort, waiting ${normalDelay}ms for ${comboTargetLogLabel(config, comboId, soonest.target)}`,
       );
+      const sleepStartedAt = Date.now();
       try {
         await (options.sleep ?? sleepWithAbort)(normalDelay, options.abortSignal);
       } catch (error) {
         if (options.abortSignal?.aborted) return null;
         throw error;
       }
-      spentWaitMs += normalDelay;
-      deferClock += normalDelay;
-      deferRemainingMs -= normalDelay;
+      const elapsedMs = Math.max(normalDelay, Date.now() - sleepStartedAt);
+      spentWaitMs += elapsedMs;
+      deferClock += elapsedMs;
+      deferRemainingMs -= elapsedMs;
       if (options.abortSignal?.aborted) return null;
       // The combo can be deleted or renamed while this request sleeps.
       if (!getCombo(config, comboId)) return null;
@@ -972,6 +974,7 @@ export async function pickComboTargetWithWait(
     console.warn(
       `[combo] ${comboLogLabel(config, comboId)}: all targets cooling, waiting ${delay}ms for ${comboTargetLogLabel(config, comboId, target)}`,
     );
+    const sleepStartedAt = Date.now();
     try {
       await (options.sleep ?? sleepWithAbort)(delay, options.abortSignal);
     } catch (error) {
@@ -981,8 +984,9 @@ export async function pickComboTargetWithWait(
     if (options.abortSignal?.aborted) return null;
     // Management updates can delete or rename the combo while this request sleeps.
     if (!getCombo(config, comboId)) return null;
-    clock += delay;
-    remainingWaitMs -= delay;
+    const elapsedMs = Math.max(delay, Date.now() - sleepStartedAt);
+    clock += elapsedMs;
+    remainingWaitMs -= elapsedMs;
     pick = pickComboTarget(config, comboId, {
       exclude: excluded,
       allowCooldownReprobe: false,

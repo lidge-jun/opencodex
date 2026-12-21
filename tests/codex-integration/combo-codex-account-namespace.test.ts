@@ -386,6 +386,25 @@ describe("combo target Codex account namespace routing", () => {
     expect(shortPick?.target.provider).toBe(NS_B);
   });
 
+  test.each([false, true])("oversleep uses elapsed time in cooldown loop (defer=%s)", async defer => {
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const config = baseConfig({ combos: { single: {
+      strategy: "failover",
+      ...(defer ? { cooldownWaitPolicy: "before-last-resort" as const } : {}),
+      targets: [{ provider: NS_A, model: MODEL }, ...(defer ? [{ provider: NS_B, model: MODEL, lastResort: true }] : [])],
+    } } });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, { now, resetAt: (now + 10_000) / 1000, modelId: MODEL, fixedAccount: true });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, { now, retryAfter: "5", modelId: MODEL, fixedAccount: true });
+    let clock = now;
+    const dateSpy = spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const sleeps: number[] = [];
+      const pick = await pickComboTargetWithWait(config, "single", { now, waitForCooldownMs: 10_000, sleep: async ms => { sleeps.push(ms); clock += 10_000; } });
+      expect(sleeps).toEqual([5000]);
+      expect(pick?.target.provider).toBe(NS_A);
+    } finally { dateSpy.mockRestore(); }
+  });
+
   test("admitted binding selection ignores a live rebind while refusing namespace removal", () => {
     const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
     const bindings = captureComboTargetBindings(config.codexAccountNamespaces, config.combos!.single!.targets!);
