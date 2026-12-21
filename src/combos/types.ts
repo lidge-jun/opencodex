@@ -13,9 +13,12 @@ import { normalizeComboContextWindowPolicy } from "./capability-policy";
 import { COMBO_NAMESPACE, isValidComboId, resolveComboId, targetKey } from "./identifiers";
 import {
   CANONICAL_JEV_DECISION_PROVIDER,
+  JEV_COST_TIERS,
   JEV_DECISION_TIMEOUT_MAX_MS,
   JEV_DECISION_TIMEOUT_MIN_MS,
+  isJevCostTier,
   isSystemOneEndpoint,
+  type JevCostTier,
 } from "./jev-decision-contract";
 
 export const COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS = 0;
@@ -23,10 +26,13 @@ export const COMBO_DEFAULT_COOLDOWN_REPROBE_INTERVAL_MS = 300_000;
 export const JEV_MAX_CANDIDATE_FIELD_CHARS = 512;
 export { isComboSpeedTiers } from "../types/combo-speed-tier";
 export {
+  JEV_COST_TIERS,
   JEV_DECISION_TIMEOUT_DEFAULT_MS,
   JEV_DECISION_TIMEOUT_MAX_MS,
   JEV_DECISION_TIMEOUT_MIN_MS,
+  isJevCostTier,
   isSystemOneEndpoint,
+  type JevCostTier,
 } from "./jev-decision-contract";
 export { COMBO_NAMESPACE, preservesPhysicalComboProvider, isNativeAliasCombo, targetKey, parseComboModelId, comboModelId, comboPublicModelId, comboDisabledModelId, comboDisabledModelSelectors, resolveComboId, isValidComboId } from "./identifiers";
 
@@ -56,6 +62,8 @@ export interface NormalizedComboTarget {
   speedTiers?: OcxComboSpeedTier[];
   /** Optional JEV decision description. */
   modelProfile?: string;
+  /** Optional JEV relative resource-cost tier. */
+  costTier?: JevCostTier;
 }
 
 export interface NormalizedComboConfig {
@@ -108,6 +116,7 @@ export interface NormalizedComboConfig {
   decisionTimeoutMs?: number;
   decisionQuotaSignals?: boolean;
   decisionQuotaTiers?: ResolvedJevQuotaTiers;
+  decisionTrustModelProfiles?: boolean;
   /** JEV only, opt-in: keep a session on the target JEV chose for it (#7525). */
   sessionPin?: JevSessionPinConfig;
   targets: NormalizedComboTarget[];
@@ -380,11 +389,14 @@ export function comboConfigIssues(
   if (nativeAlias && (typeof body.displayName !== "string" || body.displayName.trim().length === 0)) {
     issues.push({ path: ["displayName"], message: "displayName is required for native aliases" });
   }
-  for (const field of ["decisionQuotaSignals", "decisionQuotaTiers"] as const) {
+  for (const field of ["decisionQuotaSignals", "decisionQuotaTiers", "decisionTrustModelProfiles"] as const) {
     if (body[field] === undefined || body[field] === null) continue;
     if (body.strategy !== "jev") issues.push({ path: [field], message: `${field} is only valid with strategy "jev"` });
-    if (field === "decisionQuotaSignals" ? typeof body[field] !== "boolean" : !normalizeJevQuotaTiers(body[field]))
-      issues.push({ path: [field], message: field === "decisionQuotaSignals" ? "decisionQuotaSignals must be a boolean" : "decisionQuotaTiers must contain finite 0..100 strictly ascending thresholds" });
+    if (field === "decisionQuotaTiers") {
+      if (!normalizeJevQuotaTiers(body[field])) issues.push({ path: [field], message: "decisionQuotaTiers must contain finite 0..100 strictly ascending thresholds" });
+    } else if (typeof body[field] !== "boolean") {
+      issues.push({ path: [field], message: `${field} must be a boolean` });
+    }
   }
   if (body.sessionPin !== undefined && body.sessionPin !== null) {
     if (body.strategy !== "jev") {
@@ -570,6 +582,12 @@ export function comboConfigIssues(
         message: `targets[${i}].modelProfile must be a non-empty string of at most ${JEV_MAX_CANDIDATE_FIELD_CHARS} characters; only tab, line feed and carriage return are allowed among control characters`,
       });
     }
+    if (target.costTier !== undefined && target.costTier !== null && !isJevCostTier(target.costTier)) {
+      issues.push({
+        path: ["targets", i, "costTier"],
+        message: `targets[${i}].costTier must be one of: ${JEV_COST_TIERS.join(", ")}`,
+      });
+    }
 
     if (provider && model) {
       const key = targetKey({ provider, model });
@@ -642,6 +660,7 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
     ...(typeof raw.decisionTimeoutMs === "number" ? { decisionTimeoutMs: raw.decisionTimeoutMs } : {}),
     ...(raw.strategy === "jev" && raw.decisionQuotaSignals === true ? { decisionQuotaSignals: true } : {}),
     ...(raw.strategy === "jev" && normalizeJevQuotaTiers(raw.decisionQuotaTiers) ? { decisionQuotaTiers: normalizeJevQuotaTiers(raw.decisionQuotaTiers)! } : {}),
+    ...(raw.strategy === "jev" && raw.decisionTrustModelProfiles === true ? { decisionTrustModelProfiles: true } : {}),
     ...(raw.strategy === "jev" && normalizeJevSessionPin(raw.sessionPin) ? { sessionPin: normalizeJevSessionPin(raw.sessionPin)! } : {}),
     targets: raw.targets.map(target => ({
       provider: target.provider.trim(),
@@ -654,6 +673,7 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
       ...(typeof target.modelProfile === "string" && target.modelProfile.trim()
         ? { modelProfile: target.modelProfile.trim() }
         : {}),
+      ...(isJevCostTier(target.costTier) ? { costTier: target.costTier } : {}),
       lastResort: target.lastResort === true,
       metered: target.metered === true,
     })),

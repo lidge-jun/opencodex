@@ -367,6 +367,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
         ? { cooldownReprobe: previous.cooldownReprobe }
         : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaSignals") && requestedCombo.strategy === "jev" && previous?.decisionQuotaSignals !== undefined ? { decisionQuotaSignals: previous.decisionQuotaSignals } : {}),
+      ...(!Object.hasOwn(requestedCombo, "decisionTrustModelProfiles") && requestedCombo.strategy === "jev" && previous?.decisionTrustModelProfiles !== undefined ? { decisionTrustModelProfiles: previous.decisionTrustModelProfiles } : {}),
       ...(!Object.hasOwn(requestedCombo, "jevEffortMode") && requestedCombo.strategy === "jev" && previous?.jevEffortMode !== undefined ? { jevEffortMode: previous.jevEffortMode } : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaTiers") && requestedCombo.strategy === "jev" && previous?.decisionQuotaTiers !== undefined ? { decisionQuotaTiers: previous.decisionQuotaTiers } : {}),
       // The dashboard does not edit the session pin (#7525): an omitted field keeps it on a JEV save.
@@ -407,15 +408,15 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       ...(!Object.hasOwn(requestedCombo, "description") && previous?.description !== undefined
         ? { description: previous.description }
         : {}),
-      // `lastResort` rides on each target, so a GUI that re-sends the target list without the
-      // flag would strip it. Carry it over per target, matched on provider+model.
+      // `lastResort`, `metered` and `costTier` ride on each target, so a GUI that re-sends the
+      // target list without them would strip them. Carry them over per target, matched on provider+model.
       ...(Array.isArray(requestedCombo.targets) && Array.isArray(previous?.targets)
         ? {
             targets: requestedCombo.targets.map(target => {
               // A non-record entry stays as the client sent it so comboConfigIssues reports it.
               // Reading `lastResort` off it here would throw in place of that structured 400.
               if (!isPlainRecord(target)) return target;
-              if (["lastResort", "metered"].every(key => Object.hasOwn(target, key))) return target;
+              if (["lastResort", "metered", "costTier"].every(key => Object.hasOwn(target, key))) return target;
               const rawProvider = target.provider;
               const rawModel = target.model;
               if (typeof rawProvider !== "string" || typeof rawModel !== "string") return target;
@@ -424,14 +425,17 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
               const provider = rawProvider.trim();
               const model = rawModel.trim();
               const before = previous.targets.find(
-                candidate => candidate.provider === provider && candidate.model === model,
+                candidate => typeof candidate?.provider === "string" && typeof candidate?.model === "string"
+                  && candidate.provider.trim() === provider && candidate.model.trim() === model,
               );
               // `metered` is carried the same way: dropping it on a GUI round-trip would open a
-              // pay-per-use target to every issued key.
+              // pay-per-use target to every issued key. `costTier` is sparse JEV metadata and
+              // stays with the same target across dashboard round-trips.
               return {
                 ...target,
                 ...(!Object.hasOwn(target, "lastResort") && before?.lastResort ? { lastResort: true } : {}),
                 ...(!Object.hasOwn(target, "metered") && before?.metered ? { metered: true } : {}),
+                ...(!Object.hasOwn(target, "costTier") && before?.costTier ? { costTier: before.costTier } : {}),
               };
             }),
           }
@@ -566,11 +570,12 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       // would add a noise key to every target of every combo, including ones that never use
       // the policy (#5736). Only the opt-in value is stored, matching how the combo-level
       // policy is handled in sparseComboConfig.
-      targets: normalizedBase.targets.map(({ lastResort, metered, modelProfile, ...target }) => ({
+      targets: normalizedBase.targets.map(({ lastResort, metered, modelProfile, costTier, ...target }) => ({
         ...target,
         ...(lastResort ? { lastResort: true } : {}),
         ...(metered ? { metered: true } : {}),
         ...(modelProfile ? { modelProfile } : {}),
+        ...(costTier ? { costTier } : {}),
       })),
       ...(normalizedAlias ? { alias: normalizedAlias } : {}),
       ...(normalizedNativeAlias ? { nativeAlias: true } : {}),

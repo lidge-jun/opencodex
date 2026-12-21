@@ -307,6 +307,26 @@ Dört kurtarma seçeneğiniz vardır:
 v1/base/v2 modları ve tam şifrelenmiş görev iş akışı için [Alt Ajan
 Arayüzü](/tr/guides/sub-agent-surface/) sayfasına bakın.
 
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## JEV için operatör model profilleri ve maliyet katmanları
+
+Her JEV hedefi isteğe bağlı bir `modelProfile` notu (en fazla 512 karakter) ve isteğe bağlı göreli maliyet katmanı `costTier` (`"low"`, `"medium"` veya `"high"`) taşıyabilir. Varsayılan olarak yerleşik profili olmayan bir hedef yetenekleri belirtilmemiş olarak tanımlanır. TypeSafe, System One ve model kararları notu `state.operator_notes` kanıtı olarak alır; Decisions seçim açıklamaları ham notu ekler. JEV kombosunda `decisionTrustModelProfiles: true` ayarlandığında güvenilir profil sözleşmesi arka uca göre uygulanır:
+
+- TypeSafe ve System One: yerleşik profil yoksa kırpılmış not hedefin `instructions.model_profiles` girdisini doldurur. Yerleşik profiller yetkili kalır; operatör notu onları değiştirmeden tamamlar.
+- Decisions uç noktaları: ham not yerine çözümlenmiş profil (yerleşik profil veya yoksa operatör notu) her seçim açıklamasında kullanılır.
+- opencodex modeli: çözümlenmiş profil yalnızca bu anahtar açıkken her seçenek açıklamasına eklenir. Genişletilmiş model yükü veya serileştirilmiş çağrı zarfı (isteğe bağlı reasoning alanı dahil) 64 KiB'yi aşarsa arka uç, özgün kota içeren satırlardan güvenilir profil genişletmesi olmadan yeniden dener. Yeniden oluşturulan istek yalnızca 64 KiB'ye sığarsa modele iletilir; aksi halde JEV modeli çağırmadan `invalid` yedek sonucunu döndürür.
+
+Anahtar atlandığında veya `false` olduğunda güvenilir profil genişletmesi eklenmez; maliyet katmanları da atlanırsa karar yükü değişmez.
+
+`costTier`, operatörün atadığı isteğe bağlı göreli kaynak maliyeti katmanıdır: `"low"`, `"medium"` veya `"high"`. Mevcut olduğunda yapılandırılmış ölçütlere `cost_tier` ve açıklama ölçütlerine, Decisions seçim açıklamalarına ve model arka ucu seçenek açıklamalarına göreli maliyet ifadesi ekler. Uygunluğu, yedekleme sırasını, effort izin listelerini veya sağlayıcı faturalandırma ve kota politikasını değiştirmez. `decisionTrustModelProfiles` atlanmış veya `false` iken `costTier` atlanırsa karar yükü değişmez; `null`, API veya `--targets-file` ile `costTier` değerini temizler. Her ikisi de yalnızca JEV içindir ve isteğe bağlıdır.
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
+Bu komutu mevcut bir JEV kombosunda çalıştırın.
+
 ## Komboları yönetme
 
 ### Kontrol Paneli
