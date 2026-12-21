@@ -251,6 +251,8 @@ export interface UsageFilterIndexTestHooks {
   betweenReclaimCheckAndLock?: (info: { dbPath: string; candidates: string[] }) => void;
   /** Runs after a refresh, before the candidate select reads the projection. */
   afterRefresh?: (info: { dbPath: string }) => void;
+  /** Runs inside the health inspection, after it read the meta and before it checks the rows. */
+  afterHealthMetaRead?: (info: { dbPath: string; generation: string }) => void;
   /** Runs when a read met another writer's lock, before its back-off and retry. */
   beforeBusyRetry?: (info: { dbPath: string; attempt: number }) => void;
   /**

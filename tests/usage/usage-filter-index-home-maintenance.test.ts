@@ -539,3 +539,39 @@ describe("Home filter index maintenance (PR review findings)", () => {
     await expectRepairedByMaintenance("schema");
   });
 });
+
+describe("Home filter index health inspection (PR review round 2)", () => {
+  test("a sibling publishing during the inspection does not make a healthy index look rowless", async () => {
+    writeLedger(48);
+    await getFilteredUsageAggregate({ apiKeyId: "warm" });
+    setUsageFilterIndexTestHooksForTests({
+      afterHealthMetaRead: ({ dbPath, generation }) => {
+        // What publish does from another connection: switch the generation and retire the old rows.
+        const sibling = new Database(dbPath);
+        try {
+          sibling.query("UPDATE usage_filter_index_meta SET value = 'sibling-generation' WHERE key = 'generation'").run();
+          sibling.query("DELETE FROM usage_attributions WHERE generation = ?").run(generation);
+          sibling.query("DELETE FROM usage_rows WHERE generation = ?").run(generation);
+        } finally {
+          sibling.close();
+        }
+      },
+    });
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "current", lagBytes: 0 });
+  });
+
+  test("an index of a ledger that disappeared is stale and republished", async () => {
+    writeLedger(24);
+    await getFilteredUsageAggregate({ apiKeyId: "warm" });
+    rmSync(join(testDir, "usage.jsonl"));
+    resetUsageReadCacheForTests();
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "stale", reason: "ledger_replaced" });
+    const maintenance = startUsageIndexMaintenance({ servesKeyedPassiveUsage: () => false });
+    try {
+      expect(await maintenance.firstRun).toBe("refreshed");
+    } finally {
+      maintenance.stop();
+    }
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "current", lagBytes: 0 });
+  });
+});

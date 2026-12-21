@@ -1719,6 +1719,9 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
     return isBusyError(error) ? { state: "busy" } : { state: "stale", reason: "unreadable" };
   }
   try {
+    // One read transaction: the meta and the row check must describe the same published state, or
+    // a sibling process publishing in between makes a healthy projection look rowless.
+    db.exec("BEGIN");
     const classification = classifyDatabase(db);
     if (classification === "foreign") return { state: "foreign" };
     if (classification === "fresh") return { state: "stale", reason: "unpublished" };
@@ -1727,8 +1730,10 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
     if (!schemaIsCurrent(db)) return { state: "stale", reason: "schema" };
     const meta = readMeta(db);
     if (!meta.generation) return { state: "stale", reason: "unpublished" };
+    testHooks?.afterHealthMetaRead?.({ dbPath: path, generation: meta.generation });
     const revision = currentUsageLogRevision();
-    if (!revision) return { state: "current", lagBytes: 0 };
+    // A projection of a ledger that has since disappeared is stale; the refresh republishes it empty.
+    if (!revision) return meta.revision ? { state: "stale", reason: "ledger_replaced" } : { state: "current", lagBytes: 0 };
     // Mirrors refreshOnce: growth is measured against the physical size the snapshot recorded, so a
     // shrink, or a same-size file whose revision moved, is a rewrite and needs a rebuild.
     const recordedSize = meta.revision?.size ?? 0;
@@ -1749,6 +1754,7 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
   } catch (error) {
     return isBusyError(error) ? { state: "busy" } : { state: "stale", reason: "unreadable" };
   } finally {
+    try { db.exec("ROLLBACK"); } catch { /* no transaction was open */ }
     db.close();
   }
 }
