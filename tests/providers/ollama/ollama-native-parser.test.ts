@@ -722,6 +722,18 @@ describe("ollama-native — request control parity", () => {
     const options = JSON.parse(String(built.body)).options;
     expect(options).toMatchObject({ num_predict: 128, temperature: 0.2, top_p: 0.9, stop: ["END"] });
   });
+
+  test("modelSuffixBracketStrip matches the shared wire model helper, including nested brackets", async () => {
+    const adapter = createOllamaNativeAdapter(provider({ modelSuffixBracketStrip: true }));
+    for (const [modelId, expected] of [
+      ["glm-5.3-flash[1m]", "glm-5.3-flash"],
+      ["glm-5.3-flash[first][second]", "glm-5.3-flash[first]"],
+      ["glm-5.3-flash[[1m]]", "glm-5.3-flash[[1m]]"],
+    ] as const) {
+      const built = await adapter.buildRequest(parsedWith([{ role: "user", content: "hi" }], {}, modelId));
+      expect(JSON.parse(String(built.body)).model).toBe(expected);
+    }
+  });
 });
 
 describe("ollama-native — transport security", () => {

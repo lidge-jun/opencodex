@@ -92,6 +92,17 @@ export type ReasoningReplayOpaqueBlobRejection =
   | { mode: "blanket" }
   | { mode: "selective"; fingerprints: ReadonlySet<string> };
 
+/** Display-only bridge copies reduced to summaries during route binding, for this send only. */
+const displayOnlyReasoningCopies = new WeakSet<object>();
+
+export function rememberReasoningDisplayCopyForSend(record: object): void {
+  displayOnlyReasoningCopies.add(record);
+}
+
+export function wasReasoningDisplayCopyStrippedForSend(record: object): boolean {
+  return displayOnlyReasoningCopies.has(record);
+}
+
 const entries = new Map<string, CacheEntry>();
 const servingIdentities = new Map<string, ServingIdentityEntry>();
 const opaqueBlobRejections = new Map<string, OpaqueBlobRejectionEntry>();

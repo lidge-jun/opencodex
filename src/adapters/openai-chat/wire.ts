@@ -1,4 +1,7 @@
-import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
+// Providers may opt into stripping one trailing "[...]" group from the wire model id.
+// Z.AI needs this because its OpenAI path rejects glm-5.2[1m] with 400 code 1211;
+// unflagged OpenAI-compatible providers and the Anthropic adapter keep ids verbatim.
+export { stripBracketedModelSuffix } from "../../lib/model-suffix";
 import {
   applyCommandCodeProviderSessionHeader,
   type CommandCodeProviderSessionInput,
@@ -7,13 +10,6 @@ import { agentRouterDefaultHeaders } from "../agentrouter";
 import { openaiChatCompletionsUrl } from "../openai-chat-url";
 import type { OcxProviderConfig } from "../../types";
 import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
-
-// Providers may opt into stripping one trailing "[...]" group from the wire model id.
-// Z.AI needs this because its OpenAI path rejects glm-5.2[1m] with 400 code 1211;
-// unflagged OpenAI-compatible providers and the Anthropic adapter keep ids verbatim.
-export function stripBracketedModelSuffix(modelId: string): string {
-  return modelIdWithoutBracketSuffix(modelId, modelId.trimEnd().length);
-}
 
 export function openAIChatTransport(
   provider: OcxProviderConfig,

@@ -445,7 +445,9 @@ export function restoreRoutedNamespaceCalls(
       // Custom declarations may be lowered to function calls upstream, but an
       // ordinary function declaration never authorizes a custom call payload.
       && (value.type !== "custom_tool_call" || identity.kind === "custom")
-      && (!Object.hasOwn(value, "namespace") || value.namespace === identity.namespace)) {
+      // Responses SDKs can serialize an unset namespace as null. Only the
+      // request's authorized aliases may supply it, never a conflicting name.
+      && (!Object.hasOwn(value, "namespace") || value.namespace === null || value.namespace === identity.namespace)) {
       restored.name = identity.name;
       restored.namespace = identity.namespace;
       changed = true;

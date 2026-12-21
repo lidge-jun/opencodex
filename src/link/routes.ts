@@ -16,10 +16,26 @@ const CONTEXT_PATHS = new Set([
   "/v1/alpha/notes/v2/write_file",
 ]);
 
+// Shared fixture: tests/fixtures/link/ocx-child-conformance.json. Home classifies Bun's normalized
+// pathname, so dot segments cannot reach this check; native Child classifies the raw target and
+// rejects dot segments in canonical_path.
+function canonicalLinkDataPath(pathname: string): boolean {
+  if (pathname.endsWith("/") || pathname.includes("//")) return false;
+  for (let i = 0; i < pathname.length; i += 1) {
+    if (pathname[i] !== "%") continue;
+    const escape = pathname.slice(i + 1, i + 3);
+    if (!/^[0-9a-f]{2}$/i.test(escape)) return false;
+    if (escape.toLowerCase() === "2f" || escape.toLowerCase() === "5c") return false;
+    i += 2;
+  }
+  return true;
+}
+
 /** The link socket is an HTTP data plane; every upgrade header is rejected first. */
 export function linkRouteAllowed(url: URL, req: Request): boolean {
   if (req.headers.has("upgrade")) return false;
   const { pathname } = url;
+  if (!canonicalLinkDataPath(pathname)) return false;
   if (pathname === "/readyz") return req.method === "GET";
   if (pathname === "/v1/catalog" || pathname === "/v1/hub-state") {
     return req.method === "GET" || req.method === "HEAD";

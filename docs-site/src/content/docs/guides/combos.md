@@ -30,7 +30,12 @@ quota or billing exhaustion. When the attempted target fails with a temporary li
 unknown quota state, an invalid credential or an incompatible request, the chain stops there. A target
 without a quota reading is still tried in declared order. Scoped fallback rules, account rotation, send limits and paid-call consent
 continue to apply. A target backed by several API keys advances once every enabled key reports a
-spent quota or credit. In quota-only mode, every destination outside a recognized subscription or an
+spent quota or credit. One exception applies to a matching OpenRouter 402 budget refusal
+(weight_exceeds_budget, or its maximum-cost wording on a 402). That refusal prices this single
+request above the remaining balance, so a quota-only combo advances for this request only and
+records no target or provider cooldown, including from a multi-key pool. A bare 402 and every
+other exhaustion keep the ordinary spent-proof rules. In quota-only mode, every destination
+outside a recognized subscription or an
 explicit local loopback route requires consent. The policy covers custom API keys, unknown billing,
 and redirects. An unauthorized step stops with `combo_metered_consent_required`. The client may
 have its own admission key settings. A tool continuation with an unavailable or unrecognized serving

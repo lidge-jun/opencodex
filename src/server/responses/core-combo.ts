@@ -93,6 +93,7 @@ import {
 import { memoryModelRouteReason } from "./memory-models";
 import { poolAccountProviderLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
 import type { AgentTaskRecoveryFailureReason } from "./agent-task-recovery";
 import {
   agentTaskRecoveryConfig,
@@ -1601,9 +1602,11 @@ export async function executeComboResponses(
       // A hosted web-search stream settles only when the loop reports a completed response.
       if (!isNativePassthroughSseResponse(response) && !hostedWebSearchStream) settleServingSuccess();
       carryProxyErrorContext(childLog, logCtx);
+      const servingWireModel = childLog.wireModel ?? childLog.model;
       Object.assign(logCtx, childLog, {
         client: logCtx.client,
         requestedModel: responseModel,
+        requestedAlias: logCtx.requestedAlias,
         model: responseModel,
         provider: "combo",
         comboId,
@@ -1614,6 +1617,7 @@ export async function executeComboResponses(
         attempts: logCtx.attempts,
         activeAttempt: attempt,
         activeAttemptStartedAt: segmentStartedAt(),
+        wireModel: servingWireModel && servingWireModel !== responseModel ? servingWireModel : undefined,
         resolvedModel: childLog.resolvedModel ?? childLog.model,
       });
       carryLocalFailureState(childLog, logCtx);
@@ -1700,8 +1704,10 @@ export async function executeComboResponses(
     lastFailedChildLog = childLog;
     // The failed child's resolved destination, so the next hop compares physical targets.
     const failedRoute = childRoute.route ?? targetRoute;
-    // The returned failure can belong to an earlier child. Keep its provider with its log.
+    // The returned failure can belong to an earlier child. Keep its provider and route with its log.
     childLog.comboFailureProvider = failedRoute.providerName;
+    childLog.comboFailureRoute = childLog.requestedAlias
+      ?? `${pick.target.provider}/${pick.target.model}`;
     lastFailedTarget = { provider: failedRoute.providerName, model: failedRoute.modelId };
     lastFailedRetryAfter = failure.retryAfter;
     // A replacement that answers 200 is unmarked, and its zero-output failure only exists once
@@ -1718,7 +1724,12 @@ export async function executeComboResponses(
     // A non-replayable failure can come from a committed provider terminal or a send whose
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
-    const confirmedExhaustion = combo.quotaOnlyFallback && confirmedComboExhaustion(failure);
+    // The request-local budget verdict belongs to the canonical OpenRouter destination that
+    // priced this request. Another configured upstream echoing the wording earns no exception.
+    const budgetRefusal = failure.openRouterWeightExceedsBudget === true
+      && isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl);
+    const confirmedExhaustion = combo.quotaOnlyFallback
+      && confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) });
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"
@@ -1817,6 +1828,8 @@ export async function executeComboResponses(
       unofferedToolCallRefusal: failure.unofferedToolCallRefusal,
       undeclaredToolCallRefusal: failure.undeclaredToolCallRefusal,
       providerModerationRefusal: failure.providerModerationRefusal,
+      openRouterWeightExceedsBudget: budgetRefusal || undefined,
+      budgetVerdictAuthoritative: failure.upstreamCompleteMessage !== undefined,
     });
     const failedTargetKey = targetKey(pick.target);
     let failedTargetCooldownRecorded = false;
@@ -1834,10 +1847,10 @@ export async function executeComboResponses(
       : cooledPoolAccountLabel(config, pick.target.provider, pick.target.model, poolAccountLabel)
       ?? (failure.response.status === 429 && failureCooldownScope === "target"
       ? cooledGenericOAuthAccountLabel(config, pick.target.provider, pick.target.model, childLog.accountLogLabel, failure.retryAfter,
-        confirmedComboExhaustion(failure))
+        confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) }))
       : undefined);
     if (combo.quotaOnlyFallback
-      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth)) {
+      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth, budgetRefusal)) {
       adoptFailedChildLog(childLog);
       return lastFailure;
     }
