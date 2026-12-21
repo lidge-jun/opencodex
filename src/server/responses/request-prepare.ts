@@ -112,6 +112,7 @@ import {
   AnthropicSecondaryInstanceUnavailableError,
 } from "../../router";
 import { comboTargetRequiresConsent, liveComboSendRequiresConsent } from "./combo-admission-snapshot";
+import { comboExpectedBindingRemoval } from "./combo-target-binding";
 import { resolvePolicyProfileId } from "../../routing/profile";
 import { OPENAI_CODEX_PROVIDER_ID, isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { resolveNativeReasoningRetention } from "../../config/schema/native-reasoning-retention";
@@ -899,8 +900,7 @@ export async function prepareResponsesRequest(
     // may fall back to the configured default provider; combo attempts and the
     // later fallback/recovery re-routes keep the ordinary reservation.
     const routeInbound = (modelId: string) => {
-      const resolved = routeBoundComboChildModel(config, modelId, options.comboExpectedCodexAccount)
-        ?? (concreteSelection
+      const resolved = routeBoundComboChildModel(config, modelId, options.comboExpectedCodexAccount) ?? (concreteSelection
           ? routeConcreteModel(config, modelId)
           : parsed._compactionRequest === true
             ? routeCompactionModel(config, modelId, routeEvidence(options, parsed))
@@ -1925,7 +1925,7 @@ export async function prepareResponsesRequest(
       if (daybreakDestination && !routeAllowedByScope(liveScope, daybreakDestination)) {
         return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
       }
-      if (!collapsedPick) return undefined;
+      if (!collapsedPick) return comboExpectedBindingRemoval(options.comboExpectedCodexAccount, liveConfig);
       // A pinned continuation must reach the target that issued its calls. Its selector is re-resolved from
       // the live config, and a row that changed or no longer resolves refuses the send.
       if (toolLoopPinnedRoutes.has(route) && (!comboStillHasTarget(liveConfig, collapsedPick.comboId, collapsedPick.target)

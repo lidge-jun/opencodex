@@ -626,7 +626,7 @@ export async function executeComboResponses(
   const toolLoopPinRaw = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
     ? undefined
     : toolLoopPinnedPick({
-      config,
+      config: selectionConfig,
       comboId,
       lane: toolLoopLane,
       body,
@@ -1397,7 +1397,7 @@ export async function executeComboResponses(
       const pinnedRouteChanged = (): boolean => comboToolLoopRouteIdentity(targetRoute) !== pinnedRouteIdentity
         || childDestinationMoved()
         || !comboStillHasTarget(liveConfig, comboId, admittedTarget)
-        || !pinnedRouteStillResolves(liveConfig, targetKey(admittedTarget), pinnedRouteIdentity);
+        || !pinnedRouteStillResolves(selectionConfig, targetKey(admittedTarget), pinnedRouteIdentity);
       const sendRefusal = (): Response | undefined => {
         if ((keyListedAtAdmission && !admittedKeyListed()) || !routeAllowedByScope(currentAdmissionScope(), targetRoute)) {
           return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));

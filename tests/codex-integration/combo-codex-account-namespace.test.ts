@@ -18,12 +18,20 @@ import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountQuota } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, recordCodexUpstreamOutcome } from "../../src/codex/routing";
 import { configSchema } from "../../src/config/schema/config-schema";
+import { comboPickQuotaBinding } from "../../src/combos/resolve";
+import type { ComboPick } from "../../src/combos";
+import * as requestCapability from "../../src/combos/request-capability";
+import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 import { clearResponseStateForTests, flushResponseState } from "../../src/responses/state";
-import { routeModel } from "../../src/router";
+import { routeComboTargetModel, routeModel } from "../../src/router";
 import { handleResponses } from "../../src/server/responses";
+import * as coreAuth from "../../src/server/responses/core-auth";
 import { clearRequestLogsForTests, getRequestLogEntries, type RequestLogContext } from "../../src/server/request-log";
 import { responseWithDeferredRequestLog } from "../../src/server/relay";
-import { admittedBindingSelectionConfig, captureComboTargetBindings } from "../../src/server/responses/combo-target-binding";
+import { admittedBindingSelectionConfig, captureComboTargetBindings, withComboTargetBinding } from "../../src/server/responses/combo-target-binding";
+import { dispatchedComboQuotaBinding } from "../../src/server/responses/core-combo-failure";
+import { clearComboRecallForTests, rememberComboForLane } from "../../src/server/responses/combo-session-recall";
+import { comboToolLoopRouteIdentity, toolLoopPinnedPick } from "../../src/server/responses/combo-tool-loop-pin";
 import { readUsageEntries } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
 import { responsesSuccess } from "../helpers/combo-failover-upstream";
@@ -106,6 +114,7 @@ beforeEach(() => {
   releaseSpendHome = acquireOwnedSpendHome();
   clearCodexUpstreamHealth();
   clearComboSelectionState();
+  clearComboRecallForTests();
   clearComboTargetCooldowns();
   clearAccountQuota();
   clearAccountNeedsReauth(ACCOUNT_A);
@@ -136,6 +145,7 @@ afterEach(async () => {
   clearResponseStateForTests();
   clearCodexUpstreamHealth();
   clearComboSelectionState();
+  clearComboRecallForTests();
   clearComboTargetCooldowns();
   clearAccountQuota();
   clearRequestLogsForTests();
@@ -267,6 +277,35 @@ describe("combo target Codex account namespace routing", () => {
     expect(comboExclusionReasons(spent, "single", undefined, now)).toContain("quota exhausted");
   });
 
+  test("quota-only fallback advances past scoped exhaustion during an account-wide throttle", () => {
+    const now = Date.now();
+    const config = baseConfig({
+      combos: {
+        dual: {
+          strategy: "failover",
+          quotaOnlyFallback: true,
+          targets: [
+            { provider: NS_A, model: MODEL },
+            { provider: NS_B, model: MODEL },
+          ],
+        },
+      },
+    });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, {
+      now,
+      resetAt: Math.floor((now + 120_000) / 1_000),
+      modelId: MODEL,
+      fixedAccount: true,
+    });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, {
+      now,
+      retryAfter: "60",
+      modelId: MODEL,
+      fixedAccount: true,
+    });
+    expect(pickComboTarget(config, "dual")?.target.provider).toBe(NS_B);
+  });
+
   test("waitForCooldownMs waits out a bound account cooldown", async () => {
     const now = Date.now();
     const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
@@ -387,6 +426,39 @@ describe("combo target Codex account namespace routing", () => {
     expect(pickComboTarget(selection, "single")?.target.provider).toBe(NS_A);
     delete config.codexAccountNamespaces[NS_A];
     expect(pickComboTarget(selection, "single")).toBeNull();
+  });
+
+  test("attaching the admitted binding preserves pick identity and quota metadata", () => {
+    const config = baseConfig({
+      combos: { single: { strategy: "failover", quotaOnlyFallback: true, targets: [{ provider: NS_A, model: MODEL }] } },
+    });
+    const bindings = captureComboTargetBindings(config.codexAccountNamespaces, config.combos!.single!.targets!);
+    const route = routeComboTargetModel(config, { provider: NS_A, model: MODEL });
+    const pick = pickComboTarget(config, "single");
+    expect(pick).not.toBeNull();
+    const quotaBinding = comboPickQuotaBinding(pick!);
+    expect(quotaBinding).toBeDefined();
+    expect(dispatchedComboQuotaBinding(pick!, route)).toBe(quotaBinding);
+    const bound = withComboTargetBinding(bindings, pick);
+    expect(bound).toBe(pick);
+    expect(dispatchedComboQuotaBinding(bound!, route)).toBe(quotaBinding);
+
+    const lane = "fixture-quota-binding-pin";
+    rememberComboForLane(lane, "single", { provider: NS_A, model: MODEL }, MODEL, captureConfigGeneration(), undefined,
+      comboToolLoopRouteIdentity(route), MODEL);
+    const pinned = toolLoopPinnedPick({
+      config,
+      comboId: "single",
+      lane,
+      body: { input: [{ type: "function_call_output", call_id: "call_1", output: "ok" }] },
+      eligible: () => true,
+    });
+    if (!pinned || typeof pinned === "string") throw new Error("expected a tool-loop pick");
+    const pinnedPick = pinned as ComboPick;
+    expect(comboPickQuotaBinding(pinnedPick)).toBeDefined();
+    const boundPinned = withComboTargetBinding(bindings, pinnedPick);
+    expect(boundPinned).toBe(pinnedPick);
+    expect(dispatchedComboQuotaBinding(boundPinned, route)).toBe(comboPickQuotaBinding(pinnedPick));
   });
 
   test("refuses removed, paused and missing namespace bindings without falling back to the default account", () => {
@@ -560,6 +632,77 @@ describe("combo target Codex account namespace dispatch", () => {
     }
   });
 
+  test("a tool-loop continuation keeps its admitted account when the namespace is rebound during admission", async () => {
+    const config = baseConfig({
+      combos: { single: { strategy: "failover", quotaOnlyFallback: true, targets: [{ provider: NS_A, model: MODEL }] } },
+    });
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const lane = "fixture-tool-loop-rebind";
+    const makeRequest = (input: unknown) => new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json", "thread-id": lane },
+      body: JSON.stringify({ model: "combo/single", input, stream: false }),
+    });
+    const first = await handleResponses(makeRequest("hello"), config, { model: "", provider: "" });
+    const firstText = await first.text();
+    expect(first.status, firstText).toBe(200);
+    expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
+    hits = [];
+    const originalGate = requestCapability.comboCapabilityGate;
+    const gateSpy = spyOn(requestCapability, "comboCapabilityGate").mockImplementation(async (...args) => {
+      config.codexAccountNamespaces = { [NS_A]: ACCOUNT_B };
+      return originalGate(...args);
+    });
+    try {
+      const continuation = await handleResponses(
+        makeRequest([{ type: "function_call_output", call_id: "call_1", output: "ok" }]),
+        config,
+        { model: "", provider: "" },
+      );
+      const text = await continuation.text();
+      expect(continuation.status, text).toBe(200);
+      expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
+    } finally {
+      gateSpy.mockRestore();
+    }
+  });
+
+  test("a bound combo child refuses at send admission when its namespace is removed during preparation", async () => {
+    const config = baseConfig({ codexAccountNamespaces: { [NS_A]: ACCOUNT_A } });
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    let entered!: () => void;
+    const authEntered = new Promise<void>(resolve => { entered = resolve; });
+    let release!: () => void;
+    const authRelease = new Promise<void>(resolve => { release = resolve; });
+    const originalAuth = coreAuth.resolveResponsesCodexAuth;
+    const authSpy = spyOn(coreAuth, "resolveResponsesCodexAuth").mockImplementation(async (...args) => {
+      const result = await originalAuth(...args);
+      entered();
+      await authRelease;
+      return result;
+    });
+    try {
+      const pending = handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: `${NS_A}/${MODEL}`, input: "hello", stream: false }),
+      }), config, { model: "", provider: "" }, {
+        comboAttempt: true,
+        comboExpectedCodexAccount: { namespace: NS_A, accountId: ACCOUNT_A },
+      });
+      await authEntered;
+      config.codexAccountNamespaces = {};
+      release();
+      const response = await pending;
+      const text = await response.text();
+      expect(response.status, text).toBe(503);
+      expect(text).toContain("combo_unavailable");
+      expect(hits).toEqual([]);
+    } finally {
+      authSpy.mockRestore();
+    }
+  });
+
   test("a combo keeps its admitted account when the namespace is rebound during the JEV decision", async () => {
     const config = baseConfig({
       combos: {
@@ -573,6 +716,7 @@ describe("combo target Codex account namespace dispatch", () => {
       },
     });
     config.providers.openai = { ...config.providers.openai!, modelReasoningEfforts: { [MODEL]: ["low", "high"] } };
+    let rebinds = 0;
     config.providers.jev = {
       adapter: "jev-decision",
       baseUrl: "https://api.typesafe.ai/v1/systemone",
@@ -580,6 +724,7 @@ describe("combo target Codex account namespace dispatch", () => {
       apiKey: "fixture-judge",
       liveModels: false,
       fetch: (async () => {
+        rebinds += 1;
         config.codexAccountNamespaces = { ...config.codexAccountNamespaces, [NS_A]: ACCOUNT_B };
         return Response.json({ answers: { route: { choice: `${NS_A}/${MODEL}:low`, confidence: 0.8 } } });
       }) as typeof fetch,
@@ -587,6 +732,8 @@ describe("combo target Codex account namespace dispatch", () => {
     reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
     const { response, text } = await post(config);
     expect(response.status, text).toBe(200);
+    expect(rebinds).toBe(1);
+    expect(config.codexAccountNamespaces?.[NS_A]).toBe(ACCOUNT_B);
     expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
   });
 });

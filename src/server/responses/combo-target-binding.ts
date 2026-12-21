@@ -3,6 +3,8 @@ import type { NormalizedComboTarget } from "../../combos/types";
 import { targetKey } from "../../combos";
 import { routeComboTargetModel, type RouteResult } from "../../router";
 import { comboCodexAccountBindingForTarget, type ComboCodexAccountBinding } from "../../combos/target-provider";
+import { hasCodexAccountNamespace } from "../../codex/account-namespace-match";
+import { comboUnavailableResponse } from "./core-errors";
 
 /** Freeze each target's request-start Codex account namespace binding. */
 export function captureComboTargetBindings(
@@ -29,7 +31,17 @@ export function withComboTargetBinding<
   if (pick === null || pick === undefined || typeof pick === "string") return pick;
   const bindable = pick as BindableComboPick;
   const binding = bindable.codexAccountBinding ?? bindings.get(targetKey(bindable.target));
-  return (binding ? { ...bindable, codexAccountBinding: binding } : bindable) as T;
+  if (binding) bindable.codexAccountBinding = binding;
+  return pick;
+}
+
+/** Refuse a bound Combo child once its admitted namespace leaves the live config. */
+export function comboExpectedBindingRemoval(
+  expected: { namespace: string; accountId: string } | undefined,
+  config: OcxConfig,
+): Response | undefined {
+  if (!expected || hasCodexAccountNamespace(config.codexAccountNamespaces, expected.namespace)) return undefined;
+  return comboUnavailableResponse("No available targets for combo");
 }
 
 /** Selection view that keeps admitted accounts while still seeing live namespace existence. */
