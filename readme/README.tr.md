@@ -370,7 +370,7 @@ gönderilmez. Ayrıntılar: [kendi barındırılan karar modeli](https://opencod
 
 <!-- sponsors:main-first-mention -->
 OpenAI (ChatGPT girişi ya da API anahtarı), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
-(yerel + Cloud), Cursor (deneysel) ve her OpenAI uyumlu uç nokta — ayrıca DeepSeek, Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway,
+(yerel + Cloud), Cursor (deneysel) ve her OpenAI uyumlu uç nokta — ayrıca DeepSeek, Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (iş ortağı bağlantısı), OpenGateway,
 Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax, Qwen Cloud, Qoder Global ve CN
 (resmî PAT + CLI), SiliconFlow ve daha fazlası. Tam liste: `ocx init` ya da
 [sağlayıcı belgeleri](https://opencodex.me/tr/guides/providers/).

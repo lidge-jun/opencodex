@@ -322,7 +322,7 @@ Un Combo JEV puede consultar un modelo de decisión autoalojado, como `tev1` de 
 
 <!-- sponsors:main-first-mention -->
 OpenAI (sesión de ChatGPT o clave API), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
-(local y nube), Cursor (experimental) y cualquier endpoint compatible con OpenAI. También DeepSeek, Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+(local y nube), Cursor (experimental) y cualquier endpoint compatible con OpenAI. También DeepSeek, Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (enlace de afiliado), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global y CN (PAT oficial y CLI), SiliconFlow y más. Consulta la lista completa en `ocx init` o en la
 [guía de proveedores](https://opencodex.me/es/guides/providers/).
 

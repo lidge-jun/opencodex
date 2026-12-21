@@ -13,7 +13,7 @@ opencodex ships 121 built-in presets: 97 key-based, 18 OAuth, five local, and on
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
-**[OpenDesign Go](https://go.open-design.ai/)** provides subscription model access through a workspace
+**[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (affiliate)** provides subscription model access through a workspace
 API key. To use it:
 
 1. Choose a Go plan on the provider website, then create an API key in the workspace that has

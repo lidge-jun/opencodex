@@ -92,7 +92,7 @@ export const PROVIDER_REGISTRY_EXTENDED: readonly ProviderRegistryEntry[] = [
     adapter: "openai-chat",
     baseUrl: "https://amr-link.open-design.ai/v1",
     authKind: "key",
-    dashboardUrl: "https://go.open-design.ai/",
+    dashboardUrl: "https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1",
     liveModels: true,
     preserveCustomDestination: true,
     defaultModel: "deepseek-v4.1-flash",

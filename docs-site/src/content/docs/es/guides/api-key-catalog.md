@@ -11,7 +11,7 @@ Para rotar cuentas de suscripción, consulta [`reset-near-weighted`](/es/referen
 
 opencodex incluye 121 preajustes integrados: 97 con clave, 18 OAuth, cinco locales y uno predeterminado de reenvío a ChatGPT. El selector **Añadir proveedor** abre el formulario del proveedor con clave, valida la credencial cuando el proveedor permite comprobarla y la guarda; cada proveedor tiene su propia validación. Entre ellos:
 
-**[OpenDesign Go](https://go.open-design.ai/)** ofrece acceso a modelos por suscripción mediante una
+**[OpenDesign Go](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (enlace de afiliado)** ofrece acceso a modelos por suscripción mediante una
 clave API del espacio de trabajo. Para utilizarlo:
 
 1. Elige un plan Go en el sitio del proveedor y crea una clave API en el espacio de trabajo que

@@ -33,7 +33,7 @@ describe("OpenDesign Go provider", () => {
       label: "OpenDesign Go", kind: "key", adapter: "openai-chat", baseUrl,
     });
     expect(deriveProviderPresets().find(row => row.id === "opendesign-go")).toMatchObject({
-      auth: "key", dashboardUrl: "https://go.open-design.ai/", defaultModel: "deepseek-v4.1-flash",
+      auth: "key", dashboardUrl: "https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1", defaultModel: "deepseek-v4.1-flash",
     });
     expect(KEY_LOGIN_PROVIDERS["opendesign-go"]?.baseUrl).toBe(baseUrl);
   });
