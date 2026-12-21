@@ -76,7 +76,15 @@ Recorded consumption is never rewritten. Once the migrated config is committed,
 migration re-pointed, an alias of that budget in `api-key-budgets.sqlite` for each provider (with
 every model) or model it moved off. `runModelRenameStartupMigration` also records them when the
 config cannot be persisted and the renames are adopted in memory for the run only. Those aliases
-outlive the run. A budget back on its old identity at the next start still counts the buckets
+outlive the run.
+Before the config is published, each of the three migrations records the same aliases as an intent
+(`recordApiKeyBudgetMigrationIntent`, `api-key-budgets.migration.json`): each re-pointed budget
+with the provider and model it moves to. The carry removes the intent once the aliases are written
+or saved as held. A run that stops between the two finds the intent at its next start and keeps the
+aliases of each budget the config, read passively, names with the recorded provider and model. A
+change that was refused or never saved left those budgets as they were, so their aliases are
+dropped. An earlier intent is judged before a new one replaces it.
+A budget back on its old identity at the next start still counts the buckets
 recorded under that identity as before, because its aliases only map identities away from it, and
 the rename recording the same alias again adds nothing. A bucket counts under its recorded
 provider and model, and for one budget also under every identity that budget's aliases map it
@@ -201,8 +209,9 @@ only there. A combo row names the combo instead, so a combo child records the se
 attempt (`selectedModel`, set by `applyOpenAiVirtualModel` and persisted with the attempt), and that
 attempt counts under it.
 A row without attempts (standalone search) counts under its model without a `<row provider>/`
-prefix (`rowModelId`), the routed id admission judged. Known gap: a `combo/search` row names only the
-combo, so it reaches no budget on the routed provider or model.
+prefix (`rowModelId`), the routed id admission judged. A Devin search (`src/server/search.ts`)
+logs the provider and model its route resolved, the selector as `requestedModel`, so a
+`combo/search` row counts under the combo target that answered.
 
 A Codex account namespace is logged as `openai-<namespace>` (`src/server/responses/request-prepare.ts`,
 `src/server/search.ts`), which is also a valid provider name. So every row of a configured key
@@ -257,9 +266,14 @@ finds the file replays it: an existing store reads those requests' rows back fro
 by request id and writes them through `addHeldOnce`, and until that lands their keys' budgets
 read `unavailable: "importing"` (`storage` after a failed replay, retried after five seconds). A
 request the ledger no longer has (its append failed too) cannot be counted, so the store records
-`held_lost` and `budgetHistory` reads `incomplete`. A store created by that run imports those
-rows like any other history, so the file is dropped instead. A file that cannot be saved leaves
-the held consumption in memory only, with a warning.
+`held_lost`, `budgetHistory` reads `incomplete`, and the request stays in the file marked
+`missing`: its key's budgets read `unavailable: "unrecovered"` across restarts until the operator
+accepts the gap (`acceptMissingBudgetUsage` on `PATCH /api/keys`, `acceptMissingApiKeyBudgetUsage`).
+A store created by that run leaves the replayed requests out of its import (`import_skip`), so the
+replay counts them. A file that cannot be saved leaves the held consumption in memory only, with a
+warning. A file, or a migration intent, that cannot be read or parsed does not say which keys it
+held, so every budget reads `storage` and fails closed. Neither file is overwritten, and both are
+read again every five seconds until the operator repairs or removes them.
 A store created while consumption is held records the held rows' request ids as `import_skip`, and
 its history import leaves those rows out: the held consumption counts them once, whether their ledger
 append succeeded or not and wherever ledger retention moved them, and a restarted import reads the
@@ -281,11 +295,12 @@ held increments, and keep their keys' budgets `unavailable` until they land.
   key makes about itself by `src/server/index/key-scoped-reads.ts`, listed in `AUTH_MATRIX`) returns
   the presenting key's name, status, expiry, scope and budget statuses, never its id or secret.
 - `ocx access key set` (`src/cli/access.ts`) adds `--disable`, `--enable`, `--expires`,
-  `--budget` and `--clear-budgets`.
+  `--budget`, `--clear-budgets` and `--accept-missing-usage`.
 - The dashboard key detail (`gui/src/components/apikeys-workspace/`) shows consumption by model from
   `/api/usage?apiKeyId=`, budgets with progress, access and expiry editors, and a status action.
   A budget whose usage cannot be counted yet says so instead of showing zero, and ambiguous history
-  is shown beside a budget, outside its progress (`ApiKeyBudgetsSection.tsx`).
+  is shown beside a budget, outside its progress (`ApiKeyBudgetsSection.tsx`). Usage lost in a
+  restart offers to accept the gap.
   Its access and budget editors take destinations from `/v1/models` through `policyDestinations`
   in `gui/src/api-access-models.ts`, which counts an account-qualified `<selector>/<model>` row
   as the model its `policy_id` names, and a row published under an alias as its `native_id`.
@@ -295,4 +310,6 @@ disabled and expired keys and recognition of their secrets, import without doubl
 exclusion and refusal bodies on Chat Completions and Responses, the temporary refusal while history
 is imported and the accurate total after it, account-namespace rows against a provider of the same
 name, the management API and `/v1/key/info`.
+`tests/server/api-key-budget-recovery.test.ts` covers an unreadable unwritten file, held requests
+missing from the ledger and their acceptance, and a startup migration stopped after its config.
 

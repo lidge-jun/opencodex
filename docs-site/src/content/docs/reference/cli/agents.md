@@ -813,11 +813,13 @@ In `ocx access key list --json` and `ocx access key get --json`, each key has a
 in its own unit, `unpricedRequests` (requests with usage but no known price,
 counted as $0), `periodStart` and `resetsAt` (ISO instants, `null` for a
 `total` budget), `exhausted`, `unavailable` (`importing` while earlier
-usage is still being counted, `storage` when budget storage cannot be read)
+usage is still being counted, `storage` when budget storage cannot be read,
+`unrecovered` when usage lost in a restart is missing from the usage ledger)
 and `ambiguous` (earlier usage logged under a name that may be a Codex
 account namespace or a provider of that name, not counted in `used`).
 `ocx access key set --json` prints the updated key with the same status,
-lifecycle and budget fields.
+lifecycle and budget fields. `--accept-missing-usage` accepts that the
+`unrecovered` usage of the key stays uncounted and reopens its budgets.
 
 When a budget is exhausted, requests to the destinations it covers are refused
 until it resets: HTTP 403 with `type: model_not_allowed_for_key`,

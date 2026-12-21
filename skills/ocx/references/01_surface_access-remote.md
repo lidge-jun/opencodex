@@ -616,7 +616,7 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx access key set`
 
-Usage: `ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <instant|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--json]`
+Usage: `ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <instant|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--accept-missing-usage] [--json]`
 
 Replace selected scope dimensions, lifecycle and budgets of a key.
 
@@ -637,6 +637,7 @@ State-changing: yes. JSON mode: `payload`.
 | `--expires` | string | ISO 8601 expiry instant with Z or an offset, such as 2027-01-31T00:00:00Z, or never to clear it; a bare date is refused. |
 | `--budget` | string | <usd\|tokens\|requests>:<limit>/<day\|week\|month\|total>[@<model>\|@provider=<name>]; repeatable, replaces the budget list. |
 | `--clear-budgets` | boolean | Remove every budget of the key. |
+| `--accept-missing-usage` | boolean | Accept that usage lost in a restart is not counted, and reopen the budgets it closed. |
 | `--json` | boolean | Emit the result as JSON. |
 
 - At least one scope, lifecycle or budget option is required. Unspecified fields are preserved; this command does not rename keys.

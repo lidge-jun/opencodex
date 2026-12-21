@@ -1,5 +1,5 @@
 import { mutatePersistedConfig } from "../config";
-import { carryApiKeyBudgetUsage } from "../server/api-key-budgets/runtime";
+import { carryApiKeyBudgetUsage, recordApiKeyBudgetMigrationIntent } from "../server/api-key-budgets/runtime";
 import { projectModelRenames } from "./model-rename-migration";
 import { projectStaleContextWindows } from "./stale-context-window-migration";
 import { projectStaleModelRosters } from "./stale-model-roster-migration";
@@ -94,6 +94,7 @@ export function runModelRenameStartupMigration(
     return config;
   }
   if (deps.save) {
+    recordApiKeyBudgetMigrationIntent(config, projection.config);
     deps.save(projection.config);
     carryApiKeyBudgetUsage(config, projection.config);
     adoptConfig(config, projection.config);
@@ -104,7 +105,10 @@ export function runModelRenameStartupMigration(
     // The projection rewrites `fresh` in place; the carry needs the budgets as they were.
     const before = structuredClone(fresh);
     const next = deps.project(fresh);
-    if (next.changed) adoptConfig(fresh, next.config);
+    if (next.changed) {
+      recordApiKeyBudgetMigrationIntent(before, next.config);
+      adoptConfig(fresh, next.config);
+    }
     return { changed: next.changed, value: { before, projection: next } };
   });
   if (outcome.status === "unavailable") {

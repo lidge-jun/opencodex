@@ -50,8 +50,11 @@ export interface ApiKeyBudgetStatus extends ApiKeyBudget {
   periodStart: string | null;
   resetsAt: string | null;
   exhausted: boolean;
-  /** Usage cannot be counted yet: earlier usage is still being imported, or storage cannot be read. */
-  unavailable?: "importing" | "storage";
+  /**
+   * Usage cannot be counted: earlier usage is still being imported, storage cannot be read, or usage
+   * lost in a restart is missing until the operator accepts it (`acceptMissingBudgetUsage`).
+   */
+  unavailable?: "importing" | "storage" | "unrecovered";
   /** Earlier usage whose logged provider is ambiguous, left out of `used`, in the budget's unit. */
   ambiguous?: number;
 }
@@ -64,6 +67,8 @@ export interface ApiKeyPolicyPatch {
   disabled?: boolean;
   expiresAt?: string | null;
   budgets?: ApiKeyBudget[] | null;
+  /** Accept that usage lost in a restart stays uncounted, reopening the budgets it closed. */
+  acceptMissingBudgetUsage?: true;
 }
 
 /** Budgets one key may hold; the server's `MAX_API_KEY_BUDGETS` refuses a longer list. */

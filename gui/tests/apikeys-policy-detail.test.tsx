@@ -274,6 +274,17 @@ test("budgets say when earlier usage is still being counted, could not be counte
   }))).toEqual(["Budget storage cannot be read. Requests these budgets cover are refused until it can."]);
 });
 
+test("usage lost in a restart says so and offers to accept the gap", async () => {
+  const calls: Array<[string, ApiKeyPolicyPatch]> = [];
+  const container = await openDetail(async (id, patch) => { calls.push([id, patch]); return SAVED; }, {
+    keys: [{ ...friend, budgets: [{ ...friend.budgets![0]!, used: 0, unavailable: "unrecovered" }] }],
+  });
+  expect([...container.querySelectorAll('[aria-labelledby="akp-budgets-title"] .notice')].map(notice => notice.textContent))
+    .toEqual(["Some usage of this key was lost in a restart and cannot be counted. Requests these budgets cover are refused until you accept that it is missing."]);
+  await act(async () => { button(container, "Accept missing usage").click(); });
+  expect(calls).toEqual([["k1", { acceptMissingBudgetUsage: true }]]);
+});
+
 test("a budget whose usage cannot be counted yet says so instead of showing zero, in the detail and in the list", async () => {
   const counting: ApiKeyEntry = { ...friend, budgets: [{ ...friend.budgets![0]!, used: 0, unavailable: "importing" }] };
   const container = await openDetail(async () => SAVED, { keys: [counting], budgetHistory: "importing" });

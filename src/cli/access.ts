@@ -18,7 +18,7 @@ const USAGE = `Usage:
   ocx access key create [name] [--json]
   ocx access key get <id-or-name> [--json]
   ocx access key rename <id-or-name> <name> [--json]
-  ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <instant|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--json]
+  ocx access key set <id-or-name> [--allow-provider <name>]... [--allow-model <id>]... [--clear] [--disable|--enable] [--expires <instant|never>] [--budget <metric>:<limit>/<period>[@<target>]]... [--clear-budgets] [--accept-missing-usage] [--json]
   ocx access key rotate <id> [--json]
   ocx access key rotate commit <id> <rotation-id> [--json]
   ocx access key rotate abort <id> <rotation-id> [--json]
@@ -166,6 +166,7 @@ function formatBudget(budget: Record<string, unknown>): string {
   const state = budget.exhausted === true ? " (exhausted)" : "";
   const used = budget.unavailable !== undefined ? "unavailable" : amount(budget.used);
   const closed = budget.unavailable === "importing" ? " (counting earlier usage: requests it covers are refused for now)"
+    : budget.unavailable === "unrecovered" ? " (usage lost in a restart: requests it covers are refused until --accept-missing-usage)"
     : budget.unavailable !== undefined ? " (storage unreadable: requests it covers are refused)" : state;
   const ambiguous = typeof budget.ambiguous === "number" && budget.ambiguous > 0
     ? ", " + amount(budget.ambiguous) + " of earlier usage not counted (logged provider is ambiguous)" : "";
@@ -235,11 +236,12 @@ async function key(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     const expires = takeOption(args, "--expires");
     const budgets = takeAllOptions(args, "--budget").map(parseBudgetSpec);
     const clearBudgets = takeFlag(args, "--clear-budgets");
+    const acceptMissingUsage = takeFlag(args, "--accept-missing-usage");
     rejectArgs(args, USAGE);
     if (disable && enable) throw new CliUsageError("--disable and --enable cannot be combined", USAGE);
     if (budgets.length > 0 && clearBudgets) throw new CliUsageError("--budget and --clear-budgets cannot be combined", USAGE);
     if (!clear && providers.length === 0 && models.length === 0 && !disable && !enable && expires === undefined
-      && budgets.length === 0 && !clearBudgets) {
+      && budgets.length === 0 && !clearBudgets && !acceptMissingUsage) {
       throw new CliUsageError("set requires a scope, lifecycle or budget option", USAGE);
     }
     const listed = await runtimeRequest<Record<string, unknown>>("/api/keys", {}, deps);
@@ -259,6 +261,7 @@ async function key(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     // Budgets are replaced as a whole list, like the scope dimensions.
     if (budgets.length > 0) body.budgets = budgets;
     if (clearBudgets) body.budgets = null;
+    if (acceptMissingUsage) body.acceptMissingBudgetUsage = true;
     const result = await runtimeRequest<Record<string, unknown>>("/api/keys", {
       method: "PATCH",
       body: JSON.stringify(body),

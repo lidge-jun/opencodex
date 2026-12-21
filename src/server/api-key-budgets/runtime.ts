@@ -39,10 +39,12 @@ export interface ApiKeyBudgetStatus extends OcxApiKeyBudget {
   /**
    * Consumption cannot be counted yet, so `used` is no measurement: `importing` until the history
    * import commits or the requests a previous run held are replayed, `storage` while storage cannot
-   * be read, a write is still held, or that replay failed. Until then the budget closes what it
-   * covers with a temporary refusal, which never says it is exhausted.
+   * be read, a write is still held, that replay failed, or the saved budget state cannot be read,
+   * `unrecovered` while requests a previous run held are missing from `usage.jsonl` and the operator
+   * has not accepted the gap (`acceptMissingApiKeyBudgetUsage`). Until then the budget closes what it
+   * covers with a refusal that never says it is exhausted.
    */
-  unavailable?: "importing" | "storage";
+  unavailable?: "importing" | "storage" | "unrecovered";
   /**
    * Imported history this budget may or may not cover, in its own unit: rows logged as
    * `openai-<name>` before rows recorded their routed provider, while the config names a Codex
@@ -59,6 +61,8 @@ const IMPORT_BATCH_SIZE = 500;
 const IMPORT_RETRY_MS = 1_000;
 /** Beside the store: what is held, so a restart replays it. See `saveUnwritten`. */
 const UNWRITTEN_FILENAME = "api-key-budgets.unwritten.json";
+/** Beside the store: the aliases a startup migration is about to carry. See `recordApiKeyBudgetMigrationIntent`. */
+const MIGRATION_INTENT_FILENAME = "api-key-budgets.migration.json";
 
 interface StoreSlot {
   home: string;
@@ -87,6 +91,18 @@ const unwrittenAliases: KeyUsageAlias[] = [];
  * then the budgets of their keys read as unavailable.
  */
 let heldBeforeRestart: Map<string, string> | null = null;
+/**
+ * Requests a previous run held whose rows the replay did not find in `usage.jsonl`, request id to
+ * key id. Their consumption cannot be counted, so their keys' budgets read `unrecovered` until the
+ * operator accepts the gap (`acceptMissingApiKeyBudgetUsage`). Saved with the held requests.
+ */
+const missingAfterRestart = new Map<string, string>();
+/**
+ * When the unwritten file or a migration intent last failed to load. Nothing then says which keys
+ * it held, so every budget reads `storage`, neither file is overwritten, and the load is retried
+ * after UNAVAILABLE_RETRY_MS: the operator repairs or removes the file.
+ */
+let savedStateUnreadableAt: number | undefined;
 let replayRun: Promise<void> | null = null;
 /** When the last replay failed; the next is tried only after UNAVAILABLE_RETRY_MS. */
 let replayFailedAt: number | undefined;
@@ -107,7 +123,7 @@ const statusCache = new Map<string, {
 function currentStore(create: boolean): ApiKeyBudgetStore | null {
   const home = getConfigDir();
   if (slot && slot.home !== home) resetApiKeyBudgetRuntime();
-  const earlierRun = readHeldBeforeRestart();
+  loadSavedState();
   if (slot?.store) return slot.store;
   if (slot && slot.failedAt === undefined && !create) return null;
   if (slot?.failedAt !== undefined && Date.now() - slot.failedAt < UNAVAILABLE_RETRY_MS) return null;
@@ -125,14 +141,10 @@ function currentStore(create: boolean): ApiKeyBudgetStore | null {
         import_state: "pending",
         import_offset: String(revision?.size ?? 0),
         import_identity: usageLogIdentityKey(revision),
-        // Rows whose consumption is held are counted when it is written, never by the import.
-        import_skip: JSON.stringify([...unwritten.keys()]),
+        // Rows whose consumption is held are counted when it is written, and rows a previous run held
+        // when they are replayed, never by the import.
+        import_skip: JSON.stringify([...unwritten.keys(), ...(heldBeforeRestart?.keys() ?? [])]),
       });
-      // The rows a previous run held are in the ledger below the offset, so the import counts them.
-      if (earlierRun.size > 0) {
-        earlierRun.clear();
-        saveUnwritten();
-      }
       startImport(store);
     } else if (state === "pending") {
       // An import a previous process did not finish starts over from its staging table.
@@ -179,6 +191,38 @@ function unwrittenPath(): string {
   return join(getConfigDir(), UNWRITTEN_FILENAME);
 }
 
+function migrationIntentPath(): string {
+  return join(getConfigDir(), MIGRATION_INTENT_FILENAME);
+}
+
+function errorText(error: unknown): string {
+  return error instanceof Error ? error.message : String(error);
+}
+
+function asRecord(value: unknown): Record<string, unknown> {
+  return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
+}
+
+/** A JSON file's value, or undefined when it does not exist. Any other failure throws. */
+function readJsonFile(path: string): unknown {
+  try {
+    return JSON.parse(readFileSync(path, "utf8"));
+  } catch (error) {
+    if (isMissingPathError(error)) return undefined;
+    throw error;
+  }
+}
+
+/** Remove a file that may already be gone. Returns whether it is gone. */
+function removeFile(path: string): boolean {
+  try {
+    unlinkSync(path);
+    return true;
+  } catch (error) {
+    return isMissingPathError(error);
+  }
+}
+
 function isUsageAliasSide(value: unknown): value is KeyUsageAlias["from"] {
   if (typeof value !== "object" || value === null) return false;
   const { provider, model } = value as Record<string, unknown>;
@@ -191,51 +235,118 @@ function isUsageAlias(value: unknown): value is KeyUsageAlias {
   return typeof alias.keyId === "string" && typeof alias.budgetId === "string" && isUsageAliasSide(alias.from) && isUsageAliasSide(alias.to);
 }
 
+interface SavedRequest {
+  requestId: string;
+  keyId: string;
+  /** The replay did not find its row; see `missingAfterRestart`. */
+  missing?: true;
+}
+
+function isSavedRequest(value: unknown): value is SavedRequest {
+  const { requestId, keyId, missing } = asRecord(value);
+  return typeof requestId === "string" && typeof keyId === "string" && (missing === undefined || missing === true);
+}
+
+/** The unwritten file's requests and aliases, none without it. Throws when it is not one. */
+function readUnwrittenFile(): { requests: SavedRequest[]; aliases: KeyUsageAlias[] } {
+  const saved = readJsonFile(unwrittenPath());
+  if (saved === undefined) return { requests: [], aliases: [] };
+  const { requests, aliases } = asRecord(saved);
+  if (!Array.isArray(requests) || !requests.every(isSavedRequest) || !Array.isArray(aliases) || !aliases.every(isUsageAlias)) {
+    throw new Error(UNWRITTEN_FILENAME + " does not hold budget state");
+  }
+  return { requests, aliases };
+}
+
+/** One re-pointed budget of a migration intent: the provider and model it moves to, and its aliases. */
+interface MigratedBudget {
+  keyId: string;
+  budgetId: string;
+  provider?: string;
+  model?: string;
+  aliases: KeyUsageAlias[];
+}
+
+function isMigratedBudget(value: unknown): value is MigratedBudget {
+  const { keyId, budgetId, provider, model, aliases } = asRecord(value);
+  return typeof keyId === "string" && typeof budgetId === "string"
+    && (provider === undefined || typeof provider === "string") && (model === undefined || typeof model === "string")
+    && Array.isArray(aliases) && aliases.every(isUsageAlias);
+}
+
 /**
- * What a previous run in this home still held when it stopped, read from the unwritten file once.
- * A file that cannot be parsed is reported and read as empty; it is only ever written whole.
+ * The aliases of a migration intent whose config change was published: those of each budget the
+ * config now names with the provider and model the intent recorded. A change that was refused or
+ * never saved left its budgets as they were, so their aliases are dropped. Undefined without an
+ * intent. Throws when the intent or the config cannot be read.
  */
-function readHeldBeforeRestart(): Map<string, string> {
-  if (heldBeforeRestart) return heldBeforeRestart;
-  const held = new Map<string, string>();
+function readMigrationIntent(): KeyUsageAlias[] | undefined {
+  const saved = readJsonFile(migrationIntentPath());
+  if (saved === undefined) return undefined;
+  const { budgets } = asRecord(saved);
+  if (!Array.isArray(budgets) || !budgets.every(isMigratedBudget)) throw new Error(MIGRATION_INTENT_FILENAME + " does not hold a migration intent");
+  const diagnostics = readConfigDiagnostics({ passive: true });
+  if (diagnostics.source === "fallback") throw new Error("the config cannot be read: " + (diagnostics.error ?? "unknown error"));
+  return budgets.filter(intent => {
+    const current = diagnostics.config.apiKeys?.find(entry => entry.id === intent.keyId)?.budgets?.find(budget => budget.id === intent.budgetId);
+    return current !== undefined && current.provider === intent.provider && current.model === intent.model;
+  }).flatMap(intent => intent.aliases);
+}
+
+/**
+ * Load, once per home, what a previous run left: the requests and aliases of the unwritten file, and
+ * the aliases of a migration intent whose config change was published, which are then saved with
+ * the held ones before the intent is removed. A file that cannot be read fails every budget closed
+ * (`savedStateUnreadableAt`) and is loaded again after UNAVAILABLE_RETRY_MS.
+ */
+function loadSavedState(): void {
+  const retrying = savedStateUnreadableAt !== undefined;
+  if (heldBeforeRestart && (!retrying || Date.now() - savedStateUnreadableAt! < UNAVAILABLE_RETRY_MS)) return;
+  const held = heldBeforeRestart ?? new Map<string, string>();
   heldBeforeRestart = held;
-  let saved: unknown;
+  let saved: ReturnType<typeof readUnwrittenFile>;
+  let migrated: KeyUsageAlias[] | undefined;
   try {
-    saved = JSON.parse(readFileSync(unwrittenPath(), "utf8"));
+    saved = readUnwrittenFile();
+    migrated = readMigrationIntent();
   } catch (error) {
-    if (!isMissingPathError(error)) {
-      console.warn("[api-key-budgets] consumption held before the last restart cannot be read: " + (error instanceof Error ? error.message : String(error)));
-    }
-    return held;
+    if (!retrying) console.warn("[api-key-budgets] saved budget state cannot be read, so every budget is closed until it can: " + errorText(error));
+    savedStateUnreadableAt = Date.now();
+    return;
   }
-  const { requests, aliases } = typeof saved === "object" && saved !== null ? saved as Record<string, unknown> : {};
-  for (const request of Array.isArray(requests) ? requests as unknown[] : []) {
-    const { requestId, keyId } = typeof request === "object" && request !== null ? request as Record<string, unknown> : {};
-    if (typeof requestId === "string" && typeof keyId === "string") held.set(requestId, keyId);
-  }
-  unwrittenAliases.push(...(Array.isArray(aliases) ? aliases as unknown[] : []).filter(isUsageAlias));
-  return held;
+  savedStateUnreadableAt = undefined;
+  for (const request of saved.requests) (request.missing ? missingAfterRestart : held).set(request.requestId, request.keyId);
+  unwrittenAliases.push(...saved.aliases, ...(migrated ?? []));
+  // What this run held while the file could not be read, and the intent's aliases, are saved now.
+  if (!retrying && migrated === undefined) return;
+  if (saveUnwritten() && migrated !== undefined) removeFile(migrationIntentPath());
 }
 
 /**
  * Save what is held to the unwritten file beside the store, or remove the file once nothing is.
- * Never throws: a file that cannot be saved leaves the held consumption in memory only, and a
- * warning says it will not survive a restart.
+ * Returns whether it was saved. Never throws: a file that cannot be saved leaves the held
+ * consumption in memory only, and a warning says it will not survive a restart. A file that could
+ * not be loaded is never overwritten.
  */
-function saveUnwritten(): void {
-  const earlierRun = readHeldBeforeRestart();
+function saveUnwritten(): boolean {
+  loadSavedState();
+  if (savedStateUnreadableAt !== undefined) return false;
   const requests = [
     ...[...unwritten].map(([requestId, held]) => ({ requestId, keyId: held.keyId })),
-    ...[...earlierRun].map(([requestId, keyId]) => ({ requestId, keyId })),
+    ...[...(heldBeforeRestart ?? [])].map(([requestId, keyId]) => ({ requestId, keyId })),
+    ...[...missingAfterRestart].map(([requestId, keyId]) => ({ requestId, keyId, missing: true as const })),
   ];
   try {
-    if (requests.length === 0 && unwrittenAliases.length === 0) unlinkSync(unwrittenPath());
-    else atomicWriteFile(unwrittenPath(), JSON.stringify({ requests, aliases: unwrittenAliases }) + "\n");
+    if (requests.length === 0 && unwrittenAliases.length === 0) {
+      if (!removeFile(unwrittenPath())) throw new Error(UNWRITTEN_FILENAME + " could not be removed");
+    } else {
+      atomicWriteFile(unwrittenPath(), JSON.stringify({ requests, aliases: unwrittenAliases }) + "\n");
+    }
   } catch (error) {
-    if (isMissingPathError(error)) return;
-    console.warn("[api-key-budgets] held consumption could not be saved and will not survive a restart: "
-      + (error instanceof Error ? error.message : String(error)));
+    console.warn("[api-key-budgets] held consumption could not be saved and will not survive a restart: " + errorText(error));
+    return false;
   }
+  return true;
 }
 
 /** Start replaying what a previous run held, unless it runs already or failed less than UNAVAILABLE_RETRY_MS ago. */
@@ -256,7 +367,8 @@ function startReplay(store: ApiKeyBudgetStore): void {
 /**
  * Write the requests a previous run held, read again from `usage.jsonl` by request id, each once.
  * A request whose row the ledger no longer has (its append failed too, or retention dropped it)
- * cannot be counted, so the store records that history is missing (`held_lost`).
+ * cannot be counted: it moves to `missingAfterRestart`, and the store records that history is
+ * missing (`held_lost`).
  */
 async function replayHeld(store: ApiKeyBudgetStore, requests: ReadonlyMap<string, string>): Promise<void> {
   const found = new Map<string, KeyUsageIncrement[]>();
@@ -270,7 +382,10 @@ async function replayHeld(store: ApiKeyBudgetStore, requests: ReadonlyMap<string
   const replayed: HeldRequestUsage[] = [...found].map(([requestId, increments]) => ({ requestId, increments }));
   store.addHeldOnce(replayed);
   if (found.size < requests.size) store.setMeta({ held_lost: "1" });
-  for (const requestId of requests.keys()) heldBeforeRestart?.delete(requestId);
+  for (const [requestId, keyId] of requests) {
+    heldBeforeRestart?.delete(requestId);
+    if (!found.has(requestId)) missingAfterRestart.set(requestId, keyId);
+  }
   saveUnwritten();
 }
 
@@ -657,8 +772,10 @@ export function apiKeyBudgetStatuses(
  * replay lands, and a pending history import has not added the key's earlier consumption yet.
  */
 function unavailableReason(store: ApiKeyBudgetStore | null, keyId: string): ApiKeyBudgetStatus["unavailable"] {
+  if (savedStateUnreadableAt !== undefined) return "storage";
   if (!writeUnwritten(store) && hasUnwritten(keyId)) return "storage";
   if (!store) return "storage";
+  if ([...missingAfterRestart.values()].includes(keyId)) return "unrecovered";
   if ([...(heldBeforeRestart?.values() ?? [])].includes(keyId)) {
     startReplay(store);
     return replayFailedAt === undefined ? "importing" : "storage";
@@ -724,6 +841,58 @@ function budgetUsageAliases(keyId: string, before: OcxApiKeyBudget, after: OcxAp
 }
 
 /**
+ * Accept that the consumption of a key's requests the replay could not find is lost, so its budgets
+ * count again from what the store holds. Returns whether the key had any. Throws when the saved
+ * state cannot be updated, so an acceptance never lives in memory only.
+ */
+export function acceptMissingApiKeyBudgetUsage(keyId: string): boolean {
+  currentStore(false);
+  const accepted = [...missingAfterRestart].filter(([, owner]) => owner === keyId);
+  if (accepted.length === 0) return false;
+  for (const [requestId] of accepted) missingAfterRestart.delete(requestId);
+  if (!saveUnwritten()) {
+    for (const [requestId, owner] of accepted) missingAfterRestart.set(requestId, owner);
+    throw new Error("api-key budget state could not be saved");
+  }
+  statusCache.delete(keyId);
+  return true;
+}
+
+/** Each budget a migration re-points, with the aliases that keep its consumption. */
+function migratedBudgets(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConfig, "apiKeys">): MigratedBudget[] {
+  const migrated: MigratedBudget[] = [];
+  for (const entry of after.apiKeys ?? []) {
+    const previous = before.apiKeys?.find(candidate => candidate.id === entry.id)?.budgets ?? [];
+    for (const budget of entry.budgets ?? []) {
+      const old = previous.find(candidate => candidate.id === budget.id);
+      const aliases = old ? budgetUsageAliases(entry.id, old, budget) : [];
+      if (aliases.length > 0) migrated.push({ keyId: entry.id, budgetId: budget.id, provider: budget.provider, model: budget.model, aliases });
+    }
+  }
+  return migrated;
+}
+
+/**
+ * Record, before a startup migration publishes its config, the aliases `carryApiKeyBudgetUsage` writes
+ * once it has, in `api-key-budgets.migration.json`. A run that stops between the two finds the intent
+ * at its next start and keeps the aliases of each budget the published config names as recorded; a
+ * change that was never published left its budgets as they were, so its aliases are dropped. An
+ * earlier intent is judged first, against the config its run left. Never throws: an intent that
+ * cannot be recorded is reported.
+ */
+export function recordApiKeyBudgetMigrationIntent(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConfig, "apiKeys">): void {
+  const budgets = migratedBudgets(before, after);
+  if (budgets.length === 0) return;
+  currentStore(false);
+  try {
+    if (savedStateUnreadableAt !== undefined) throw new Error("saved budget state cannot be read");
+    atomicWriteFile(migrationIntentPath(), JSON.stringify({ budgets }) + "\n");
+  } catch (error) {
+    console.warn("[api-key-budgets] the budgets this migration re-points could lose earlier consumption if it stops before carrying it: " + errorText(error));
+  }
+}
+
+/**
  * Carry recorded consumption across a migration that re-pointed budgets (a provider-id migration
  * through `rewriteProviderReferences`, a registry model rename) by recording, for each re-pointed
  * budget, an alias of its changed provider or model. That budget keeps counting what it counted
@@ -735,30 +904,28 @@ function budgetUsageAliases(keyId: string, before: OcxApiKeyBudget, after: OcxAp
  * A missing store is created, so the aliases apply to the history its import then reads. Never
  * throws: when the store cannot be written, the aliases are held and retried like unwritten
  * consumption, their keys' budgets read as unavailable meanwhile, and a warning says so.
+ * The migration intent (`recordApiKeyBudgetMigrationIntent`) is removed once the aliases are written
+ * or saved as held.
  */
 export function carryApiKeyBudgetUsage(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConfig, "apiKeys">): void {
-  const aliases: KeyUsageAlias[] = [];
-  for (const entry of after.apiKeys ?? []) {
-    const previous = before.apiKeys?.find(candidate => candidate.id === entry.id)?.budgets ?? [];
-    for (const budget of entry.budgets ?? []) {
-      const old = previous.find(candidate => candidate.id === budget.id);
-      if (old) aliases.push(...budgetUsageAliases(entry.id, old, budget));
-    }
-  }
+  const aliases = migratedBudgets(before, after).flatMap(budget => budget.aliases);
   if (aliases.length === 0) return;
   statusCache.clear();
   const store = currentStore(true);
+  let kept: boolean;
   try {
     if (!store) throw new Error("api-key budget storage unavailable");
     store.addAliases(aliases);
+    kept = true;
   } catch (error) {
     unwrittenAliases.push(...aliases);
-    saveUnwritten();
+    kept = saveUnwritten();
     console.warn(
       "[api-key-budgets] re-pointed budgets read as unavailable until the consumption recorded under their previous provider or model can be carried over: "
-      + (error instanceof Error ? error.message : String(error)),
+      + errorText(error),
     );
   }
+  if (kept) removeFile(migrationIntentPath());
 }
 
 /**
@@ -785,6 +952,8 @@ export function resetApiKeyBudgetRuntime(): void {
   unwritten.clear();
   unwrittenAliases.length = 0;
   heldBeforeRestart = null;
+  missingAfterRestart.clear();
+  savedStateUnreadableAt = undefined;
   replayFailedAt = undefined;
 }
 

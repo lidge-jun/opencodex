@@ -1,6 +1,6 @@
 import { hasHumanDashboardSession } from "./consent-session";
 import { applyApiKeyPolicyInput, type ApiKeyPolicy } from "../api-key-budgets/policy";
-import { apiKeyBudgetHistoryState } from "../api-key-budgets/runtime";
+import { acceptMissingApiKeyBudgetUsage, apiKeyBudgetHistoryState } from "../api-key-budgets/runtime";
 import { apiKeyPolicyView } from "../api-key-budgets/view";
 import { runPassiveReadSync } from "../../lib/passive-read";
 import { isAnthropicOAuthInstance, configuredAnthropicInstance, type AnthropicInstanceId } from "../../providers/anthropic-instance";
@@ -1569,20 +1569,35 @@ export async function handleOauthAccountRoutes(ctx: ManagementContext): Promise<
     }
     const applied = applyApiKeyPolicyInput(entry, body);
     if ("error" in applied) return jsonResponse({ error: applied.error }, 400, req, config);
-    if (!renaming && applied.applied.length === 0) {
+    // Accepting the consumption a restart could not recover changes no config: it lifts the
+    // `unrecovered` state of this key's budgets, after the edits beside it are saved.
+    const acceptingMissing = body.acceptMissingBudgetUsage !== undefined;
+    if (acceptingMissing && body.acceptMissingBudgetUsage !== true) {
+      return jsonResponse({ error: "acceptMissingBudgetUsage must be true" }, 400, req, config);
+    }
+    if (!renaming && applied.applied.length === 0 && !acceptingMissing) {
       return jsonResponse({ error: "name or a policy field required" }, 400, req, config);
     }
     // Publish the validated replacement only after every field is accepted. A save refused before
     // publication rolls it back, as key rotation does, so an enabled key or a lifted budget never
     // stays live while disk still records the old policy.
-    try {
-      commitProviderPatch(config, () => {
-        config.apiKeys = config.apiKeys!.map(key => key === existing ? entry : key);
-      }, next => saveConfigPreservingClaudeCode(next));
-    } catch {
-      return jsonResponse({ error: "Could not save settings" }, 500, req, config);
+    if (renaming || applied.applied.length > 0) {
+      try {
+        commitProviderPatch(config, () => {
+          config.apiKeys = config.apiKeys!.map(key => key === existing ? entry : key);
+        }, next => saveConfigPreservingClaudeCode(next));
+      } catch {
+        return jsonResponse({ error: "Could not save settings" }, 500, req, config);
+      }
+      reconcileLiveStateStores();
     }
-    reconcileLiveStateStores();
+    if (acceptingMissing) {
+      try {
+        acceptMissingApiKeyBudgetUsage(entry.id);
+      } catch {
+        return jsonResponse({ error: "Could not save budget state" }, 500, req, config);
+      }
+    }
     // Never echo key material from a rename.
     return jsonResponse({
       id: entry.id,

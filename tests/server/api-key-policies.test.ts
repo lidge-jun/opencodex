@@ -784,7 +784,7 @@ describe("API key budgets", () => {
       expect(existsSync(unwrittenFile())).toBe(false);
     });
 
-    test("a held row the ledger never received is reported as missing history after a restart", async () => {
+    test("a held row the ledger never received is reported as missing history after a restart, and keeps its key closed", async () => {
       const entry = key({ budgets: [{ id: "b1", metric: "requests", limit: 1, period: "total" }] });
       apiKeyBudgetStatuses(entry);
       await waitForApiKeyBudgetImportForTests();
@@ -793,8 +793,7 @@ describe("API key budgets", () => {
       apiKeyBudgetStatuses(entry);
       await waitForApiKeyBudgetImportForTests();
       const [status] = apiKeyBudgetStatuses(entry);
-      expect(status).toMatchObject({ used: 0, exhausted: false });
-      expect(status?.unavailable).toBeUndefined();
+      expect(status).toMatchObject({ used: 0, exhausted: false, unavailable: "unrecovered" });
       expect(apiKeyBudgetHistoryState()).toBe("incomplete");
     });
 

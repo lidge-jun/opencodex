@@ -116,7 +116,8 @@ describe("access capability workflows preserve consent and handler grammar", () 
     const leaf = capability("access key set");
     expect(leaf.routes).toEqual([{ method: "GET", path: "/api/keys" }, { method: "PATCH", path: "/api/keys" }]);
     expect(leaf.flags.map(flag => flag.name)).toEqual([
-      "--allow-provider", "--allow-model", "--clear", "--disable", "--enable", "--expires", "--budget", "--clear-budgets", "--json",
+      "--allow-provider", "--allow-model", "--clear", "--disable", "--enable", "--expires", "--budget", "--clear-budgets",
+      "--accept-missing-usage", "--json",
     ]);
     expect(await handleAccessCommand(["key", "set", "Fixture", "--clear", "--allow-provider", "p1", "--allow-provider", "p2", "--json"], io.deps)).toBe(0);
     expect(io.requests).toEqual([
@@ -143,6 +144,11 @@ describe("access capability workflows preserve consent and handler grammar", () 
     const refused = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
     expect(await handleAccessCommand(["key", "set", "Fixture", "--budget", "euros:5/month", "--json"], refused.deps)).toBe(2);
     expect(refused.requests).toEqual([]);
+  });
+  test("accept-missing-usage alone is one PATCH accepting the key's unrecovered usage", async () => {
+    const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });
+    expect(await handleAccessCommand(["key", "set", "Fixture", "--accept-missing-usage", "--json"], io.deps)).toBe(0);
+    expect(io.requests[1]).toEqual({ method: "PATCH", path: "/api/keys", body: { id: "fixture-id", acceptMissingBudgetUsage: true } });
   });
   test("enable, an expiry instant and clear-budgets reach the PATCH as sent", async () => {
     const io = transport({ keys: [{ id: "fixture-id", name: "Fixture" }] });

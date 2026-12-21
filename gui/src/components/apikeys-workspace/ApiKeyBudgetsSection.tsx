@@ -126,18 +126,20 @@ export default function ApiKeyBudgetsSection({
     : t(metric === "usd" ? "apiKeyPolicy.budget.limitPositive" : "apiKeyPolicy.budget.limitWhole");
   const limitErrorId = formId + "-limit-error";
 
-  const save = async (next: ApiKeyBudget[]): Promise<boolean> => {
+  const submit = async (patch: ApiKeyPolicyPatch): Promise<boolean> => {
     if (!onUpdatePolicy || pending) return false;
     setPending(true);
     setFailure(null);
     try {
-      const result = await onUpdatePolicy(entry.id, { budgets: next.length > 0 ? next : null });
+      const result = await onUpdatePolicy(entry.id, patch);
       if (!result.ok) setFailure(result);
       return result.ok;
     } finally {
       setPending(false);
     }
   };
+
+  const save = (next: ApiKeyBudget[]) => submit({ budgets: next.length > 0 ? next : null });
 
   const add = async () => {
     if (!limitValid || full) return;
@@ -187,6 +189,21 @@ export default function ApiKeyBudgetsSection({
         && <Notice tone="warn">{t("apiKeyPolicy.budgets.importing")}</Notice>}
       {budgetHistory === "incomplete" && <Notice tone="warn">{t("apiKeyPolicy.budgets.incomplete")}</Notice>}
       {budgets.some(budget => budget.unavailable === "storage") && <Notice tone="err">{t("apiKeyPolicy.budgets.unavailable")}</Notice>}
+      {budgets.some(budget => budget.unavailable === "unrecovered") && (
+        <>
+          <Notice tone="err">{t("apiKeyPolicy.budgets.unrecovered")}</Notice>
+          {onUpdatePolicy && (
+            <button
+              type="button"
+              className="btn btn-ghost btn-sm"
+              disabled={pending}
+              onClick={() => { void submit({ acceptMissingBudgetUsage: true }); }}
+            >
+              {t("apiKeyPolicy.budgets.acceptMissing")}
+            </button>
+          )}
+        </>
+      )}
       {budgets.length === 0 ? (
         !adding && <p className="akp-empty">{t("apiKeyPolicy.budgets.empty")}</p>
       ) : (

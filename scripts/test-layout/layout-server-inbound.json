@@ -1,4 +1,5 @@
 {
+  "api-key-budget-recovery.test.ts": "server",
   "api-key-policies.test.ts": "server",
   "audio-live-sessions.test.ts": "server",
   "claude-auto-mode-review.test.ts": "claude-integration",

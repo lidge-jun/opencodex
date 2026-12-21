@@ -864,7 +864,8 @@ but no known price, counted as $0), `periodStart` and `resetsAt` (ISO instants, 
 `total` budget), and `exhausted`. `unavailable` says that usage cannot be counted yet, so `used`
 is no measurement: `importing` while earlier consumption is still being imported, or while requests
 whose budget write failed before a restart are read back from `usage.jsonl`, `storage` when
-budget storage cannot be read. Until then the budget refuses what it covers with a temporary
+budget storage or the budget state saved beside it cannot be read, `unrecovered` when such a request
+is missing from `usage.jsonl`. Until then the budget refuses what it covers with a temporary
 `code: key_budget_usage_unavailable`, never as exhausted, so the holder waits and retries instead
 of asking for a higher limit. A budget is checked when a request is admitted and nothing is
 reserved, so requests already running when it runs out still finish and can carry `used` past
@@ -873,7 +874,9 @@ logged as `openai-<name>` before requests recorded the provider they were routed
 `<name>` is a configured Codex account namespace. It may belong to that namespace of `openai` or to
 a provider of that name, so it is shown apart and neither counted in `used` nor enforced, unless
 the budget covers both. `PATCH` ignores these state fields, so a client can send back the
-`budgets` it read with only the edited entry changed.
+`budgets` it read with only the edited entry changed. `PATCH` with `acceptMissingBudgetUsage: true`,
+alone or beside other fields, accepts that the `unrecovered` usage of the key stays uncounted and
+reopens its budgets.
 
 The list response carries `budgetHistory` once budget storage exists, which happens the first time
 a key with budgets is read. `importing` means consumption recorded in `usage.jsonl` before that
