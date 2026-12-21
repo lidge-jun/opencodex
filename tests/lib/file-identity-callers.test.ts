@@ -28,7 +28,7 @@ const scopes: Record<string, string[]> = {
   "src/remote-control/workspace-executor.ts": ["assertOpenedRegularFile", "assertApprovedRootIdentity"],
   "src/config/initialize.ts": ["identifiesDescriptor"],
   "src/service/state-lock.ts": ["readLockSnapshot"],
-  "src/oauth/store.ts": ["snapshot", "createOAuthFileLock"],
+  "src/oauth/refresh-intent.ts": ["snapshot", "createOAuthFileLock"],
   "src/claude/intercept/proxy-auth.ts": ["assertSameNode", "readPinnedToken", "ensurePrivateDirectory", "ensureClaudeInterceptProxyToken"],
   "src/claude/desktop-remote-store-io.ts": ["read"],
   "src/server/persistent-gui-session.ts": ["readRecords"],

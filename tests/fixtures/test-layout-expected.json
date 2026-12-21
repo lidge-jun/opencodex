@@ -1371,5 +1371,6 @@
   "cli-agy-task.test.ts": "cli",
   "agy-delegation-config.test.ts": "config",
   "jev-model-profile-routing.test.ts": "routing",
-  "provider-header-env-refs.test.ts": "providers"
+  "provider-header-env-refs.test.ts": "providers",
+  "generation-fence.test.ts": "lib"
 }
