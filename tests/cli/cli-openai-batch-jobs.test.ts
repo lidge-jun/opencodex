@@ -7,6 +7,8 @@ import { createBatchClient } from "../../src/cli/openai-batch-wire";
 import { prepareBatch } from "../../src/cli/openai-batch-input";
 import { batchCredential, handleOpenAiBatchCommand } from "../../src/cli/openai-batch";
 import { usageLogPath } from "../../src/usage/log";
+import * as z from "zod/v4";
+import { loadConfig } from "../../src/config";
 import { configDiagnosticsFromRaw, validateConfigCandidate } from "../../src/config/diagnostics";
 import { getDefaultConfig } from "../../src/config/proxy-env";
 import type { OcxConfig } from "../../src/types";
@@ -28,6 +30,12 @@ const ledger = (): Array<Record<string, unknown>> => existsSync(usageLogPath())
   ? readFileSync(usageLogPath(), "utf8").trim().split("\n").filter(Boolean).map(line => JSON.parse(line) as Record<string, unknown>) : [];
 const fake = (handler: (url: string, init: RequestInit) => Response | Promise<Response>) => ((u, i) => handler(String(u), i!)) as typeof fetch;
 const never = () => { throw new Error("unexpected access"); };
+function readOnlyConfig(): OcxConfig {
+  const config = cfg();
+  delete config.openaiBatch;
+  config.openaiBatchAccess = "read-only";
+  return config;
+}
 
 describe("deferred OpenAI Responses work", () => {
   test("a preview reads only named UTF-8 files, not credentials, and distinguishes duplicate basenames", async () => {
@@ -505,11 +513,37 @@ describe("reviewed OpenAI Batch input", () => {
     } finally { errors.mockRestore(); }
   });
 
-  test("list, status, and results carry the explicit project through all fetches", async () => {
+  test("read-only Batch refuses both paid commands before credential lookup, upload or accounting", async () => {
+    const { input, receiptPath } = artifacts();
+    const config = readOnlyConfig();
+    const errors = spyOn(console, "error").mockImplementation(() => {});
+    const transport = spyOn({ request: never }, "request");
+    const key = spyOn({ get: never }, "get");
+    try {
+      expect(() => batchCredential(config, undefined, key, human)).toThrow("read-only");
+      expect(() => batchCredential(config, model, key, human)).toThrow("read-only");
+      expect(key).not.toHaveBeenCalled();
+      const events: string[] = [];
+      const load = () => { events.push("load"); return config; };
+      const confirm = async () => { events.push("confirm"); return true; };
+      const submit = ["submit", "--model", model, "--prompt", "Summarize"];
+      for (const args of [submit, approveArgs(input, receiptPath)]) {
+        expect(await handleOpenAiBatchCommand(args, load, fake(transport), human, confirm)).toBe(1);
+      }
+      expect(events).toEqual(["load", "confirm", "load"]);
+      expect(errors.mock.calls.flat().filter(line => String(line).includes("read-only"))).toHaveLength(2);
+      expect(transport).not.toHaveBeenCalled();
+      expect(ledger()).toEqual([]);
+    } finally { errors.mockRestore(); }
+  });
+
+  test.each(["enabled", "read-only"] as const)("%s Batch reads keep the explicit project through all fetches", async mode => {
+    const config = mode === "read-only" ? readOnlyConfig() : cfg();
     const output = spyOn(console, "log").mockImplementation(() => {});
     const requests: string[] = [];
     const transport = fake((url, init) => {
       requests.push(url);
+      expect(init.method ?? "GET").toBe("GET");
       expect(new Headers(init.headers).get("OpenAI-Project")).toBe(project);
       if (url.includes("limit=")) return ok({ data: [job], has_more: false });
       if (url.endsWith("/content")) return new Response(JSON.stringify({
@@ -519,8 +553,10 @@ describe("reviewed OpenAI Batch input", () => {
     });
     try {
       for (const args of [["list"], ["status", job.id], ["results", job.id]]) {
-        expect(await handleOpenAiBatchCommand([...args, "--project", project, "--json"], cfg, transport, human)).toBe(0);
+        const env = mode === "read-only" ? { CI: "true" } : human;
+        expect(await handleOpenAiBatchCommand([...args, "--project", project, "--json"], () => config, transport, env)).toBe(0);
       }
+      expect(ledger()).toEqual([]);
       expect(requests.map(url => new URL(url).pathname)).toEqual([
         "/v1/batches", "/v1/batches/batch_abc", "/v1/batches/batch_abc", "/v1/files/file-output/content",
       ]);
@@ -538,6 +574,52 @@ describe("reviewed OpenAI Batch input", () => {
 });
 
 describe("openaiBatch config admission", () => {
+  test("read-only survives older config exports and unrelated writes without enabling legacy submission", () => {
+    // The older schema drops unknown fields within openaiBatch and preserves unknown root keys.
+    const legacy = z.object({
+      openaiBatch: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
+    }).passthrough();
+    const valid = { ...getDefaultConfig(), openaiBatchAccess: "read-only" };
+    expect(validateConfigCandidate(valid)).toMatchObject({ ok: true });
+    const current = configDiagnosticsFromRaw(JSON.stringify(valid)).config;
+    const prior = legacy.parse(current);
+    expect(prior.openaiBatch?.enabled).toBeUndefined();
+    for (const saved of [prior, { ...prior, port: 10101 }]) {
+      const raw = JSON.stringify(saved);
+      const restored = configDiagnosticsFromRaw(raw).config;
+      expect(restored.openaiBatchAccess).toBe("read-only");
+      expect(restored.openaiBatch).toBeUndefined();
+      expect(() => batchCredential(restored, undefined, never, human)).toThrow("read-only");
+    }
+  });
+
+  test("malformed or conflicting access stays off even when one side degrades on load", () => {
+    const base = getDefaultConfig();
+    const key = spyOn({ get: never }, "get");
+    for (const fields of [
+      { openaiBatchAccess: "write" }, { openaiBatchAccess: null }, { openaiBatchAccess: true },
+      { openaiBatch: { access: "read-only" } },
+      { openaiBatchAccess: "read-only", openaiBatch: { enabled: true } },
+      { openaiBatchAccess: "read-only", openaiBatch: { enabled: false } },
+      { openaiBatchAccess: "read-only", openaiBatch: null },
+      { openaiBatchAccess: "bogus", openaiBatch: { enabled: true } },
+    ]) {
+      const candidate = { ...base, ...fields };
+      expect(validateConfigCandidate(candidate)).toMatchObject({ ok: false });
+      const raw = JSON.stringify(candidate);
+      writeFileSync(join(home, "config.json"), raw);
+      for (const loaded of [configDiagnosticsFromRaw(raw).config, loadConfig()]) {
+        expect(loaded.openaiBatch).toBeUndefined();
+        expect(loaded.openaiBatchAccess).toBeUndefined();
+        expect(loaded.providers).toEqual(base.providers);
+      }
+      const config = candidate as unknown as OcxConfig;
+      expect(() => batchCredential(config, undefined, key, human, "read")).toThrow("openaiBatch");
+      expect(() => batchCredential(config, "gpt-4.1-mini", key, human)).toThrow("openaiBatch");
+    }
+    expect(key).not.toHaveBeenCalled();
+  });
+
   test("live writes reject malformed values; a malformed hand edit leaves Batch off", () => {
     const base = getDefaultConfig();
     expect(validateConfigCandidate({ ...base, openaiBatch: { enabled: true } })).toMatchObject({ ok: true });

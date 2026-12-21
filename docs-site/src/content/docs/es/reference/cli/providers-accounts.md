@@ -9,11 +9,21 @@ Estos comandos configuran proveedores ascendentes, autentican cuentas, administr
 
 ## Procesamiento diferido de texto con OpenAI Batch
 
-`ocx batch submit` envía solicitudes de texto independientes a la API asíncrona Batch de OpenAI con la clave activa del proveedor oficial `openai-apikey`. El coste se factura al proyecto de la API, no a la suscripción de ChatGPT. Batch está desactivado de forma predeterminada. Para activarlo, añade esto a `config.json`:
+Batch está desactivado de forma predeterminada. Para consultar trabajos existentes, usa esta opción en `config.json`.
+
+```json
+{ "openaiBatchAccess": "read-only" }
+```
+
+La CLI local de Batch permite usar `list`, `status` y `results`. La revisión y las simulaciones siguen funcionando sin conexión. Los dos comandos de pago se detienen antes de obtener la clave o subir archivos. Usa una [clave de proyecto con los permisos de lectura necesarios](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform). Esta opción local no limita a otros programas que dispongan de la clave.
+
+En el entorno separado del operador, usa la siguiente configuración para permitir envíos de pago. Elige una sola forma. No combines `openaiBatchAccess` con `openaiBatch`, aunque `enabled` sea `false`. Las versiones anteriores de la CLI conservan `openaiBatchAccess` al exportar, pero no habilitan las consultas. Antes de cambiar de modo, actualiza y reinicia cualquier proxy anterior que comparta el archivo para que no sobrescriba el cambio al guardar otros ajustes.
 
 ```json
 { "openaiBatch": { "enabled": true } }
 ```
+
+El operador ejecuta `ocx batch submit` con la clave activa del proveedor oficial `openai-apikey`. Las solicitudes de texto independientes se procesan de forma asíncrona y el coste se factura al proyecto de la API por separado de la suscripción de ChatGPT.
 
 Elige un modelo nativo [compatible con Batch](https://platform.openai.com/docs/guides/batch). Empieza por la vista previa, que no necesita configuración, clave ni red:
 
