@@ -10,6 +10,9 @@ import { resolvePnpmGlobalOwner } from "./pnpm-global-install.mjs";
 import { parseOrchestratedUpdateArgs } from "./orchestrated-arguments.mjs";
 
 const BOUND = 900_000;
+const sameInstallPath = (left, right) => (process.platform === "win32"
+  ? typeof left === "string" && typeof right === "string" && left.toLowerCase() === right.toLowerCase()
+  : left === right);
 
 /** Parent retains stdout and independently verifies all child-reported effects. */
 export async function applyNodeOrchestratedUpdate(request, deps) {
@@ -30,7 +33,7 @@ export async function applyNodeOrchestratedUpdate(request, deps) {
       && parseOrchestratedUpdateArgs(["--plan", "--json", "--version", version]).ok;
     if (!plan || plan.schema !== "ocx.update.plan/1" || !validVersion(plan.currentVersion)
       || !(typeof plan.targetVersion === "string" || plan.targetVersion === null) || plan.installer !== deps.installer
-      || typeof plan.cliPath !== "string" || realpathSync.native(plan.cliPath) !== realpathSync.native(deps.cliRoot)
+      || typeof plan.cliPath !== "string" || !sameInstallPath(realpathSync.native(plan.cliPath), realpathSync.native(deps.cliRoot))
       || typeof plan.canApply !== "boolean" || typeof plan.restartRequired !== "boolean"
       || (plan.targetVersion !== null && !validVersion(plan.targetVersion))
       || (plan.canApply && (!plan.targetVersion || plan.reason !== undefined))
@@ -44,7 +47,7 @@ export async function applyNodeOrchestratedUpdate(request, deps) {
     const before = deps.identity(bun);
     const live = before.kind === "live" ? before : null;
     if ((before.kind !== "live" && before.kind !== "absent") || !plan.targetVersion
-      || Boolean(live) !== plan.restartRequired || (live?.servingRoot ?? null) !== plan.servingPath
+      || Boolean(live) !== plan.restartRequired || !sameInstallPath(live?.servingRoot ?? null, plan.servingPath)
       || createUpdatePlanToken({ currentVersion: plan.currentVersion, targetVersion: plan.targetVersion,
         installer: plan.installer, cliRoot: plan.cliPath, servingRoot: live?.servingRoot ?? null,
         runtimeOwner: plan.runtimeOwner, runtime: live?.runtime ?? null }) !== plan.planToken) return fail("plan-changed");
@@ -73,7 +76,7 @@ export async function applyNodeOrchestratedUpdate(request, deps) {
     const outcome = channel.read();
     const activeRoot = outcome?.phase === "installed" ? outcome.activeRoot : plan.cliPath;
     const verify = (root, version) => deps.installer === "npm"
-      ? root === plan.cliPath && verifyOrchestratedInstall(root, version, "npm")
+      ? sameInstallPath(root, plan.cliPath) && verifyOrchestratedInstall(root, version, "npm")
       : verifyOrchestratedPnpmInstall({ owner, activeRoot: root, version, runPnpm: deps.runPnpm });
     const targetVerified = outcome?.phase === "installed" && verify(activeRoot, plan.targetVersion);
     const previousVerified = verify(plan.cliPath, plan.currentVersion);
@@ -82,7 +85,7 @@ export async function applyNodeOrchestratedUpdate(request, deps) {
       try {
       const afterBun = deps.resolveBun();
       const after = afterBun ? deps.identity(afterBun) : null;
-      if (after?.kind === "live" && after.servingRoot === activeRoot) {
+      if (after?.kind === "live" && sameInstallPath(after.servingRoot, activeRoot)) {
         runtimeHealthy = after.healthVersion === (outcome?.phase === "installed" ? plan.targetVersion : plan.currentVersion);
         restarted = after.runtime.pid !== live?.runtime.pid;
       }

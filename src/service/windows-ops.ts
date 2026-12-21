@@ -553,9 +553,12 @@ export async function registerFreshWindowsSchedulerTask(
     }
     if (!allowUac) {
       throw new Error(
-        "Windows denied access to create the Task Scheduler task. "
-        + "With an operator present, run 'ocx service install --scheduler --allow-uac' to approve the UAC prompt, "
-        + "or run 'ocx service install --scheduler' from an already elevated terminal.",
+        replace
+          ? "Windows denied access to update the Task Scheduler task without an interactive UAC prompt. "
+            + "Run 'ocx service repair' from an elevated terminal (Run as administrator), or start the existing task with 'ocx service start'."
+          : "Windows denied access to create the Task Scheduler task. "
+            + "With an operator present, run 'ocx service install --scheduler --allow-uac' to approve the UAC prompt, "
+            + "or run 'ocx service install --scheduler' from an already elevated terminal.",
       );
     }
     // Register from the captured XML string inside the elevated process. Another
@@ -845,22 +848,45 @@ function recoverHeadlessWindowsReinstall(
 }
 
 /**
+ * Whether `ocx service repair` may launch a UAC elevation prompt on Windows.
+ *
+ * Non-interactive, background (`OCX_SERVICE=1`), SSH, CI, and orchestrated update runs have no
+ * local desktop user to answer a UAC dialog, so `Start-Process -Verb RunAs -Wait` hangs forever
+ * after the running task has already been stopped. Refuse elevation in those sessions so repair
+ * immediately restores and restarts the existing task instead of wedging `ocx update`.
+ */
+export function windowsRepairAllowsUac(
+  env: NodeJS.ProcessEnv = process.env,
+  stdinIsTTY?: boolean,
+): boolean {
+  if (env.OCX_UPDATE_NO_UAC === "1" || env.OCX_SERVICE === "1" || env.OCX_UPDATE_ORCHESTRATED_CHILD === "1") {
+    return false;
+  }
+  if (env.CI === "1" || env.CI === "true") return false;
+  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return false;
+  const isTTY = arguments.length >= 2 ? stdinIsTTY : process.stdin?.isTTY;
+  return isTTY === true;
+}
+
+/**
  * Re-register an already-installed scheduler task from a freshly staged definition.
  *
  * Reuses the fresh-install staging and registration path, so the same ownership and shape
- * validation applies and an access-denied `schtasks /create` still escalates through the
- * existing elevated fallback. The staged XML is removed on every exit. `mode` is the launch
- * mode of the registration being replaced, so a headless task is re-registered headless.
+ * validation applies. An access-denied `schtasks /create` escalates through UAC only when
+ * interactive UAC is permitted (`windowsRepairAllowsUac()`); non-interactive sessions fail fast
+ * so `repairService` can immediately restart the previous task instead of hanging on UAC.
  */
 export async function reregisterWindowsSchedulerTask(
   attemptNonce: string,
   expectedExistingXml: string,
   launcherExtension = preferredWindowsLauncherExtension(),
   mode: WindowsTaskLaunchMode = WINDOWS_TASK_INTERACTIVE_MODE,
+  options: { allowUac?: boolean } = {},
 ): Promise<void> {
+  const allowUac = options.allowUac ?? windowsRepairAllowsUac();
   const stagedXml = stageWindowsSchedulerRegistrationXml(attemptNonce, { launcherExtension }, mode);
   try {
-    await registerFreshWindowsSchedulerTask(stagedXml, attemptNonce, { allowUac: true, launcherExtension }, expectedExistingXml);
+    await registerFreshWindowsSchedulerTask(stagedXml, attemptNonce, { allowUac, launcherExtension }, expectedExistingXml);
   } finally {
     removeWindowsSchedulerRegistrationStage(stagedXml);
   }
@@ -979,7 +1005,7 @@ function readWindowsPrincipalSource(): string | null {
       "-NonInteractive",
       "-Command",
       "(Get-LocalUser -Name $env:USERNAME -ErrorAction SilentlyContinue).PrincipalSource",
-    ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).trim();
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 10_000 }).trim();
     return out || null;
   } catch {
     return null;

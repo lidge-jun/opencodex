@@ -45,6 +45,8 @@ import { isRealBunBinary } from "../src/lib/bun-binary-validator.mjs";
 import { scopeTranspilerCacheToRuntime } from "../src/lib/bun-transpiler-cache-scope.mjs";
 import { findDesktopCli, findPathBun } from "../src/lib/bun-path-runtime.mjs";
 import { npmInvocation } from "../src/update/npm-invocation.mjs";
+import { probeInstallDirectoryWritable } from "../src/update/install-dir-access.mjs";
+import { detectWindowsPathShadowing } from "../src/update/windows-path-shadow.mjs";
 import { appendOwnPackageManagerPath, ownPackageManagerDirs } from "../src/update/own-tool-path.mjs";
 import { runNpmInstall, runWindowsInstallerSync } from "../src/update/npm-install.mjs";
 import { runPosixInstallerSync } from "../src/update/posix-install-supervisor.mjs";
@@ -191,7 +193,8 @@ function repairCodexShimIfNeeded(launcherPath, authorizeMutation) {
   if (!shouldRepairCodexShim()) return;
   if (!authorizeMutation("shim")) return false;
   const res = guardedSpawnSync(authorizeMutation, "shim", process.execPath, [launcherPath, "codex-shim", "install"], {
-    stdio: "inherit",
+    stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
+    timeout: 60_000,
     windowsHide: true,
   });
   if (res.status !== 0) {
@@ -359,6 +362,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
   const latest = child?.version ?? (latestResult.status === 0 && typeof latestResult.stdout === "string" ? latestResult.stdout.trim() : "");
 
   console.log(`opencodex v${current} (installed via ${manager}, tag ${tag})`);
+  if (process.platform === "win32") {
+    const shadow = detectWindowsPathShadowing({ env: process.env, currentPath: process.argv[1] });
+    if (shadow.shadowed && shadow.warning) console.warn(`opencodex: WARNING — ${shadow.warning}`);
+  }
   if (latest && latest === current) {
     console.log(`Already on the latest ${tag} version (v${latest}).`);
     process.exit(0);
@@ -394,6 +401,12 @@ async function runPackageManagerSelfUpdate(manager, child) {
       process.exit(1);
     }
     npmCachePath = npmCache.path;
+    const installAccess = probeInstallDirectoryWritable(dirname(resolve(here, "..")));
+    if (!installAccess.ok) {
+      console.error(`opencodex: ${installAccess.message}`);
+      session?.refuse("install-dir-not-writable");
+      process.exit(1);
+    }
   }
 
   // Remember whether a background service manages the proxy BEFORE stopping — `ocx stop`
@@ -698,13 +711,21 @@ async function runPackageManagerSelfUpdate(manager, child) {
     }
     const prevBake = process.env.OCX_BAKE_PORT;
     process.env.OCX_BAKE_PORT = String(bakePort);
+    const refreshTimeoutMs = process.platform === "win32" ? 150_000 : 60_000;
+    const refreshStdio = process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"];
+    const refreshBaseEnv = mutationChildEnvironment();
+    const refreshEnv = process.platform === "win32" && (
+      !process.stdin?.isTTY || process.env?.OCX_SERVICE === "1" || process.env?.OCX_UPDATE_ORCHESTRATED_CHILD === "1"
+      || Boolean(process.env?.SSH_CONNECTION || process.env?.SSH_CLIENT || process.env?.SSH_TTY)
+    ) ? { ...refreshBaseEnv, OCX_UPDATE_NO_UAC: "1" } : refreshBaseEnv;
     try {
       if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
       let svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
-        stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+        stdio: refreshStdio, timeout: refreshTimeoutMs, windowsHide: true, env: refreshEnv,
       });
       if (!homePolicy.authorizeMutation("runtime")) return "refused";
       if (!homePolicy.serviceAllowed) return [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
+      const refreshTimedOut = svc?.error?.code === "ETIMEDOUT" || (svc.status === null && Boolean(svc.signal));
       // `serviceWasInstalled` is inferred from service-state.json alone, which can be
       // STALE — present while the registration is gone. Repair refuses that case by
       // design, and its thrown Error is indistinguishable from any other failure at
@@ -713,7 +734,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
       // diagnostic says the service is genuinely absent. Installing after ANY repair
       // failure would resurrect the elevation prompt this change exists to avoid, and
       // could re-register a service the user just uninstalled.
-      if (svc.status !== 0 && readServiceInstalledFromStatus(postUpdateLauncher) === false) {
+      if (!refreshTimedOut && svc.status !== 0 && readServiceInstalledFromStatus(postUpdateLauncher) === false) {
         if (!mayRefresh()) {
           if (homeRefused) return "refused";
           if (!homePolicy.serviceAllowed) return [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
@@ -723,11 +744,14 @@ async function runPackageManagerSelfUpdate(manager, child) {
         const serviceInstallArgsForSpawn = serviceInstallArgs();
         if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
         svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceInstallArgsForSpawn, {
-          stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+          stdio: refreshStdio, timeout: refreshTimeoutMs, windowsHide: true, env: refreshEnv,
         });
         if (!homePolicy.authorizeMutation("runtime")) return "refused";
       }
-      let fallbackReason = "service refresh failed";
+      const svcTimedOut = refreshTimedOut || svc?.error?.code === "ETIMEDOUT" || (svc.status === null && Boolean(svc.signal));
+      let fallbackReason = svcTimedOut
+        ? `service refresh timed out after ${Math.round(refreshTimeoutMs / 1000)}s`
+        : "service refresh failed";
       if (svc.status === 0) {
         // Exit 0 can still leave stale/missing assets that never bring the proxy
         // back — match the GUI/CLI fallthrough so /healthz is not left dead.
@@ -947,8 +971,16 @@ async function runPackageManagerSelfUpdate(manager, child) {
         const prevBake = process.env.OCX_BAKE_PORT;
         process.env.OCX_BAKE_PORT = String(bakePort);
         try {
+          const restoreBaseEnv = mutationChildEnvironment();
+          const restoreEnv = process.platform === "win32" && (
+            !process.stdin?.isTTY || process.env?.OCX_SERVICE === "1" || process.env?.OCX_UPDATE_ORCHESTRATED_CHILD === "1"
+            || Boolean(process.env?.SSH_CONNECTION || process.env?.SSH_CLIENT || process.env?.SSH_TTY)
+          ) ? { ...restoreBaseEnv, OCX_UPDATE_NO_UAC: "1" } : restoreBaseEnv;
           const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
-            stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+            stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
+            timeout: process.platform === "win32" ? 150_000 : 60_000,
+            windowsHide: true,
+            env: restoreEnv,
           });
           if (service.status !== 0) return fail("service-restore-failed");
           if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return fail("runtime-authority-refused");
@@ -1301,7 +1333,8 @@ async function runPackageManagerSelfUpdate(manager, child) {
         process.exit(1);
       }
       const tray = guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayBeforeUpdate.installArgs], {
-        stdio: "inherit",
+        stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
+        timeout: 60_000,
         windowsHide: true,
       });
       if (tray.status !== 0) {

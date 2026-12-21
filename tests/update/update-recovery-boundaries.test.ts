@@ -77,6 +77,8 @@ for (const platform of ["win32", "linux"] as const) {
           spawnSync: (_bin: string, args: string[]) => args[0] === "view" ? { status: 0, stdout: "2.0.0\n" } : stage(args),
           checkRegistryPackageIntegrity: () => ({ ok: true, integrity: "sha512-fixture" }),
           resolveNpmCachePath: () => ({ ok: true, path: temp.root }), runNpmCachePreflight: () => ({ ok: true }),
+          probeInstallDirectoryWritable: (dir: string) => ({ ok: true, dir }),
+          detectWindowsPathShadowing: () => ({ shadowed: false, first: null, others: [], currentIsShadowed: false, warning: null }),
           unprivilegedOwnershipMutationEnvironment: (env: object) => env,
           serviceStateFilesFor: () => [], configDir: () => temp.root, homedir: () => temp.root,
           createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE,
