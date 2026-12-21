@@ -120,30 +120,23 @@ describe("CometAPI provider", () => {
       .toBe("openai-chat");
   });
 
-  test("preserves GPT Responses routing when the CometAPI preset is saved under another name", () => {
+  test("keeps registry wire defaults scoped to the preset name, like every other preset", () => {
+    // modelWireDefaults are keyed by the registry id on both the helper and the request policy
+    // path (resolved-model-policy). A row saved under another name uses its provider-wide
+    // adapter; an explicit modelAdapters entry is how such a row opts a model into Responses.
     const renamed = { ...providerConfigSeed(entry()), apiKey: "test-key" };
     for (const inbound of ["responses", "chat", "anthropic"] as const) {
       expect(resolveWireProtocolOverride("comet-work", "gpt-6.2-sol", renamed, inbound).adapter)
-        .toBe("openai-responses");
-      expect(resolveWireProtocolOverride("comet-work", "deepseek-v4.1-flash", renamed, inbound).adapter)
         .toBe("openai-chat");
     }
     expect(
       resolveWireProtocolOverride(
         "comet-work",
         "gpt-6.2-sol",
-        { ...renamed, modelAdapters: { "gpt-6.2-sol": "openai-chat" } },
+        { ...renamed, modelAdapters: { "gpt-6.2-sol": "openai-responses" } },
         "responses",
       ).adapter,
-    ).toBe("openai-chat");
-    expect(
-      resolveWireProtocolOverride(
-        "comet-work",
-        "gpt-6.2-sol",
-        { ...renamed, baseUrl: "https://relay.example.test/v1" },
-        "responses",
-      ).adapter,
-    ).toBe("openai-chat");
+    ).toBe("openai-responses");
   });
 
   test("lists only chat models from the authenticated live catalog", async () => {

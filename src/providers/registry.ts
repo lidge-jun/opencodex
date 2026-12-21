@@ -166,12 +166,8 @@ export function providerModelWireDefault(
   inbound: InboundWire,
 ): string | undefined {
   if (!allowedWires.has(provider.adapter)) return undefined;
-  const named = getProviderRegistryEntry(id);
-  const destination = registryEntryForProviderDestination(provider);
-  const entry = named && providerMatchesRegistryTransport(id, provider)
-    ? named
-    : (destination?.adapter === provider.adapter ? destination : undefined);
-  if (!entry?.modelWireDefaults) return undefined;
+  const entry = getProviderRegistryEntry(id);
+  if (!entry?.modelWireDefaults || !providerMatchesRegistryTransport(id, provider)) return undefined;
   const declared = entry.modelWireDefaults[modelId.trim().toLowerCase()];
   if (declared === undefined) return undefined;
   // A bare string applies to every inbound/auth mode; the object form may narrow either.
