@@ -20,6 +20,7 @@ import type { CodexAccountCredentialRecord } from "../types";
 import { detectWeeklyWindowConflicts, type WeeklyWindowConflict } from "./quota-window-conflict";
 import { CODEX_EXHAUSTED_USAGE_PERCENT, MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT, hasSpendableCodexCredits, resetAtToMs, validResetAtToMs } from "./quota-types";
 import type { PoolQuotaWriter, StoredAccountQuota, WhamUsageResponse, WhamUsageWindow } from "./quota-types";
+import { generationAlreadyReconciled, generationWriterMayCommit } from "../lib/generation-fence";
 
 export type { StoredAccountQuota, WhamUsageResponse } from "./quota-types";
 export { CODEX_EXHAUSTED_USAGE_PERCENT } from "./quota-types";
@@ -113,7 +114,7 @@ let lastReconciledGeneration = 0;
 let liveAccountIds = new Set<string>();
 
 function mayCommitAccountQuota(accountId: string, writerGeneration: number): boolean {
-  return writerGeneration >= lastReconciledGeneration || liveAccountIds.has(accountId);
+  return generationWriterMayCommit(writerGeneration, lastReconciledGeneration, () => liveAccountIds.has(accountId));
 }
 
 // Valid upstream percentages are normalized to 0..100. Keep "unknown" outside that domain so an
@@ -1221,7 +1222,7 @@ export function clearAccountQuota(accountId?: string): void {
 }
 
 export function reconcileCodexQuotaAccounts(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   hydrateAccountQuotasFromDisk();
   let removed = quotaHistory.reconcile(context.codexAccountIds);
   for (const accountId of accountQuota.keys()) {

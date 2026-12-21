@@ -38,6 +38,7 @@ import {
   sanitizeModelPinsForLoad,
   sanitizeAgyAcpForLoad,
   sanitizeRetryOn429ForLoad,
+  sanitizeBatchAccessForLoad,
   sanitizeCapabilityDeclarationsForLoad,
   sanitizeModelCostsForLoad,
   sanitizeCreditPriceForLoad,
@@ -776,6 +777,10 @@ export function metricsExportConfigError(value: unknown): string | null {
 /** Load degrades a malformed Batch CLI opt-in to off; live writes reject the same shape. */
 export function openaiBatchConfigError(value: unknown): string | null {
   const raw = rawConfigRecord(value);
+  if (raw && Object.hasOwn(raw, "openaiBatchAccess") && raw.openaiBatchAccess !== undefined) {
+    if (raw.openaiBatch !== undefined) return "schema_invalid: openaiBatch: choose either openaiBatch or openaiBatchAccess";
+    if (raw.openaiBatchAccess !== "read-only") return "schema_invalid: openaiBatchAccess: expected read-only";
+  }
   if (!raw || !Object.hasOwn(raw, "openaiBatch") || raw.openaiBatch === undefined) return null;
   const openaiBatch = rawConfigRecord(raw.openaiBatch);
   if (!openaiBatch) return "schema_invalid: openaiBatch: must be an object or omitted";
@@ -972,6 +977,7 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
       repairs.push(message);
       (warn ?? console.warn)(message);
     });
+    sanitizeBatchAccessForLoad(parsed, warn);
     sanitizeCapabilityDeclarationsForLoad(parsed, warn);
     const result = configSchema.safeParse(parsed);
     if (result.success) {

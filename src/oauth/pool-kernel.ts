@@ -1,6 +1,7 @@
 import { isAnthropicInstanceId, type AnthropicInstanceId } from "../providers/anthropic-instance-id";
 import type { OcxAccountPoolRotationStrategy } from "../types";
 import type { GenerationContext } from "../lib/state-store-sweeper";
+import { generationAlreadyReconciled } from "../lib/generation-fence";
 
 export const POOL_KEY_CODEX = "codex";
 export const POOL_KEY_ANTHROPIC = "anthropic";
@@ -291,7 +292,7 @@ export function clearPoolRotationState(poolKey?: string): void {
 }
 
 export function reconcilePoolRotationState(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   const anthropicIds = new Map<AnthropicInstanceId, Set<string>>();
   // Live account ids per generic OAuth provider, built from the same
   // `provider\0id` roster the Anthropic pass already walks. Without this the

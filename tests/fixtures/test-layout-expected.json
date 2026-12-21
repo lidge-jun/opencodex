@@ -464,6 +464,7 @@
   "compaction-recovery-settings.test.ts": "config",
   "compatibility-provider-equivalence.test.ts": "routing",
   "compatibility-version.test.ts": "ci-workflows",
+  "standalone-compatibility-version.test.ts": "ci-workflows",
   "concurrent-limit-classification.test.ts": "routing",
   "config-account-auto-pause-revisions.test.ts": "config",
   "config-account-thresholds.test.ts": "config",
@@ -1052,6 +1053,7 @@
   "stall-subprocess-exit.test.ts": "lib",
   "stall-timeout.test.ts": "lib",
   "standalone-build-script.test.ts": "gui",
+  "macho-uuid.test.ts": "gui",
   "standalone-service.test.ts": "service",
   "standalone.test.ts": "lib",
   "star-deferral.test.ts": "cli",
@@ -1369,5 +1371,6 @@
   "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
   "cli-agy-task.test.ts": "cli",
   "agy-delegation-config.test.ts": "config",
-  "provider-header-env-refs.test.ts": "providers"
+  "provider-header-env-refs.test.ts": "providers",
+  "generation-fence.test.ts": "lib"
 }

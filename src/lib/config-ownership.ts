@@ -1,5 +1,4 @@
-import {
-  existsSync,
+import { existsSync,
   lstatSync,
   mkdirSync,
   readFileSync,
@@ -9,6 +8,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
+import { generationAlreadyReconciled } from "./generation-fence";
 import { randomUUID } from "node:crypto";
 import { Database } from "bun:sqlite";
 import { isAbsolute, join, relative, resolve, sep } from "node:path";
@@ -232,7 +232,7 @@ export function listLiveConfigOwnershipRoots(currentConfigDir: string): Readonly
 }
 
 export function reconcileConfigOwnershipRoots(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   let removed = 0;
   for (const [root, ownership] of ownershipCache) {
     if (context.configRoots.has(root)) continue;
