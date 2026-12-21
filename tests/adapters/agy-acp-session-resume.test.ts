@@ -9,6 +9,7 @@ import {
   createAgyAcpAdapter, clearKeptSessionsForTests, keepSessionForTests, takeKeptSession,
 } from "../../src/adapters/agy-acp/adapter";
 import * as agyProfiles from "../../src/adapters/agy-acp/profiles";
+import { ACP_TRUNCATION_NOTICE, MAX_ACP_PROMPT_BYTES } from "../../src/adapters/agy-acp/acp";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { AgyAcpTreeCleanupError, createTurnWorkspace, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "../../src/lib/optional-shutdown-hooks";
@@ -1470,5 +1471,150 @@ describe("session resume", () => {
       clearKeptSessionsForTests();
       await removeTreeWithRetry(fakeHome);
     }
+  });
+
+  describe("long conversation resume context", () => {
+    const longConversation = () => {
+      const messages: ReturnType<typeof parsed>["context"]["messages"] = [
+        { role: "user", content: "TURN1_INITIAL_REQUEST", timestamp: 0 },
+      ];
+      for (let i = 0; i < 12; i++) {
+        messages.push(
+          { role: "assistant", content: [{ type: "toolCall", id: `call_${i}`, name: "exec", arguments: { step: i } }], timestamp: 0 },
+          { role: "toolResult", toolCallId: `call_${i}`, toolName: "exec", isError: false, timestamp: 0,
+            content: `TOOL_${i}_HEAD\n` + "x".repeat(24_000) + `\nTOOL_${i}_TAIL` },
+        );
+      }
+      messages.push(
+        { role: "assistant", content: [{ type: "text", text: "TURN1_FINAL_ANSWER" }], timestamp: 0 },
+        { role: "user", content: "LATEST_FOLLOWUP_QUESTION", timestamp: 0 },
+        { role: "user", content: "<environment_context><cwd>/repo</cwd></environment_context>", timestamp: 0 },
+      );
+      return messages;
+    };
+    const longFollowUp = () => parsed({
+      context: {
+        systemPrompt: ["be brief"],
+        messages: [
+          ...longConversation(),
+          { role: "assistant", content: [{ type: "text", text: "hello" }], timestamp: 0 },
+          { role: "user", content: "SECOND_FOLLOWUP_QUESTION", timestamp: 0 },
+        ],
+      },
+    });
+    const promptText = (sent: Frame[]) => (
+      (sent.find(frame => frame.method === "session/prompt")?.params.prompt as Array<{ text?: string }> | undefined) ?? []
+    ).map(block => block.text ?? "").join("");
+    const seedLongConversation = async () => {
+      const first = await run(script((frame, api) => {
+        if (frame.method !== "session/prompt") return false;
+        api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
+        api.reply(frame.id, { stopReason: "end_turn" });
+        api.exit(0);
+        return true;
+      }, { resume: true }), { parsed: parsed({ context: { systemPrompt: ["be brief"], messages: longConversation() } }) });
+      expect(terminal(first)).toMatchObject([{ type: "done" }]);
+      return first;
+    };
+
+    test("clipping and reconnect preserve the latest user and priority context", async () => {
+      const fresh = await run(script(undefined, { resume: true }), { parsed: parsed({ context: { systemPrompt: ["be brief"], messages: longConversation() } }) });
+      const clipped = promptText(fresh.sent);
+      expect(clipped.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
+      expect(Buffer.byteLength(clipped, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+      expect(clipped).toContain("LATEST_FOLLOWUP_QUESTION");
+      expect(clipped).toContain("TURN1_FINAL_ANSWER");
+      expect(clipped).toContain("TOOL_11_HEAD");
+      expect(clipped).toContain("TOOL_11_TAIL");
+      expect(clipped).toContain("<cwd>/repo</cwd>");
+
+      const reconnected = await run(script(undefined, { resume: true }), {
+        parsed: { ...longFollowUp(), _acpResumeOwner: { key: "reconnected-long-conversation", signal: new AbortController().signal } },
+      });
+      expect(methods(reconnected)).toContain("session/new");
+      expect(methods(reconnected)).not.toContain("session/resume");
+      const replay = promptText(reconnected.sent);
+      expect(replay.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
+      expect(Buffer.byteLength(replay, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+      expect(replay).toContain("SECOND_FOLLOWUP_QUESTION");
+      expect(replay).toContain("LATEST_FOLLOWUP_QUESTION");
+      expect(replay).toContain("TOOL_11_HEAD");
+      expect(replay).toContain("TOOL_11_TAIL");
+    });
+
+    test("matching cold session/resume sends only the new follow-up", async () => {
+      const first = await seedLongConversation();
+      expect(promptText(first.sent)).toContain("TOOL_11_HEAD");
+      const resumed = await run(script(undefined, { resume: true }), { parsed: longFollowUp() });
+      expect(methods(resumed)).toEqual(["initialize", "session/resume", "session/prompt"]);
+      const delta = promptText(resumed.sent);
+      expect(delta).toContain("SECOND_FOLLOWUP_QUESTION");
+      expect(delta).not.toContain("TURN1_FINAL_ANSWER");
+      expect(delta).not.toContain("TOOL_11_HEAD");
+      expect(terminal(resumed)).toMatchObject([{ type: "done" }]);
+    });
+
+    test("cold session/resume naming a different session falls back to full replay with long context", async () => {
+      await seedLongConversation();
+      const fallback = await run(script((frame, api, state) => {
+        if (frame.method !== "session/resume") return false;
+        api.reply(frame.id, { sessionId: "different-session", configOptions: state.config });
+        return true;
+      }, { resume: true }), { parsed: longFollowUp() });
+      expect(methods(fallback)).toEqual(["initialize", "session/resume", "session/new", "session/prompt"]);
+      const replay = promptText(fallback.sent);
+      expect(replay.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
+      expect(Buffer.byteLength(replay, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+      expect(replay).toContain("SECOND_FOLLOWUP_QUESTION");
+      expect(replay).toContain("LATEST_FOLLOWUP_QUESTION");
+      expect(replay).toContain("TURN1_FINAL_ANSWER");
+      expect(replay).toContain("TOOL_11_HEAD");
+      expect(replay).toContain("TOOL_11_TAIL");
+      expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+    });
+
+    test.each([
+      ["empty config options", []],
+      ["options without a model selector", [
+        { id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }] },
+      ]],
+      ["a model selector with an unresolved current value", [
+        { id: "model", name: "Model", category: "model", type: "select", currentValue: "removed-model",
+          options: [{ value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }] },
+      ]],
+    ] as const)("cold session/resume with %s falls back to full replay with long context", async (_label, configOptions) => {
+      await seedLongConversation();
+      const fallback = await run(script((frame, api) => {
+        if (frame.method !== "session/resume") return false;
+        api.reply(frame.id, { sessionId: frame.params.sessionId, configOptions });
+        return true;
+      }, { resume: true }), { parsed: longFollowUp() });
+      expect(methods(fallback)).toEqual(["initialize", "session/resume", "session/new", "session/prompt"]);
+      const replay = promptText(fallback.sent);
+      expect(replay.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
+      expect(Buffer.byteLength(replay, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+      expect(replay).toContain("SECOND_FOLLOWUP_QUESTION");
+      expect(replay).toContain("TURN1_FINAL_ANSWER");
+      expect(replay).toContain("TOOL_11_HEAD");
+      expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+    });
+
+    test("ignores stale config updates from a rejected resume while full replay starts", async () => {
+      await seedLongConversation();
+      const fallback = await run(script((frame, api) => {
+        if (frame.method !== "session/resume") return false;
+        api.reply(frame.id, {
+          sessionId: frame.params.sessionId,
+          configOptions: [
+            { id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }] },
+          ],
+        });
+        api.notify({ sessionUpdate: "config_option_update", configOptions: "malformed" }, frame.params.sessionId);
+        return true;
+      }, { resume: true }), { parsed: longFollowUp() });
+      expect(methods(fallback)).toEqual(["initialize", "session/resume", "session/new", "session/prompt"]);
+      expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+      expect(promptText(fallback.sent)).toContain("SECOND_FOLLOWUP_QUESTION");
+    });
   });
 });

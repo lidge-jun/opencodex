@@ -64,6 +64,7 @@ import { observeOAuthRefresh } from "./refresh-outcomes";
 import { apiKeyPoolEntryId, sanitizeApiKeyValue } from "../providers/api-keys";
 import { preservableApiKeyPool } from "./api-key-pool-preserve";
 import { effectiveGoogleMode, getProviderRegistryEntry, mergeRegistryStaticHeaders, providerMatchesRegistryTransport, withoutRegistryStaticHeaderCopies } from "../providers/registry";
+import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 import { providerModelsUrl, resolveProviderModelDiscoveryUrl } from "../providers/model-discovery";
 import { resolveProviderTransport } from "../providers/xai-transport";
 import { detectGrokCliToken, mayAdoptGrokDiskCredential, shouldAdoptGrokGeneration } from "./local-token-detect";
@@ -1235,9 +1236,9 @@ export function buildModelsRequest(
   // retargeted to another host keeps its own headers, not the preset's ones.
   const registryEntry = getProviderRegistryEntry(providerName);
   const headers: Record<string, string> = {
-    ...((providerMatchesRegistryTransport(providerName, effectiveProvider)
+    ...(resolveProviderHeaders((providerMatchesRegistryTransport(providerName, effectiveProvider)
       ? mergeRegistryStaticHeaders(registryEntry?.staticHeaders, effectiveProvider.headers)
-      : withoutRegistryStaticHeaderCopies(registryEntry, effectiveProvider)) ?? {}),
+      : withoutRegistryStaticHeaderCopies(registryEntry, effectiveProvider)) ?? {})),
   };
   const discoveryUrl = (defaultUrl: string): string => resolveProviderModelDiscoveryUrl(
     providerName,

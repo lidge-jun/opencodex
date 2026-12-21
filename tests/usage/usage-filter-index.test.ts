@@ -47,6 +47,7 @@ import {
   UsageFilterIndexPageError,
 } from "../../src/usage/filter-index";
 import * as filterIndexModule from "../../src/usage/filter-index";
+import { UsageFilterIndexPageError as ContractPageError } from "../../src/usage/filter-index-contract";
 import {
   currentUsageLogRevision,
   resetUsageReadCacheForTests,
@@ -1615,6 +1616,9 @@ describe("filtered usage index availability", () => {
         let caught: unknown;
         try { read!.nextPage(); } catch (error) { caught = error; }
         expect(caught).toBeInstanceOf(UsageFilterIndexPageError);
+        // Both import paths must identify the same runtime error so caller fallbacks catch it.
+        expect(UsageFilterIndexPageError).toBe(ContractPageError);
+        expect(caught).toBeInstanceOf(ContractPageError);
         expect(String((caught as UsageFilterIndexPageError).pageError)).toContain("no such table");
         expect(rolledBack).toBe(true);
       } finally {

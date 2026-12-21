@@ -235,6 +235,11 @@ body and response, with narrow compatibility rewrites for routed gateways.
 `forward` uses configured static headers without relaying caller authorization; `key` uses the
 configured provider key.
 
+When a routed gateway returns a flattened tool name such as `multi_agent_v1__spawn_agent`
+with `"namespace": null` or no namespace field, OpenCodex restores the namespace and tool name
+in JSON and streamed responses. The alias must be authorized by the current request. A conflicting
+namespace is preserved.
+
 When history from Google is replayed to canonical ChatGPT Codex or the official OpenAI Responses
 API, the adapter removes item-level `extra_content` from the outgoing HTTP request or WebSocket
 create. Native `/responses/compact` applies the same projection. The original history keeps the Google
@@ -1186,8 +1191,8 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
 - When the CLI advertises `sessionCapabilities.resume`, eligible completed `end_turn` and captured client-tool turns retain their ACP session ID and private workspace (up to 64 entries, 30 min TTL).
   A follow-up on the same local WebSocket, under the same admission and conversation, with the same model, selected Antigravity account, and system text
   either reuses the live child (when the effective client tool catalog, including tool choice, and CLI binary are unchanged)
-  or resumes via `session/resume` with only the new messages; otherwise, or if resume fails or its reply carries no model options,
-  the turn falls back to `session/new` with full replay. A tool-result follow-up whose earlier history changed (for example
+  or resumes via `session/resume` with only the new messages; otherwise, or if resume fails, names another session ID, or
+  its reply carries no usable model selector, the turn falls back to `session/new` with full replay. A tool-result follow-up whose earlier history changed (for example
   after client-side compaction) retires the kept session and starts fresh. An HTTP Chat Completions or Responses request that carries a
   current OpenCodex API key also needs a nonblank `thread-id` header for reuse. Without it the turn starts fresh. Revoking the key retires
   its sessions. Keyless HTTP requests, reconnects, explicit branches, and frames whose metadata names another thread or forks away
@@ -1199,9 +1204,16 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   the context in use (`total_tokens`). Request logs and cost keep the CLI's own input and cache counts. When that
   history nears the window, this preset refuses Codex's automatic compaction by default. The refusal asks the user to run
   `/compact` or to route automatic compaction to another model with `compactionRouting` (its `triggers` must include `"auto"`).
-- For replay troubleshooting, enable provider debug with `ocx debug provider on`. When history is clipped, the
-  `agy-acp:prompt-budget` diagnostic reports pre-clip ingress and post-clip prompt byte counts, block counts, image count, and whether the selected user anchor (the latest substantive user block, or the last nonblank metadata-only user block when no substantive user message exists) was
-  preserved or clipped. The byte counts measure the flattened prompt text, where each inline image is a short placeholder; image payloads are sent as separate blocks and are limited by the per-image and total image caps instead. Every nonblank user block newer than the latest substantive request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed failure code. Neither diagnostic includes prompt or child text.
+- For replay troubleshooting, enable provider debug with `ocx debug provider on`. Every translated `session/prompt`
+  emits `agy-acp:prompt-delivery` with `mode` (`"full-replay"` or `"resume-delta"`), ingress/prompt byte counts, the
+  180,000-byte budget, total/kept/dropped/clipped block counts, image count, and whether the selected user anchor (the
+  latest substantive user block, or the last nonblank metadata-only user block when no substantive user message exists)
+  was preserved or clipped. When history is clipped, `agy-acp:prompt-budget` additionally reports pre-clip ingress and
+  post-clip prompt byte counts, block counts, image count, and the same anchor flags. The byte counts measure the
+  flattened prompt text, where each inline image is a short placeholder; image payloads are sent as separate blocks and
+  are limited by the per-image and total image caps instead. Every nonblank user block newer than the latest substantive
+  request is kept as a priority block too, even when it looks like client metadata. `agy-acp:failure` reports a fixed
+  failure code. None of these diagnostics includes prompt or child text or content hashes.
 - Permission requests are answered `cancelled`, file system and terminal requests from the CLI are not executed, and
   errors carry fixed text: the CLI's stderr and its error messages are never returned. When client tools are staged via
   the `opencodex` MCP server, `session/new` and `session/resume` disable `agy`'s built-in local file, command, and
@@ -1237,7 +1249,7 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   compaction remains available. OpenCodex determines locality from the observed connection and refuses requests carrying
   recognized forwarding headers. A loopback relay or SSH port forward that adds none can still appear local.
   On the public listener, declare the reverse proxy in `dashboardTrustedProxy` or keep this port out of the relay.
-  With the npm or pnpm Node launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
+  For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts these refusals and the local-connection refusal for a
   single user's own clients and disables the built-in `agy` local tools on every session. Config validation still
   refuses this provider as a direct combo target or other automatic selector, though an existing redirect can resolve
   to it.

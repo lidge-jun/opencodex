@@ -92,6 +92,10 @@ const basePrimitiveAllowlist: readonly (readonly [string, string])[] = [
     "bounded probe or ordinary launcher; no update control"
   ],
   [
+    "bin/ocx.mjs:restoreCertifiedStoppedService:probeSpawnSync(process.execPath, [postUpdateLauncher, \"status\", \"--json\"], { encoding: \"utf8\", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true, })",
+    "bounded probe or ordinary launcher; no update control"
+  ],
+  [
     "bin/ocx.mjs:resolveBun:probeSpawnSync(process.execPath, [installJs], { stdio: \"inherit\" })",
     "bounded probe or ordinary launcher; no update control"
   ],

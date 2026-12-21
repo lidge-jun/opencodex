@@ -205,7 +205,7 @@ function finalizeLiveSideband(ws: ServerWebSocket<WsData>, upstream?: WebSocket)
 }
 
 function forceCloseLiveSidebandUpstream(upstream: WebSocket): void {
-  // Bun 1.4.4 waits for the peer's closing handshake; another close() while
+  // Bun 1.5.0 waits for the peer's closing handshake; another close() while
   // CLOSING does not finish it. Stop the transport after the graceful window,
   // but leave admission release to the close event or an observed CLOSED state.
   try {

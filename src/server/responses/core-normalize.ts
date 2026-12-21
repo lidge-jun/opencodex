@@ -2,6 +2,7 @@ import { effectiveAzureOutputBudget } from "../../adapters/azure";
 import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { sanitizeLogMetadataString } from "../../lib/redact";
+import { stripBracketedModelSuffix } from "../../lib/model-suffix";
 import type { RouteResult } from "../../router";
 import { hardLockRosterGuidance } from "./hard-lock-roster-guidance";
 import type { InboundWire } from "../../providers/registry";
@@ -252,7 +253,8 @@ export async function applyFinalRouteRequestNormalization(args: {
   logCtx.providerAdapter = route.provider.adapter;
   logCtx.routeDecision = route.routeDecision;
   logCtx.policyEligibility = route.policyEligibility;
-  if (route.routeReason === "model-alias" || route.modelId !== responseModelId && responseModelId.includes("/")) logCtx.requestedAlias = responseModelId;
+  const requestedAliasSource = logCtx.requestedModel ?? responseModelId;
+  if (route.routeReason === "model-alias" || route.modelId !== requestedAliasSource && requestedAliasSource.includes("/")) logCtx.requestedAlias = requestedAliasSource;
 
   if (responsesUpstreamStreaming === false && route.provider.adapter === "openai-responses") {
     parsed.stream = false;
@@ -336,6 +338,11 @@ export async function applyFinalRouteRequestNormalization(args: {
   );
   // xAI OAuth Fast is a serving-lane switch: serialize the variant id, keep the logical id for policy.
   applyXaiOauthFastModel(parsed, route, logCtx);
+  if (!logCtx.wireModel && route.provider.modelSuffixBracketStrip
+    && (route.provider.adapter === "openai-chat" || route.provider.adapter === "openai-responses" || route.provider.adapter === "ollama-native")) {
+    const wireModel = stripBracketedModelSuffix(route.modelId);
+    if (wireModel !== route.modelId) logCtx.wireModel = wireModel;
+  }
   if (modelServiceTierSupport === false) {
     logCtx.requestedServiceTier = undefined;
     logCtx.requestedSpeedLabel = undefined;

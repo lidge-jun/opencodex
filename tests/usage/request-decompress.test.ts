@@ -1,8 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
 import { deflateRawSync, deflateSync } from "node:zlib";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
-import { bindInboundBodyLease, createInboundBodyBudget } from "../../src/server/inbound-body-budget";
-import { requestBodyFactsHolder } from "../../src/server/request-body-facts";
 import {
   attachParsedRequestBody,
   DecompressedBodyTooLargeError,
@@ -22,6 +20,7 @@ import { handleManagementAPI } from "../../src/server/management-api";
 import { decodeRequestErrorResponse } from "../../src/server/responses/core";
 import { serializedJsonByteLength } from "../../src/server/json-serialized-bytes";
 import type { OcxConfig } from "../../src/types";
+import { fixturePath } from "../helpers/repo-root";
 
 const PAYLOAD = { model: "gpt-5.5", input: "hello", stream: true };
 const PAYLOAD_BYTES = new TextEncoder().encode(JSON.stringify(PAYLOAD));
@@ -679,77 +678,33 @@ describe("a parsed body bound to its own request (#8600)", () => {
 });
 
 describe("readBoundedJsonRequestBody wire copy release", () => {
-  test("releases compressed wire bytes before JSON.parse while preserving facts and budget accounting", async () => {
-    const bodyObject = { model: "gpt-5.5", input: "hello-".repeat(1024), stream: true };
-    const decodedBytes = new TextEncoder().encode(JSON.stringify(bodyObject));
-    const compressed = Bun.zstdCompressSync(decodedBytes);
-    expect(compressed.byteLength).toBeGreaterThan(0);
-    expect(compressed.byteLength).toBeLessThan(64 * 1024);
-
-    const budget = createTranslatorBudget({ maxTurnBytes: 64 * 1024 * 1024 });
-    const inboundBudget = createInboundBodyBudget(1024 * 1024);
-    const lease = await inboundBudget.acquire(1024 * 1024, new AbortController().signal);
-    expect(lease).not.toBeNull();
-
-    const req = new Request("http://localhost/v1/responses", {
-      method: "POST",
-      headers: { "content-type": "application/json", "content-encoding": "zstd" },
-      body: compressed,
-    });
-    const unbind = bindInboundBodyLease(req, lease!);
-    const factsHolder = requestBodyFactsHolder(req);
-
-    const origSlice = Uint8Array.prototype.slice;
-    const origDecode = TextDecoder.prototype.decode;
-    const origParse = JSON.parse;
-    let weakRaw: WeakRef<Uint8Array> | null = null;
-    let rawAliveDuringDecode: boolean | null = null;
-    let rawAliveDuringParse: boolean | null = null;
-
-    // Avoid spyOn on slice/decode: mock.results retains strong references to arguments/returns.
-    Uint8Array.prototype.slice = function (this: Uint8Array, start?: number, end?: number) {
-      const out = origSlice.call(this, start, end);
-      if (this.byteLength === 64 * 1024 && start === 0 && end === compressed.byteLength) {
-        weakRaw = new WeakRef(out);
-      }
-      return out;
+  // The measurement runs in a fresh process: see the fixture for why a shared process cannot hold it.
+  test("releases compressed wire bytes before JSON.parse while preserving facts and budget accounting", () => {
+    const run = Bun.spawnSync({ cmd: [process.execPath, fixturePath("request-decompress-wire-release.ts")], stdout: "pipe", stderr: "pipe" });
+    expect(run.stderr.toString()).toBe("");
+    expect(run.exitCode).toBe(0);
+    const result = JSON.parse(run.stdout.toString().trim()) as {
+      parsed: unknown; expected: unknown; compressedBytes: number; decodedBytes: number; weakRawSeen: boolean;
+      rawAliveDuringDecode: boolean | null; rawAliveDuringParse: boolean | null; facts: unknown;
+      budget: { currentBytes: number; highWaterBytes: number }; inboundReservedBytes: number;
     };
-    TextDecoder.prototype.decode = function (this: TextDecoder, input?: Parameters<TextDecoder["decode"]>[0], options?: TextDecodeOptions) {
-      Bun.gc(true);
-      rawAliveDuringDecode = weakRaw?.deref() !== undefined;
-      return origDecode.call(this, input, options);
-    };
-    const parseSpy = spyOn(JSON, "parse").mockImplementation((text: string, reviver?: Parameters<typeof JSON.parse>[1]) => {
-      Bun.gc(true);
-      rawAliveDuringParse = weakRaw?.deref() !== undefined;
-      return origParse(text, reviver);
+    expect(result.compressedBytes).toBeGreaterThan(0);
+    expect(result.compressedBytes).toBeLessThan(64 * 1024);
+    expect(result.parsed).toEqual(result.expected);
+    expect(result.weakRawSeen).toBe(true);
+    expect(result.rawAliveDuringDecode).toBe(false);
+    expect(result.rawAliveDuringParse).toBe(false);
+    expect(result.facts).toEqual({
+      wireBytes: result.compressedBytes,
+      encoding: "zstd",
+      decodedBytes: result.decodedBytes,
+      // #9434: read, decode and parse time, recorded once the body parsed.
+      receiveMs: expect.any(Number),
     });
-
-    try {
-      const parsed = await readBoundedJsonRequestBody(req, 1024 * 1024, budget);
-      expect(parsed).toEqual(bodyObject);
-      expect(weakRaw).not.toBeNull();
-      expect(rawAliveDuringDecode).toBe(false);
-      expect(rawAliveDuringParse).toBe(false);
-      expect(factsHolder.facts).toEqual({
-        wireBytes: compressed.byteLength,
-        encoding: "zstd",
-        decodedBytes: decodedBytes.byteLength,
-        // #9434: read, decode and parse time, recorded once the body parsed.
-        receiveMs: expect.any(Number),
-      });
-      expect(budget.snapshot()).toMatchObject({
-        currentBytes: decodedBytes.byteLength,
-        highWaterBytes: compressed.byteLength + decodedBytes.byteLength * 3,
-      });
-      expect(inboundBudget.snapshot().reservedBytes).toBe(Math.max(compressed.byteLength, decodedBytes.byteLength));
-    } finally {
-      Uint8Array.prototype.slice = origSlice;
-      TextDecoder.prototype.decode = origDecode;
-      parseSpy.mockRestore();
-      unbind();
-      lease!.release();
-      budget.dispose();
-    }
+    expect(result.budget).toMatchObject({
+      currentBytes: result.decodedBytes,
+      highWaterBytes: result.compressedBytes + result.decodedBytes * 3,
+    });
+    expect(result.inboundReservedBytes).toBe(Math.max(result.compressedBytes, result.decodedBytes));
   });
 });

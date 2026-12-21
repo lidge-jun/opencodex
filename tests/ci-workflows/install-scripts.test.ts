@@ -66,7 +66,7 @@ describe("install scripts", () => {
     expect(pkg.main).toBe("./bin/package-main.mjs");
     expect(pkg.exports?.["."]?.bun).toBe("./src/index.ts");
     expect(pkg.exports?.["."]?.default).toBe("./bin/package-main.mjs");
-    // Bun 1.4.2 fixes the Windows fetch streaming regression reported in #6684; 1.4.4 keeps it
+    // Bun 1.4.2 fixes the Windows fetch streaming regression reported in #6684; 1.5.0 carries it forward
     // and ships NSS 3.131.1 roots, which drop the compromised eMudhra CAs (October 2026).
     // CI's testRunnerBun skipped 1.4.2: it segfaults while RE-LOADING the bunfig
     // preload that `--isolate` re-enters once per test file:
@@ -94,10 +94,10 @@ describe("install scripts", () => {
     // and spun past its own timeout. Scratch run 38213764818 stalled 8 of 252 Linux shard 1/4
     // batch-5 runs that way (CLI child a zombie, its pidfd armed but never polled).
     // tests/ci-workflows/test-runner-spawnsync-finalizer.test.ts keeps the runner above it.
-    // The security transition now defaults both roles to 1.4.4. Keep their independent
+    // The security transition now defaults both roles to 1.5.0. Keep their independent
     // validation; promotion still requires a green full cross-platform lane=all candidate run.
-    expect(pkg.dependencies?.bun).toBe("1.4.4");
-    expect(pkg.testRunnerBun).toBe("1.4.4");
+    expect(pkg.dependencies?.bun).toBe("1.5.0");
+    expect(pkg.testRunnerBun).toBe("1.5.0");
     expect(pkg.dependencies?.zod).toBe("4.6.6");
     expect(pkg.devDependencies?.typescript).toBe("7.0.2");
     // Bun's type definitions track the runtime pin rather than a literal of their own.

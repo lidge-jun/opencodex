@@ -718,7 +718,9 @@ separately; the pool policy read does not report which account a bound conversat
 will use. Do not add `--quota --refresh` merely to verify a policy setting.
 OpenAI has no pool `--enabled` or `--quota-window` writer. `reset-first` is for OpenAI
 and generic OAuth pools. `reset-near-weighted` is for Codex and Anthropic pools and
-weights new assignments toward the nearest qualifying weekly reset. `least-loaded` is Kiro-only. Anthropic pool windows are
+weights new assignments toward the nearest qualifying weekly reset. Codex-only
+`preserve-long-quota` favors confirmed short-only accounts, then weekly, then monthly
+for new shared-quota assignments. `least-loaded` is Kiro-only. Anthropic pool windows are
 `five-hour`, `weekly`, `max-utilization`. For a requested supported policy edit:
 
 ```bash
