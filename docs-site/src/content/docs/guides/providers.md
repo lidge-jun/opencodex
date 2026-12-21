@@ -179,6 +179,8 @@ existing request-wide send allowance. Explicit `retryOn429` settings, including
 keys by default; `promptCacheKey: false` disables forwarding. Cache affinity improves the
 chance of reuse, but does not guarantee a cache hit or remove token-throughput limits.
 
+When a replay is refused after an observed connection reset or response-header timeout, Logs shows the observed cause and, for a timeout, the wait duration. Compact and managed native Messages record these as transport failures. Older rows and refusals without an observed cause remain unknown. This detail does not change retry behavior.
+
 A no-retry directive or recognized replay-refusal code stops automatic recovery. The search and image sidecars also stop when a bounded error-body inspection cannot rule out a refusal; a large or slow ordinary error can therefore end that attempt without a same-key retry or account switch.
 
 On native Chat Completions and managed native Messages, an inconclusive upstream 429 body inspection stops same-key retry and credential rotation. The proxy returns HTTP 429 with `x-should-retry: false` and omits `Retry-After`.

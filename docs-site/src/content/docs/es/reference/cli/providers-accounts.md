@@ -810,6 +810,8 @@ Los precios modelo son estimaciones en USD por millón de tokens. `ocx models --
 
 Descubra la sintaxis de comandos con `ocx models --help` antes del trabajo en vivo. `list-custom` lee la configuración local; `add` y `remove` salvan localmente a menos que se les dé `--live`. La costumbre local escribe de forma oportunista cuando existe un proxy. El resto de las operaciones de gestión de modelos utilizan el proxy en ejecución. Compruebe la preparación y la versión antes de las llamadas en vivo; la inspección sin conexión no requiere iniciar un proxy. Las anulaciones de nombre de pantalla para modelos descubiertos tienen su propio comando, separado del modelo personalizado `edit`.
 
+En `models add`, `--reasoning-efforts=` declara una lista vacía de niveles de razonamiento, tanto localmente como con `--live`.
+
 | Subcomando | Banderas soportadas | Medidas adoptadas |
 | --- | --- | --- |
 | `list` (por defecto) | `--provider <name>`, `--json` | Lista de modelos sembrados en proveedores configurados, con precios estimados de entrada/salida. |
