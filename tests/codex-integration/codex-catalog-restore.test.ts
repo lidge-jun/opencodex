@@ -193,15 +193,18 @@ describe("Codex catalog restore", () => {
       import { projectHubDiscoveries, catalogProjectionKey } from "./src/server/catalog-download";
       const config = { ...loadConfig(), runtimeRole: "hub", providers: { vendor: {}, "opencode-go": {} },
         combos: { saved: { targets: [{ provider: " vendor ", model: "a/b" }] } } };
-      const catalog = { models: [{ slug: "vendor/a-b" }, { slug: "vendor/c" }, { slug: "opencode-go/hy3-preview" },
+      const catalog = { models: [{ slug: "vendor/a-b", description: "Routed via opencodex → vendor (a/b)." },
+        { slug: "vendor/c", description: "Routed via opencodex → vendor (c)." }, { slug: "opencode-go/hy3-preview" },
         { slug: "combo/saved", opencodex_routed_origin: "combo-v1" }] };
       const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
       const selected = { ...config, providers: { vendor: { selectedModels: ["a/b"] } } };
+      const fixed = { ...config, providers: { vendor: { liveModels: false, models: ["a/b"] } } };
       console.log(JSON.stringify([rows(selected), rows({ ...config, providers: { vendor: { disabled: true } } }),
-        catalogProjectionKey(config) !== catalogProjectionKey(selected)]));
+        catalogProjectionKey(config) !== catalogProjectionKey(selected), rows(fixed),
+        catalogProjectionKey(fixed) !== catalogProjectionKey({ ...config, providers: { vendor: { liveModels: false, models: ["c"] } } })]));
     `);
     expect(projected.status, projected.stderr).toBe(0);
-    expect(JSON.parse(projected.stdout)).toEqual([["vendor/a-b", "combo/saved"], [], true]);
+    expect(JSON.parse(projected.stdout)).toEqual([["vendor/a-b", "combo/saved"], [], true, ["vendor/a-b", "combo/saved"], true]);
   });
 
   test("hub honors deleted custom definitions and re-enables built-ins from the host baseline", () => {
