@@ -12,7 +12,7 @@ import {
   type CodexAuthContext,
   type CodexAuthPolicyConfig,
 } from "../codex/auth-context";
-import { isCodexAccountGenerationLive } from "../codex/account-store";
+import { isCodexAccountGenerationLive, poolQuotaHistoryIdentity } from "../codex/account-store";
 import { currentManualSelectionRevision, consumeManualPreference } from "../codex/routing/active-account";
 import { codexPoolKeyForScope, codexQuotaScopeForModel } from "../codex/routing/health-store";
 import { releaseTransientProbe } from "../routing/probe-lease";
@@ -40,7 +40,7 @@ export interface ResolvedOpenAiForwardSidecar extends OpenAiForwardSidecarCandid
   authContext: CodexAuthContext;
   headers: Headers;
   beforeDispatch?: () => void;
-  recordOutcome?: (outcome: CodexUpstreamOutcome) => void;
+  recordOutcome?: (outcome: CodexUpstreamOutcome, namedAccountLimit?: boolean) => void;
   /** Hand back an acquired recovery probe when no sidecar request reached upstream. */
   releaseProbeLease?: () => void;
 }
@@ -166,7 +166,7 @@ export function resolveCallerOwnedOpenAiSidecar(
 
 function recordSidecarOutcome(
   context: Extract<CodexAuthContext, { kind: "pool" | "main-pool" }>,
-  config: OcxConfig, outcome: CodexUpstreamOutcome, meta: Parameters<typeof recordCodexUpstreamOutcome>[3],
+  config: OcxConfig, outcome: CodexUpstreamOutcome, namedAccountLimit: boolean, meta: Parameters<typeof recordCodexUpstreamOutcome>[3],
 ): void {
   const currentCredential = context.kind === "pool"
     ? isCodexAccountGenerationLive(context.accountId, context.generation)
@@ -177,6 +177,13 @@ function recordSidecarOutcome(
       consumeManualPreference(context.accountId, codexPoolKeyForScope(codexQuotaScopeForModel(meta?.modelId)));
     }
     releaseCodexAuthContextProbeLease(context);
+    // A confirmed account limit survives token refresh within the same quota history.
+    if (namedAccountLimit && outcome === 429 && context.kind === "pool" && context.poolQuotaWriter
+      && context.poolQuotaWriter.historyIdentity === poolQuotaHistoryIdentity(context.accountId)) {
+      recordCodexUpstreamOutcome(config, context.accountId, outcome, {
+        ...meta, probeLeaseId: undefined, probeQuotaScope: undefined, transientProbe: undefined,
+      });
+    }
     return;
   }
   let transientProbe = context.transientProbe;
@@ -242,10 +249,11 @@ export async function resolveFirstUsableOpenAiSidecar(
         authContext,
         headers: selectedHeaders,
         beforeDispatch: createOpenAiSidecarCreditGuard(authContext, policy),
-        recordOutcome: (outcome: CodexUpstreamOutcome) => recordSidecarOutcome(
+        recordOutcome: (outcome: CodexUpstreamOutcome, namedAccountLimit = false) => recordSidecarOutcome(
           authContext,
           config,
           outcome,
+          namedAccountLimit,
           {
             modelId: exactAccount.modelId,
             fixedAccount: true,
@@ -297,10 +305,11 @@ export async function resolveFirstUsableOpenAiSidecar(
       beforeDispatch: createOpenAiSidecarCreditGuard(authContext, policy),
       ...(authContext.kind === "pool" || authContext.kind === "main-pool"
         ? {
-          recordOutcome: (outcome: CodexUpstreamOutcome) => recordSidecarOutcome(
+          recordOutcome: (outcome: CodexUpstreamOutcome, namedAccountLimit = false) => recordSidecarOutcome(
             authContext,
             config,
             outcome,
+            namedAccountLimit,
             {
               threadId: authContext.affinityKey,
               probeLeaseId: authContext.probeLeaseId,

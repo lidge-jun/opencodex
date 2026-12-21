@@ -255,7 +255,7 @@ export async function handleSearch(
         (observed.oversized || !await codexUsageLimitNamed(new Response(observed.bytes), SEARCH_RESPONSE_MAX_BYTES))) {
       upstream.releaseProbeLease?.();
     } else {
-      upstream.recordOutcome?.(upstreamResponse.status);
+      upstream.recordOutcome?.(upstreamResponse.status, upstreamResponse.status === 429);
     }
 
     if (observed.oversized) {

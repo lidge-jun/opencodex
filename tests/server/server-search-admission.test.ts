@@ -2,9 +2,9 @@ import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { setCodexAccountPaused } from "../../src/codex/account-pause";
-import { getValidCodexToken, saveCodexAccountCredential } from "../../src/codex/account-store";
+import { getValidCodexToken, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth, clearAccountQuota } from "../../src/codex/auth-api";
-import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex/routing";
+import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexAccountCooldownUntil } from "../../src/codex/routing";
 import { loadConfig, saveConfig } from "../../src/config";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { startServer } from "../../src/server";
@@ -258,6 +258,23 @@ test("a dedicated admission does not reclassify a second Hub key as a caller bea
   });
   expect(response.status).toBe(401);
   expect(captured).toEqual([]);
+});
+
+test.each(["refresh", "replacement"])("named quota after credential %s applies only to the dispatched account lineage", async change => {
+  saveAccount("pool-a");
+  start();
+  globalThis.fetch = (async (input, init) => {
+    const req = new Request(input, init);
+    if (new URL(req.url).hostname === "127.0.0.1") return originalFetch(input, init);
+    const record = readCodexAccountRecord("pool-a")!;
+    const next = { ...record.credential!, accessToken: "next-fixture-token" };
+    if (change === "refresh") expect(saveCodexAccountCredentialIfGeneration("pool-a", record.generation, next)).toBe(true);
+    else saveCodexAccountCredential("pool-a", next);
+    return Response.json({ error: { type: "usage_limit_reached" } }, { status: 429 });
+  }) as typeof fetch;
+  const response = await search({ authorization: `Bearer ${HUB_KEYS[0]}` });
+  expect(response.status).toBe(429);
+  expect(getCodexAccountCooldownUntil("pool-a") !== null).toBe(change === "refresh");
 });
 
 test("canceled search returns 499 while another caller completes the shared refresh", async () => {

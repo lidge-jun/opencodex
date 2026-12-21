@@ -50,7 +50,8 @@ the query.
 
 The default loopback listener requires no admission key. A dedicated `X-OpenCodex-API-Key` header
 on that listener does not enforce key scopes or enable key-based search usage attribution. Sending
-the Hub key in `Authorization` there returns HTTP 401. On listeners that validate data-plane
+the Hub key in `Authorization` to the ChatGPT search relay there returns HTTP 401. Devin-routed
+models use the Devin search handler. On listeners that validate data-plane
 credentials, use the dedicated header to present the Hub key separately from caller-owned ChatGPT
 credentials. Unqualified Direct-mode searches require caller-owned ChatGPT credentials. An
 account-qualified model uses its named stored account even in Direct mode.
