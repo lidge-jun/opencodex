@@ -83,7 +83,7 @@ describe("Windows install-directory writability preflight", () => {
     expect(closeFailure).toMatchObject({ ok: false, code: "EIO" });
     const unlinkFailure = probeInstallDirectoryWritable("/install", { nonce: () => "test" }, () => 42, () => {}, failure("EPERM"));
     expect(unlinkFailure).toMatchObject({ ok: false, code: "EPERM" });
-    if (!unlinkFailure.ok) expect(unlinkFailure.message).toContain(`/install/.ocx-write-probe-${process.pid}-test.tmp`);
+    if (!unlinkFailure.ok) expect(unlinkFailure.message).toContain(join("/install", `.ocx-write-probe-${process.pid}-test.tmp`));
   });
 
   test("distinguishes protected Windows system dirs from user-owned folders on EACCES", () => {
