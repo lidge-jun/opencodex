@@ -292,6 +292,51 @@ describe("API key budget recovery", () => {
     expect(existsSync(intentFile())).toBe(false);
   });
 
+  test.each([
+    ["is published", true],
+    ["is never published", false],
+  ])("a budget two migrations re-pointed keeps the first one's pending aliases when the second %s", async (_label, publishSecond) => {
+    const budget = { id: "a", metric: "requests" as const, limit: 10, period: "total" as const, provider: "old-p", model: "old-m" };
+    const start: OcxConfig = { port: 0, providers: {}, apiKeys: [key({ budgets: [budget] })] };
+    const first: OcxConfig = { ...start, apiKeys: [key({ budgets: [{ ...budget, provider: "new-p" }] })] };
+    const second: OcxConfig = { ...start, apiKeys: [key({ budgets: [{ ...budget, provider: "new-p", model: "new-m" }] })] };
+    saveConfig(start);
+    apiKeyBudgetStatuses(start.apiKeys![0]!);
+    await waitForApiKeyBudgetImportForTests();
+    recordApiKeyUsage(row({ provider: "old-p", model: "old-m" }));
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      // The first migration moves the budget's provider, then neither its aliases nor the fallback land.
+      recordApiKeyBudgetMigrationIntent(start, first);
+      saveConfig(first);
+      symlinkSync(join(testHome, "missing", "unwritten.json"), unwrittenFile());
+      const addAliases = spyOn(ApiKeyBudgetStore.prototype, "addAliases").mockImplementation(() => {
+        throw new Error("SQLITE_BUSY: database is locked");
+      });
+      try {
+        carryApiKeyBudgetUsage(start, first);
+      } finally {
+        addAliases.mockRestore();
+      }
+      // A second migration moves the same budget's model, and stops before its carry.
+      recordApiKeyBudgetMigrationIntent(first, second);
+      if (publishSecond) saveConfig(second);
+    } finally {
+      warn.mockRestore();
+    }
+    rmSync(unwrittenFile());
+    resetApiKeyBudgetRuntime();
+    const published = publishSecond ? second : first;
+    expect(apiKeyBudgetStatuses(published.apiKeys![0]!)[0]?.used).toBe(1);
+    const store = ApiKeyBudgetStore.open(testHome, join(testHome, API_KEY_BUDGETS_DB_FILENAME), { create: false })!;
+    try {
+      // The second change's alias exists only when its config was published.
+      expect(store.aliases("key-one").some(alias => alias.to.model === "new-m")).toBe(publishSecond);
+    } finally {
+      store.close();
+    }
+  });
+
   test("a model rename whose intent cannot be recorded applies in memory only and keeps the old usage", async () => {
     const intl = PROVIDER_REGISTRY.find(entry => entry.id === "alibaba-token-plan-intl")!;
     const config: OcxConfig = {

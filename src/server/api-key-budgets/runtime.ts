@@ -262,15 +262,32 @@ function readUnwrittenFile(): { requests: SavedRequest[]; aliases: KeyUsageAlias
 interface MigratedBudget {
   keyId: string;
   budgetId: string;
+  /** The provider and model the budget had before this migration. */
+  from: BudgetTarget;
   provider?: string;
   model?: string;
   aliases: KeyUsageAlias[];
 }
 
+/** A budget's provider and model, either absent. */
+interface BudgetTarget {
+  provider?: string;
+  model?: string;
+}
+
+function isBudgetTarget(value: unknown): value is BudgetTarget {
+  if (typeof value !== "object" || value === null || Array.isArray(value)) return false;
+  const { provider, model } = value as Record<string, unknown>;
+  return (provider === undefined || typeof provider === "string") && (model === undefined || typeof model === "string");
+}
+
+function sameTarget(left: BudgetTarget, right: BudgetTarget): boolean {
+  return left.provider === right.provider && left.model === right.model;
+}
+
 function isMigratedBudget(value: unknown): value is MigratedBudget {
-  const { keyId, budgetId, provider, model, aliases } = asRecord(value);
-  return typeof keyId === "string" && typeof budgetId === "string"
-    && (provider === undefined || typeof provider === "string") && (model === undefined || typeof model === "string")
+  const { keyId, budgetId, from, aliases } = asRecord(value);
+  return typeof keyId === "string" && typeof budgetId === "string" && isBudgetTarget(from) && isBudgetTarget(value)
     && Array.isArray(aliases) && aliases.every(isUsageAlias);
 }
 
@@ -285,14 +302,15 @@ function readIntentBudgets(): MigratedBudget[] | undefined {
 
 /** One re-pointed budget of an intent, as the text that tells it apart from the others. */
 function intentBudgetKey(budget: MigratedBudget): string {
-  return JSON.stringify([budget.keyId, budget.budgetId, budget.provider ?? null, budget.model ?? null]);
+  return JSON.stringify([budget.keyId, budget.budgetId, budget.from.provider ?? null, budget.from.model ?? null, budget.provider ?? null, budget.model ?? null]);
 }
 
 /**
  * The aliases of a migration intent whose config change was published: those of each budget the
- * config now names with the provider and model the intent recorded. A change that was refused or
- * never saved left its budgets as they were, so their aliases are dropped. Undefined without an
- * intent. Throws when the intent or the config cannot be read.
+ * config now names with the provider and model the intent recorded, or with those a later migration
+ * of the same run re-pointed it to from there (`intentReaches`). A change that was refused or never
+ * saved left its budgets as they were, so their aliases are dropped. Undefined without an intent.
+ * Throws when the intent or the config cannot be read.
  */
 function readMigrationIntent(): KeyUsageAlias[] | undefined {
   const budgets = readIntentBudgets();
@@ -301,8 +319,25 @@ function readMigrationIntent(): KeyUsageAlias[] | undefined {
   if (diagnostics.source === "fallback") throw new Error("the config cannot be read: " + (diagnostics.error ?? "unknown error"));
   return budgets.filter(intent => {
     const current = diagnostics.config.apiKeys?.find(entry => entry.id === intent.keyId)?.budgets?.find(budget => budget.id === intent.budgetId);
-    return current !== undefined && current.provider === intent.provider && current.model === intent.model;
+    return current !== undefined && intentReaches(intent, budgets, current);
   }).flatMap(intent => intent.aliases);
+}
+
+/**
+ * Whether the config's budget `current` is where `intent` left it, or where the later re-pointings of
+ * the same budget in `budgets` led from there, each starting from the target the previous one set.
+ */
+function intentReaches(intent: MigratedBudget, budgets: readonly MigratedBudget[], current: BudgetTarget): boolean {
+  const followed = new Set<MigratedBudget>([intent]);
+  let target: BudgetTarget = intent;
+  for (;;) {
+    if (sameTarget(target, current)) return true;
+    const next = budgets.find(candidate => !followed.has(candidate) && candidate.keyId === intent.keyId
+      && candidate.budgetId === intent.budgetId && sameTarget(candidate.from, target));
+    if (next === undefined) return false;
+    followed.add(next);
+    target = next;
+  }
 }
 
 /**
@@ -878,7 +913,12 @@ function migratedBudgets(before: Pick<OcxConfig, "apiKeys">, after: Pick<OcxConf
     for (const budget of entry.budgets ?? []) {
       const old = previous.find(candidate => candidate.id === budget.id);
       const aliases = old ? budgetUsageAliases(entry.id, old, budget) : [];
-      if (aliases.length > 0) migrated.push({ keyId: entry.id, budgetId: budget.id, provider: budget.provider, model: budget.model, aliases });
+      if (old && aliases.length > 0) {
+        migrated.push({
+          keyId: entry.id, budgetId: budget.id, from: { provider: old.provider, model: old.model },
+          provider: budget.provider, model: budget.model, aliases,
+        });
+      }
     }
   }
   return migrated;

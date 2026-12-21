@@ -85,8 +85,9 @@ model renames apply in memory for the run. Budgets another migration of the run 
 carried stay in the intent beside the new ones. A carry removes its own budgets from the intent once
 their aliases are written or saved as held, and the intent once none is left. A run that stops
 between the two finds the intent at its next start and keeps the aliases of each budget the config,
-read passively, names with the recorded provider and model. A change that was refused or never
-saved left those budgets as they were, so their aliases are dropped. An earlier run's intent is
+read passively, names with the recorded provider and model, or with those a later migration of
+the run re-pointed it to from there (`intentReaches`). A change that was refused or never saved
+left those budgets as they were, so their aliases are dropped. An earlier run's intent is
 judged before this run records its own.
 A budget back on its old identity at the next start still counts the buckets
 recorded under that identity as before, because its aliases only map identities away from it, and
@@ -315,5 +316,5 @@ exclusion and refusal bodies on Chat Completions and Responses, the temporary re
 is imported and the accurate total after it, account-namespace rows against a provider of the same
 name, the management API and `/v1/key/info`.
 `tests/server/api-key-budget-recovery.test.ts` covers an unreadable unwritten file, held requests
-missing from the ledger and their acceptance, a startup migration stopped after its config, an intent that cannot be recorded, and an earlier migration's pending intent.
+missing from the ledger and their acceptance, a startup migration stopped after its config, an intent that cannot be recorded, and an earlier migration's pending intent, on another budget or the same one.
 
