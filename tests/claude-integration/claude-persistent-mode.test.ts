@@ -1,15 +1,9 @@
 import { describe, expect, test } from "bun:test";
-import {
-  applyPersistentModeToSystem,
-  applySettledPersistentMode,
-  decodeClaudePersistentSelector,
-  persistentModeTexts,
-} from "../../src/claude/persistent-mode";
+import { applyPersistentModeToSystem, decodeClaudePersistentSelector } from "../../src/claude/persistent-mode";
 import { buildAnthropicModelInfos } from "../../src/claude/model-info";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 const canonical: OcxProviderConfig = { adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex", authMode: "forward" };
-const relay: OcxProviderConfig = { adapter: "openai-responses", baseUrl: "https://relay.example.invalid/codex", authMode: "forward" };
 
 const config = {
   port: 0,
@@ -24,11 +18,12 @@ const config = {
       modelReasoningEfforts: { elsewhere: ["high", "persistent"] },
     },
     mock: {
+      alias: "m",
       adapter: "openai-chat",
       baseUrl: "http://127.0.0.1:1/v1",
       allowPrivateNetwork: true,
-      models: ["opted", "plain", "twin", "twin--persistent"],
-      modelReasoningEfforts: { opted: ["high", "persistent"], plain: ["high"], twin: ["high", "persistent"] },
+      models: ["opted", "plain", "twin", "twin--persistent", "org/slashed", "org/slashed--persistent"],
+      modelReasoningEfforts: { opted: ["high", "persistent"], plain: ["high"], twin: ["high", "persistent"], "org/slashed": ["high", "persistent"] },
     },
   },
 } as unknown as OcxConfig;
@@ -59,6 +54,8 @@ describe("Claude --persistent selector", () => {
     expect(decodeClaudePersistentSelector("ocx-claude-mock--twin--persistent", config)).toBeNull();
     expect(decodeClaudePersistentSelector("twin--persistent", config)).toBeNull();
     expect(decodeClaudePersistentSelector("mock/twin--persistent", config)).toBeNull();
+    expect(decodeClaudePersistentSelector("m/twin--persistent", config)).toBeNull();
+    expect(decodeClaudePersistentSelector("org/slashed--persistent", config)).toBeNull();
   });
 
   test("an exact model-map entry keeps its own selector", () => {
@@ -67,46 +64,8 @@ describe("Claude --persistent selector", () => {
   });
 });
 
-describe("Persistent texts", () => {
-  test("render the catalog instructions with a deadline that is stable inside one refresh window", () => {
-    const start = Date.UTC(2026, 11, 18, 0, 0, 0);
-    const first = persistentModeTexts("gpt-6.3-astra", start + 60_000)!;
-    expect(first).toHaveLength(2);
-    expect(first[0]).toStartWith("<persistent_mode>\n");
-    expect(first[0]).toEndWith("\n</persistent_mode>");
-    expect(first[1]).toStartWith("<developer_instructions>");
-    expect(first[1]).toEndWith("The task deadline is 2026-12-19 00:00:00 UTC.");
-    expect(persistentModeTexts("gpt-6.3-astra", start + 11 * 3600_000)).toEqual(first);
-    expect(persistentModeTexts("gpt-6.3-astra", start + 13 * 3600_000)![1]).toEndWith("2026-12-19 12:00:00 UTC.");
-    expect(persistentModeTexts("gpt-6.2-sol", start)).toBeNull();
-  });
-
-  test("join a settled canonical native route after the leading developer messages", () => {
-    const system = { type: "message", role: "developer", content: [{ type: "input_text", text: "Keep answers brief." }] };
-    const user = { type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] };
-    const body: Record<string, unknown> = { reasoning: { effort: "persistent" }, input: [system, user] };
-    expect(applySettledPersistentMode(body, { provider: canonical, modelId: "gpt-6.3-astra" }, 0)).toBe(true);
-    const roles = (body.input as Array<{ role: string; content: Array<{ text: string }> }>);
-    expect(roles.map(item => item.role)).toEqual(["developer", "developer", "developer", "user"]);
-    expect(roles[0]).toBe(system);
-    expect(roles[1]!.content[0]!.text).toStartWith("<persistent_mode>");
-    expect(roles[2]!.content[0]!.text).toStartWith("<developer_instructions>");
-  });
-
-  test("stay out of turns that are not Persistent or whose settled route cannot run it", () => {
-    const input = [{ type: "message", role: "user", content: [] }];
-    for (const [effort, provider, modelId] of [
-      ["high", canonical, "gpt-6.3-astra"],
-      ["persistent", relay, "gpt-6.3-astra"],
-      ["persistent", canonical, "gpt-6.2-sol"],
-    ] as const) {
-      const body: Record<string, unknown> = { reasoning: { effort }, input };
-      expect(applySettledPersistentMode(body, { provider, modelId }, 0)).toBe(false);
-      expect(body.input).toBe(input);
-    }
-  });
-
-  test("append to every system shape for a token count", () => {
+describe("Persistent texts for token counting", () => {
+  test("append to every system shape on a Persistent native destination", () => {
     for (const system of ["Keep answers brief.", [{ type: "text", text: "Keep answers brief." }], undefined]) {
       const body: Record<string, unknown> = system === undefined ? {} : { system };
       expect(applyPersistentModeToSystem(body, "gpt-6.3-astra", config, 0)).toBe(true);
@@ -114,9 +73,19 @@ describe("Persistent texts", () => {
       expect(blocks.map(block => block.type)).toEqual([...(system === undefined ? [] : ["text"]), "text", "text"]);
       expect(blocks.at(-2)!.text).toStartWith("<persistent_mode>");
     }
-    const body: Record<string, unknown> = { system: "keep" };
-    expect(applyPersistentModeToSystem(body, "mock/opted", config, 0)).toBe(false);
-    expect(body.system).toBe("keep");
+  });
+
+  test("stay out of destinations without Persistent", () => {
+    const noReasoning = {
+      ...config,
+      providers: { ...config.providers, openai: { ...canonical, noReasoningModels: ["gpt-6.3-astra"] } },
+    } as OcxConfig;
+    for (const [route, cfg] of [["mock/opted", config], ["gpt-6.2-sol", config], ["gpt-6.3-astra", noReasoning]] as const) {
+      const body: Record<string, unknown> = { system: "keep" };
+      expect(applyPersistentModeToSystem(body, route, cfg, 0)).toBe(false);
+      expect(body.system).toBe("keep");
+    }
+    expect(decodeClaudePersistentSelector("gpt-6.3-astra--persistent", noReasoning)).toBeNull();
   });
 });
 
