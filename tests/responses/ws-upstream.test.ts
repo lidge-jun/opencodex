@@ -935,6 +935,12 @@ describe("codexWsUpstreamFetch", () => {
       expect(response.headers.get("x-ratelimit-remaining-requests")).toBe("0");
       expect(isCodexWsUpstreamResponse(response)).toBe(false);
       expect(isCodexWsQuotaObservedResponse(response)).toBe(false);
+      const sent = FakeWebSocket.instances.at(-1)!.sent[0]!;
+      expect(readCodexWsStage(response)).toMatchObject({
+        requestBytes: Buffer.byteLength(sent, "utf8"),
+        terminalEvent: "error",
+        terminalErrorStatus: 429,
+      });
       expect(await response.json()).toEqual({ error: refusal.error });
     });
 
@@ -1018,6 +1024,12 @@ describe("codexWsUpstreamFetch", () => {
       expect(response.headers.has("x-models-etag")).toBe(false);
       expect(observations).toEqual(["30"]);
       expect(isCodexWsQuotaObservedResponse(response)).toBe(false);
+      const sent = FakeWebSocket.instances.at(-1)!.sent[0]!;
+      expect(readCodexWsStage(response)).toMatchObject({
+        requestBytes: Buffer.byteLength(sent, "utf8"),
+        terminalEvent: "error",
+        terminalErrorStatus: 429,
+      });
       expect(await response.json()).toEqual({ error: refusal.error });
     });
 
