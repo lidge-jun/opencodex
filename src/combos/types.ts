@@ -1,4 +1,5 @@
 import { isCanonicalOpenAiAccountProvider } from "../providers/openai-forward-destination";
+import { resolveProviderSelectorName } from "../providers/provider-selector";
 import { normalizeJevQuotaTiers, type ResolvedJevQuotaTiers } from "./jev-quota-config";
 import {
   JEV_SESSION_PIN_TTL_MAX_MS,
@@ -499,9 +500,15 @@ export function comboConfigIssues(
     const provider = typeof target.provider === "string" ? target.provider.trim() : "";
     const model = typeof target.model === "string" ? target.model.trim() : "";
     const namespaceAccountId = codexAccountNamespaceAccountId(options.codexAccountNamespaces, provider);
+    let providerKey: string | undefined;
+    let selectorError: string | undefined;
+    if (provider && namespaceAccountId === undefined) {
+      try { providerKey = resolveProviderSelectorName(providers, provider); }
+      catch (error) { selectorError = error instanceof Error ? error.message : String(error); }
+    }
     const providerRow = namespaceAccountId !== undefined
       ? providers[OPENAI_CODEX_PROVIDER_ID]
-      : Object.hasOwn(providers, provider) ? providers[provider] : undefined;
+      : providerKey === undefined ? undefined : providers[providerKey];
 
     if (!provider) {
       issues.push({ path: ["targets", i, "provider"], message: `targets[${i}].provider is required` });
@@ -512,7 +519,9 @@ export function comboConfigIssues(
       });
     } else if (namespaceAccountId !== undefined && (!providerRow || !isCanonicalOpenAiAccountProvider(providerRow))) {
       issues.push({ path: ["targets", i, "provider"], message: `targets[${i}].provider "${provider}" requires the canonical OpenAI forward provider` });
-    } else if (namespaceAccountId === undefined && !Object.hasOwn(providers, provider)) {
+    } else if (selectorError) {
+      issues.push({ path: ["targets", i, "provider"], message: `targets[${i}].provider ${selectorError}` });
+    } else if (namespaceAccountId === undefined && providerKey === undefined) {
       issues.push({
         path: ["targets", i, "provider"],
         message: `targets[${i}].provider "${provider}" is not configured`,
