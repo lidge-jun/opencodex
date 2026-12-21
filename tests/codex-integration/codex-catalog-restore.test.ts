@@ -229,6 +229,24 @@ describe("Codex catalog restore", () => {
     expect(JSON.parse(result.stdout)).toEqual([true, ["vendor/saved", "gpt-6-astra"], [], true, "list", "hide", "hide", "hide", "list"]);
   });
 
+  test("retained Reserve rows follow current opt-in and main-account mapping", () => {
+    const result = runScript(codexHome, opencodexHome, `
+      import { loadConfig } from "./src/config";
+      import { catalogProjectionKey, projectHubDiscoveries } from "./src/server/catalog-download";
+      const cfg = { ...loadConfig(), runtimeRole: "hub", hostname: "127.0.0.1", codexReserveEnabled: true,
+        codexAccountNamespaces: { work: "@main" } };
+      const models = [{ slug: "work/gpt-reserve", opencodex_catalog_kind: "account-selector-v1",
+        opencodex_reserve_metadata_source: "gpt-5.6-luna", visibility: "list" }];
+      const visible = cfg => projectHubDiscoveries({ models }, cfg).models.some(row => row.slug === models[0].slug);
+      const off = { ...cfg, codexReserveEnabled: false };
+      const moved = { ...cfg, codexAccountNamespaces: { work: "other" } };
+      console.log(JSON.stringify([visible(cfg), visible(off), visible(moved),
+        catalogProjectionKey(cfg) !== catalogProjectionKey(off), catalogProjectionKey(cfg) !== catalogProjectionKey(moved)]));
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual([true, false, false, true, true]);
+  });
+
   test("hub preserves an enabled physical combo provider", () => {
     const projected = runScript(codexHome, opencodexHome, `
       import { loadConfig } from "./src/config";
@@ -390,6 +408,34 @@ describe("Codex catalog restore", () => {
     expect(JSON.parse(readFileSync(preserved, "utf8")).models).toEqual([]);
     expect(readFileSync(configPath, "utf8").trim()).toBe(binding);
     expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([{ slug: "gpt-5" }]);
+  });
+
+  test.each(["sync", "async"])("%s external-provider restore cleans only the marker-owned catalog", mode => {
+    const path = join(codexHome, "opencodex-catalog.json");
+    const custom = join(codexHome, "external.json");
+    const configPath = join(codexHome, "config.toml");
+    const bytes = JSON.stringify({ models: [{ slug: "mock/route" }] });
+    writeFileSync(path, bytes);
+    writeFileSync(custom, bytes);
+    const stop = runScript(codexHome, opencodexHome, `
+      import { loadConfig, saveConfig } from "./src/config";
+      import { restoreNativeCodex } from "./src/codex/inject";
+      saveConfig({ ...loadConfig(), runtimeRole: "hub" });
+      if (!restoreNativeCodex({ stopping: true }).success) throw Error("hub stop failed");
+    `);
+    expect(stop.status, stop.stderr).toBe(0);
+    const external = 'model_provider = "vendor"\nmodel_catalog_json = "external.json"\n';
+    writeFileSync(configPath, external);
+    const restored = runScript(codexHome, opencodexHome, `
+      import { restoreNativeCodex, restoreNativeCodexAsync } from "./src/codex/inject";
+      const result = await ${mode === "sync" ? "restoreNativeCodex" : "restoreNativeCodexAsync"}();
+      if (!result.success || result.externalProvider !== "vendor" || result.artifacts.catalog.removed !== 1) throw Error(JSON.stringify(result));
+    `);
+    expect(restored.status, restored.stderr).toBe(0);
+    expect(existsSync(path + ".preserved-hub")).toBe(false);
+    expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual([]);
+    expect(readFileSync(custom, "utf8")).toBe(bytes);
+    expect(readFileSync(configPath, "utf8")).toBe(external);
   });
 
   test("explicit restore retains preservation evidence for a malformed catalog", () => {

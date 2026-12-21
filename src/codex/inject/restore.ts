@@ -268,15 +268,20 @@ export function finishApprovedProviderRestore(result: CodexNativeRestoreResult, 
   } };
 }
 
-function externalProviderRestoreResult(activeProvider: string): CodexNativeRestoreResult {
+function externalProviderRestoreResult(activeProvider: string, options: RestoreConfigOptions & { revalidateDesiredState?: boolean }): CodexNativeRestoreResult {
   const message = `External Codex provider ${tomlString(activeProvider)} preserved; no native restore was needed.`;
+  const marker = defaultCodexCatalogPathForConfig(activeCodexConfigPath()) + ".preserved-hub";
+  const catalog = !options.stopping && existsSync(marker)
+    ? restoreCodexCatalogArtifact(options.revalidateDesiredState === true, null, undefined, options, true)
+    : undefined;
+  if (catalog?.state !== "failed") guardedRestoreWrite(options, () => cleanExternalProviderJournal());
   return {
-    success: true,
-    message,
+    success: catalog?.state !== "failed",
+    message: catalog ? `${message} ${catalog.message}` : message,
     externalProvider: activeProvider,
     artifacts: {
       config: { state: "skipped", changed: false, action: "external-provider-preserved", message },
-      catalog: { state: "skipped", changed: false, removed: 0, kept: 0, path: null, message },
+      catalog: catalog ?? { state: "skipped", changed: false, removed: 0, kept: 0, path: null, message },
       history: { state: "skipped", changed: false, rows: 0, files: 0, ejectedRows: 0, message },
     },
   };
@@ -640,6 +645,7 @@ function restoreCodexCatalogArtifact(
   journaledCatalogPath: string | null,
   additional: CodexRestoreConfigResult["restoredJournalCatalog"],
   options: RestoreConfigOptions = {},
+  markerOnly = false,
 ): CodexRestoreCatalogResult {
   const owningCodexHome = getCodexHome();
   let progress = { changed: (additional?.removed ?? 0) > 0, removed: additional?.removed ?? 0, kept: additional?.kept ?? 0 };
@@ -674,6 +680,7 @@ function restoreCodexCatalogArtifact(
         removePreservationMarker(preserved);
         return additional ? { ...result, removed: result.removed + additional.removed, kept: result.kept + additional.kept } : result;
       }
+      if (markerOnly) return "superseded" as const;
       const result = restoreCodexCatalogWithPermit(permit, owningCodexHome, journaledCatalogPath);
       progress = { changed: result.removed > 0, removed: result.removed, kept: result.kept };
       return result;
@@ -742,8 +749,7 @@ async function restoreNativeCodexAsyncImpl(
     // External-provider courtesy: only the stale journal is removed. The
     // history worker must not launch — it would turn a read-mostly courtesy
     // result into a history mutation on a home we do not own.
-    guardedRestoreWrite(options, () => cleanExternalProviderJournal());
-    return externalProviderRestoreResult(activeProvider);
+    return externalProviderRestoreResult(activeProvider, options);
   }
 
   // `restore` normally honours a human request even when an unrelated
@@ -996,8 +1002,7 @@ function restoreNativeCodexImpl(
 ): CodexNativeRestoreResult {
   const activeProvider = currentExternalCodexModelProvider();
   if (activeProvider) {
-    guardedRestoreWrite(options, () => cleanExternalProviderJournal());
-    return externalProviderRestoreResult(activeProvider);
+    return externalProviderRestoreResult(activeProvider, options);
   }
   if (options.revalidateDesiredState && shouldSyncCodexOnStart(loadConfig())) {
     return desiredEnabledRestoreSkip();

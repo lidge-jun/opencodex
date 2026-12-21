@@ -6,6 +6,9 @@ import { initialModelSelectionPending } from "../providers/initial-model-selecti
 import { projectAntigravitySelectedModels } from "../providers/antigravity-effort-families";
 import { discoveredAntigravityFamilyRows } from "../providers/antigravity-models";
 import { effectiveGoogleMode } from "../providers/registry";
+import { isEffectiveCodexReserve } from "../codex/loopback-target";
+import { codexAccountNamespaceEntries, isMainCodexAccountTarget } from "../codex/account-namespaces";
+import { isReserveCatalogProjection } from "../codex/catalog/reserve";
 import { statSync } from "node:fs";
 import { CODEX_CUSTOM_MODEL_CATALOG_KIND, catalogBackupPathFor, filterSupportedNativeSlugs, isDefaultCatalogPath, isRoutedModelCompatibilityExcluded, legacyCatalogBackupPath, readCatalogBackup, readCodexCatalogPath } from "../codex/catalog/parsing";
 import { BUILT_IN_NATIVE_OPENAI_MODELS } from "../codex/catalog/native-models";
@@ -51,6 +54,12 @@ function disabledProviderNames(config: OcxConfig): string[] {
 
 function customModelKeys(config: OcxConfig): string[] {
   return (config.customModels ?? []).map(model => slugEquivalenceKey(routedSlug(model.provider, model.modelId))).sort();
+}
+
+function reserveSelectors(config: OcxConfig): string[] {
+  return isEffectiveCodexReserve(config)
+    ? codexAccountNamespaceEntries(config).filter(([, target]) => isMainCodexAccountTarget(target)).map(([selector]) => selector).sort()
+    : [];
 }
 
 let nativeBackup: { key: string; slugs: string[] } | undefined;
@@ -106,7 +115,7 @@ export function catalogProjectionKey(config: OcxConfig): string {
     config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), Object.keys(config.providers).sort().map(name => [name, selectedProviderModels(name, config.providers[name]!), initialModelSelectionPending(config.providers[name])]), enabledComboSlugs(config), preservesPhysicalComboProvider(config), staticPhysicalComboSlugs(config),
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
-    customModelKeys(config), backedUpNativeSlugs(config), config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
+    customModelKeys(config), reserveSelectors(config), backedUpNativeSlugs(config), config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
 }
 
 export { catalogEtag };
@@ -163,6 +172,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const disabled = new Set((config.disabledModels ?? []).map(slugEquivalenceKey));
   const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
   const eligibleSelectors = new Set(selectors);
+  const reserve = new Set(reserveSelectors(config));
   const disabledProviders = new Set(disabledProviderNames(config));
   const custom = new Set(customModelKeys(config));
   const selectedByProvider = new Map(Object.entries(config.providers).flatMap(([name, provider]) =>
@@ -188,6 +198,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
     }
     const native = trustedAccountBoundNativeCatalogSlug(entry);
     const owner = slug.split("/", 1)[0]!;
+    if (isReserveCatalogProjection(entry) && (!eligibleSelectors.has(owner) || !reserve.has(owner))) return [];
     if (RETIRED_NATIVE_OPENAI_MODELS.has(native ?? slug)) return [];
     if (native !== undefined && !eligibleSelectors.has(owner)) return [];
     if (native !== undefined) {
