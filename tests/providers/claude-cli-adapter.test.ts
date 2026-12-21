@@ -20,7 +20,7 @@ import {
   type SpawnFn,
 } from "../../src/adapters/claude-cli/adapter";
 import { CLAUDE_REPLAY_SYSTEM_PROMPT } from "../../src/adapters/claude-cli/stable-replay";
-import { normalizeAnthropicOutputSchema, satisfiesOpenAiStrictSchema } from "../../src/adapters/anthropic-output-schema";
+import { satisfiesOpenAiStrictSchema } from "../../src/adapters/anthropic-output-schema";
 import { CLAUDE_STRUCTURED_OUTPUT_LIMITS } from "../../src/adapters/claude-cli/structured-output";
 import { baseScopedEnv } from "../../src/adapters/coding-agent/turn";
 import { CLAUDE_CLI_PROFILE, clearClaudeCliBinaryCache } from "../../src/adapters/claude-cli/profiles";
@@ -1151,7 +1151,7 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
     expect(events.some(e => e.type === "error")).toBe(false);
     expect(events.at(-1)).toMatchObject({ type: "done" });
     expect(promptText).toContain("[Structured output contract]");
-    expect(promptText).toContain(JSON.stringify(normalizeAnthropicOutputSchema(SCHEMA)));
+    expect(promptText).toContain(JSON.stringify(SCHEMA));
     expect(child.written.join("")).not.toContain("ocx_schema_probe_marker");
   });
 
@@ -1280,7 +1280,7 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
     // frame, even when the history carries the call and the executed result. The guidance sits
     // after the replay contract and before the tool-bridge block.
     expect(JSON.stringify(capturedArgs)).not.toContain("ocx_schema_probe_marker");
-    expect(promptText).toContain(JSON.stringify(normalizeAnthropicOutputSchema(SCHEMA)));
+    expect(promptText).toContain(JSON.stringify(SCHEMA));
     expect(promptText.indexOf(CLAUDE_REPLAY_SYSTEM_PROMPT)).toBeLessThan(promptText.indexOf("[Structured output contract]"));
     expect(promptText.indexOf("[Structured output contract]")).toBeLessThan(promptText.indexOf("Your built-in tools and user-configured MCP servers are disabled."));
     const written = child.written.join("");
