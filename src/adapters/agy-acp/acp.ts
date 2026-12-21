@@ -81,7 +81,7 @@ export const AGY_CLIENT_TOOL_DISABLED_BUILTINS = [
 
 /** Startup opt-in shared with `./policy` and the adapter: lifts the request refusals, and the adapter then disables
  * the built-ins above on every routed-provider session. */
-export const AGY_ACP_DELEGATION = process.env.OCX_AGY_ACP_DELEGATION === "1";
+export { AGY_ACP_DELEGATION } from "./delegation";
 
 export function agyDisabledTools(version?: string, hasClientTools = false): string[] {
   const parsed = version === undefined ? undefined : parseAgyVersion(version);
@@ -393,6 +393,8 @@ function tryClipBoundaryBlock(
  * Flatten the conversation into the single text block one ACP prompt carries. ACP has no
  * multi-message history on session/prompt. System text is included only when the CLI did not
  * advertise session-level system prompt support (then it travels on session/new instead, never both).
+ * `onStats` receives bounded facts for every successful translation; `onClipped` receives them only
+ * when the budget forced clipping. Neither carries prompt text or content hashes.
  */
 export interface AcpPromptStats {
   ingressBytes: number; promptBytes: number; budgetBytes: number; blocksTotal: number; blocksKept: number;
@@ -490,6 +492,7 @@ export function buildAcpPrompt(
   imagePattern?: RegExp,
   budgetBytes = MAX_ACP_PROMPT_BYTES,
   onClipped?: (stats: AcpPromptStats) => void,
+  onStats?: (stats: AcpPromptStats) => void,
 ): string {
   const messages = parsed.context.messages;
   const hasUserText = (message: OcxParsedRequest["context"]["messages"][number]) =>
@@ -580,7 +583,14 @@ export function buildAcpPrompt(
     if (index === latestUser) latestUserBlock = blocks.length;
     add(fence(label, text), priority, callIds ? { callIds, assistantCalls } : {});
   }
-  if (!blocks.length) return "(empty)";
+  if (!blocks.length) {
+    const empty = "(empty)";
+    onStats?.({
+      ingressBytes: 0, promptBytes: Buffer.byteLength(empty, "utf8"), budgetBytes, blocksTotal: 0, blocksKept: 0,
+      blocksDropped: 0, blocksClipped: 0, latestUserPreserved: false, latestUserClipped: false, images: 0,
+    });
+    return empty;
+  }
   // Every priority assistant turn carrying tool calls keeps all of its paired results as priority too.
   for (const [i, block] of blocks.entries()) {
     if (!block.priority || !block.callIds?.length) continue;
@@ -589,7 +599,15 @@ export function buildAcpPrompt(
     }
   }
   const totalBytes = blocks.reduce((sum, block, index) => sum + block.bytes + (index > 0 ? 2 : 0), 0);
-  if (totalBytes <= budgetBytes) return blocks.map(block => block.text).join("\n\n");
+  if (totalBytes <= budgetBytes) {
+    const body = blocks.map(block => block.text).join("\n\n");
+    onStats?.({
+      ingressBytes: totalBytes, promptBytes: totalBytes, budgetBytes, blocksTotal: blocks.length, blocksKept: blocks.length,
+      blocksDropped: 0, blocksClipped: 0, latestUserPreserved: latestUserBlock >= 0, latestUserClipped: false,
+      images: imagePattern ? [...body.matchAll(imagePattern)].length : 0,
+    });
+    return body;
+  }
 
   // Keep the decision, approved scope, paired call and outcome in order under pressure.
   // Reserve space for both ends of each anchor (a command result often ends with its exit status).
@@ -696,14 +714,18 @@ export function buildAcpPrompt(
     break;
   }
   const result = header + blocks.flatMap((_, i) => kept.has(i) ? [kept.get(i)!] : []).join("\n\n");
-  onClipped?.({
-    ingressBytes: totalBytes, promptBytes: Buffer.byteLength(result, "utf8"), budgetBytes, blocksTotal: blocks.length,
-    blocksKept: kept.size, blocksDropped: blocks.length - kept.size,
-    blocksClipped: [...kept].filter(([i, text]) => text !== blocks[i]!.text).length,
-    latestUserPreserved: latestUserBlock >= 0 && kept.has(latestUserBlock),
-    latestUserClipped: latestUserBlock >= 0 && kept.has(latestUserBlock) && kept.get(latestUserBlock) !== blocks[latestUserBlock]!.text,
-    images: 0,
-  });
+  if (onClipped || onStats) {
+    const stats: AcpPromptStats = {
+      ingressBytes: totalBytes, promptBytes: Buffer.byteLength(result, "utf8"), budgetBytes, blocksTotal: blocks.length,
+      blocksKept: kept.size, blocksDropped: blocks.length - kept.size,
+      blocksClipped: [...kept].filter(([i, text]) => text !== blocks[i]!.text).length,
+      latestUserPreserved: latestUserBlock >= 0 && kept.has(latestUserBlock),
+      latestUserClipped: latestUserBlock >= 0 && kept.has(latestUserBlock) && kept.get(latestUserBlock) !== blocks[latestUserBlock]!.text,
+      images: imagePattern ? [...result.matchAll(imagePattern)].length : 0,
+    };
+    onClipped?.(stats);
+    onStats?.(stats);
+  }
   return result;
 }
 
@@ -732,7 +754,7 @@ export function parseAcpInlineImage(imageUrl: string): { base64: string; mediaTy
 /** Preserve the transcript positions of images, including MCP tool results.
  * Compact text with the existing history policy before substituting image bytes.
  */
-export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string, onClipped?: (stats: AcpPromptStats) => void): AcpPromptBlock[] {
+export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean, prefix?: string, onClipped?: (stats: AcpPromptStats) => void, onStats?: (stats: AcpPromptStats) => void): AcpPromptBlock[] {
   const images: AcpPromptBlock[] = [];
   let imageParts = 0;
   let totalImageBytes = 0;
@@ -769,18 +791,19 @@ export function acpPromptBlocks(parsed: OcxParsedRequest, includeSystem: boolean
   if (bodyBudget < 1) {
     throw new UnsupportedAcpMedia("The ACP prompt exceeds the replay budget.");
   }
+  const adjustStats = (stats: AcpPromptStats): AcpPromptStats => ({
+    ...stats,
+    ingressBytes: stats.ingressBytes + prefixBytes,
+    promptBytes: stats.promptBytes + prefixBytes,
+    budgetBytes: MAX_ACP_PROMPT_BYTES,
+  });
   const text = buildAcpPrompt(
     { ...parsed, context: { ...parsed.context, messages } },
     includeSystem,
     images.length ? pattern : undefined,
     bodyBudget,
-    stats => onClipped?.({
-      ...stats,
-      ingressBytes: stats.ingressBytes + prefixBytes,
-      promptBytes: stats.promptBytes + prefixBytes,
-      budgetBytes: MAX_ACP_PROMPT_BYTES,
-      images: images.length,
-    }),
+    onClipped ? stats => onClipped(adjustStats(stats)) : undefined,
+    onStats ? stats => onStats(adjustStats(stats)) : undefined,
   );
   const blocks: AcpPromptBlock[] = [];
   if (prefixText) blocks.push({ type: "text", text: prefixText });

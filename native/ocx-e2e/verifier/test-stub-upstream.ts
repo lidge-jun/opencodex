@@ -18,6 +18,8 @@ const VALID_SCENARIOS = new Set<ScenarioId>([
   "R07A",
   "R07B",
   "R07C",
+  "R09",
+  "R10",
   "R08",
 ]);
 
@@ -981,6 +983,38 @@ async function handleUpstreamPost(
       text: "r08-p2-ok",
       usage: { input_tokens: 200, output_tokens: 50, total_tokens: 250 },
       extraHeaders: { "x-ratelimit-remaining-requests": "100" },
+    });
+    return;
+  }
+
+  if (ep.scenario === "R09") {
+    if (target === "p1") {
+      record.statusSent = 503;
+      record.completed = true;
+      sendJson(res, 503, {
+        error: { type: "server_error", code: "server_is_overloaded", message: "synthetic r09 overload" },
+      });
+      return;
+    }
+    if (JSON.stringify(parsedBody ?? null).includes("r09-t3")) {
+      sendPreOutputOverloadP1(res, record);
+      return;
+    }
+    sendSimpleCompleted(res, record, {
+      responseId: `resp_r09_${record.seq}`,
+      itemId: `msg_r09_${record.seq}`,
+      text: "r09-p2-ok",
+      usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+    });
+    return;
+  }
+
+  if (ep.scenario === "R10") {
+    sendSimpleCompleted(res, record, {
+      responseId: `resp_r10_${record.seq}`,
+      itemId: `msg_r10_${record.seq}`,
+      text: "r10-p2-ok",
+      usage: { input_tokens: 4, output_tokens: 3, total_tokens: 7 },
     });
     return;
   }

@@ -458,7 +458,7 @@ Spend arrives in `meteringEvent` as **credits, not tokens**. Kiro token usage st
 unless a `metadataEvent` carries a `tokenUsage` block; no captured response did. That block is the
 only frame that yields a measured count: the parser marks the usage `upstreamReported`,
 `mergeKiroUsage` keeps the mark only when both legs of a two-leg turn have it, and
-`usageForFinalLog` (`src/usage/log.ts`) then skips the provider-wide estimated mark while
+`usageForFinalLog` (`src/usage/log-normalize.ts`) then skips the provider-wide estimated mark while
 `finalizedUsage` (`src/server/request-log.ts`) skips the local input floor. A turn without
 `tokenUsage`, a leg without it, and a count read off the bridged Responses wire all keep the
 estimated mark. The parser preserves

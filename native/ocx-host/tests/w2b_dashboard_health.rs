@@ -194,8 +194,11 @@ async fn dashboard_reads_are_authenticated_and_never_leak_secrets() {
         config["providers"]["p1"]["baseUrl"],
         "http://127.0.0.1:9/v1"
     );
-    assert_eq!(config["combos"]["fast"]["model"], "combo-fast");
+    // `safeConfigDTO` carries no combos; they are read through `/api/combos` only.
+    assert!(config.get("combos").is_none(), "{config}");
+    assert!(config["providers"]["p1"].get("models").is_none(), "{config}");
     let combos = get_admin_json(server.port(), "/api/combos").await;
+    assert_eq!(combos["combos"][0]["model"], "combo-fast");
     assert_eq!(combos["combos"][0]["id"], "fast");
     assert_eq!(
         combos["combos"][0]["targets"][1],
@@ -266,11 +269,11 @@ fn entry(id: &str, at: SystemTime, tokens: u64) -> RequestLogEntry {
         usage: Some(UsageTotals::from_counts(tokens, 0, Some(tokens))),
         total_tokens: Some(tokens),
         attempts: vec![],
-        spend: SpendSummary {
+        spend: Some(SpendSummary {
             sends: 1,
             settled: 1,
             unresolved: 0,
-        },
+        }),
     }
 }
 
@@ -343,3 +346,80 @@ fn dashboard_trusted_proxy_config_is_validated_fail_closed() {
         );
     }
 }
+
+/// The TS management wire shapes R10 compares black-box (`native/ocx-e2e` R10).
+#[tokio::test]
+async fn management_wire_shapes_match_the_typescript_authority() {
+    use ocx_host::config::{ModelEntry, ProviderModelSpec};
+    let home = TestHome::new("w2d_shapes");
+    let mut cfg = make_host_config(9, 10);
+    cfg.providers.get_mut("p1").unwrap().models = Some(vec![
+        ProviderModelSpec::Id("m-plain".to_owned()),
+        ProviderModelSpec::Entry(ModelEntry {
+            id: "m-named".to_owned(),
+            name: Some("Named".to_owned()),
+            context_window: Some(1000),
+        }),
+        // A native id with its own slash: advertised as `routedSlug`, routed back natively.
+        ProviderModelSpec::Id("org/model".to_owned()),
+    ]);
+    // Set but empty: `/api/config` echoes it as written.
+    cfg.providers.get_mut("p2").unwrap().models = Some(vec![]);
+
+    let plan = cfg.resolve_model("p1/org-model").unwrap();
+    assert_eq!((plan.log_model.as_str(), plan.targets[0].model.as_str()), ("org/model", "org/model"));
+    // The raw full-slash selector keeps working, and unknown ids pass through unchanged.
+    assert_eq!(cfg.resolve_model("p1/org/model").unwrap().targets[0].model, "org/model");
+    assert_eq!(cfg.resolve_model("p1/x-y").unwrap().targets[0].model, "x-y");
+    let mut ambiguous = cfg.clone();
+    ambiguous.providers.get_mut("p1").unwrap().models =
+        Some(vec![ProviderModelSpec::Id("a/b".to_owned()), ProviderModelSpec::Id("a-b".to_owned())]);
+    assert!(ambiguous.resolve_model("p1/a-b").unwrap_err().contains("ambiguous"));
+    let server = spawn_host(&home, cfg).await;
+    let port = server.port();
+
+    // Unknown endpoint: `messagesUnknownEndpointMessage` plus a stable code.
+    let (st, _, body) = request(port, Method::POST, "/readyz", &[]).await;
+    assert_eq!(st, StatusCode::NOT_FOUND);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({ "error": { "message": "Unknown endpoint: POST /readyz", "type": "not_found", "code": "not_found" } })
+    );
+    // Missing admin token: `requireManagementAuth`'s bare string error.
+    let (st, _, body) = request(port, Method::GET, "/api/config", &[]).await;
+    assert_eq!(st, StatusCode::UNAUTHORIZED);
+    assert_eq!(
+        serde_json::from_slice::<Value>(&body).unwrap(),
+        json!({ "error": "opencodex admin token required" })
+    );
+
+    // `generatedAt` is epoch milliseconds on both reads.
+    for path in ["/api/usage?range=all", "/api/logs"] {
+        let v = get_admin_json(port, path).await;
+        assert!(v["generatedAt"].as_i64().is_some_and(|ms| ms > 1_700_000_000_000), "{path}: {v}");
+    }
+
+    let config = get_admin_json(port, "/api/config").await;
+    assert_eq!(
+        config["providers"]["p1"]["models"],
+        json!(["m-plain", { "id": "m-named", "name": "Named", "contextWindow": 1000 }, "org/model"])
+    );
+    assert_eq!(config["providers"]["p2"]["models"], json!([]), "{config}");
+    let providers = get_admin_json(port, "/api/providers").await;
+    assert_eq!(providers[1]["models"], json!([]));
+
+    let models = get_admin_json(port, "/api/models").await;
+    assert_eq!(
+        models,
+        json!([
+            { "id": "m-plain", "provider": "p1", "namespaced": "p1/m-plain", "displayName": "p1/m-plain",
+              "displayNameSource": "fallback", "disabled": false },
+            { "id": "m-named", "provider": "p1", "namespaced": "p1/m-named", "displayName": "Named",
+              "displayNameSource": "provider", "disabled": false, "contextWindow": 1000 },
+            { "id": "org/model", "provider": "p1", "namespaced": "p1/org-model", "displayName": "p1/org-model",
+              "displayNameSource": "fallback", "disabled": false },
+        ])
+    );
+    server.shutdown().await;
+}
+

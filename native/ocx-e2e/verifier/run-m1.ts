@@ -3,6 +3,7 @@ import { appendFileSync, chmodSync, copyFileSync, existsSync, mkdirSync, mkdtemp
 import { tmpdir } from "node:os";
 import { basename, dirname, join, posix, relative, resolve } from "node:path";
 import { compareTraces, validateScenarioInvariants } from "./comparator";
+import { R09_DECLARED_PROJECTION } from "./wave2-cooldown";
 import {
   executeScenario,
   REPO_ROOT,
@@ -337,6 +338,9 @@ function buildIsolatedSessions(cases: ScenarioId[]): ScenarioId[][] {
   if (g1.length > 0) sessions.push(g1);
   if (requested.has("R06")) sessions.push(["R06"]);
   if (requested.has("R08")) sessions.push(["R08"]);
+  // Combo cooldowns and dashboard reads each start from a fresh home.
+  if (requested.has("R09")) sessions.push(["R09"]);
+  if (requested.has("R10")) sessions.push(["R10"]);
 
   return sessions;
 }
@@ -361,6 +365,8 @@ async function runEngineSuite(
     const engine = await startEngine({
       ...engineOptions,
       upstreamBaseUrl,
+      // R10 runs alone and reads back the secret-bearing p3 it adds.
+      ...(sessionCases.includes("R10") ? { configVariant: "r10-dashboard" as const } : {}),
     });
     try {
       if (engineOptions.kind === "rust") {
@@ -687,7 +693,7 @@ export async function runM1(args: CliArgs): Promise<{ exitCode: number; rows: Ru
         const { tsState, rustState } = computeEngineColumns(args.engineA, args.engineB, statusA, statusB);
 
         const evidence = cmp.ok
-          ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}`
+          ? `dispatches=${JSON.stringify(traceA.upstream.dispatchesByTarget)} turns=${traceA.turns.length}${id === "R09" ? ` declared-projection: ${R09_DECLARED_PROJECTION}` : ""}`
           : cmp.mismatches.slice(0, 4).join(" | ");
 
         rows.push({

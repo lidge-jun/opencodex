@@ -12,6 +12,7 @@ pub mod relay;
 pub mod relay_settle;
 pub mod security;
 pub mod server;
+pub mod slug_codec;
 pub mod sse_helpers;
 pub mod state;
 pub mod turn;

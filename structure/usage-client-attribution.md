@@ -8,7 +8,7 @@ bounded product name (`clientName`) taken from the first header token; a token t
 redactor would mask, or one with a long mixed letters-and-digits run, is credential-shaped and is
 never kept as a name. HTTP request contexts in
 `src/server/index/` and the Responses WebSocket handshake carry that observational label through
-`src/server/request-log.ts` projection and `src/usage/log.ts` normalization. Older rows without
+`src/server/request-log.ts` projection and `src/usage/log-normalize.ts` normalization. Older rows without
 the field remain absent, while invalid present values become `unknown`. Combo child adoption
 cannot replace the inbound label. The label is caller-supplied evidence, not an authorization
 decision. Exact OpenViking `originator` values identify VLM, planner and VikingBot requests.

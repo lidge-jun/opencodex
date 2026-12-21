@@ -265,6 +265,13 @@ fn classify_event_payload(event_type: &str, payload: &JsonValue) -> CommitDecisi
     if CODEX_METADATA_CONTROL_EVENTS.contains(&event_type) {
         return CommitDecision::Hold;
     }
+    if event_type == "keepalive"
+        && payload
+            .as_object()
+            .is_some_and(|entries| entries.len() == 1 && entries[0].0 == "type")
+    {
+        return CommitDecision::Hold;
+    }
     if event_type == "response.output_text.delta" {
         return match payload.get("delta") {
             None => CommitDecision::Hold,
@@ -492,6 +499,7 @@ mod tests {
             r#"{"type":"response.heartbeat","replayUnsafe":false}"#,
             r#"{"type":"codex.rate_limits","primary":{"used_percent":10}}"#,
             r#"{"type":"codex.response.metadata","request_id":"req_1"}"#,
+            r#"{"type":"keepalive"}"#,
             r#"{"type":"response.output_text.delta","delta":""}"#,
             r#"{"type":"response.output_text.delta"}"#,
             r#"{"type":"response.failed","response":{"output":[],"error":{"code":"server_is_overloaded"}}}"#,
@@ -519,6 +527,14 @@ mod tests {
             ),
             ("not json", CommitReason::OpaqueOrUnknown),
             (r#"{"type":"vendor.unknown"}"#, CommitReason::OpaqueOrUnknown),
+            (
+                r#"{"type":"keepalive","extra":true}"#,
+                CommitReason::OpaqueOrUnknown,
+            ),
+            (
+                r#"{"type":"keepalive","replayUnsafe":true}"#,
+                CommitReason::ReplayUnsafe,
+            ),
             (
                 r#"{"type":"response.created","response":{"output":[{"type":"message"}]}}"#,
                 CommitReason::OpaqueOrUnknown,
@@ -556,6 +572,20 @@ mod tests {
                 max_bytes: 32,
                 actual_bytes: 33,
             })
+        );
+
+        let mut named_keepalive = OutputCommitGate::new();
+        assert_eq!(
+            named_keepalive.observe_event(Some("keepalive"), r#"{"type":"keepalive"}"#, 20),
+            CommitDecision::Hold
+        );
+        assert!(!named_keepalive.is_committed());
+        assert!(!named_keepalive.response_created_seen());
+
+        let mut mismatched_keepalive = OutputCommitGate::new();
+        assert_eq!(
+            mismatched_keepalive.observe_event(Some("other"), r#"{"type":"keepalive"}"#, 20),
+            CommitDecision::Committed(CommitReason::OpaqueOrUnknown)
         );
     }
 }

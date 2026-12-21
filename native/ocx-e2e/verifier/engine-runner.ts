@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -6,7 +7,9 @@ import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
 import { normalizeMediaType } from "./comparator";
 import { createSseSpecParser } from "./sse-spec-parser";
+import { collectDashboardProbe, R10_SECRET_SENTINELS } from "./wave2-dashboard";
 import type {
+  DashboardProbe,
   EngineKind,
   ManagementSnapshot,
   NormalizedLogRow,
@@ -58,7 +61,11 @@ export interface EngineLaunchOptions {
   upstreamBaseUrl: string;
   rustBin?: string;
   startupTimeoutMs?: number;
+  /** "r10-dashboard" adds the secret-bearing provider p3 that R10 reads back through the dashboard. */
+  configVariant?: EngineConfigVariant;
 }
+
+export type EngineConfigVariant = "r10-dashboard";
 
 export function allocateLoopbackPort(): Promise<number> {
   return new Promise((resolvePort, reject) => {
@@ -381,8 +388,12 @@ export async function startUpstream(options: UpstreamLaunchOptions): Promise<Ups
   };
 }
 
-export function buildIsolatedConfig(port: number, upstreamBaseUrl: string): Record<string, unknown> {
-  return {
+export function buildIsolatedConfig(
+  port: number,
+  upstreamBaseUrl: string,
+  variant?: EngineConfigVariant,
+): Record<string, unknown> {
+  const config: Record<string, unknown> & { providers: Record<string, unknown> } = {
     hostname: "127.0.0.1",
     port,
     defaultProvider: "p1",
@@ -421,11 +432,50 @@ export function buildIsolatedConfig(port: number, upstreamBaseUrl: string): Reco
           { provider: "p2", model: "m2" },
         ],
       },
+      cd: {
+        strategy: "failover",
+        waitForCooldownMs: 0,
+        targets: [
+          { provider: "p1", model: "m-r09-a" },
+          { provider: "p2", model: "m-r09-b" },
+        ],
+      },
     },
   };
+  if (variant === "r10-dashboard") {
+    // Never dispatched: R10 only reads it back and checks that its key stays hidden.
+    config.providers.p3 = {
+      adapter: "openai-responses",
+      baseUrl: `${upstreamBaseUrl}/p3/v1`,
+      authMode: "key",
+      apiKey: R10_SECRET_SENTINELS[0],
+      allowPrivateNetwork: true,
+      upstreamWebsocket: false,
+      // A native id with its own slash: TS advertises it as routedSlug "p3/org-r10-model".
+      models: ["m-r10", "org/r10-model"],
+    };
+    // Set but empty: /api/config echoes the stored field as written.
+    (config.providers.p1 as Record<string, unknown>).models = [];
+  }
+  return config;
+}
+
+export function createEngineAdminToken(): string {
+  return randomBytes(32).toString("hex");
+}
+
+type StartupLogs = Record<"stdout" | "stderr", string[]>;
+
+export function formatEngineStartupLogs(logs: StartupLogs, adminToken: string): string {
+  // A credential may span reads. Join each pipe before inserting any labels.
+  return (["stdout", "stderr"] as const)
+    .filter((tag) => logs[tag].length)
+    .map((tag) => `[${tag}] ${logs[tag].join("").replaceAll(adminToken, "[redacted]")}`)
+    .join("\n");
 }
 
 export async function startEngine(options: EngineLaunchOptions): Promise<EngineHandle> {
+  const adminToken = createEngineAdminToken();
   const port = await allocateLoopbackPort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const rootDir = mkdtempSync(join(tmpdir(), `ocx-e2e-${options.kind}-`));
@@ -436,8 +486,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   mkdirSync(fakeHome, { recursive: true, mode: 0o700 });
   mkdirSync(codexHome, { recursive: true, mode: 0o700 });
 
-  const adminToken = "synth-e2e-admin-token-m1v1";
-  const config = buildIsolatedConfig(port, options.upstreamBaseUrl);
+  const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.configVariant);
   writeFileSync(join(ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 
   let argv: string[];
@@ -460,21 +509,27 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
       OPENCODEX_ADMIN_AUTH_TOKEN: adminToken,
       OCX_TELEMETRY: "0",
       NO_COLOR: "1",
+      // Usage day windows follow the local zone in TS and UTC in Rust; pin both so a
+      // run's /api/usage windows do not depend on the host machine's zone.
+      TZ: "UTC",
     }),
     stdout: "pipe",
     stderr: "pipe",
   });
 
-  const logs: string[] = [];
-  const drainPipe = async (stream: ReadableStream<Uint8Array>, tag: string) => {
+  const logs: StartupLogs = { stdout: [], stderr: [] };
+  const startupLogs = () => formatEngineStartupLogs(logs, adminToken);
+  const drainPipe = async (stream: ReadableStream<Uint8Array>, tag: keyof StartupLogs) => {
     const reader = stream.getReader();
     const dec = new TextDecoder();
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (value) logs.push(`[${tag}] ${dec.decode(value, { stream: true })}`);
+        if (value) logs[tag].push(dec.decode(value, { stream: true }));
       }
+      const tail = dec.decode();
+      if (tail) logs[tag].push(tail);
     } catch {
       /* ignore */
     }
@@ -499,7 +554,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     if (exitedEarly) {
       rmSync(rootDir, { recursive: true, force: true });
       throw new Error(
-        `${options.kind} engine exited early (code=${exitCode}) before /readyz.\n${logs.join("")}`,
+        `${options.kind} engine exited early (code=${exitCode}) before /readyz.\n${startupLogs()}`,
       );
     }
     try {
@@ -540,7 +595,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     await waitForProcessExit(proc);
     rmSync(rootDir, { recursive: true, force: true });
     throw new Error(
-      `${options.kind} engine did not become ready (healthOk=${healthOk}, readyOk=${readyOk}) within ${startupTimeoutMs}ms.\n${logs.join("")}`,
+      `${options.kind} engine did not become ready (healthOk=${healthOk}, readyOk=${readyOk}) within ${startupTimeoutMs}ms.\n${startupLogs()}`,
     );
   }
 
@@ -1085,6 +1140,7 @@ export async function executeScenario(
   const beforeLogCount = beforeLogs.logs.length;
   await resetUpstream(upstreamBaseUrl, scenario);
   const turns: TurnTrace[] = [];
+  let r10TurnWindow: { startedAtMs: number; finishedAtMs: number } | null = null;
 
   if (scenario === "R01") {
     const gate = createGateReleaser(upstreamBaseUrl, "r01_completion");
@@ -1276,6 +1332,34 @@ export async function executeScenario(
       throw new Error(`R07C /control/release failed (firstDeltaBeforeRelease=${firstDeltaBeforeRelease}): ${gate.state.error}`);
     }
     turns.push(trace);
+  } else if (scenario === "R09") {
+    // Turn 1: p1 fails, p2 serves. Turn 2: p1 is cooling, p2 only. Turn 3: p2 fails too.
+    // Turn 4: every target is cooling, so nothing is sent and the combo is unavailable.
+    for (let i = 0; i < 4; i++) {
+      turns.push(
+        await sendResponsesRequest({
+          engineBaseUrl: engine.baseUrl,
+          turnIndex: i,
+          model: "combo/cd",
+          body: {
+            model: "combo/cd",
+            stream: true,
+            input: [{ role: "user", content: `r09-t${i + 1}` }],
+          },
+        }),
+      );
+    }
+  } else if (scenario === "R10") {
+    r10TurnWindow = { startedAtMs: Date.now(), finishedAtMs: 0 };
+    turns.push(
+      await sendResponsesRequest({
+        engineBaseUrl: engine.baseUrl,
+        turnIndex: 0,
+        model: "p2/m2",
+        body: { model: "p2/m2", stream: true, input: [{ role: "user", content: "r10-usage-row" }] },
+      }),
+    );
+    r10TurnWindow.finishedAtMs = Date.now();
   } else if (scenario === "R08") {
     turns.push(
       await sendResponsesRequest({
@@ -1342,12 +1426,14 @@ export async function executeScenario(
     management = await fetchManagementSnapshot(engine, {
       beforeLogCount,
       expectActiveZero: true,
-      expectLogCount: scenario === "R08" ? 3 : scenario === "R03" ? 2 : 1,
-      expectUsageRequests: scenario === "R08" ? 3 : undefined,
-      pollTimeoutMs: scenario === "R08" ? 5_000 : 2_000,
+      expectLogCount: scenario === "R09" ? 4 : scenario === "R08" ? 3 : scenario === "R03" ? 2 : 1,
+      expectUsageRequests: scenario === "R09" ? 4 : scenario === "R08" ? 3 : undefined,
+      pollTimeoutMs: scenario === "R08" || scenario === "R09" ? 5_000 : 2_000,
     });
     upstream = await inspectUpstream(upstreamBaseUrl);
   }
+
+  const dashboard: DashboardProbe | null = scenario === "R10" ? await collectDashboardProbe(engine, r10TurnWindow) : null;
 
   return {
     engine: engine.kind,
@@ -1355,5 +1441,6 @@ export async function executeScenario(
     turns,
     upstream,
     management,
+    ...(dashboard ? { dashboard } : {}),
   };
 }

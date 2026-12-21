@@ -8,10 +8,10 @@ use std::time::{Duration, Instant};
 use crate::OCX_PROTOCOL_COMPAT_VERSION;
 use crate::build_identity::{RELAY_FEATURES, RunningIdentity};
 use crate::http_wire::{
-    BodyFraming, FramingError, HUB_RELAY_RESPONSE_BODY_MAX_BYTES, HttpRequestHead,
-    HttpResponseHead, LINK_RELAY_BODY_MAX_BYTES, is_sse_headers, read_bounded_body,
-    read_request_head, read_response_head, response_framing, sanitize_response_headers,
-    stream_upstream_to_chunked_client, validate_and_sanitize_request_headers, write_json_response,
+    BodyFraming, FramingError, HttpRequestHead, HttpResponseHead, LINK_RELAY_BODY_MAX_BYTES,
+    is_sse_headers, read_bounded_body, read_request_head, read_response_head, response_framing,
+    sanitize_response_headers, stream_upstream_to_chunked_client,
+    validate_and_sanitize_request_headers, write_json_response,
 };
 use crate::journal::validate_existing_journal_paths;
 use crate::parity::LinkChildParityReport;
@@ -825,6 +825,8 @@ impl Drop for ControlSlot {
     }
 }
 
+mod parity_wait;
+
 fn run_parity_loop(shared: Arc<SharedServerState>) {
     let backoffs_ms: [u64; 5] = [2_000, 5_000, 15_000, 30_000, 60_000];
     let mut failures = 0usize;
@@ -832,15 +834,8 @@ fn run_parity_loop(shared: Arc<SharedServerState>) {
     // Immediate initial attempt after short 250ms settle so Home sees parity quickly
     let mut wait_ms = 250u64;
     loop {
-        {
-            let (lock, cv) = &shared.stop_cv;
-            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-            let (guard, _) = cv
-                .wait_timeout(guard, Duration::from_millis(wait_ms))
-                .unwrap_or_else(|e| e.into_inner());
-            if *guard || shared.stop_flag.load(Ordering::SeqCst) {
-                return;
-            }
+        if parity_wait::stopped(&shared.stop_cv, &shared.stop_flag, wait_ms) {
+            return;
         }
         if !shared.committed.load(Ordering::SeqCst) {
             wait_ms = 50;
@@ -1097,20 +1092,19 @@ fn handle_client_connection(
         RouteDecision::Reject404 => {
             write_json_response(&mut writer, 404, "Not Found", &[], br#"{"error":"not_found"}"#)
         }
+        RouteDecision::RelayManagement => write_json_response(
+            &mut writer,
+            404,
+            "Not Found",
+            &[("Cache-Control", "no-store")],
+            b"",
+        ),
         RouteDecision::RelayData { auth } => {
             let Some(_turn) = shared.admit_relay() else {
                 return write_draining(&mut writer);
             };
-            relay_request(&mut reader, &mut writer, &req, shared, auth, LINK_RELAY_BODY_MAX_BYTES)
+            relay_data_request(&mut reader, &mut writer, &req, shared, auth)
         }
-        RouteDecision::RelayManagement => relay_request(
-            &mut reader,
-            &mut writer,
-            &req,
-            shared,
-            RelayAuthKind::Bearer,
-            HUB_RELAY_RESPONSE_BODY_MAX_BYTES,
-        ),
     }
 }
 
@@ -1227,13 +1221,12 @@ fn handle_local_readyz<W: Write>(
     }
 }
 
-fn relay_request(
+fn relay_data_request(
     client_reader: &mut BufReader<DeadlineStream>,
     client_writer: &mut TcpStream,
     req: &HttpRequestHead,
     shared: &SharedServerState,
     auth_kind: RelayAuthKind,
-    response_cap_bytes: u64,
 ) -> std::io::Result<()> {
     let validated = match validate_and_sanitize_request_headers(&req.headers) {
         Ok(v) => v,
@@ -1429,7 +1422,7 @@ fn relay_request(
     let is_sse = is_sse_headers(&resp_head.headers);
     if !is_sse
         && let BodyFraming::ContentLength(len) = up_framing
-        && len > response_cap_bytes
+        && len > LINK_RELAY_BODY_MAX_BYTES
     {
         return write_json_response(
             client_writer,
@@ -1470,14 +1463,13 @@ fn relay_request(
     )?;
     client_writer.flush()?;
 
-    let cap = if is_sse {
-        None
-    } else {
-        Some(response_cap_bytes)
-    };
+    let cap = (!is_sse).then_some(LINK_RELAY_BODY_MAX_BYTES);
     let _ = stream_upstream_to_chunked_client(&mut upstream.reader, client_writer, up_framing, cap);
     Ok(())
 }
+
+#[cfg(test)]
+mod listener_tests;
 
 #[cfg(test)]
 mod worker_permit_tests {

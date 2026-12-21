@@ -409,7 +409,7 @@ async fn r2_08_combo_local_retry_streak_reserves_sends_for_later_targets() {
                 base_url: format!("http://127.0.0.1:{port}/v1"),
                 auth_mode: Some("key".to_owned()),
                 api_key: Some(format!("key-{id}")),
-                models: vec![],
+                models: None,
                 transient_retry_on_5xx: Some(TransientRetryConfig {
                     enabled: attempts > 1,
                     attempts,

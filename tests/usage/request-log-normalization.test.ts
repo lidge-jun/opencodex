@@ -4,12 +4,59 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { addRequestLog, clearRequestLogsForTests, getRequestLogEntries, requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
 import { requestLogDto } from "../../src/server/management/shared";
-import { normalizeUsageEntryForTest, readUsageEntries, resetUsageReadCacheForTests } from "../../src/usage/log";
+import {
+  normalizeUsageEntryForTest,
+  readRecentUsageEntries,
+  readUsageEntries,
+  readUsageEntriesForManagement,
+  resetUsageReadCacheForTests,
+} from "../../src/usage/log";
 import { failureSummary } from "../../gui/src/pages/logs-failure-summary";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { log } from "../helpers/request-log-entry";
 
 describe("request log metadata", () => {
+  test("the split normalizer retains validated optional telemetry without inventing old-row values", () => {
+    const base = log({});
+    const providerCost = { input: 0.01, output: 0.02, cacheRead: 0, cacheWrite: 0 };
+    const clientDelivery = { stream: "true", mode: "sse", textDeltas: 1, firstTextMs: 2, lastTextMs: 2 } as const;
+    const jevQuotaPacing = { requestedTier: "auto", sentTier: "standard", reason: "sustainable" } as const;
+    const wire = { transport: "https", responseHeadersMs: 0, requestBytes: 42 } as const;
+    const attempt = {
+      ordinal: 1, provider: "route", model: "model", adapter: "openai-chat",
+      status: 200, durationMs: 100, sendCount: 1, recoveryKinds: [],
+      usageStatus: "reported" as const, inferenceProvider: "Actual upstream",
+      wire, tierOutcome: { fastOutcome: "not-requested", confirmation: "unknown", jevQuotaPacing } as const,
+    };
+    const complete = {
+      ...base, inferenceProvider: "Actual upstream", clientDelivery,
+      usage: { inputTokens: 1, outputTokens: 1, providerCost }, attempts: [attempt],
+    };
+    const normalized = normalizeUsageEntryForTest(complete);
+    expect(normalized).toMatchObject({ inferenceProvider: "Actual upstream", clientDelivery });
+    expect(normalized.usage?.providerCost).toEqual(providerCost);
+    expect(normalized.attempts?.[0]).toMatchObject({
+      inferenceProvider: "Actual upstream", wire, tierOutcome: { jevQuotaPacing },
+    });
+
+    const malformed = {
+      ...complete, inferenceProvider: "", clientDelivery: { stream: "/" },
+      usage: { ...complete.usage, providerCost: { ...providerCost, output: -1 } },
+      attempts: [{
+        ...attempt, inferenceProvider: "", wire: { responseHeadersMs: -1 },
+        tierOutcome: { ...attempt.tierOutcome, jevQuotaPacing: { ...jevQuotaPacing, reason: "invalid" } },
+      }],
+    } as unknown as Parameters<typeof normalizeUsageEntryForTest>[0];
+    const cleaned = normalizeUsageEntryForTest(malformed);
+    expect(cleaned).not.toHaveProperty("inferenceProvider");
+    expect(cleaned).not.toHaveProperty("clientDelivery");
+    expect(cleaned.usage).not.toHaveProperty("providerCost");
+    expect(cleaned.attempts?.[0]).not.toHaveProperty("inferenceProvider");
+    expect(cleaned.attempts?.[0]).not.toHaveProperty("wire");
+    expect(cleaned.attempts?.[0]?.tierOutcome).not.toHaveProperty("jevQuotaPacing");
+    expect(normalizeUsageEntryForTest(base)).not.toHaveProperty("clientDelivery");
+  });
+
   test.each(["unknown", "codex_cli", "claude_code"] as const)("direct ingress retains an immutable normalized %s row", client => {
     const previousHome = process.env.OPENCODEX_HOME;
     const home = mkdtempSync(join(tmpdir(), "ocx-valid-normalization-log-"));
@@ -211,7 +258,7 @@ describe("request log metadata", () => {
     }
   });
 
-  for (const mixed of [false, true]) test(`direct ingress marks ${mixed ? "mixed" : "single partial"} attempts without changing the live roster`, () => {
+  for (const mixed of [false, true]) test(`direct ingress marks ${mixed ? "mixed" : "single partial"} attempts without changing the live roster`, async () => {
     const attempt = { ordinal: 1, provider: "openai", model: "model", adapter: "openai-chat",
       status: 500, durationMs: 100, sendCount: 3, recoveryKinds: [], usageStatus: "unreported",
       liveOnlyMetadata: "retained" } as const;
@@ -233,7 +280,12 @@ describe("request log metadata", () => {
       attempts.forEach((item, index) => expect(liveEntry.attempts![index]).toBe(item));
       expect(liveEntry.attempts).toEqual(attempts);
       const { liveOnlyMetadata: _, ...persistedAttempt } = attempt;
-      for (const row of [persisted, hydratedEntry]) {
+      const recent = readRecentUsageEntries(1);
+      const management = await readUsageEntriesForManagement();
+      expect(recent.map(row => row.requestId)).toEqual(["lossy-normalization"]);
+      expect(management.map(row => row.requestId)).toEqual(["lossy-normalization"]);
+      // All readers must preserve the sentinel and valid sibling after the log split.
+      for (const row of [persisted, hydratedEntry, recent[0]!, management[0]!]) {
         expect(row.attempts).toEqual(mixed ? [persistedAttempt] : []);
         expect(row.attemptNormalizationDropped).toBe(true);
       }

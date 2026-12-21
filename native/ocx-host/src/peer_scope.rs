@@ -178,7 +178,81 @@ fn canonical_https_origin(raw: &str) -> Result<String, String> {
 /// such as `foo:bar` or `foo^bar`.
 fn url_domain_to_ascii(host: &str) -> Option<String> {
     let ascii = idna::domain_to_ascii_cow(host.as_bytes(), idna::AsciiDenyList::URL).ok()?;
+    // A host whose last label is a number is an IPv4 address to the URL parser, which
+    // serializes it dotted-quad (`１２７。１` -> `127.0.0.1`) or rejects it (`９９９。１`).
+    if ends_in_a_number(&ascii) {
+        return parse_whatwg_ipv4(&ascii).map(|ip| ip.to_string());
+    }
     (!ascii.is_empty() && is_plain_url_host(&ascii)).then(|| ascii.into_owned())
+}
+
+/// WHATWG URL "ends in a number checker".
+fn ends_in_a_number(host: &str) -> bool {
+    let mut parts: Vec<&str> = host.split('.').collect();
+    if parts.last() == Some(&"") {
+        if parts.len() == 1 {
+            return false;
+        }
+        parts.pop();
+    }
+    let last = parts.last().copied().unwrap_or("");
+    (!last.is_empty() && last.bytes().all(|b| b.is_ascii_digit()))
+        || parse_ipv4_number(last).is_some()
+}
+
+/// WHATWG URL "IPv4 number parser": decimal, `0x` hex, or leading-zero octal.
+fn parse_ipv4_number(input: &str) -> Option<u64> {
+    if input.is_empty() {
+        return None;
+    }
+    let (digits, radix) = if let Some(hex) = input
+        .strip_prefix("0x")
+        .or_else(|| input.strip_prefix("0X"))
+    {
+        (hex, 16)
+    } else if input.len() > 1 && input.starts_with('0') {
+        (&input[1..], 8)
+    } else {
+        (input, 10)
+    };
+    if digits.is_empty() {
+        return Some(0);
+    }
+    if !digits.chars().all(|c| c.is_digit(radix)) {
+        return None;
+    }
+    // The syntax is valid, so the only failure left is overflow. That is still a number
+    // (out of range, refused by the IPv4 parser), never a domain label. Leading zeros
+    // carry no value: `0x` + 30 zeros + `7f000001` is 127.0.0.1 to `new URL`.
+    let significant = digits.trim_start_matches('0');
+    if significant.is_empty() {
+        return Some(0);
+    }
+    Some(u64::from_str_radix(significant, radix).unwrap_or(u64::MAX))
+}
+
+/// WHATWG URL "IPv4 parser".
+fn parse_whatwg_ipv4(host: &str) -> Option<std::net::Ipv4Addr> {
+    let mut parts: Vec<&str> = host.split('.').collect();
+    if parts.last() == Some(&"") && parts.len() > 1 {
+        parts.pop();
+    }
+    if parts.len() > 4 {
+        return None;
+    }
+    let numbers: Vec<u64> = parts
+        .iter()
+        .map(|p| parse_ipv4_number(p))
+        .collect::<Option<_>>()?;
+    let (last, rest) = numbers.split_last()?;
+    if rest.iter().any(|n| *n > 255) || *last >= 256u64.pow(5 - numbers.len() as u32) {
+        return None;
+    }
+    let mut ipv4 = *last;
+    for (i, n) in rest.iter().enumerate() {
+        ipv4 += n * 256u64.pow(3 - i as u32);
+    }
+    Some(std::net::Ipv4Addr::from(u32::try_from(ipv4).ok()?))
 }
 
 /// ASCII with none of the WHATWG forbidden domain code points (`:`, `^`, `|`, `<`,
@@ -308,6 +382,52 @@ mod tests {
             assert!(
                 !is_local_client(ip("127.0.0.1"), &ProxyDeclaration::None, &headers),
                 "{name}"
+            );
+        }
+    }
+
+    #[test]
+    fn numeric_origin_hosts_follow_the_whatwg_ipv4_parser() {
+        // Expected values from `new URL(origin).origin` (Bun/Node WHATWG URL).
+        let zero_padded = format!("https://0x{}7f000001", "0".repeat(30));
+        let long_hex = format!("https://0x{}", "f".repeat(40));
+        let cases: [(&str, Option<&str>); 22] = [
+            ("https://１２７。１", Some("https://127.0.0.1")),
+            ("https://９９９。１", None),
+            ("https://0x7f.1", Some("https://127.0.0.1")),
+            ("https://127.1", Some("https://127.0.0.1")),
+            ("https://0177.0.0.1", Some("https://127.0.0.1")),
+            ("https://1.2.3.4.5", None),
+            ("https://1.2.3.4.", Some("https://1.2.3.4")),
+            ("https://4294967295", Some("https://255.255.255.255")),
+            ("https://4294967296", None),
+            ("https://0x", Some("https://0.0.0.0")),
+            ("https://a.0x1", None),
+            ("https://1.0x", Some("https://1.0.0.0")),
+            (
+                "https://bücher.example",
+                Some("https://xn--bcher-kva.example"),
+            ),
+            ("https://example.123", None),
+            ("https://08.1", None),
+            ("https://1..2", None),
+            ("https://0x100.1", None),
+            // Valid hex digits that overflow u64 are an out-of-range number, not a domain.
+            ("https://0xfffffffffffffffff", None),
+            ("https://1.0xfffffffffffffffff", None),
+            (long_hex.as_str(), None),
+            (zero_padded.as_str(), Some("https://127.0.0.1")),
+            ("https://0xffffffff", Some("https://255.255.255.255")),
+        ];
+        for (origin, expected) in cases {
+            let parsed = parse_dashboard_trusted_proxy(&json!({
+                "origin": origin,
+                "proxyAddresses": ["127.0.0.1"],
+            }));
+            assert_eq!(
+                parsed.ok().map(|p| p.origin),
+                expected.map(str::to_owned),
+                "{origin}"
             );
         }
     }

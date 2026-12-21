@@ -52,7 +52,7 @@ fn cr04_missing_default_provider_rejected_at_startup_and_resolve() {
             base_url: "http://127.0.0.1:9001/v1".to_owned(),
             auth_mode: None,
             api_key: None,
-            models: vec![],
+            models: None,
             transient_retry_on_5xx: None,
             allow_private_network: Some(true),
             upstream_websocket: None,

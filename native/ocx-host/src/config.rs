@@ -139,6 +139,16 @@ pub enum ProviderModelSpec {
     Entry(ModelEntry),
 }
 
+impl ProviderModelSpec {
+    /// The provider's native model id.
+    pub fn id(&self) -> &str {
+        match self {
+            Self::Id(id) => id,
+            Self::Entry(entry) => &entry.id,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Deserialize)]
 #[serde(rename_all = "camelCase", deny_unknown_fields)]
 pub struct ProviderConfig {
@@ -150,8 +160,10 @@ pub struct ProviderConfig {
     pub auth_mode: Option<String>,
     #[serde(default, alias = "api_key")]
     pub api_key: Option<String>,
+    /// `None` when the config does not set `models`; an explicit `[]` is kept as set,
+    /// because `/api/config` echoes stored provider fields as written.
     #[serde(default)]
-    pub models: Vec<ProviderModelSpec>,
+    pub models: Option<Vec<ProviderModelSpec>>,
     #[serde(default, alias = "transient_retry_on_5xx")]
     pub transient_retry_on_5xx: Option<TransientRetryConfig>,
     #[serde(default, alias = "allow_private_network")]
@@ -411,15 +423,24 @@ impl HostConfig {
 
         if let Some((provider_id, model)) = trimmed.split_once('/') {
             if let Some(provider) = self.providers.get(provider_id) {
+                // `resolveModel` (src/router.ts): a full ref that is itself a configured id
+                // routes whole; otherwise a Codex-facing `provider/org-model` decodes back to
+                // the native `org/model` by exact lookup, and an ambiguous form is refused.
+                let known = || provider.models.iter().flatten().map(ProviderModelSpec::id);
+                let model = if known().any(|id| id == trimmed) {
+                    trimmed.to_owned()
+                } else {
+                    crate::slug_codec::decode_routed_model_id(model, known())?
+                };
                 return Ok(RoutePlan {
                     requested_model: trimmed.to_owned(),
                     log_provider: provider_id.to_owned(),
-                    log_model: model.to_owned(),
+                    log_model: model.clone(),
                     is_combo: false,
                     combo_id: None,
                     targets: vec![ResolvedTarget {
                         provider_id: provider_id.to_owned(),
-                        model: model.to_owned(),
+                        model,
                         provider: provider.clone(),
                     }],
                 });

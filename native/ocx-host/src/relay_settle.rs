@@ -454,7 +454,7 @@ pub fn record_cancelled_relay(ctx: LiveRelayContext) {
         usage: None,
         total_tokens: None,
         attempts,
-        spend,
+        spend: Some(spend),
     });
 }
 
@@ -507,7 +507,7 @@ pub fn record_terminal_relay(
         usage,
         total_tokens,
         attempts,
-        spend,
+        spend: Some(spend),
     });
 }
 

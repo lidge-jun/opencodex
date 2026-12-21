@@ -924,6 +924,50 @@ async function runR08(ctx: ScenarioContext): Promise<void> {
   });
 }
 
+function sendJsonError(ctx: ScenarioContext, status: number, payload: unknown): void {
+  if (isWritableClosed(ctx.res, ctx.abortSignal)) return;
+  const body = JSON.stringify(payload);
+  ctx.res.writeHead(status, { "content-type": "application/json; charset=utf-8" });
+  ctx.record.statusSent = status;
+  ctx.record.completed = true;
+  ctx.res.end(body);
+}
+
+/**
+ * R09 (X1 combo cooldown, combo/cd = [p1/m-r09-a, p2/m-r09-b]): p1 always fails before
+ * output with HTTP 503, which the combo hops past. p2 serves, except on the turn whose
+ * input carries "r09-t3", where it fails before output inside its SSE stream. As the
+ * final target that stream reaches the client and still cools p2.
+ */
+async function runR09(ctx: ScenarioContext): Promise<void> {
+  if (ctx.target === "p1") {
+    sendJsonError(ctx, 503, {
+      error: { type: "server_error", code: "server_is_overloaded", message: "synthetic r09 overload" },
+    });
+    return;
+  }
+  if (JSON.stringify(ctx.record.body ?? null).includes("r09-t3")) {
+    await sendPreOutputOverload(ctx, `resp_r09_overload_${ctx.record.seq}`);
+    return;
+  }
+  await sendSimpleTextTurn(ctx, {
+    responseId: `resp_r09_${ctx.record.seq}`,
+    messageId: `msg_r09_${ctx.record.seq}`,
+    text: "r09-p2-ok",
+    usage: { input_tokens: 3, output_tokens: 2, total_tokens: 5 },
+  });
+}
+
+/** R10 sends one ordinary p2 turn so every /api/usage range has a row to count. */
+async function runR10(ctx: ScenarioContext): Promise<void> {
+  await sendSimpleTextTurn(ctx, {
+    responseId: `resp_r10_${ctx.record.seq}`,
+    messageId: `msg_r10_${ctx.record.seq}`,
+    text: "r10-p2-ok",
+    usage: { input_tokens: 4, output_tokens: 3, total_tokens: 7 },
+  });
+}
+
 export async function dispatchScenario(
   scenario: ScenarioId,
   ctx: ScenarioContext,
@@ -949,5 +993,9 @@ export async function dispatchScenario(
       return await runR07C(ctx);
     case "R08":
       return await runR08(ctx);
+    case "R09":
+      return await runR09(ctx);
+    case "R10":
+      return await runR10(ctx);
   }
 }

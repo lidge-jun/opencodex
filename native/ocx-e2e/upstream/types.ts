@@ -9,6 +9,8 @@ export const SCENARIO_IDS = [
   "R07B",
   "R07C",
   "R08",
+  "R09",
+  "R10",
 ] as const;
 
 export type ScenarioId = (typeof SCENARIO_IDS)[number];

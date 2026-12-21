@@ -7,6 +7,8 @@ import type {
   TurnTrace,
   UpstreamDispatchRecord,
 } from "./types";
+import { preOutputFailureClass, validateR09Invariants, withR09RetryAdviceNormalized } from "./wave2-cooldown";
+import { normalizeDashboardProbe, validateR10Invariants } from "./wave2-dashboard";
 
 export const MAX_R04_ABORT_PROPAGATION_MS = 2_000;
 
@@ -335,8 +337,11 @@ export function normalizeTraceForDiff(trace: ScenarioTrace) {
       turnReqIdToSlot.set(reqId, `<turn-${turn.turnIndex}-request-id>`);
     }
   }
-  const normalizedLogs = trace.management.logs.map((row) => ({
+  // R09 turn[2] is compared by failure class; see R09_DECLARED_PROJECTION in wave2-cooldown.ts.
+  const projectedTurn = (index: number) => trace.scenario === "R09" && index === 2;
+  const normalizedLogs = trace.management.logs.map((row, index) => ({
     ...row,
+    ...(projectedTurn(index) ? { closeReason: "<projected: final-target failure presentation>" } : {}),
     requestId:
       row.requestId === null
         ? null
@@ -345,7 +350,11 @@ export function normalizeTraceForDiff(trace: ScenarioTrace) {
 
   return {
     scenario: trace.scenario,
-    turns: trace.turns.map((turn) => normalizeTurn(turn, turnReqIdToSlot)),
+    turns: trace.turns.map((turn, index) =>
+      projectedTurn(index)
+        ? { turnIndex: turn.turnIndex, model: turn.model, preOutputFailure: preOutputFailureClass(turn) }
+        : normalizeTurn(trace.scenario === "R09" && index === 3 ? withR09RetryAdviceNormalized(turn) : turn, turnReqIdToSlot),
+    ),
     upstream: {
       scenario: trace.upstream.scenario,
       activeResponses: trace.upstream.activeResponses,
@@ -360,8 +369,9 @@ export function normalizeTraceForDiff(trace: ScenarioTrace) {
       isDraining: trace.management.isDraining,
       logsTotal: trace.management.logsTotal,
       logs: normalizedLogs,
-      usageTotals: trace.scenario === "R08" ? trace.management.usageTotals : null,
+      usageTotals: ["R08", "R09", "R10"].includes(trace.scenario) ? trace.management.usageTotals : null,
     },
+    dashboard: trace.scenario === "R10" ? normalizeDashboardProbe(trace.dashboard) : null,
   };
 }
 
@@ -467,7 +477,7 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
     );
   }
   if (sc !== "R04" && sc !== "R08") {
-    const expectedLogs = sc === "R03" ? 2 : 1;
+    const expectedLogs = sc === "R09" ? 4 : sc === "R03" ? 2 : 1;
     if (trace.management.logs.length !== expectedLogs || trace.management.logsTotal !== expectedLogs) {
       errors.push(
         `${sc}: expected ${expectedLogs} new /api/logs row(s), got logs.length=${trace.management.logs.length} logsTotal=${trace.management.logsTotal}`,
@@ -1004,6 +1014,8 @@ export function validateScenarioInvariants(trace: ScenarioTrace): string[] {
       );
     }
   }
+  if (sc === "R09") errors.push(...validateR09Invariants(trace));
+  if (sc === "R10") errors.push(...validateR10Invariants(trace.dashboard));
 
   return errors;
 }

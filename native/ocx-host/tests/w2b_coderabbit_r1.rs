@@ -121,7 +121,7 @@ fn r1_01_cooldown_key_keeps_provider_and_model_apart() {
     let cooldowns = ComboCooldowns::default();
     let now = Instant::now();
     // ("a/b", "c") and ("a", "b/c") both join to "a/b/c".
-    cooldowns.cool("fast", &target("a/b", "c"), None, now);
+    cooldowns.cool("fast", &target("a/b", "c"), None, None, now);
     let mut plan = RoutePlan {
         requested_model: "combo/fast".to_owned(),
         log_provider: "combo".to_owned(),
@@ -499,10 +499,10 @@ fn entry(id: &str) -> RequestLogEntry {
         usage: None,
         total_tokens: None,
         attempts: vec![],
-        spend: SpendSummary {
+        spend: Some(SpendSummary {
             sends: 1,
             settled: 1,
             unresolved: 0,
-        },
+        }),
     }
 }

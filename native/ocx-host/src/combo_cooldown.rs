@@ -13,13 +13,15 @@ use std::collections::HashMap;
 use std::sync::Mutex;
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
 
+use bytes::Bytes;
 use hyper::header::{HeaderValue, RETRY_AFTER};
-use hyper::{HeaderMap, Response, StatusCode};
-use serde_json::json;
+use hyper::{Response, StatusCode};
+use serde_json::{Map, Value, json};
 
 use crate::config::{ResolvedTarget, RoutePlan};
-use crate::management::{RespBody, json_response};
+use crate::management::RespBody;
 use crate::state::HostState;
+use crate::turn_guard::{build_passthrough_response, record_non_stream_final};
 
 /// `DEFAULT_COOLDOWN_MS` (`failover.ts:35`).
 pub const DEFAULT_COOLDOWN: Duration = Duration::from_secs(60);
@@ -30,9 +32,21 @@ pub const MAX_SERVER_DELAY: Duration = Duration::from_secs(24 * 60 * 60);
 /// models may both contain `/`, so any joined string can collide.
 type CooldownKey = (String, String, String);
 
+/// When a cooled target becomes eligible again, and the HTTP status that cooled it
+/// (`comboTargetCooldownStatus`, read back for the refusal's cause classes).
+type CooldownEntry = (Instant, Option<u16>);
+
 #[derive(Default)]
 pub struct ComboCooldowns {
-    until: Mutex<HashMap<CooldownKey, Instant>>,
+    until: Mutex<HashMap<CooldownKey, CooldownEntry>>,
+}
+
+/// Every target of a combo is cooling: the earliest recovery, and each target's
+/// provider and cooling status in combo order.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct CoolingRefusal {
+    pub wait: Duration,
+    pub targets: Vec<(String, Option<u16>)>,
 }
 
 fn key(combo_id: &str, target: &ResolvedTarget) -> CooldownKey {
@@ -48,7 +62,7 @@ impl ComboCooldowns {
         let mut map = self.until.lock().unwrap_or_else(|e| e.into_inner());
         let k = key(combo_id, target);
         match map.get(&k) {
-            Some(until) if *until > now => true,
+            Some((until, _)) if *until > now => true,
             Some(_) => {
                 map.remove(&k);
                 false
@@ -63,14 +77,15 @@ impl ComboCooldowns {
         combo_id: &str,
         target: &ResolvedTarget,
         retry_after: Option<&str>,
+        status: Option<u16>,
         now: Instant,
     ) {
         let delay = retry_after
             .and_then(|v| parse_retry_after(v, SystemTime::now()))
             .unwrap_or(DEFAULT_COOLDOWN);
         let mut map = self.until.lock().unwrap_or_else(|e| e.into_inner());
-        map.retain(|_, until| *until > now);
-        map.insert(key(combo_id, target), now + delay);
+        map.retain(|_, (until, _)| *until > now);
+        map.insert(key(combo_id, target), (now + delay, status));
     }
 
     /// Remove cooling targets from a combo plan. `Err` carries the earliest recovery
@@ -80,21 +95,26 @@ impl ComboCooldowns {
         combo_id: &str,
         plan: &mut RoutePlan,
         now: Instant,
-    ) -> Result<(), Duration> {
+    ) -> Result<(), CoolingRefusal> {
         let mut earliest: Option<Duration> = None;
+        let mut cooled = Vec::with_capacity(plan.targets.len());
         let mut map = self.until.lock().unwrap_or_else(|e| e.into_inner());
         plan.targets
             .retain(|target| match map.get(&key(combo_id, target)) {
-                Some(until) if *until > now => {
+                Some((until, status)) if *until > now => {
                     let left = *until - now;
                     earliest = Some(earliest.map_or(left, |e| e.min(left)));
+                    cooled.push((target.provider_id.clone(), *status));
                     false
                 }
                 _ => true,
             });
-        map.retain(|_, until| *until > now);
+        map.retain(|_, (until, _)| *until > now);
         match earliest {
-            Some(wait) if plan.targets.is_empty() => Err(wait),
+            Some(wait) if plan.targets.is_empty() => Err(CoolingRefusal {
+                wait,
+                targets: cooled,
+            }),
             _ => Ok(()),
         }
     }
@@ -107,8 +127,9 @@ pub fn cool_failed_target(
     plan: &RoutePlan,
     target: &ResolvedTarget,
     retry_after: Option<&HeaderValue>,
+    status: Option<u16>,
 ) {
-    cool_combo_target(state, plan.combo_id.as_deref(), target, retry_after);
+    cool_combo_target(state, plan.combo_id.as_deref(), target, retry_after, status);
 }
 
 fn cool_combo_target(
@@ -116,12 +137,13 @@ fn cool_combo_target(
     combo_id: Option<&str>,
     target: &ResolvedTarget,
     retry_after: Option<&HeaderValue>,
+    status: Option<u16>,
 ) {
     if let Some(combo_id) = combo_id {
         let retry_after = retry_after.and_then(|v| v.to_str().ok());
         state
             .combo_cooldowns()
-            .cool(combo_id, target, retry_after, Instant::now());
+            .cool(combo_id, target, retry_after, status, Instant::now());
     }
 }
 
@@ -137,9 +159,10 @@ pub fn cool_relayed_target_after_failure(
     retry_after: Option<&HeaderValue>,
     terminal_status: Option<&str>,
     retryable_pre_output_error: bool,
+    status: u16,
 ) {
     if retryable_pre_output_error && matches!(terminal_status, Some("failed" | "incomplete")) {
-        cool_combo_target(state, combo_id, target, retry_after);
+        cool_combo_target(state, combo_id, target, retry_after, Some(status));
     }
 }
 
@@ -238,23 +261,113 @@ pub fn days_from_civil(year: i64, month: i64, day: i64) -> i64 {
     era * 146_097 + doe - 719_468
 }
 
-/// 503 `combo_unavailable` with the earliest recovery in `Retry-After` (whole seconds, >= 1).
-pub fn combo_unavailable_response(wait: Duration, request_id: &str) -> Response<RespBody> {
-    let seconds = wait.as_millis().div_ceil(1000).max(1);
-    let mut resp = json_response(
-        StatusCode::SERVICE_UNAVAILABLE,
-        &json!({ "error": {
-            "message": "No available targets for combo (cooldown)",
-            "type": "server_error",
-            "code": "combo_unavailable",
-        } }),
-    );
-    let headers: &mut HeaderMap = resp.headers_mut();
-    if let Ok(v) = HeaderValue::from_str(&seconds.to_string()) {
-        headers.insert(RETRY_AFTER, v);
+/// `MAX_CLIENT_RETRY_AFTER_SECONDS` (`src/lib/client-retry-after.ts`).
+const MAX_CLIENT_RETRY_AFTER_SECONDS: u128 = 8 * 24 * 60 * 60;
+
+/// `formatClientRetryIn`: "45s", "2m", "3h", "2d" from whole seconds.
+fn client_retry_in(seconds: u128) -> String {
+    let seconds = seconds.max(1);
+    if seconds < 60 {
+        return format!("{seconds}s");
     }
-    if let Ok(v) = HeaderValue::from_str(request_id) {
-        headers.insert("x-request-id", v);
+    let minutes = seconds.div_ceil(60);
+    if minutes < 60 {
+        return format!("{minutes}m");
+    }
+    let hours = minutes.div_ceil(60);
+    if hours < 24 {
+        return format!("{hours}h");
+    }
+    format!("{}d", hours.div_ceil(24))
+}
+
+/// `exclusionCause` for a cooldown: the cooling status picks the class.
+fn cooldown_cause(status: Option<u16>) -> &'static str {
+    match status {
+        Some(429 | 402) => "quota",
+        Some(401 | 403) => "permission",
+        _ => "transient",
+    }
+}
+
+/// `errorDestinationText(providerErrorDestinationLabel(id))`.
+fn provider_label(id: &str) -> &str {
+    let valid = (1..=64).contains(&id.len())
+        && id
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || matches!(b, b'.' | b'_' | b'-'));
+    if valid { id } else { "the provider" }
+}
+
+/// The `combo_unavailable` body `comboUnavailable` builds when every target is
+/// cooling (`src/server/responses/core-errors.ts`, `src/combos/resolve.ts`): the
+/// exclusion reasons, the `(retry in ~N)` advice, and the `combo` diagnostics.
+pub fn combo_unavailable_body(refusal: &CoolingRefusal) -> (String, Value) {
+    let seconds = refusal
+        .wait
+        .as_millis()
+        .div_ceil(1000)
+        .clamp(1, MAX_CLIENT_RETRY_AFTER_SECONDS);
+    let count = refusal.targets.len();
+    let mut reasons = format!("{count} target{}", if count == 1 { "" } else { "s" });
+    let mut causes = Map::new();
+    let mut classes = Vec::new();
+    for (index, (provider, status)) in refusal.targets.iter().enumerate() {
+        reasons.push_str(&format!("; target {} ({}): cooldown", index + 1, provider_label(provider)));
+        let cause = cooldown_cause(*status);
+        if !classes.contains(&cause) {
+            classes.push(cause);
+        }
+        let n = causes.get(cause).and_then(Value::as_u64).unwrap_or(0);
+        causes.insert(cause.to_owned(), json!(n + 1));
+    }
+    let cause = match classes.as_slice() {
+        [] => "unknown",
+        [one] => one,
+        _ => "mixed",
+    };
+    let message = format!(
+        "No available targets for combo ({reasons}) (retry in ~{})",
+        client_retry_in(seconds)
+    );
+    let body = json!({ "error": {
+        "message": message,
+        "type": "server_error",
+        "code": "combo_unavailable",
+        "combo": { "cause": cause, "targets": count, "attempted": 0, "causes": causes },
+    } });
+    (seconds.to_string(), body)
+}
+
+/// Refuse a combo turn whose every target is cooling: 503 `combo_unavailable` with
+/// `Retry-After`, recorded like TypeScript's zero-attempt row (no spend, `non_stream`).
+pub fn refuse_cooling_combo(
+    state: &HostState,
+    plan: &RoutePlan,
+    refusal: &CoolingRefusal,
+    request_id: &str,
+) -> Response<RespBody> {
+    let (retry_after, body) = combo_unavailable_body(refusal);
+    record_non_stream_final(
+        state,
+        request_id,
+        plan,
+        503,
+        None,
+        None,
+        Some("combo_unavailable".to_owned()),
+        None,
+        Vec::new(),
+    );
+    let mut resp = build_passthrough_response(
+        StatusCode::SERVICE_UNAVAILABLE,
+        "application/json",
+        request_id,
+        None,
+        Bytes::from(body.to_string()),
+    );
+    if let Ok(v) = HeaderValue::from_str(&retry_after) {
+        resp.headers_mut().insert(RETRY_AFTER, v);
     }
     resp
 }

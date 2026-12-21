@@ -360,6 +360,7 @@ pub async fn run_live_sse_relay(mut ctx: LiveRelayContext) {
                 ctx.upstream.headers.get(RETRY_AFTER),
                 terminal_status.as_deref(),
                 ctx.retryable_pre_output_error,
+                status,
             );
             record_terminal_relay(
                 ctx,

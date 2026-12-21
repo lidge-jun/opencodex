@@ -2042,7 +2042,7 @@ mod tests {
     use crate::resolve::{
         Liveness, Port, Resolution, Resolved, Status, Takeover, VersionRelation, VersionSkew,
     };
-    use crate::runtime_stop::{self, StopResult};
+    use crate::runtime_stop::{self, StopFailure, StopResult};
     use crate::tray_availability::TrayAvailability;
     use std::cell::Cell;
     use std::sync::atomic::Ordering;
@@ -2126,7 +2126,7 @@ mod tests {
                 &Resolution::Answered(Box::new(changed)),
                 || async {
                     called.set(true);
-                    StopResult::Failed("called".to_owned())
+                    StopResult::Failed(StopFailure::unknown("called"))
                 },
             )
             .await;
@@ -2137,7 +2137,7 @@ mod tests {
                 &Resolution::Answered(Box::new(approved.clone())),
                 || async {
                     called.set(true);
-                    StopResult::Failed("called".to_owned())
+                    StopResult::Failed(StopFailure::unknown("called"))
                 },
             )
             .await;
@@ -2201,10 +2201,10 @@ mod tests {
             let answer = Resolution::Answered(Box::new(approved.clone()));
             let called = Cell::new(false);
             for result in [
-                StopResult::ApprovalChanged("moved".to_owned()),
-                StopResult::ManagerStillActive("active".to_owned()),
+                StopResult::ApprovalChanged(StopFailure::unknown("moved")),
+                StopResult::ManagerStillActive(StopFailure::unknown("active")),
                 runtime_stop::read(Some(1), b"{", b""),
-                StopResult::Failed("the bundled CLI timed out".to_owned()),
+                StopResult::Failed(StopFailure::unknown("the bundled CLI timed out")),
             ] {
                 let stopped = stop_after_approval(&approved, &answer, || async { result })
                     .await
@@ -2218,7 +2218,7 @@ mod tests {
                 assert!(claimed.is_none());
                 assert!(!called.get());
             }
-            let history = StopResult::HistoryIncomplete("history-incomplete".to_owned());
+            let history = StopResult::HistoryIncomplete(StopFailure::unknown("history-incomplete"));
             let claimed = claim_after_silence(&history, true, || async {
                 called.set(true);
                 ClaimResult::Failed("called".to_owned())
