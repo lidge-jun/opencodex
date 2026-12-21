@@ -204,6 +204,25 @@ describe("Codex catalog restore", () => {
     expect(JSON.parse(projected.stdout)).toEqual([["vendor/a-b", "combo/saved"], [], true]);
   });
 
+  test("hub honors deleted custom definitions and re-enables built-ins from the host baseline", () => {
+    const result = runScript(codexHome, opencodexHome, `
+      import { writeFileSync } from "node:fs";
+      import { loadConfig } from "./src/config";
+      import { catalogBackupPathFor, readCodexCatalogPath } from "./src/codex/catalog/parsing";
+      import { catalogProjectionKey, projectHubDiscoveries } from "./src/server/catalog-download";
+      const cfg = { ...loadConfig(), runtimeRole: "hub", providers: { ...loadConfig().providers, vendor: {} },
+        omitDisabledNativeModels: true, customModels: [{ provider: "vendor", modelId: "saved" }] };
+      const models = [{ slug: "vendor/saved", opencodex_catalog_kind: "custom-model-v1" }];
+      const before = catalogProjectionKey(cfg);
+      writeFileSync(catalogBackupPathFor(readCodexCatalogPath()), JSON.stringify({ models: [{slug: "gpt-6-astra", visibility: "list"}] }));
+      const rows = config => projectHubDiscoveries({ models }, config).models.map(row => row.slug);
+      console.log(JSON.stringify([before !== catalogProjectionKey(cfg), rows(cfg), rows({ ...cfg, customModels: [],
+        disabledModels: ["gpt-6-astra"] }), catalogProjectionKey(cfg) !== catalogProjectionKey({ ...cfg, customModels: [] })]));
+    `);
+    expect(result.status, result.stderr).toBe(0);
+    expect(JSON.parse(result.stdout)).toEqual([true, ["vendor/saved", "gpt-6-astra"], [], true]);
+  });
+
   test("hub preserves an enabled physical combo provider", () => {
     const projected = runScript(codexHome, opencodexHome, `
       import { loadConfig } from "./src/config";

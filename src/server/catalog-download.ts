@@ -6,6 +6,9 @@ import { initialModelSelectionPending } from "../providers/initial-model-selecti
 import { projectAntigravitySelectedModels } from "../providers/antigravity-effort-families";
 import { discoveredAntigravityFamilyRows } from "../providers/antigravity-models";
 import { effectiveGoogleMode } from "../providers/registry";
+import { statSync } from "node:fs";
+import { CODEX_CUSTOM_MODEL_CATALOG_KIND, catalogBackupPathFor, filterSupportedNativeSlugs, isDefaultCatalogPath, legacyCatalogBackupPath, readCatalogBackup, readCodexCatalogPath } from "../codex/catalog/parsing";
+import { BUILT_IN_NATIVE_OPENAI_MODELS } from "../codex/catalog/native-models";
 import { configuredProviderModelIds } from "../codex/catalog/provider-models";
 import { routedSlug, slugEquivalenceKey } from "../providers/slug-codec";
 import { isRoutedCatalogEntry } from "../codex/catalog/auto-review";
@@ -46,6 +49,31 @@ function disabledProviderNames(config: OcxConfig): string[] {
   return Object.keys(config.providers).filter(name => config.providers[name]?.disabled === true).sort();
 }
 
+function customModelKeys(config: OcxConfig): string[] {
+  return (config.customModels ?? []).map(model => slugEquivalenceKey(routedSlug(model.provider, model.modelId))).sort();
+}
+
+let nativeBackup: { key: string; slugs: string[] } | undefined;
+
+/** Only rebuild built-ins that the host's pristine catalog listed. */
+function backedUpNativeSlugs(config: OcxConfig): string[] {
+  if (!shouldIncludeNativeOpenAi(config)) return [];
+  const path = readCodexCatalogPath();
+  const paths = [catalogBackupPathFor(path)];
+  if (isDefaultCatalogPath(path)) paths.push(legacyCatalogBackupPath());
+  const key = JSON.stringify(paths.map(file => {
+    try {
+      const stat = statSync(file, { bigint: true });
+      return [file, String(stat.ino), String(stat.ctimeNs), String(stat.size)];
+    } catch { return [file]; }
+  }));
+  if (nativeBackup?.key !== key) {
+    const listed = filterSupportedNativeSlugs(readCatalogBackup(path)?.models ?? []);
+    nativeBackup = { key, slugs: listed.filter(id => BUILT_IN_NATIVE_OPENAI_MODELS.includes(id)) };
+  }
+  return nativeBackup.slugs;
+}
+
 /** Only a static roster can prove an unmarked legacy row no longer belongs to the provider. */
 function staticPhysicalComboSlugs(config: OcxConfig): string[] | undefined {
   const provider = config.providers.combo;
@@ -74,7 +102,7 @@ export function catalogProjectionKey(config: OcxConfig): string {
     config.disabledModels, config.omitDisabledNativeModels === true, disabledProviderNames(config), Object.keys(config.providers).sort().map(name => [name, selectedProviderModels(name, config.providers[name]!), initialModelSelectionPending(config.providers[name])]), enabledComboSlugs(config), preservesPhysicalComboProvider(config), staticPhysicalComboSlugs(config),
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
-    config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
+    customModelKeys(config), backedUpNativeSlugs(config), config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1]);
 }
 
 export { catalogEtag };
@@ -132,6 +160,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const selectors = shouldIncludeAccountBoundNativeOpenAi(config) ? visibleCodexAccountSelectors(config) : [];
   const eligibleSelectors = new Set(selectors);
   const disabledProviders = new Set(disabledProviderNames(config));
+  const custom = new Set(customModelKeys(config));
   const selectedByProvider = new Map(Object.entries(config.providers).flatMap(([name, provider]) =>
     provider.selectedModels?.length
       ? [[name, new Set(selectedProviderModels(name, provider).map(id => slugEquivalenceKey(routedSlug(name, id))))] as const] : []));
@@ -143,6 +172,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const retiredNativeAliases = new Set<string>();
   const retained = (catalog.models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
+    if (entry.opencodex_catalog_kind === CODEX_CUSTOM_MODEL_CATALOG_KIND && !custom.has(slugEquivalenceKey(slug))) return [];
     const physicalComboRow = physicalCombo && slug.startsWith("combo/") && !hasComboRoutedOriginMarker(entry)
       && (!physicalRoster || physicalRoster.has(slug));
     if (isNativeAliasCatalogEntry(entry) || (!physicalComboRow && hasOcxComboAuthorship(entry))) {
@@ -185,7 +215,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   // A download has no fresh per-account entitlement snapshot. Keep existing gated rows,
   // but leave materialization of missing gated rows to normal catalog sync.
   const slugs = shouldIncludeNativeOpenAi(config)
-    ? [...new Set([...discoveredNativeOpenAiModels(), ...retiredNativeAliases])].filter(slug => !RETIRED_NATIVE_OPENAI_MODELS.has(slug) && !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(slug) && upstreamNativeEntry(slug) !== null).sort() : [];
+    ? [...new Set([...backedUpNativeSlugs(config), ...discoveredNativeOpenAiModels(), ...retiredNativeAliases])].filter(slug => !RETIRED_NATIVE_OPENAI_MODELS.has(slug) && !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(slug) && upstreamNativeEntry(slug) !== null).sort() : [];
   if (slugs.length === 0) return finalize(retained);
   const entries = buildCatalogEntriesFromObservedState({
     template: null, gptSlugs: slugs, goModels: [], featured: config.subagentModels,

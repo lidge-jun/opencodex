@@ -41,6 +41,19 @@ function config(): OcxConfig {
   } } };
 }
 
+test("two providers sharing a destination retain independent selected family bases", async () => {
+  globalThis.fetch = (async () => Response.json(cca())) as typeof fetch;
+  const cfg = config();
+  cfg.runtimeRole = "hub";
+  cfg.providers[provider]!.selectedModels = [`${base}-high`];
+  cfg.providers.backup = { ...cfg.providers[provider]! };
+  await gatherRoutedModels(cfg);
+  const models = [provider, "backup"].map(name => ({ slug: `${name}/${base}` }));
+  expect(projectHubDiscoveries({ models }, cfg)?.models.map(row => row.slug)).toEqual(models.map(row => row.slug));
+  clearModelCache("backup");
+  expect(projectHubDiscoveries({ models }, cfg)?.models.map(row => row.slug)).toEqual([models[0]!.slug]);
+});
+
 test("cold, cached and refreshed catalog retain discovered family efforts and wire routing", async () => {
   let calls = 0;
   globalThis.fetch = (async () => { calls++; return Response.json(cca()); }) as typeof fetch;

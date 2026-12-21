@@ -542,7 +542,9 @@ export function registerAntigravityDiscoveredWireModels(
         families[model.id] = { low: `${model.id}-low`, medium: `${model.id}-medium`, high: `${model.id}-high`, ...(model.effortWireModelIds?.xhigh === `${model.id}-xhigh` ? { xhigh: `${model.id}-xhigh` } : {}) };
       }
     }
-    writeAntigravityWireSnapshot(key, { version: 1, provider: generation.provider, families });
+    const snapshot = { version: 1 as const, provider: generation.provider, families };
+    writeAntigravityWireSnapshot(JSON.stringify([key, generation.provider]), snapshot);
+    writeAntigravityWireSnapshot(key, snapshot);
   }
   const wireModels = new Map<string, string>();
   const effortModels = new Map<string, AntigravityEffortWireModelIds>();
@@ -550,21 +552,25 @@ export function registerAntigravityDiscoveredWireModels(
     wireModels.set(model.id, model.wireModelId);
     if (model.effortWireModelIds) effortModels.set(model.id, { ...model.effortWireModelIds });
   }
-  discoveredWireModelsByBaseUrl.set(`${getConfigDir()}\0${key}`, {
+  const mapping = {
     models: wireModels,
     effortModels,
     ...(generation ? { generation } : {}),
-  });
+  };
+  discoveredWireModelsByBaseUrl.set(`${getConfigDir()}\0${key}`, mapping);
+  if (generation) discoveredWireModelsByBaseUrl.set(`${getConfigDir()}\0${JSON.stringify([key, generation.provider])}`, mapping);
 }
 
 function discoveredAntigravityMapping(
   baseUrl: string | undefined,
+  provider?: string,
 ): DiscoveredWireModelMapping | undefined {
   const key = antigravityBaseUrlKey(baseUrl);
   if (!key) return undefined;
-  const scopedKey = `${getConfigDir()}\0${key}`;
+  const snapshotKey = provider === undefined ? key : JSON.stringify([key, provider]);
+  const scopedKey = `${getConfigDir()}\0${snapshotKey}`;
   if (!discoveredWireModelsByBaseUrl.has(scopedKey)) {
-    const saved = readAntigravityWireSnapshot(key);
+    const saved = readAntigravityWireSnapshot(snapshotKey) ?? (provider ? readAntigravityWireSnapshot(key) : undefined);
     discoveredWireModelsByBaseUrl.set(scopedKey, saved ? {
       models: new Map(Object.entries(saved.families).map(([id, map]) => [id, map.medium])),
       effortModels: new Map(Object.entries(saved.families)),
@@ -584,7 +590,7 @@ function discoveredAntigravityMapping(
 
 /** Reuse destination- and generation-bound discovery evidence for offline catalog projection. */
 export function discoveredAntigravityFamilyRows(provider: string, baseUrl: string | undefined) {
-  const mapping = discoveredAntigravityMapping(baseUrl);
+  const mapping = discoveredAntigravityMapping(baseUrl, provider);
   if (!mapping || mapping.generation?.provider !== provider) return [];
   return Array.from(mapping.effortModels, ([id, antigravityEffortWireModelIds]) =>
     ({ provider, id, antigravityEffortWireModelIds }));
