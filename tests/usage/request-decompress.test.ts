@@ -632,7 +632,43 @@ describe("readJsonRequestBody", () => {
   });
 });
 
+describe("large JSON wire buffers", () => {
+  const threshold = 2 * 1024 * 1024;
+  const text = "a".repeat(threshold + 73);
+  const bytes = new TextEncoder().encode(JSON.stringify({ text }));
+  function request(length: number) {
+    let offset = 0;
+    return new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-length": String(length) },
+      body: new ReadableStream<Uint8Array>({
+        pull(controller) {
+          if (offset >= bytes.length) return controller.close();
+          controller.enqueue(bytes.subarray(offset, offset + 65537));
+          offset += 65537;
+        },
+      }),
+    });
+  }
+
+  test("reads exactly the delivered bytes even when growth crosses the declaration", async () => {
+    for (const length of [threshold, bytes.length, bytes.length + 4096]) {
+      expect(await readBoundedJsonRequestBody(request(length), 3 * threshold)).toEqual({ text });
+    }
+    await expect(readBoundedJsonRequestBody(request(threshold), threshold))
+      .rejects.toBeInstanceOf(DecompressedBodyTooLargeError);
+  });
+});
+
 describe("serializedJsonByteLength", () => {
+  test("counts long strings without losing escape or surrogate semantics", () => {
+    const prefix = "A".repeat(2 * 1024 * 1024);
+    for (const suffix of ["", "é漢字😀", "\ud800", "\udc00", "\u0000\n", '"', "\\"]) {
+      const value = [prefix + suffix];
+      expect(serializedJsonByteLength(value)).toBe(Buffer.byteLength(JSON.stringify(value), "utf8"));
+    }
+  });
+
   test("matches the UTF-8 length of JSON.stringify for parsed JSON", () => {
     const sources = [
       "null", "true", "false", "0", "-0", "1e20", "1e400", "-1e400", "0.1", "1.5e-7", "123456789012345678901234567890",
