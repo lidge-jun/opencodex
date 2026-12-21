@@ -224,7 +224,7 @@ import {
   usageFromResponsesPayload,
   type RequestLogContext,
 } from "../request-log";
-import { recordSyntheticReplayRefusal } from "../request-log-failure-detail";
+import { withSyntheticReplayRefusalLog } from "../request-log-failure-detail";
 import { noteCredentialAttemptSend, sealCredentialRefusal } from "../credential-recovery-attempt";
 import type { AttemptRecoveryKind } from "../../usage/log";
 import {
@@ -565,11 +565,7 @@ export function handleResponsesCompact(
   options: HandleResponsesCompactOptions = {},
 ): Promise<Response> {
   // One replay seal for every send of this logical compact (src/lib/turn-replay-gate.ts).
-  return runInTurnReplayIngress(async () => {
-    const response = await handleResponsesCompactInTurn(req, config, logCtx, turnAdmissionLease, admission, options);
-    recordSyntheticReplayRefusal(logCtx, response);
-    return response;
-  });
+  return runInTurnReplayIngress(() => withSyntheticReplayRefusalLog(logCtx, () => handleResponsesCompactInTurn(req, config, logCtx, turnAdmissionLease, admission, options)));
 }
 
 async function handleResponsesCompactInTurn(

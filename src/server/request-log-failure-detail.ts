@@ -61,6 +61,16 @@ export function recordSyntheticReplayRefusal(
   return true;
 }
 
+/** Record a synthetic refusal after a request completes, preserving its response. */
+export async function withSyntheticReplayRefusalLog(
+  logCtx: Pick<import("./request-log").RequestLogContext, "causeHint" | "terminalSource" | "failureDetail">,
+  request: () => Promise<Response>,
+): Promise<Response> {
+  const response = await request();
+  recordSyntheticReplayRefusal(logCtx, response);
+  return response;
+}
+
 /** One attempt's local verdict on a reused context: the proxy-text mark and the detail recorded with it. */
 export interface LocalFailureState { local: boolean; detail?: FailureDetail }
 
