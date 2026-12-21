@@ -6,7 +6,7 @@
 import { describe, expect, test } from "bun:test";
 import {
   admissibleLinkStore, LEASE_SWEEP_INTERVAL_MS, LEASE_TTL_MAX_SECONDS, LEASE_TTL_MIN_SECONDS, leaseAdmissionKeys, leaseExpired,
-  leaseKeyFingerprint, matchLeaseKey, newLeaseKey, planEphemeralIssue, sweepExpiredEphemeralLinks,
+  leaseKeyFingerprint, matchLeaseKey, MAX_EPHEMERAL_LEASES, newLeaseKey, planEphemeralIssue, sweepExpiredEphemeralLinks,
 } from "../../src/link/ephemeral-lease";
 import { serviceApiTokenFingerprint } from "../../src/lib/service-secrets";
 import { parseLinkStore, type LinkRecord, type LinkStore } from "../../src/link/store";
@@ -83,13 +83,31 @@ describe("lease admission and planning", () => {
 
   test("a new generation replaces the instance's record; the same or an older one is refused", () => {
     const current = leased("lnk_0000000000000001", "vm-a", 4);
-    expect(planEphemeralIssue(store(), "vm-a", 1)).toEqual({ ok: true, prior: null });
-    expect(planEphemeralIssue(store(current), "vm-a", 5)).toEqual({ ok: true, prior: current });
-    expect(planEphemeralIssue(store(current), "vm-a", 4)).toEqual({ ok: false, code: "generation_exists" });
-    expect(planEphemeralIssue(store(current), "vm-a", 3)).toEqual({ ok: false, code: "generation_stale" });
-    expect(planEphemeralIssue(store(plain("lnk_0000000000000002", "vm-a")), "vm-a", 1)).toEqual({ ok: false, code: "link_exists" });
+    expect(planEphemeralIssue(store(), "vm-a", 1, NOW)).toEqual({ ok: true, prior: null });
+    expect(planEphemeralIssue(store(current), "vm-a", 5, NOW)).toEqual({ ok: true, prior: current });
+    expect(planEphemeralIssue(store(current), "vm-a", 4, NOW)).toEqual({ ok: false, code: "generation_exists" });
+    expect(planEphemeralIssue(store(current), "vm-a", 3, NOW)).toEqual({ ok: false, code: "generation_stale" });
+    expect(planEphemeralIssue(store(plain("lnk_0000000000000002", "vm-a")), "vm-a", 1, NOW)).toEqual({ ok: false, code: "link_exists" });
     // A Home-initiated link under the same alias is a different trust path and does not block the lease.
-    expect(planEphemeralIssue(store(plain("lnk_0000000000000002", "vm-a", "hub-initiated")), "vm-a", 1)).toEqual({ ok: true, prior: null });
+    expect(planEphemeralIssue(store(plain("lnk_0000000000000002", "vm-a", "hub-initiated")), "vm-a", 1, NOW)).toEqual({ ok: true, prior: null });
+  });
+
+  test("the lease cap counts live leases after the write; a live replacement is never refused", () => {
+    const ids = (n: number) => "lnk_" + n.toString(16).padStart(16, "0");
+    const full = Array.from({ length: MAX_EPHEMERAL_LEASES }, (_, index) => leased(ids(index + 1), "vm-" + index, 1));
+    // A new instance beyond the cap is refused; at the cap minus one it is admitted.
+    expect(planEphemeralIssue(store(...full), "vm-new", 1, NOW)).toEqual({ ok: false, code: "lease_limit" });
+    expect(planEphemeralIssue(store(...full.slice(1)), "vm-new", 1, NOW)).toEqual({ ok: true, prior: null });
+    // A newer generation of a live leased instance replaces it at the cap, and even above it.
+    expect(planEphemeralIssue(store(...full), "vm-0", 2, NOW)).toEqual({ ok: true, prior: full[0] });
+    const over = [...full, leased(ids(99), "vm-over", 1)];
+    expect(planEphemeralIssue(store(...over), "vm-over", 2, NOW)).toEqual({ ok: true, prior: over[MAX_EPHEMERAL_LEASES] });
+    // An expired lease does not count, but replacing an expired instance adds a live one and is counted.
+    const expiredPrior = leased(ids(100), "vm-expired", 1, new Date(NOW).toISOString());
+    expect(planEphemeralIssue(store(...full, expiredPrior), "vm-expired", 2, NOW)).toEqual({ ok: false, code: "lease_limit" });
+    expect(planEphemeralIssue(store(...full.slice(1), expiredPrior), "vm-expired", 2, NOW)).toEqual({ ok: true, prior: expiredPrior });
+    // Non-lease links never count.
+    expect(planEphemeralIssue(store(...full.slice(1), plain(ids(101), "child-x")), "vm-new", 1, NOW)).toEqual({ ok: true, prior: null });
   });
 
   test("the TTL bounds are part of the contract", () => {

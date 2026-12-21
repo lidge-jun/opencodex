@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "b
 import { managementFetch as fetch } from "../helpers/management-auth";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import * as configModule from "../../src/config";
 import { startServer as startServerImpl } from "../../src/server";
@@ -20,6 +20,8 @@ import { desktopFirstPartyTarget } from "../../src/claude/desktop-first-party";
 import { isolateClientLifecycleLock } from "../helpers/client-lifecycle-lock";
 import { CLAUDE_KEYCHAIN_PROBE_TIMEOUT_MS, claudeKeychainReader } from "../../src/oauth/claude-keychain-read";
 import { WindowsSecretAclSettleTimeoutError } from "../../src/lib/windows-secret-acl";
+import { resolveCurrentWindowsPrincipal } from "../../src/lib/windows-user-principal";
+import { setLocalCaWindowsAclRunnerForTests } from "../../src/claude/intercept/local-ca-windows";
 
 let keychainProbe: ReturnType<typeof spyOn>;
 
@@ -44,6 +46,20 @@ function startServer(port?: number, deps: NonNullable<Parameters<typeof startSer
       removeDesktop3pStandardPivot: options => removeDesktop3pStandardPivot({ ...options, lifecycleLockDeps: { lockPath: join(testDir, "lifecycle.sqlite") } }),
       ...deps.managementApi,
     },
+  });
+}
+
+// Elevated Windows runners can assign new files to Administrators. These three
+// settings flows require a user-owned CA. The Windows CA suite tests owner rejection.
+function usePrivateTestCa(): void {
+  if (process.platform !== "win32") return;
+  const dir = join(testDir, "claude-intercept");
+  setLocalCaWindowsAclRunnerForTests((path, timeoutMs) => {
+    if (path !== dir && dirname(path) !== dir) throw new Error("Unexpected CA fixture path");
+    const sid = resolveCurrentWindowsPrincipal(timeoutMs).replace(/^\*/, "");
+    return { success: true, exitCode: 0, timedOut: false, stdout: JSON.stringify({
+      owner: sid, protected: true, rules: [{ sid, type: 0, rights: 2032127 }],
+    }) };
   });
 }
 
@@ -72,6 +88,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (process.platform === "win32") setLocalCaWindowsAclRunnerForTests(null);
   keychainProbe.mockRestore();
   lifecycleLock.restore();
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -390,6 +407,7 @@ test("CLI-on rechecks a drifted persisted port under the config lock", async () 
 });
 
 test("CLI-on saves standalone intent and applies settings for a matching bound listener", async () => {
+  usePrivateTestCa();
   const current = loadConfig();
   current.port = 10100;
   saveConfig(current);
@@ -516,6 +534,7 @@ test("CLI-off reports a tokenless local proxy with foreign CA as residue", async
 });
 
 test("CLI-off keeps a shared env Desktop could own, pinning first-party instead of removing it", async () => {
+  usePrivateTestCa();
   // A legacy install can carry an owned shared proxy and cliFirstParty without a desktopMode
   // marker. The env is ambiguous while the flag is set, so opt-out must not pin gateway and
   // remove a connection Desktop may still be using.
@@ -579,6 +598,7 @@ test("CLI-off persists intent despite unreadable settings cleanup", async () => 
 });
 
 test("CLI-off retains a shared env while Desktop first-party remains desired", async () => {
+  usePrivateTestCa();
   const current = loadConfig();
   current.port = 10100;
   current.claudeCode = { ...current.claudeCode, cliFirstParty: true, desktopMode: "first-party" };

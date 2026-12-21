@@ -51,6 +51,11 @@ export function isPathWithinRoot(
   return rel !== "" && rel !== ".." && !rel.startsWith(`..${pathImpl.sep}`) && !pathImpl.isAbsolute(rel);
 }
 
+/** Both arguments must be canonical directory paths. */
+export function overlapsConfigHome(workspace: string, home: string, platform = process.platform): boolean {
+  return isPathWithinRoot(workspace, home, platform) || isPathWithinRoot(home, workspace, platform);
+}
+
 export interface ValidateAuthorizedWorkspaceOptions {
   configDir: string;
   platform?: NodeJS.Platform;
@@ -60,7 +65,7 @@ export interface ValidateAuthorizedWorkspaceOptions {
 /**
  * Validate and canonicalize a requested workspace path against the explicit allowlist.
  * Resolves symlinks and Windows NTFS junctions before checking containment, and refuses
- * filesystem roots and anything inside OpenCodex's own configuration home.
+ * filesystem roots and directories that overlap OpenCodex's configuration home.
  */
 export async function validateAuthorizedWorkspace(
   requestedPath: string,
@@ -98,14 +103,14 @@ export async function validateAuthorizedWorkspace(
     return { ok: false, code: "workspace_not_authorized", message: "Delegating a filesystem root is not permitted." };
   }
 
-  let resolvedConfigDir: string | undefined;
+  let resolvedConfigDir: string;
   try {
     resolvedConfigDir = await fs.realpath(options.configDir);
   } catch {
     resolvedConfigDir = pathImpl.resolve(options.configDir);
   }
-  if (resolvedConfigDir && isPathWithinRoot(resolvedTarget, resolvedConfigDir, platform)) {
-    return { ok: false, code: "workspace_not_authorized", message: "Delegating inside the OpenCodex configuration directory is not permitted." };
+  if (overlapsConfigHome(resolvedTarget, resolvedConfigDir, platform)) {
+    return { ok: false, code: "workspace_not_authorized", message: "Choose a workspace separate from the OpenCodex configuration directory." };
   }
 
   for (const rawAllowed of allowedWorkspaces) {
@@ -118,7 +123,7 @@ export async function validateAuthorizedWorkspace(
     }
     if (!(await fs.isDirectory(resolvedAllowed))) continue;
     if (isFilesystemRoot(resolvedAllowed, platform)) continue;
-    if (resolvedConfigDir && isPathWithinRoot(resolvedAllowed, resolvedConfigDir, platform)) continue;
+    if (overlapsConfigHome(resolvedAllowed, resolvedConfigDir, platform)) continue;
     if (isPathWithinRoot(resolvedTarget, resolvedAllowed, platform)) {
       const name = pathImpl.basename(resolvedTarget) || "workspace";
       return { ok: true, workspacePath: resolvedTarget, workspaceName: name };

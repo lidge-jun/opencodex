@@ -135,6 +135,8 @@ test("target speed rules can be created, reloaded, edited, and cleared", async (
     await act(async () => { tier(0, "fast").click(); });
     await act(async () => { container.querySelector<HTMLButtonElement>("#cwi-edit-save")!.click(); });
     expect(writes[1]?.combo.targets.map(target => target.speedTiers)).toEqual([["ultrafast"], []]);
+    // Let the saved baseline sync before the next user interaction.
+    await flushTimers();
 
     await chooseOption(selectTrigger(container, '[role="combobox"][aria-label="Model"]'), "replacement");
     expect(tier(0, "ultrafast").checked).toBe(false);

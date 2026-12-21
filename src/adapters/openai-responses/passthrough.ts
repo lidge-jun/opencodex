@@ -178,7 +178,7 @@ export function createResponsesPassthroughAdapter(provider: OcxProviderConfig): 
 
     buildRequest(parsed: OcxParsedRequest, incoming: IncomingMeta) {
       const translatorBudget = incoming.translatorBudget;
-      const { url, headers } = buildResponsesTransport(provider, incoming);
+      const { url, headers } = buildResponsesTransport(provider, incoming, { parsed });
 
       const forward = provider.authMode === "forward";
       const stateless = provider.statelessResponses === true;

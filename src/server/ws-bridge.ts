@@ -40,8 +40,6 @@ type ResponsesTerminalReporter = (status: ResponsesTerminalStatus) => void;
 type ResponsesPayloadObserver = (payload: string) => void;
 
 export interface WsData {
-  /** One-shot, called synchronously right before the next frame is written (#9414 upstream-account commit). */
-  beforeFirstSend?: () => void;
   client?: UsageClient;
   responsesActivity?: CodexWebSocketActivity;
   nativeControl?: NativeResponseControl;
@@ -380,14 +378,23 @@ export function buildWarmupCompletionFrames(frame: Record<string, unknown>): str
 
 export function sendTextFrame(ws: ServerWebSocket<WsData>, payload: string): void {
   if (ws.readyState !== OPEN) throw new WsSendDroppedError();
-  const beforeSend = ws.data.beforeFirstSend;
-  if (beforeSend) { ws.data.beforeFirstSend = undefined; beforeSend(); }
   const result = ws.send(payload);
   if (result === 0) throw new WsSendDroppedError();
   // Bun returns -1 when queued with backpressure. That is accepted; a later 0 is the hard failure.
   // A link socket counts what Bun took, queued or written; a local socket has no flow and pays one property read.
   const flow = ws.data.link?.traffic;
   if (flow) flow.fromHome(Buffer.byteLength(payload));
+}
+
+/** Only writes from this response can settle it. A dropped or throwing send never reaches the callback. */
+function responseSender(ws: ServerWebSocket<WsData>, onFirstFrameSent?: () => void) {
+  return (payload: string) => {
+    sendTextFrame(ws, payload);
+    if (!onFirstFrameSent) return;
+    const notify = onFirstFrameSent;
+    onFirstFrameSent = undefined;
+    notify();
+  };
 }
 
 export function sendJsonFrame(ws: ServerWebSocket<WsData>, payload: Record<string, unknown>): void {
@@ -454,6 +461,7 @@ export async function pumpResponsesSseToWebSocket(
   options: {
     isCurrent?: () => boolean;
     untilEof?: boolean;
+    onFirstFrameSent?: () => void;
     onTerminal?: ResponsesTerminalReporter;
     onSsePayload?: ResponsesPayloadObserver;
     /** The body is the upstream itself (native control), so no relay tail follows a bare envelope. */
@@ -461,6 +469,7 @@ export async function pumpResponsesSseToWebSocket(
   } = {},
 ): Promise<void> {
   const reader = sseStream.getReader();
+  const send = responseSender(ws, options.onFirstFrameSent);
   const isCurrent = options.isCurrent ?? (() => true);
   let clientCancelled = false;
   let terminalReported = false;
@@ -553,7 +562,7 @@ export async function pumpResponsesSseToWebSocket(
       return true;
     }
     if (terminalSeen) return true;
-    sendTextFrame(ws, payload);
+    send(payload);
     if (options.untilEof && type === "response.created") lastTerminal = undefined;
     const terminalStatus = type === "error" && options.untilEof ? "failed" : terminalStatusFromType(type, parsed);
     if (terminalStatus) {
@@ -628,7 +637,9 @@ export function sendResponsesJsonAsEvents(
   response: Record<string, unknown>,
   onTerminal?: ResponsesTerminalReporter,
   onPayload?: ResponsesPayloadObserver,
+  onFirstFrameSent?: () => void,
 ): void {
+  const send = responseSender(ws, onFirstFrameSent);
   const sendObservedFrame = (payload: Record<string, unknown>) => {
     const text = JSON.stringify(payload);
     try {
@@ -636,7 +647,7 @@ export function sendResponsesJsonAsEvents(
     } catch {
       /* payload observation must not affect WebSocket delivery */
     }
-    sendTextFrame(ws, text);
+    send(text);
   };
   const finalStatus = response.status === "failed" || response.status === "incomplete"
     ? response.status
@@ -693,7 +704,9 @@ async function sendResponsesJsonAsLinkEvents(
   isCurrent: () => boolean,
   onTerminal?: ResponsesTerminalReporter,
   onPayload?: ResponsesPayloadObserver,
+  onFirstFrameSent?: () => void,
 ): Promise<void> {
+  const send = responseSender(ws, onFirstFrameSent);
   const finalStatus = response.status === "failed" || response.status === "incomplete" ? response.status : "completed";
   const turn: { cancelled: boolean; wake?: () => void; isCurrent: () => boolean } = { cancelled: false, isCurrent };
   const previous = ws.data.cancel;
@@ -714,7 +727,7 @@ async function sendResponsesJsonAsLinkEvents(
         return;
       }
       try { onPayload?.(text); } catch { /* payload observation must not affect WebSocket delivery */ }
-      sendTextFrame(ws, text);
+      send(text);
     }
     onTerminal?.(finalStatus);
   } finally {
@@ -743,6 +756,7 @@ export async function sendResponseToWebSocket(
   isCurrent: () => boolean,
   options: {
     untilEof?: boolean;
+    onFirstFrameSent?: () => void;
     onTerminal?: ResponsesTerminalReporter;
     onSsePayload?: ResponsesPayloadObserver;
     rawUpstream?: boolean;
@@ -760,38 +774,31 @@ export async function sendResponseToWebSocket(
     const refusal = isProxyError(response) ? response.headers.get(WORKFLOW_LOCAL_REFUSAL_HEADER) : null;
     if (refusal) (frame.headers as Record<string, string>)[WORKFLOW_LOCAL_REFUSAL_HEADER] = refusal;
     sendJsonFrame(ws, frame);
+    options.onFirstFrameSent?.();
     return;
   }
 
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (!response.body) {
     options.onTerminal?.("incomplete");
-    sendJsonFrame(ws, buildWsErrorFrame(502, {
-      type: "protocol_error",
-      code: "websocket_protocol_error",
-      message: `Unexpected successful upstream response without a body (${response.status})`,
-    }, response.headers));
+    sendProtocolError(ws, 502, `Unexpected successful upstream response without a body (${response.status})`);
     return;
   }
 
+  const sendJson = (json: Record<string, unknown>) => {
+    const { onTerminal, onSsePayload, onFirstFrameSent } = options;
+    if (ws.data.link) return sendResponsesJsonAsLinkEvents(ws, json, isCurrent, onTerminal, onSsePayload, onFirstFrameSent);
+    sendResponsesJsonAsEvents(ws, json, onTerminal, onSsePayload, onFirstFrameSent);
+  };
   if (contentType.includes("text/event-stream")) {
-    await pumpResponsesSseToWebSocket(ws, response.body, {
-      isCurrent,
-      untilEof: options.untilEof,
-      onTerminal: options.onTerminal,
-      onSsePayload: options.onSsePayload,
-      rawUpstream: options.rawUpstream,
-    });
+    await pumpResponsesSseToWebSocket(ws, response.body, { ...options, isCurrent });
     return;
   }
 
   if (contentType.includes("application/json")) {
     const text = await response.text();
     if (!isCurrent()) return;
-    const json = JSON.parse(text) as Record<string, unknown>;
-    if (ws.data.link) await sendResponsesJsonAsLinkEvents(ws, json, isCurrent, options.onTerminal, options.onSsePayload);
-    else sendResponsesJsonAsEvents(ws, json, options.onTerminal, options.onSsePayload);
-    return;
+    return sendJson(JSON.parse(text) as Record<string, unknown>);
   }
 
   const { prefix, stream } = await readBoundedPrefix(response.body);
@@ -800,13 +807,7 @@ export async function sendResponseToWebSocket(
     return;
   }
   if (looksLikeSse(prefix)) {
-    await pumpResponsesSseToWebSocket(ws, stream, {
-      isCurrent,
-      untilEof: options.untilEof,
-      onTerminal: options.onTerminal,
-      onSsePayload: options.onSsePayload,
-      rawUpstream: options.rawUpstream,
-    });
+    await pumpResponsesSseToWebSocket(ws, stream, { ...options, isCurrent });
     return;
   }
 
@@ -814,18 +815,11 @@ export async function sendResponseToWebSocket(
   if (!isCurrent()) return;
   const trimmed = text.trim();
   if (trimmed.startsWith("{")) {
-    const json = JSON.parse(trimmed) as Record<string, unknown>;
-    if (ws.data.link) await sendResponsesJsonAsLinkEvents(ws, json, isCurrent, options.onTerminal, options.onSsePayload);
-    else sendResponsesJsonAsEvents(ws, json, options.onTerminal, options.onSsePayload);
-    return;
+    return sendJson(JSON.parse(trimmed) as Record<string, unknown>);
   }
 
   options.onTerminal?.("incomplete");
-  sendJsonFrame(ws, buildWsErrorFrame(502, {
-    type: "protocol_error",
-    code: "websocket_protocol_error",
-    message: `Unexpected successful non-SSE upstream response (${contentType || "missing content-type"})`,
-  }, response.headers));
+  sendProtocolError(ws, 502, `Unexpected successful non-SSE upstream response (${contentType || "missing content-type"})`);
 }
 
 export async function readBoundedPrefix(

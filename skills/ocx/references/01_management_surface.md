@@ -31,7 +31,7 @@ These answer in the CLI head and never reach the proxy, so they work with nothin
 | [agents-routing](01_surface_agents-routing.md) | 79 |
 | [integrations](01_surface_integrations.md) | 45 |
 | [observe-system](01_surface_observe-system.md) | 105 |
-| [access-remote](01_surface_access-remote.md) | 56 |
+| [access-remote](01_surface_access-remote.md) | 57 |
 | [lab](01_surface_lab.md) | 21 |
 
 ## Read-only capabilities
@@ -74,6 +74,10 @@ Original invocation order. These headings preserve links to the previous single-
 ### `ocx link renew`
 
 [State-changing task](01_surface_access-remote.md#ocx-link-renew)
+
+### `ocx link override`
+
+[State-changing task](01_surface_access-remote.md#ocx-link-override)
 
 ### `ocx link status`
 
@@ -1753,6 +1757,6 @@ Original invocation order. These headings preserve links to the previous single-
 
 ## Counts
 
-- declared capabilities: 426
-- of those, state-changing: 266
+- declared capabilities: 427
+- of those, state-changing: 267
 - head-resolved invocations: 2

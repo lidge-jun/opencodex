@@ -10,7 +10,7 @@ import { captureAccountAutoPauseAttempt, wasAccountAutoPaused } from "../oauth/a
 import { createPhysicalSendReporter } from "../lib/request-execution-budget";
 import { createInferenceSendBudget } from "./inference/context";
 import { observeAdvisorNativeReasoning } from "./inference/advisor-diagnostics";
-import { buildOpenAIChatPassthroughRequest, createOpenAIChatAdapter } from "../adapters/openai-chat";
+import { buildOpenAIChatPassthroughRequest, createOpenAIChatAdapter, stripBracketedModelSuffix } from "../adapters/openai-chat";
 import { affinityLaneFromRequest } from "./request-log-conversation";
 import type { AdapterRequest, ProviderAdapter } from "../adapters/base";
 import { isNativeChatRouteEligible } from "./chat-native-eligibility";
@@ -417,8 +417,8 @@ export async function runNativeChatAttempt(
   const physicalBudget = sendBudget ?? createInferenceSendBudget(req, logCtx);
   let activeAdapter: ProviderAdapter = createOpenAIChatAdapter(activeProvider);
   let activeRequest: AdapterRequest;
-  const replayScope = nativeChatReplayScope(req.headers,
-    resolveContextPrincipal(req, config, execution.admission ?? logIds?.admission));
+  const clientPrincipalId = resolveContextPrincipal(req, config, execution.admission ?? logIds?.admission);
+  const replayScope = nativeChatReplayScope(req.headers, clientPrincipalId);
   let retainedRequestBytes = 0;
   const releaseRetainedRequest = () => {
     if (retainedRequestBytes === 0) return;
@@ -449,7 +449,13 @@ export async function runNativeChatAttempt(
       replayScope,
       undefined,
       translatorBudget,
+      req.headers,
+      clientPrincipalId,
     );
+    if (activeProvider.modelSuffixBracketStrip) {
+      const wireModel = stripBracketedModelSuffix(route.modelId);
+      if (wireModel !== route.modelId) logCtx.wireModel = wireModel;
+    }
     observeAdvisorNativeReasoning(req.headers, logCtx, request.body);
     recordSessionInspectorPayload(logCtx, {
       body: request.body,

@@ -71,8 +71,10 @@ export function buildOpenAIChatPassthroughRequest(
   replayScope?: OcxReasoningReplayScopeRef,
   maxSerializedBytes = TRANSLATOR_MAX_TURN_BYTES,
   translatorBudget?: TranslatorBudget,
+  incomingHeaders?: Headers,
+  clientPrincipalId?: string,
 ): AdapterRequest {
-  const { url, headers, hasCredential } = openAIChatTransport(provider);
+  const { url, headers, hasCredential } = openAIChatTransport(provider, { replayScope, incomingHeaders, clientPrincipalId });
   // A chat-only model gets no tool fields; a choice that obliges a tool call is refused (#9556).
   const chatOnly = chatToolCallingDisabled(provider, modelId);
   if (chatOnly && rawChatToolChoiceRequiresTool(rawBody.tool_choice)) throw new Error(chatOnlyToolChoiceRefusal(modelId));

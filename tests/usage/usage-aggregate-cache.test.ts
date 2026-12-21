@@ -15,6 +15,7 @@ import {
   getFilteredUsageAggregate,
   getJevStatsAggregate,
   getUsageAggregate,
+  MAX_RETAINED_FILTERED_AGGREGATES,
   resetUsageAggregateCacheForTests,
   usageAggregateRetainedStats,
   type UsageAggregateResult,
@@ -482,7 +483,7 @@ describe("retained usage aggregate cache", () => {
     for (let index = 1; index <= 7; index++) {
       await getFilteredUsageAggregate({}, { since: NOW, until: NOW + index });
     }
-    expect(usageAggregateRetainedStats().count).toBe(5); // base plus four filtered windows
+    expect(usageAggregateRetainedStats().count).toBe(1 + Math.min(10, MAX_RETAINED_FILTERED_AGGREGATES));
   });
 
   test("custom incremental clones filter appended rows and rebuild with changed prices", async () => {

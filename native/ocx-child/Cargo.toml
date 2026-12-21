@@ -31,6 +31,11 @@ serde_json = "=1.0.151"
 sha2 = "=0.10.9"
 toml_edit = { version = "=0.25.17", default-features = false, features = ["parse"] }
 
+[profile.dev]
+# Tests inherit this profile. Avoid debug bundles and incremental state per worktree.
+debug = false
+incremental = false
+
 [profile.release]
 codegen-units = 1
 lto = "thin"

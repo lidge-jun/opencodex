@@ -62,6 +62,24 @@ describe("ocx agy-task CLI and MCP server", () => {
     expect(payload.markers).toContain("CODEX_THREAD_ID");
   });
 
+  test("declines overlapping workspace enrollment without saving a partial list", async () => {
+    const root = makeTempDir("ocx-agy-scope-");
+    const configDir = join(root, "state");
+    const project = join(root, "project");
+    mkdirSync(configDir);
+    mkdirSync(project);
+    let writes = 0;
+    const output: string[] = [];
+    const status = await runAgyTaskCommand(["enable", "--workspace", project, "--workspace", root, "--json"], {
+      env: {}, configDir,
+      readConfig: () => ({ config: { port: 10100, defaultProvider: "openai", providers: {} }, source: "file", error: null }),
+      saveConfig: () => { writes++; }, stdout: line => output.push(line),
+    });
+    expect(status).toBe(1);
+    expect(JSON.parse(output.join("\n"))).toMatchObject({ ok: false, error: "invalid_configuration" });
+    expect(writes).toBe(0);
+  });
+
   test("allows human terminal enable/config/disable and reports status with Codex MCP snippet", async () => {
     const root = makeTempDir("ocx-agy-human-");
     const configDir = join(root, "home");

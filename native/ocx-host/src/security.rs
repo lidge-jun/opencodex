@@ -1,0 +1,463 @@
+use std::fmt::Write as _;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, Read, Write};
+use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+use std::path::Path;
+
+const MAX_ADMIN_TOKEN_FILE_BYTES: u64 = 512;
+
+/// P0-SEC-1: Normalize `localhost` -> `127.0.0.1` and reject every non-loopback
+/// bind target (`0.0.0.0`, `::`, LAN IPs, arbitrary hostnames) before binding.
+pub fn resolve_loopback_bind_ip(hostname: &str) -> io::Result<IpAddr> {
+    let trimmed = hostname.trim();
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    if unbracketed.eq_ignore_ascii_case("localhost") {
+        return Ok(IpAddr::V4(Ipv4Addr::LOCALHOST));
+    }
+    if let Ok(ip) = unbracketed.parse::<IpAddr>()
+        && ip.is_loopback()
+    {
+        return Ok(ip);
+    }
+    Err(io::Error::new(
+        io::ErrorKind::InvalidInput,
+        format!("refusing non-loopback bind address '{hostname}'"),
+    ))
+}
+
+/// P0-SEC-2: Generate a 256-bit hex token strictly via the OS CSPRNG.
+/// Fails closed on OS CSPRNG error — never falls back to time/PID/LCG.
+pub fn generate_csprng_hex_token() -> io::Result<String> {
+    let mut bytes = [0u8; 32];
+    getrandom::fill(&mut bytes)
+        .map_err(|err| io::Error::other(format!("OS CSPRNG failure: {err}")))?;
+    let mut out = String::with_capacity(bytes.len() * 2);
+    for b in bytes {
+        let _ = write!(&mut out, "{b:02x}");
+    }
+    Ok(out)
+}
+
+/// CR#10: Ensure an admin token can be carried unchanged in HTTP headers
+/// (`Authorization: Bearer <token>` and `x-opencodex-api-key: <token>`).
+pub fn validate_header_token(trimmed: &str) -> io::Result<()> {
+    if trimmed.is_empty() {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "admin token must not be empty",
+        ));
+    }
+    if !trimmed.bytes().all(|b| (0x21..=0x7e).contains(&b)) {
+        return Err(io::Error::new(
+            io::ErrorKind::InvalidData,
+            "admin token must contain only visible ASCII HTTP header characters",
+        ));
+    }
+    Ok(())
+}
+
+/// P1-SEC-2 & CR#10/#11: Load or atomically create `$OPENCODEX_HOME/admin-api-token`
+/// with symlink rejection, `(dev, ino)` TOCTOU verification, 512-byte cap, `0600`
+/// mode enforcement on existing files, and HTTP-header character validation.
+pub fn load_or_create_admin_token(home: &Path, env_override: Option<&str>) -> io::Result<String> {
+    if let Some(raw) = env_override {
+        let trimmed = raw.trim();
+        if !trimmed.is_empty() {
+            validate_header_token(trimmed)?;
+            return Ok(trimmed.to_owned());
+        }
+    }
+    let token_path = home.join("admin-api-token");
+    match fs::symlink_metadata(&token_path) {
+        Ok(meta) => {
+            if meta.file_type().is_symlink() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "admin-api-token must not be a symlink",
+                ));
+            }
+            if !meta.file_type().is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "admin-api-token must be a regular file",
+                ));
+            }
+            if meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
+                ));
+            }
+            let file = File::open(&token_path)?;
+            let fd_meta = file.metadata()?;
+            if !fd_meta.file_type().is_file() {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "admin-api-token must be a regular file",
+                ));
+            }
+            #[cfg(unix)]
+            {
+                use std::os::unix::fs::MetadataExt;
+                if fd_meta.dev() != meta.dev() || fd_meta.ino() != meta.ino() {
+                    return Err(io::Error::new(
+                        io::ErrorKind::InvalidData,
+                        "admin-api-token changed during open (possible symlink race)",
+                    ));
+                }
+                // CR#11 (CWE-732): Reject existing token files accessible to group/others.
+                if (fd_meta.mode() & 0o077) != 0 {
+                    return Err(io::Error::new(
+                        io::ErrorKind::PermissionDenied,
+                        "admin-api-token has insecure permissions (must not be group/world accessible); replace token file",
+                    ));
+                }
+            }
+            if fd_meta.len() > MAX_ADMIN_TOKEN_FILE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
+                ));
+            }
+            let mut raw = Vec::new();
+            file.take(MAX_ADMIN_TOKEN_FILE_BYTES + 1)
+                .read_to_end(&mut raw)?;
+            if raw.len() as u64 > MAX_ADMIN_TOKEN_FILE_BYTES {
+                return Err(io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    format!("admin-api-token exceeds {MAX_ADMIN_TOKEN_FILE_BYTES} byte limit"),
+                ));
+            }
+            let existing = String::from_utf8(raw).map_err(|_| {
+                io::Error::new(
+                    io::ErrorKind::InvalidData,
+                    "admin-api-token is not valid UTF-8",
+                )
+            })?;
+            let trimmed = existing.trim();
+            if !trimmed.is_empty() {
+                validate_header_token(trimmed)?;
+                return Ok(trimmed.to_owned());
+            }
+        }
+        Err(err) if err.kind() == io::ErrorKind::NotFound => {}
+        Err(err) => return Err(err),
+    }
+
+    fs::create_dir_all(home)?;
+    let token = generate_csprng_hex_token()?;
+    write_secret_file_atomic(home, &token_path, &token)?;
+    Ok(token)
+}
+
+pub(crate) fn write_secret_file_atomic(
+    home: &Path,
+    target: &Path,
+    content: &str,
+) -> io::Result<()> {
+    let suffix = generate_csprng_hex_token()?;
+    let tmp_path = {
+        let name = target
+            .file_name()
+            .and_then(|n| n.to_str())
+            .unwrap_or("secret");
+        home.join(format!(".{name}.tmp.{}", &suffix[..16]))
+    };
+
+    let write_res: io::Result<()> = (|| {
+        #[cfg(unix)]
+        {
+            use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .mode(0o600)
+                .open(&tmp_path)?;
+            file.write_all(content.as_bytes())?;
+            file.set_permissions(fs::Permissions::from_mode(0o600))?;
+            file.sync_all()?;
+            Ok(())
+        }
+        #[cfg(not(unix))]
+        {
+            let mut file = OpenOptions::new()
+                .create_new(true)
+                .write(true)
+                .open(&tmp_path)?;
+            file.write_all(content.as_bytes())?;
+            file.sync_all()?;
+            Ok(())
+        }
+    })();
+
+    if let Err(err) = write_res {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    if let Err(err) = fs::rename(&tmp_path, target) {
+        let _ = fs::remove_file(&tmp_path);
+        return Err(err);
+    }
+    Ok(())
+}
+
+/// P1-SEC-3: Returns true if an IP belongs to loopback, private, link-local,
+/// CGNAT (`100.64.0.0/10`), unspecified, multicast, documentation, reserved,
+/// or an IPv4-mapped/compatible IPv6 wrapping any restricted IPv4 range.
+pub fn is_restricted_ip(ip: IpAddr) -> bool {
+    match ip {
+        IpAddr::V4(v4) => is_restricted_ipv4(v4),
+        IpAddr::V6(v6) => is_restricted_ipv6(v6),
+    }
+}
+
+fn is_restricted_ipv4(v4: Ipv4Addr) -> bool {
+    let oct = v4.octets();
+    let is_cgnat = oct[0] == 100 && (oct[1] & 0b1100_0000) == 64;
+    let is_this_network = oct[0] == 0;
+    let is_benchmark = oct[0] == 198 && (oct[1] & 0xfe) == 18;
+    let is_reserved = oct[0] >= 240;
+    v4.is_loopback()
+        || v4.is_private()
+        || v4.is_link_local()
+        || v4.is_unspecified()
+        || v4.is_broadcast()
+        || v4.is_multicast()
+        || v4.is_documentation()
+        || is_cgnat
+        || is_this_network
+        || is_benchmark
+        || is_reserved
+}
+
+fn is_restricted_ipv6(v6: Ipv6Addr) -> bool {
+    if let Some(mapped) = v6.to_ipv4_mapped() {
+        return is_restricted_ipv4(mapped);
+    }
+    let segs = v6.segments();
+    // IPv4-compatible IPv6 (`::a.b.c.d`).
+    if segs[0..6] == [0, 0, 0, 0, 0, 0] && (segs[6] != 0 || segs[7] > 1) {
+        return is_restricted_ipv4(ipv4_from_u16_pair(segs[6], segs[7]));
+    }
+    // IPv4-translated (`::ffff:0:a.b.c.d`) and NAT64 well-known (`64:ff9b::/96`) / local (`64:ff9b:1::/48`).
+    if (segs[0..6] == [0, 0, 0, 0, 0xffff, 0])
+        || (segs[0..6] == [0x0064, 0xff9b, 0, 0, 0, 0])
+        || (segs[0] == 0x0064 && segs[1] == 0xff9b && segs[2] == 0x0001)
+    {
+        return true;
+    }
+    // 6to4 (`2002::/16`) embedding any restricted IPv4, or deprecated site-local (`fec0::/10`).
+    if segs[0] == 0x2002 && is_restricted_ipv4(ipv4_from_u16_pair(segs[1], segs[2])) {
+        return true;
+    }
+    let is_site_local = (segs[0] & 0xffc0) == 0xfec0;
+    v6.is_loopback()
+        || v6.is_unspecified()
+        || v6.is_unique_local()
+        || v6.is_unicast_link_local()
+        || v6.is_multicast()
+        || is_site_local
+}
+
+fn ipv4_from_u16_pair(hi: u16, lo: u16) -> Ipv4Addr {
+    Ipv4Addr::new(
+        (hi >> 8) as u8,
+        (hi & 0xff) as u8,
+        (lo >> 8) as u8,
+        (lo & 0xff) as u8,
+    )
+}
+
+/// P1-SEC-3: Hostname-level SSRF pre-check catching `localhost`, trailing-dot
+/// `localhost.`, `.local`/`.internal`, and restricted IP literals.
+pub fn is_restricted_hostname(host: &str) -> bool {
+    let trimmed = host.trim();
+    let unbracketed = trimmed
+        .strip_prefix('[')
+        .and_then(|s| s.strip_suffix(']'))
+        .unwrap_or(trimmed);
+    let normalized = unbracketed.trim_end_matches('.').to_ascii_lowercase();
+    if normalized.is_empty()
+        || normalized == "localhost"
+        || normalized.ends_with(".localhost")
+        || normalized.ends_with(".local")
+        || normalized.ends_with(".internal")
+    {
+        return true;
+    }
+    if let Ok(ip) = normalized.parse::<IpAddr>() {
+        return is_restricted_ip(ip);
+    }
+    false
+}
+
+/// P1-SEC-4: Validate that a `Host` header names a loopback host (`127.0.0.1`,
+/// `localhost`, `[::1]`, or another loopback IP literal) with optional port.
+pub fn is_loopback_host_header(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() || trimmed.contains('/') || trimmed.contains('@') {
+        return false;
+    }
+    let host_part = if let Some(rest) = trimmed.strip_prefix('[') {
+        let Some(end) = rest.find(']') else {
+            return false;
+        };
+        let after = &rest[end + 1..];
+        if !after.is_empty() {
+            let Some(port_str) = after.strip_prefix(':') else {
+                return false;
+            };
+            if !is_valid_port_digits(port_str) {
+                return false;
+            }
+        }
+        &rest[..end]
+    } else if let Some((h, port_str)) = trimmed.rsplit_once(':') {
+        if !is_valid_port_digits(port_str) {
+            return false;
+        }
+        h
+    } else {
+        trimmed
+    };
+
+    if host_part.eq_ignore_ascii_case("localhost") {
+        return true;
+    }
+    host_part.parse::<IpAddr>().is_ok_and(|ip| ip.is_loopback())
+}
+
+fn is_valid_port_digits(port_str: &str) -> bool {
+    !port_str.is_empty()
+        && port_str.bytes().all(|b| b.is_ascii_digit())
+        && port_str.parse::<u16>().is_ok()
+}
+
+/// P1-SEC-4: Validate that an `Origin` header uses `http://` or `https://` and
+/// targets a loopback host with no path/query/fragment.
+pub fn is_loopback_origin_header(raw: &str) -> bool {
+    let trimmed = raw.trim();
+    let rest = trimmed
+        .strip_prefix("http://")
+        .or_else(|| trimmed.strip_prefix("https://"));
+    let Some(authority) = rest else {
+        return false;
+    };
+    if authority.contains('/') || authority.contains('?') || authority.contains('#') {
+        return false;
+    }
+    is_loopback_host_header(authority)
+}
+
+/// P1-SEC-4: Validate `Content-Type` media type is `application/json`.
+pub fn is_json_content_type(raw: Option<&str>) -> bool {
+    let Some(ct) = raw else {
+        return false;
+    };
+    ct.split(';')
+        .next()
+        .unwrap_or("")
+        .trim()
+        .eq_ignore_ascii_case("application/json")
+}
+
+#[cfg(test)]
+mod tests {
+    use std::net::{IpAddr, Ipv4Addr, Ipv6Addr};
+
+    use super::{
+        generate_csprng_hex_token, is_json_content_type, is_loopback_host_header,
+        is_loopback_origin_header, is_restricted_hostname, is_restricted_ip,
+        resolve_loopback_bind_ip,
+    };
+
+    #[test]
+    fn enforces_loopback_only_bind_addresses() {
+        assert_eq!(
+            resolve_loopback_bind_ip("localhost").unwrap(),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+        assert_eq!(
+            resolve_loopback_bind_ip("127.0.0.1").unwrap(),
+            IpAddr::V4(Ipv4Addr::LOCALHOST)
+        );
+        assert_eq!(
+            resolve_loopback_bind_ip("::1").unwrap(),
+            IpAddr::V6(Ipv6Addr::LOCALHOST)
+        );
+        assert_eq!(
+            resolve_loopback_bind_ip("[::1]").unwrap(),
+            IpAddr::V6(Ipv6Addr::LOCALHOST)
+        );
+        for bad in ["0.0.0.0", "::", "192.168.1.5", "10.0.0.1", "example.com", ""] {
+            assert!(resolve_loopback_bind_ip(bad).is_err(), "should reject {bad}");
+        }
+    }
+
+    #[test]
+    fn generates_distinct_csprng_hex_tokens() {
+        let t1 = generate_csprng_hex_token().unwrap();
+        let t2 = generate_csprng_hex_token().unwrap();
+        assert_eq!(t1.len(), 64);
+        assert_eq!(t2.len(), 64);
+        assert_ne!(t1, t2);
+        assert!(t1.bytes().all(|b| b.is_ascii_hexdigit()));
+    }
+
+    #[test]
+    fn blocks_ssrf_cgnat_mapped_ipv6_and_trailing_dot_localhost() {
+        for restricted in [
+            "127.0.0.1",
+            "10.0.0.1",
+            "172.16.0.1",
+            "192.168.1.1",
+            "169.254.169.254",
+            "100.64.0.1",
+            "100.127.255.254",
+            "0.0.0.0",
+            "::1",
+            "::ffff:127.0.0.1",
+            "::ffff:100.64.0.1",
+            "::ffff:169.254.169.254",
+            "fc00::1",
+            "fe80::1",
+            "64:ff9b::127.0.0.1",
+            "64:ff9b::169.254.169.254",
+            "2002:7f00:0001::1",
+            "fec0::1",
+        ] {
+            let ip: IpAddr = restricted.parse().unwrap();
+            assert!(is_restricted_ip(ip), "expected restricted IP: {restricted}");
+        }
+        assert!(!is_restricted_ip("8.8.8.8".parse().unwrap()));
+        assert!(!is_restricted_ip("100.128.0.1".parse().unwrap()));
+        assert!(is_restricted_hostname("localhost."));
+        assert!(is_restricted_hostname("sub.localhost."));
+        assert!(!is_restricted_hostname("api.openai.com"));
+    }
+
+    #[test]
+    fn validates_loopback_host_origin_and_json_content_type() {
+        assert!(is_loopback_host_header("127.0.0.1:8080"));
+        assert!(is_loopback_host_header("localhost:3000"));
+        assert!(is_loopback_host_header("[::1]:8080"));
+        assert!(!is_loopback_host_header("evil.com:8080"));
+        assert!(!is_loopback_host_header("192.168.1.10:8080"));
+        assert!(!is_loopback_host_header("localhost.evil.com"));
+        assert!(!is_loopback_host_header("127.0.0.1:+8080"));
+
+        assert!(is_loopback_origin_header("http://localhost:3000"));
+        assert!(is_loopback_origin_header("http://127.0.0.1:8080"));
+        assert!(is_loopback_origin_header("https://[::1]:8443"));
+        assert!(!is_loopback_origin_header("https://evil.com"));
+        assert!(!is_loopback_origin_header("null"));
+
+        assert!(is_json_content_type(Some("application/json")));
+        assert!(is_json_content_type(Some("application/json; charset=utf-8")));
+        assert!(!is_json_content_type(Some("text/plain")));
+        assert!(!is_json_content_type(None));
+    }
+}

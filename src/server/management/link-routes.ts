@@ -13,7 +13,7 @@ import { loadHostCandidates } from "../../link/ssh-config";
 import { effectiveLinkRoutes, newLinkId, type LinkStore } from "../../link/store";
 import { claimLinkRetirement, clearLinkRetirement, disownLinkRetirement, readLinkRetirement, reownLinkRetirement, type LinkRetirement, type LinkRetirementMode } from "../../link/retirement";
 import { sshFailureHint, sshRunnerErrorHint } from "../../link/ssh-runner";
-import { attachLinkLeases, attachLinkPeers, attachLinkRelayHealth, attachLinkRoutes, attachLinkTransport, attachLinkTunnelDiagnostics, projectLinkStatus, type LinkStatusDto } from "../../link/status-projection";
+import { attachLinkCodexRouting, attachLinkLeases, attachLinkPeers, attachLinkRelayHealth, attachLinkRoutes, attachLinkTransport, attachLinkTunnelDiagnostics, projectLinkStatus, type LinkStatusDto } from "../../link/status-projection";
 import { homeLinkChildParity } from "../../link/child-parity";
 import { codexSettingsDigest, projectHomeCodexSettings } from "../../link/codex-settings";
 import { localLinkPeer } from "../../link/compatibility";
@@ -794,6 +794,8 @@ export async function handleLinkRoutes(ctx: ManagementContext, suppliedState?: L
     if (url.searchParams.get("routes") === "1") attachLinkRoutes(dto, supervisorStates);
     // The same opt-in for each ephemeral row's lease (link.ephemeral/1).
     if (url.searchParams.get("lease") === "1") attachLinkLeases(dto, store);
+    // The same opt-in for each ocx-child row's Codex routing (expected and applied digests).
+    if (url.searchParams.get("routing") === "1") attachLinkCodexRouting(dto, store, linkId => homeLinkChildParity.appliedRouting(linkId));
     // The same opt-in for each row's live link WebSocket counters and hold count (design 9.3).
     if (url.searchParams.get("transport") === "1") {
       attachLinkTransport(dto, linkId => state.listener.linkTransport?.(linkId) ?? null, linkId => {
@@ -876,6 +878,16 @@ export async function handleLinkRoutes(ctx: ManagementContext, suppliedState?: L
     return handleLinkChildOpsRoutes(ctx, state);
   }
   const reconnectPath = req.method === "POST" ? /^\/api\/link\/([^/]+)\/reconnect$/.exec(path) : null;
+  // Before the DELETE matcher, which would read "<id>/overrides" as a link id.
+  const overridesPath = req.method === "PUT" ? /^\/api\/link\/([^/]+)\/overrides$/.exec(path) : null;
+  if (overridesPath) {
+    const denied = auth(ctx, "either");
+    if (denied) return denied;
+    let id: string;
+    try { id = decodeURIComponent(overridesPath[1]!); } catch { return fail("invalid_link_id", "The link id is invalid.", 400); }
+    const { handleLinkOverrides } = await import("./link-override-routes");
+    return handleLinkOverrides(ctx, state, id);
+  }
   // Before the DELETE matcher, which would read "<id>/routes" as a link id.
   const routesPath = req.method === "GET" || req.method === "POST" ? /^\/api\/link\/([^/]+)\/routes$/.exec(path) : null;
   if (routesPath) {

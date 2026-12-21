@@ -1,0 +1,378 @@
+//! Request log ring, usage summaries, and restart persistence.
+//!
+//! Every logical request is appended to `usage.jsonl` by the writer thread. At
+//! startup the file is read back so `/api/logs` and `/api/usage` survive a restart.
+//! Usage is also kept per UTC day for the last 30 days, which answers `range=today`,
+//! `7d` and `30d` exactly: like `rangeWindow` in `src/usage/summary.ts`, a window
+//! starts at the beginning of the day 0, 6 or 29 days back (this host reports UTC).
+
+use std::collections::{BTreeMap, VecDeque};
+use std::fs::{File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Read, Seek, SeekFrom, Write};
+use std::path::Path;
+use std::time::{SystemTime, UNIX_EPOCH};
+
+use crate::combo_cooldown::days_from_civil;
+use crate::state::{MAX_IN_MEMORY_LOGS, RequestLogEntry, UsageSummary};
+
+const DAY_MS: i64 = 86_400_000;
+const RETAINED_DAYS: i64 = 30;
+/// Longest `usage.jsonl` line read back; longer lines are skipped.
+const MAX_RELOAD_LINE_BYTES: usize = 4 * 1024 * 1024;
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum UsageRange {
+    Today,
+    Days7,
+    Days30,
+    All,
+}
+
+impl UsageRange {
+    /// `parseRange` values. Unknown values are refused by the caller.
+    pub fn parse(value: &str) -> Option<Self> {
+        match value {
+            "today" | "1d" => Some(Self::Today),
+            "7d" => Some(Self::Days7),
+            "30d" => Some(Self::Days30),
+            "all" => Some(Self::All),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Today => "today",
+            Self::Days7 => "7d",
+            Self::Days30 => "30d",
+            Self::All => "all",
+        }
+    }
+
+    fn days(self) -> Option<i64> {
+        match self {
+            Self::Today => Some(1),
+            Self::Days7 => Some(7),
+            Self::Days30 => Some(30),
+            Self::All => None,
+        }
+    }
+}
+
+#[derive(Default)]
+pub(crate) struct LogStore {
+    pub(crate) entries: VecDeque<RequestLogEntry>,
+    pub(crate) total_count: u64,
+    pub(crate) summary: UsageSummary,
+    days: BTreeMap<i64, UsageSummary>,
+}
+
+impl LogStore {
+    pub(crate) fn record(&mut self, entry: RequestLogEntry, now_ms: i64) {
+        accumulate_usage(&mut self.summary, &entry);
+        if let Some(day) = parse_iso8601_ms(&entry.timestamp).map(|ms| ms.div_euclid(DAY_MS)) {
+            accumulate_usage(self.days.entry(day).or_default(), &entry);
+        }
+        let oldest = now_ms.div_euclid(DAY_MS) - (RETAINED_DAYS - 1);
+        self.days = self.days.split_off(&oldest);
+        self.total_count = self.total_count.saturating_add(1);
+        if self.entries.len() >= MAX_IN_MEMORY_LOGS {
+            self.entries.pop_front();
+        }
+        self.entries.push_back(entry);
+    }
+
+    /// Summary for `range` and the window start in Unix ms (`None` for `all`).
+    pub(crate) fn summary_for(
+        &self,
+        range: UsageRange,
+        now_ms: i64,
+    ) -> (UsageSummary, Option<i64>) {
+        let Some(days) = range.days() else {
+            return (self.summary.clone(), None);
+        };
+        let today = now_ms.div_euclid(DAY_MS);
+        let first_day = today - (days - 1);
+        let mut total = UsageSummary::default();
+        // A bucket dated after today (the clock moved back) stays stored for its day but
+        // is not part of a window that ends today.
+        for summary in self.days.range(first_day..=today).map(|(_, s)| s) {
+            merge(&mut total, summary);
+        }
+        (total, Some(first_day * DAY_MS))
+    }
+
+    /// Read `usage.jsonl` back: the store, the number of lines skipped as unreadable, and
+    /// an I/O error that stopped the read. A missing file is an empty history, not an
+    /// error; any other open or read failure is reported, so a caller holding a known
+    /// history can keep it instead of replacing it with what little was read.
+    pub(crate) fn load_jsonl(path: &Path, now_ms: i64) -> LoadedHistory {
+        let mut store = Self::default();
+        let file = match File::open(path) {
+            Ok(file) => file,
+            Err(err) if err.kind() == io::ErrorKind::NotFound => {
+                return LoadedHistory { store, skipped: 0, read_error: None };
+            }
+            Err(err) => return LoadedHistory { store, skipped: 0, read_error: Some(err) },
+        };
+        let mut skipped = 0u64;
+        let mut read_error = None;
+        let mut reader = BufReader::new(file);
+        let mut line = Vec::new();
+        loop {
+            line.clear();
+            match reader
+                .by_ref()
+                .take(MAX_RELOAD_LINE_BYTES as u64 + 1)
+                .read_until(b'\n', &mut line)
+            {
+                Ok(0) => break,
+                Ok(_) => {}
+                Err(err) => {
+                    skipped += 1;
+                    read_error = Some(err);
+                    break;
+                }
+            }
+            if line.len() > MAX_RELOAD_LINE_BYTES && line.last() != Some(&b'\n') {
+                // Over-long line: skip the rest of it one buffer at a time.
+                skipped += 1;
+                if discard_through_newline(&mut reader).is_err() {
+                    break;
+                }
+                continue;
+            }
+            let text = line.trim_ascii();
+            if text.is_empty() {
+                continue;
+            }
+            match serde_json::from_slice::<RequestLogEntry>(text) {
+                Ok(entry) => store.record(entry, now_ms),
+                Err(_) => skipped += 1,
+            }
+        }
+        LoadedHistory { store, skipped, read_error }
+    }
+}
+
+/// What `LogStore::load_jsonl` read back.
+pub(crate) struct LoadedHistory {
+    pub store: LogStore,
+    pub skipped: u64,
+    pub read_error: Option<io::Error>,
+}
+
+/// Consume input through the next newline (or EOF) without collecting it, holding at
+/// most one reader buffer. Returns the bytes discarded.
+pub fn discard_through_newline<R: BufRead>(reader: &mut R) -> io::Result<u64> {
+    let mut discarded = 0u64;
+    loop {
+        let buf = match reader.fill_buf() {
+            Ok(buf) => buf,
+            Err(err) if err.kind() == io::ErrorKind::Interrupted => continue,
+            Err(err) => return Err(err),
+        };
+        if buf.is_empty() {
+            return Ok(discarded);
+        }
+        match buf.iter().position(|&b| b == b'\n') {
+            Some(i) => {
+                reader.consume(i + 1);
+                return Ok(discarded + i as u64 + 1);
+            }
+            None => {
+                let n = buf.len();
+                reader.consume(n);
+                discarded += n as u64;
+            }
+        }
+    }
+}
+
+/// Open `usage.jsonl` for reading and appending, creating it if missing.
+pub fn open_usage_log(path: &Path) -> io::Result<File> {
+    OpenOptions::new()
+        .create(true)
+        .read(true)
+        .append(true)
+        .open(path)
+}
+
+/// Give a log that does not end in a newline its missing delimiter, through the same
+/// handle the caller then appends with, so the check and the append see one file. A
+/// complete final record stays restorable, and a truncated tail becomes its own
+/// (skipped) line instead of absorbing the next record. Returns whether a newline was
+/// added; an empty file needs none.
+pub fn terminate_unterminated_tail(file: &mut File) -> io::Result<bool> {
+    if file.metadata()?.len() == 0 {
+        return Ok(false);
+    }
+    file.seek(SeekFrom::End(-1))?;
+    let mut last = [0u8; 1];
+    file.read_exact(&mut last)?;
+    if last[0] == b'\n' {
+        return Ok(false);
+    }
+    file.write_all(b"\n")?;
+    Ok(true)
+}
+
+fn accumulate_usage(summary: &mut UsageSummary, entry: &RequestLogEntry) {
+    summary.requests = summary.requests.saturating_add(1);
+    summary.attempt_count = summary
+        .attempt_count
+        .saturating_add(entry.attempts.len() as u64);
+    let spend = entry.spend.clone().unwrap_or_default();
+    summary.sends = summary.sends.saturating_add(spend.sends);
+    summary.settled_sends = summary.settled_sends.saturating_add(spend.settled);
+    summary.unresolved_sends = summary.unresolved_sends.saturating_add(spend.unresolved);
+    if entry.usage_status == "reported" {
+        summary.reported_requests = summary.reported_requests.saturating_add(1);
+        summary.measured_requests = summary.measured_requests.saturating_add(1);
+        if let Some(usage) = &entry.usage {
+            summary.input_tokens = summary.input_tokens.saturating_add(usage.input_tokens);
+            summary.output_tokens = summary.output_tokens.saturating_add(usage.output_tokens);
+            summary.total_tokens = summary.total_tokens.saturating_add(usage.total_tokens);
+        }
+    } else {
+        summary.unreported_requests = summary.unreported_requests.saturating_add(1);
+    }
+}
+
+fn merge(into: &mut UsageSummary, from: &UsageSummary) {
+    into.requests = into.requests.saturating_add(from.requests);
+    into.attempt_count = into.attempt_count.saturating_add(from.attempt_count);
+    into.sends = into.sends.saturating_add(from.sends);
+    into.settled_sends = into.settled_sends.saturating_add(from.settled_sends);
+    into.unresolved_sends = into.unresolved_sends.saturating_add(from.unresolved_sends);
+    into.measured_requests = into
+        .measured_requests
+        .saturating_add(from.measured_requests);
+    into.reported_requests = into
+        .reported_requests
+        .saturating_add(from.reported_requests);
+    into.unreported_requests = into
+        .unreported_requests
+        .saturating_add(from.unreported_requests);
+    into.input_tokens = into.input_tokens.saturating_add(from.input_tokens);
+    into.output_tokens = into.output_tokens.saturating_add(from.output_tokens);
+    into.total_tokens = into.total_tokens.saturating_add(from.total_tokens);
+}
+
+/// `YYYY-MM-DDTHH:MM:SS[.fff]Z` (the form `now_iso8601_utc` writes) to Unix ms.
+pub fn parse_iso8601_ms(ts: &str) -> Option<i64> {
+    let b = ts.as_bytes();
+    if b.len() < 20
+        || b[4] != b'-'
+        || b[7] != b'-'
+        || b[10] != b'T'
+        || b[13] != b':'
+        || b[16] != b':'
+    {
+        return None;
+    }
+    let num = |range: std::ops::Range<usize>| -> Option<i64> {
+        let s = ts.get(range)?;
+        s.bytes()
+            .all(|c| c.is_ascii_digit())
+            .then(|| s.parse().ok())?
+    };
+    let (year, month, day) = (num(0..4)?, num(5..7)?, num(8..10)?);
+    let (hour, minute, second) = (num(11..13)?, num(14..16)?, num(17..19)?);
+    if !(1..=12).contains(&month)
+        || !(1..=31).contains(&day)
+        || hour > 23
+        || minute > 59
+        || second > 60
+    {
+        return None;
+    }
+    let millis = match &ts[19..] {
+        "Z" => 0,
+        rest => {
+            let frac = rest.strip_prefix('.')?.strip_suffix('Z')?;
+            if frac.is_empty() || frac.len() > 9 || !frac.bytes().all(|c| c.is_ascii_digit()) {
+                return None;
+            }
+            format!("{frac:0<3}")[..3].parse::<i64>().ok()?
+        }
+    };
+    let secs = days_from_civil(year, month, day) * 86_400 + hour * 3600 + minute * 60 + second;
+    Some(secs * 1000 + millis)
+}
+
+pub fn unix_now_ms() -> i64 {
+    SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .map(|d| d.as_millis() as i64)
+        .unwrap_or(0)
+}
+
+pub fn now_iso8601_utc() -> String {
+    let dur = SystemTime::now()
+        .duration_since(UNIX_EPOCH)
+        .unwrap_or_default();
+    let secs = dur.as_secs() as i64;
+    let millis = dur.subsec_millis();
+    let days = secs.div_euclid(86_400);
+    let secs_of_day = secs.rem_euclid(86_400);
+    let hour = secs_of_day / 3600;
+    let minute = (secs_of_day % 3600) / 60;
+    let second = secs_of_day % 60;
+    let (year, month, day) = civil_from_days(days);
+    format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}.{millis:03}Z")
+}
+
+/// Howard Hinnant's civil-from-days algorithm (UTC Gregorian calendar).
+fn civil_from_days(z: i64) -> (i64, u32, u32) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36_524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = doy - (153 * mp + 2) / 5 + 1;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 };
+    let year = y + if m <= 2 { 1 } else { 0 };
+    (year, m as u32, d as u32)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::{UsageRange, civil_from_days, now_iso8601_utc, parse_iso8601_ms};
+
+    #[test]
+    fn parses_written_timestamps_and_ranges() {
+        assert_eq!(parse_iso8601_ms("1970-01-01T00:00:00.000Z"), Some(0));
+        assert_eq!(
+            parse_iso8601_ms("2024-10-04T00:00:01.5Z"),
+            Some(1_728_000_001_500)
+        );
+        assert_eq!(
+            parse_iso8601_ms("2024-10-04T00:00:01Z"),
+            Some(1_728_000_001_000)
+        );
+        for bad in [
+            "",
+            "2024-10-04",
+            "2024-13-01T00:00:00Z",
+            "2024-10-04T00:00:00.Z",
+            "2024-10-04T00:00:00+09:00",
+        ] {
+            assert_eq!(parse_iso8601_ms(bad), None, "{bad}");
+        }
+        assert_eq!(UsageRange::parse("1d"), Some(UsageRange::Today));
+        assert_eq!(UsageRange::parse("7d"), Some(UsageRange::Days7));
+        assert_eq!(UsageRange::parse("90d"), None);
+    }
+
+    #[test]
+    fn formats_iso8601_utc_cleanly() {
+        assert_eq!(civil_from_days(0), (1970, 1, 1));
+        assert_eq!(civil_from_days(20_000), (2024, 10, 4));
+        let ts = now_iso8601_utc();
+        assert!(ts.ends_with('Z'));
+        assert_eq!(ts.len(), 24);
+    }
+}

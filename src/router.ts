@@ -1,7 +1,9 @@
 import { isBareOpenAiFamilyModel } from "./codex/control-plane-models";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "./types";
 import { createHash } from "node:crypto";
-import { peekAuthStore } from "./oauth/store";
+import { credentialGeneration, peekAuthStore } from "./oauth/store";
+import { oauthCredentialSlot } from "./oauth/credential-siblings";
+import { kimiCatalogAuthority } from "./providers/kimi-catalog-authority";
 import { resolveDevinApiBaseUrl, validateDevinApiBaseUrl } from "./oauth/devin/api-base";
 import {
   getCombo,
@@ -153,6 +155,46 @@ const MODEL_PROVIDER_PATTERNS: Array<{ providerNames: string[]; prefixes: string
 ];
 
 /**
+ * Cache authority for a provider's routed roster, resolved synchronously from current config
+ * and auth. Selector decoding and management's refresh gate both use it so a scoped cooldown
+ * is compared against the same identity.
+ */
+export function routedCatalogAuthority(provName: string, prov: OcxProviderConfig): string | undefined {
+  const routed = routedProviderConfig(provName, prov);
+  if (routed.adapter === "agy-acp") return agyCatalogSelection()?.authority;
+  let key = routed.apiKey;
+  let destination = routed.baseUrl;
+  let oauthAccountId: string | undefined;
+  let oauthGeneration: string | undefined;
+  if (routed.authMode === "oauth") {
+    const set = peekAuthStore()[oauthCredentialSlot(provName)];
+    const account = set?.accounts.find(row => row.id === set.activeAccountId);
+    if (!account || account.needsReauth || !Number.isFinite(account.credential.expires)
+      || account.credential.expires <= Date.now()) return undefined;
+    key = account.credential.access;
+    oauthAccountId = account.id;
+    oauthGeneration = credentialGeneration(account.credential);
+    if (provName === "workbuddy-ai") return workBuddyCatalogIdentity(key, account.credential.workbuddy);
+    if (routed.adapter === "devin") destination = validateDevinApiBaseUrl(account.credential.apiBaseUrl) ?? routed.baseUrl;
+  }
+  const kimiAuthority = kimiCatalogAuthority({
+    providerName: provName,
+    adapter: prov.adapter,
+    baseUrl: prov.baseUrl,
+    ...(oauthAccountId !== undefined ? { accountId: oauthAccountId } : {}),
+    ...(oauthGeneration !== undefined ? { credentialGeneration: oauthGeneration } : {}),
+    ...(key !== undefined ? { apiKey: key } : {}),
+  });
+  if (kimiAuthority !== undefined) return kimiAuthority;
+  if (!key) return undefined;
+  return createHash("sha256")
+    .update(routed.adapter === "devin"
+      ? JSON.stringify([key, resolveDevinApiBaseUrl(destination)])
+      : key)
+    .digest("hex");
+}
+
+/**
  * Known native model ids for a provider — the decode source for the Codex slug codec
  * (src/providers/slug-codec.ts). Union of static config ids, registry seeds, and the
  * last-known-good live /models cache (may be empty on a cold start; decode then passes
@@ -176,28 +218,8 @@ export function knownModelIdsForProvider(
   // only in a map this function forgot is no longer undecodable, and a new model-keyed field
   // fails typecheck until its keys are given a meaning.
   for (const id of registry ? registryModelIdKeys(registry) : []) ids.add(id);
-  const cachedModels = getRoutingCached(provName, () => {
-    // This callback runs only for a scoped entry, not for each provider in an alias scan.
-    const routed = routedProviderConfig(provName, prov);
-    if (routed.adapter === "agy-acp") return agyCatalogSelection()?.authority;
-    let key = routed.apiKey;
-    let destination = routed.baseUrl;
-    if (routed.authMode === "oauth") {
-      const set = peekAuthStore()[provName];
-      const account = set?.accounts.find(row => row.id === set.activeAccountId);
-      if (!account || account.needsReauth || !Number.isFinite(account.credential.expires)
-        || account.credential.expires <= Date.now()) return undefined;
-      key = account.credential.access;
-      if (provName === "workbuddy-ai") return workBuddyCatalogIdentity(key, account.credential.workbuddy);
-      if (routed.adapter === "devin") destination = validateDevinApiBaseUrl(account.credential.apiBaseUrl) ?? routed.baseUrl;
-    }
-    if (!key) return undefined;
-    return createHash("sha256")
-      .update(routed.adapter === "devin"
-        ? JSON.stringify([key, resolveDevinApiBaseUrl(destination)])
-        : key)
-      .digest("hex");
-  });
+  // This callback runs only for a scoped entry, not for each provider in an alias scan.
+  const cachedModels = getRoutingCached(provName, () => routedCatalogAuthority(provName, prov));
   for (const cached of cachedModels ?? []) ids.add(cached.id);
   for (const model of config?.customModels ?? []) {
     if (model.provider === provName && model.modelId) ids.add(model.modelId);

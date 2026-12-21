@@ -7,7 +7,7 @@ import { crossProviderRedirectTarget } from "../router";
 import { normalizedBaseUrl } from "../providers/openai-forward-destination";
 import { resolveProviderApiKeyPassively, keychainReferenceBelongsToProvider } from "../providers/api-key-resolve";
 import { prepareBatch, batchId, isBatchProject } from "./openai-batch-input";
-import { BatchCreationUnconfirmedError, createBatchClient } from "./openai-batch-wire";
+import { batchCreationParameters, BatchCreationUnconfirmedError, createBatchClient } from "./openai-batch-wire";
 import { CliUsageError, printData, runCliAction } from "./runtime-api";
 import { agentDrivenMarkers, isAgentDriven } from "./agent-driven";
 import { resolveProviderEgress } from "../lib/provider-egress";
@@ -80,6 +80,27 @@ async function confirmBatchReview(review: ReviewReceipt) {
   return interactiveConfirm({ question: "Submit this reviewed Batch and charge the displayed project?", defaultYes: false, output: process.stderr });
 }
 
+const directTerminal = {
+  isatty,
+  write: (text: string) => { process.stderr.write(text); },
+  confirm: interactiveConfirm,
+};
+
+async function confirmDirectSubmit(prepared: ReturnType<typeof prepareBatch>, terminal: typeof directTerminal) {
+  if (!terminal.isatty(0) || !terminal.isatty(2)) {
+    throw new Error("Paid Batch submission requires an interactive terminal. Use --dry-run for an offline preview.");
+  }
+  const { model, count, bytes } = prepared.summary;
+  const digest = new Bun.CryptoHasher("sha256").update(prepared.jsonl).digest("hex");
+  terminal.write([
+    "Direct Batch uses the active openai-apikey project. Use batch approve to specify a reviewed project.",
+    "Model: " + model, "Requests: " + count + " (" + bytes + " bytes)",
+    "Endpoint: " + batchCreationParameters.endpoint + ", completion window: " + batchCreationParameters.completion_window,
+    "SHA-256: " + digest,
+  ].join("\n") + "\n");
+  return terminal.confirm({ question: "Submit this Batch and spend OpenAI API credit?", defaultYes: false, output: process.stderr });
+}
+
 async function submitPrepared(jsonl: string, summary: ReturnType<typeof prepareBatch>["summary"],
   client: ReturnType<typeof createBatchClient>, json: boolean, review?: ReviewReceipt) {
   let job;
@@ -96,7 +117,7 @@ async function submitPrepared(jsonl: string, summary: ReturnType<typeof prepareB
 }
 
 export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig = readBatchConfig, fetcher: typeof fetch = fetch,
-  env: NodeJS.ProcessEnv = process.env, confirmReview = confirmBatchReview) {
+  env: NodeJS.ProcessEnv = process.env, confirmReview = confirmBatchReview, terminal = directTerminal) {
   return runCliAction(async () => {
     const [verb, ...args] = argv;
     let json = false, dry = false, model: string | undefined, prompt: string | undefined, after: string | undefined;
@@ -147,7 +168,16 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
       if (dry) return printData({ submitted: false, ...summary }, json, ["Preview only: " + summary.count + " request(s), " + summary.bytes + " bytes, model " + model + ". Nothing uploaded.", ...summary.items.map(v => v.custom_id)]);
       // A coding agent cannot consent to spending the user's API credit; ask before any config read.
       if (isAgentDriven(env)) throw new Error("Paid Batch submission refuses agent-driven runs (" + agentDrivenMarkers(env).join(", ") + "). Preview with --dry-run, then run the same command yourself in a terminal.");
-      return submitPrepared(prepared.jsonl, summary, client(), json);
+      const initial = load();
+      if (initial.openaiBatch?.enabled !== true) throw new Error("OpenAI Batch is off or read-only. Paid submission is disabled.");
+      const keyRef = initial.providers[providerName]?.apiKey;
+      if (!keyRef) throw new Error("Select an active OpenAI API key before submitting a Batch.");
+      if (!await confirmDirectSubmit(prepared, terminal)) throw new Error("Batch submission cancelled. Nothing uploaded.");
+      // Recheck the policy and selected key after the operator decides. Keep the exact bytes shown.
+      const current = load();
+      if (current.providers[providerName]?.apiKey !== keyRef) throw new Error("The selected API key changed during confirmation. Nothing uploaded.");
+      const key = batchCredential(current, model, undefined, env);
+      return submitPrepared(prepared.jsonl, summary, createBatchClient(key, fetcher, project), json);
     }
     if (verb === "list" && !operands.length && (after === undefined || batchId(after))) {
       const page = await client().list(after);
