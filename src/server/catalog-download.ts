@@ -5,7 +5,7 @@ import { omitDisabledNativeCatalogEntries } from "../codex/catalog/native-omissi
 import { initialModelSelectionPending } from "../providers/initial-model-selection";
 import { projectAntigravitySelectedModels } from "../providers/antigravity-effort-families";
 import { discoveredAntigravityFamilyRows } from "../providers/antigravity-models";
-import { effectiveGoogleMode, getProviderRegistryEntry, providerMatchesRegistryTransport } from "../providers/registry";
+import { effectiveGoogleMode, getProviderRegistryEntry, registryEntryForProviderDestination } from "../providers/registry";
 import { OPENAI_API_PROVIDER_ID } from "../providers/openai-tiers";
 import { isEffectiveCodexReserve } from "../codex/loopback-target";
 import { codexAccountNamespaceEntries, isMainCodexAccountTarget } from "../codex/account-namespaces";
@@ -94,7 +94,7 @@ function staticProviderSlugs(config: OcxConfig, name: string): string[] | undefi
   enrichProviderFromRegistry(name, enriched);
   if (enriched.liveModels !== false && enriched.adapter !== "vibe-acp") return undefined;
   const ids = new Set(configuredProviderModelIds(enriched));
-  if (name === OPENAI_API_PROVIDER_ID && providerMatchesRegistryTransport(name, enriched)) {
+  if (name === OPENAI_API_PROVIDER_ID && registryEntryForProviderDestination(enriched)?.id === name) {
     for (const id of getProviderRegistryEntry(name)?.models ?? []) ids.add(id);
   }
   for (const model of config.customModels ?? []) {

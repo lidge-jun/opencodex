@@ -167,6 +167,51 @@ describe("Codex catalog restore", () => {
     });
   }
 
+  test("a stopped hub filters preserved routed rows against disabled models changed while offline", () => {
+    const catalogPath = join(codexHome, "opencodex-catalog.json");
+    const routed = { slug: "mock/offline-disabled", visibility: "list" };
+    writeFileSync(catalogPath, JSON.stringify({ models: [routed] }));
+    const stopped = runScript(codexHome, opencodexHome, `
+      import { loadConfig, saveConfig } from "./src/config";
+      import { restoreNativeCodex } from "./src/codex/inject";
+      saveConfig({ ...loadConfig(), runtimeRole: "hub", disabledModels: [] });
+      restoreNativeCodex({ stopping: true });
+    `);
+    expect(stopped.status, stopped.stderr).toBe(0);
+    const restarted = runScript(codexHome, opencodexHome, `
+      import { loadConfig, saveConfig } from "./src/config";
+      import { serializePersistedCatalog } from "./src/server/catalog-download";
+      const config = { ...loadConfig(), disabledModels: ["mock/offline-disabled"] };
+      saveConfig(config);
+      console.log((await serializePersistedCatalog(config)).body);
+    `);
+    expect(restarted.status, restarted.stderr).toBe(0);
+    expect(JSON.parse(restarted.stdout).models).toEqual([]);
+  });
+
+  test("a journal-less explicit restore uses the catalog selected at preservation time", () => {
+    const preserved = join(codexHome, "opencodex-catalog.json");
+    const custom = join(codexHome, "new-custom.json");
+    writeFileSync(preserved, JSON.stringify({ models: [{ slug: "mock/preserved" }] }));
+    const stopped = runScript(codexHome, opencodexHome, `
+      import { loadConfig, saveConfig } from "./src/config";
+      import { restoreNativeCodex } from "./src/codex/inject";
+      saveConfig({ ...loadConfig(), runtimeRole: "hub" });
+      restoreNativeCodex({ stopping: true });
+    `);
+    expect(stopped.status, stopped.stderr).toBe(0);
+    rmSync(join(codexHome, "opencodex-journal.json"), { force: true });
+    writeFileSync(join(codexHome, "config.toml"), 'model_catalog_json = "new-custom.json"\n');
+    writeFileSync(custom, JSON.stringify({ models: [{ slug: "mock/new-custom" }] }));
+    const restored = runScript(codexHome, opencodexHome, `
+      import { restoreNativeCodex } from "./src/codex/inject";
+      console.log(JSON.stringify(restoreNativeCodex({ removeProviderTable: true }).artifacts.catalog));
+    `);
+    expect(restored.status, restored.stderr).toBe(0);
+    expect(JSON.parse(restored.stdout).removed).toBe(1);
+    expect(JSON.parse(readFileSync(custom, "utf8")).models).toEqual([{ slug: "mock/new-custom" }]);
+  });
+
   test("hub projection distinguishes native and combo disable selectors for a native alias", () => {
     const projected = runScript(codexHome, opencodexHome, `
       import { loadConfig } from "./src/config";
@@ -255,18 +300,19 @@ describe("Codex catalog restore", () => {
       import { loadConfig } from "./src/config";
       import { getProviderRegistryEntry } from "./src/providers/registry";
       import { projectHubDiscoveries } from "./src/server/catalog-download";
-      function rows(name, liveModels, id) {
+      function rows(name, liveModels, id, baseUrl) {
         const registry = getProviderRegistryEntry(name);
         const cfg = { ...loadConfig(), runtimeRole: "hub", providers: {
-          [name]: { adapter: registry.adapter, baseUrl: registry.baseUrl, models: [registry.models[0]], liveModels } } };
+          [name]: { adapter: registry.adapter, baseUrl: baseUrl ?? registry.baseUrl, models: [registry.models[0]], liveModels } } };
         const catalog = {models: [{slug: name + "/" + id, description: "Routed via opencodex → " + name + " (" + id + ")."}]};
         return projectHubDiscoveries(catalog, cfg).models.some(row => row.slug === catalog.models[0].slug);
       }
       console.log(JSON.stringify([rows("cline-pass", true, "retired-model"),
-        rows("openai-apikey", false, getProviderRegistryEntry("openai-apikey").models[1])]));
+        rows("openai-apikey", false, getProviderRegistryEntry("openai-apikey").models[1]),
+        rows("openai-apikey", false, getProviderRegistryEntry("openai-apikey").models[1], "https://other.example.test/v1")]));
     `);
     expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual([false, true]);
+    expect(JSON.parse(result.stdout)).toEqual([false, true, false]);
   });
 
   test("disabling a retained reviewer clears its root stamp from the downloaded catalog", () => {
@@ -502,16 +548,37 @@ describe("Codex catalog restore", () => {
     expect(readFileSync(configPath, "utf8")).toBe(external);
   });
 
-  test("explicit restore retains preservation evidence for a malformed catalog", () => {
+  test.each(["sync", "async"] as const)("malformed preserved catalog blocks %s history restoration", mode => {
     const path = join(codexHome, "opencodex-catalog.json");
     mkdirSync(path + ".preserved-hub");
     writeFileSync(path, "{");
     const result = runScript(codexHome, opencodexHome, `
-      import { restoreNativeCodex } from "./src/codex/inject";
-      console.log(JSON.stringify(restoreNativeCodex().artifacts.catalog));
+      const { restoreNativeCodex, restoreNativeCodexAsync } = require("./src/codex/inject");
+      const history = require("./src/codex/history-provider");
+      const jobs = require("./src/codex/history-job");
+      let calls = 0;
+      const sync = (await import("bun:test")).spyOn(history, "syncCodexHistoryProvider").mockImplementation(() => {
+        calls += 1;
+        throw Error("history-dispatched");
+      });
+      const asyncJob = (await import("bun:test")).spyOn(jobs, "runCodexHistoryJob").mockImplementation(async () => {
+        calls += 1;
+        throw Error("history-dispatched");
+      });
+      try {
+        const result = ${mode === "sync" ? "restoreNativeCodex" : "restoreNativeCodexAsync"}({ removeProviderTable: true });
+        const value = ${mode === "sync" ? "result" : "await result"};
+        console.log(JSON.stringify({ calls, catalog: value.artifacts.catalog, history: value.artifacts.history }));
+      } finally {
+        sync.mockRestore();
+        asyncJob.mockRestore();
+      }
     `);
-    expect(result.status).toBe(0);
-    expect(JSON.parse(result.stdout).state).toBe("failed");
+    expect(result.status, result.stderr).toBe(0);
+    const output = JSON.parse(result.stdout);
+    expect(output.calls).toBe(0);
+    expect(output.catalog.state).toBe("failed");
+    expect(output.history.state).toBe("skipped");
     expect(existsSync(path + ".preserved-hub")).toBe(true);
   });
 

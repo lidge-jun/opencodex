@@ -368,6 +368,23 @@ function failedConfigRestoreEnvelope(config: CodexRestoreConfigResult): CodexNat
   return result;
 }
 
+/** Catalog recovery must finish before history can be touched; leave the evidence for retry. */
+function failedCatalogRestoreEnvelope(
+  config: CodexRestoreConfigResult,
+  catalog: CodexRestoreCatalogResult,
+): CodexNativeRestoreResult {
+  const history: CodexRestoreHistoryResult = {
+    state: "skipped", changed: false, rows: 0, files: 0, ejectedRows: 0,
+    message: "Codex resume history restoration was skipped because catalog restoration failed; repair the catalog and retry.",
+  };
+  return {
+    success: false,
+    message: `${config.message} ${catalog.message} ${history.message}`,
+    ...(config.retained ? { retainedCodexProviderTable: config.retained } : {}),
+    artifacts: { config, catalog, history },
+  };
+}
+
 /**
  * The history preflight refused, so nothing was attempted at all (#4718).
  *
@@ -947,6 +964,7 @@ async function restoreNativeCodexAsyncImpl(
   if (config.state === "failed") return failedConfigRestoreEnvelope(config);
   guardedRestoreWrite(options, () => notifyCatalogPublication({ kind: "native-released", path: journaledCatalogPath }));
   const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, config.restoredJournalCatalog, options);
+  if (catalog.state === "failed") return failedCatalogRestoreEnvelope(config, catalog);
   // Catalog failures are artifact results; a caller-policy refusal must also stop later work.
   guardedRestoreWrite(options, () => {});
   // Re-asked after the config half, because the store can paginate mid-transaction. Deciding
@@ -1000,8 +1018,7 @@ async function restoreNativeCodexAsyncImpl(
   const base = catalog.removed > 0
     ? `${config.message} Catalog restored to ${catalog.kept} native model(s) (dropped ${catalog.removed} proxy-routed).`
     : config.message;
-  const success = catalog.state !== "failed"
-    && history.state !== "failed";
+  const success = history.state !== "failed";
   // A stood-down relabel is not a failure, but it is something the operator has to be told:
   // their existing conversations keep the provider they are tagged with, and nothing will
   // ever change that from this side. Printing only the config half would be the same
@@ -1064,6 +1081,7 @@ function restoreNativeCodexImpl(
   const historyStoodDown = historyStandsDown
     || resolveRestoreHistoryDisposition(options.removeProviderTable).kind === "stand-down";
   const catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, journaledCatalogPath, config.restoredJournalCatalog, options);
+  if (catalog.state === "failed") return failedCatalogRestoreEnvelope(config, catalog);
   guardedRestoreWrite(options, () => {});
   // Design B (loopback) steady state: threads are already tagged openai, so prove the
   // no-op with a readonly probe instead of write-opening a DB the Codex app may hold
@@ -1117,7 +1135,7 @@ function restoreNativeCodexImpl(
     ? `${config.message} Catalog restored to ${catalog.kept} native model(s) (dropped ${catalog.removed} proxy-routed).`
     : config.message;
   return {
-    success: catalog.state !== "failed" && history.state !== "failed",
+    success: history.state !== "failed",
     message: historyStoodDown ? `${message} ${history.message}` : message,
     ...(config.retained ? { retainedCodexProviderTable: config.retained } : {}),
     artifacts: { config, catalog, history },

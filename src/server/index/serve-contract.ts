@@ -1,6 +1,7 @@
 import { hasDesktopForwardingHeaders } from "../../lib/desktop-gui-origin";
 import { hasProxyEvidence } from "../../lib/request-peer-scope";
 import { normalizeProxyAddress } from "../../config/dashboard-trusted-proxy";
+import { isLinkPath } from "../management/link-routes";
 import { isIPv4 } from "node:net";
 import type { Server } from "bun";
 import type { StartServerDeps } from "./startup-warnings";
@@ -38,6 +39,17 @@ export function trustedLoopbackForIngress(
   return peer !== null && isIPv4(peer) && peer.startsWith("127.")
     && !hasProxyEvidence(ingress, peer, admin.declaredProxy, admin.headers)
     && !hasDesktopForwardingHeaders(admin);
+}
+
+export function trustedLoopbackForManagement(
+  ingress: ServerIngress,
+  hostname: string,
+  pathname: string,
+  principal: string | undefined,
+  admin: { peer: string | undefined; headers: Headers; declaredProxy?: OcxConfig["dashboardTrustedProxy"] },
+): boolean {
+  return trustedLoopbackForIngress(ingress, hostname,
+    principal === "admin-token" && isLinkPath(pathname) ? admin : undefined);
 }
 
 /**
