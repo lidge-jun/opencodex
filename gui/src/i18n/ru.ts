@@ -5022,6 +5022,7 @@ export const ru: Record<TKey, string> = {
   "sessions.settingsSubtitle": "Локальная запись по желанию сохраняет незашифрованные промпты, отправленные через OpenCodex, чтобы можно было изучить полный контекст и кэширование промптов.",
   "sessions.storageSummary": "Сессий: {sessions} · {size}",
   "sessions.clearAll": "Очистить всё",
+  "sessions.clearUnsupported": "Записи остались на диске. Остановите этот прокси. В Windows удалите обычные файлы с помощью сборки x64 с той же папкой данных OpenCodex. Сборка x64 пропускает точки повторной обработки. Перед перезапуском проверьте, остались ли записи в session-inspector/sessions.",
   "sessions.settingCapture": "Включить запись сессий",
   "sessions.settingCaptureHint": "Запись сохраняется после перезапуска прокси, пока вы её не отключите.",
   "sessions.settingEnvForced": "Принудительно включено через OPENCODEX_SESSION_INSPECTOR=1.",
