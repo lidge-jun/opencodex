@@ -172,7 +172,7 @@ function recordSidecarOutcome(
     releaseCodexAuthContextProbeLease(context);
     return;
   }
-  recordCodexUpstreamOutcome(config, context.accountId, outcome, meta);
+  recordCodexUpstreamOutcome(config, context.accountId, outcome, { ...meta, transientProbe: context.transientProbe });
 }
 
 export async function resolveFirstUsableOpenAiSidecar(
