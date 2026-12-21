@@ -224,12 +224,16 @@ test("gh environment disables autolaunch only for headless Linux", () => {
   const missing = () => false, present = () => true;
   expect(ghEnvironment({}, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
   expect(ghEnvironment({ DBUS_SESSION_BUS_ADDRESS: "autolaunch:" }, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
-  expect(ghEnvironment({ XDG_RUNTIME_DIR: "/run/user/1" }, "linux", present).DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+  expect(ghEnvironment({ XDG_RUNTIME_DIR: "/run/user/1" }, "linux", present).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/run/user/1/bus");
+  // A bus under a nondefault runtime directory is passed explicitly, since gh may only probe /run/user/<uid>.
+  const customBus = (path: string) => path === "/tmp/rt/bus";
+  expect(ghEnvironment({ XDG_RUNTIME_DIR: "/tmp/rt" }, "linux", customBus, 1000).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/tmp/rt/bus");
   expect(ghEnvironment({ DBUS_SESSION_BUS_ADDRESS: "unix:path=/bus" }, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/bus");
   expect(ghEnvironment({}, "darwin", missing).DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
   // Without XDG_RUNTIME_DIR, the systemd user bus at /run/user/<uid>/bus still counts as a session bus.
   const defaultBus = (path: string) => path === "/run/user/1000/bus";
-  expect(ghEnvironment({}, "linux", defaultBus, 1000).DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+  expect(ghEnvironment({}, "linux", defaultBus, 1000).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/run/user/1000/bus");
+  expect(ghEnvironment({ XDG_RUNTIME_DIR: "/tmp/empty" }, "linux", defaultBus, 1000).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/run/user/1000/bus");
   expect(ghEnvironment({}, "linux", defaultBus, 1001).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
   expect(ghEnvironment({}, "linux", missing, undefined).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
 });
