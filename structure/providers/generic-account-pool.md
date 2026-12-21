@@ -34,7 +34,7 @@ are excluded. `tests/oauth/generic-session-affinity.test.ts` and
 ## Combo sibling probes
 
 Antigravity sibling discovery passes its root/cache authority through `src/oauth/index.ts` to
-generic refresh dispatch. After the account lock is acquired and newer credentials are adopted,
+generic refresh dispatch. `src/oauth/refresh-intent.ts` owns refresh intent and file-lock operations; `src/oauth/store.ts` preserves their public exports. After the account lock is acquired and newer credentials are adopted,
 stale discovery stops before the token request without marking the account for reauthentication.
 A rotation already dispatched still persists its result under the existing credential CAS.
 An independent consumer sharing a discovery-cancelled flight releases its waiter permit before
