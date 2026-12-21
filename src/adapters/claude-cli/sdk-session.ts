@@ -11,6 +11,7 @@ import { commandInvocation } from "../../lib/win-exec";
 import { isStandaloneBinary } from "../../lib/standalone";
 import { modelRecordValue } from "../../reasoning-effort";
 import { modelIdWithoutBracketSuffix } from "../../lib/model-suffix";
+import { isTruncatedStopReason } from "../../responses/truncated-stop-reason";
 import type { IncomingMeta } from "../base";
 import { inspectBatchDispatcher } from "../coding-agent/batch-dispatcher";
 import { killWindowsProcessTree } from "../coding-agent/process-tree";
@@ -91,11 +92,14 @@ export interface PersistentClaudeTurnInput {
   provider: OcxProviderConfig;
   parsed: OcxParsedRequest;
   incoming: IncomingMeta;
-  emit: (event: AdapterEvent) => void;
+  /** Returns the effective client-bound terminal after any adapter validation wrapper ran. */
+  emit: (event: AdapterEvent) => AdapterEvent | void;
   owner: ClaudeResumeOwner;
   bridge: CodeBuddyToolBridge;
   toolBridge?: CodingAgentToolBridgeInput;
   stagedSystemPrompt: string;
+  /** The structured-output wrapper withholds truncated text, so that checkpoint must not be kept. */
+  structuredOutput?: boolean;
   effort?: string;
   autoCompactWindow?: number;
   buildArgs: (
@@ -1113,6 +1117,7 @@ export async function runPersistentClaudeTurn(input: PersistentClaudeTurnInput):
         interruptGraceMs,
         setTimeoutFn,
         clearTimeoutFn,
+        structuredOutput: input.structuredOutput,
         classifyFailure: input.classifyFailure,
         onCliOutputError: input.onCliOutputError,
         allowLiveFallback: mode.kind === "live" && allowLiveFallback,
@@ -1236,10 +1241,12 @@ async function executeTurnOnProcess(ctx: {
   profile: ClaudeCliProfile;
   parsed: OcxParsedRequest;
   incoming: IncomingMeta;
-  emit: (event: AdapterEvent) => void;
+  /** Returns the effective client-bound terminal after any adapter validation wrapper ran. */
+  emit: (event: AdapterEvent) => AdapterEvent | void;
   owner: ClaudeResumeOwner;
   fingerprint: ClaudeSessionFingerprint;
   nonDeveloperMessages: readonly OcxMessage[];
+  structuredOutput?: boolean;
   toolBridge?: CodingAgentToolBridgeInput;
   wireToolNames?: ReadonlySet<string>;
   allowedToolNames?: ReadonlySet<string>;
@@ -1291,9 +1298,9 @@ async function executeTurnOnProcess(ctx: {
     ? state.sawAssistantToolUseStop === true
     : state.sawMessageStop === true;
 
-  const emitOnce = (event: AdapterEvent, cliOutputError?: string, rateLimitResetAt?: number): void => {
+  const emitOnce = (event: AdapterEvent, cliOutputError?: string, rateLimitResetAt?: number): AdapterEvent | undefined => {
     if (event.type === "done" || event.type === "error" || event.type === "incomplete") {
-      if (terminalEmitted) return;
+      if (terminalEmitted) return undefined;
       terminalEmitted = true;
     } else if (
       event.type === "text_delta"
@@ -1308,7 +1315,8 @@ async function executeTurnOnProcess(ctx: {
         ctx.onCliOutputError?.(cliOutputError, rateLimitResetAt);
       } catch { /* observer failure must not drop terminal event */ }
     }
-    emit(event);
+    const delivered = emit(event);
+    return delivered ?? undefined;
   };
 
   if (incoming.abortSignal?.aborted) {
@@ -1559,8 +1567,11 @@ async function executeTurnOnProcess(ctx: {
             const resetAt = diagnostics.rateLimitResetAt ?? state.rateLimitResetAt;
             if (rawEvent.type === "done" || rawEvent.type === "incomplete") {
               const usage = attachClaudeUsageDiagnostics(rawEvent.usage, diagnostics);
-              emitOnce({ ...rawEvent, ...(usage ? { usage } : {}) });
-              finishTurn(rawEvent.type === "done" ? "done" : "incomplete");
+              const delivered = emitOnce({ ...rawEvent, ...(usage ? { usage } : {}) });
+              const withheldTruncation = rawEvent.type === "done"
+                && ctx.structuredOutput === true
+                && isTruncatedStopReason(rawEvent.stopReason);
+              finishTurn(rawEvent.type === "done" && delivered?.type === "done" && !withheldTruncation ? "done" : "incomplete");
               return;
             }
             if (rawEvent.type === "error") {
@@ -1632,13 +1643,13 @@ async function executeTurnOnProcess(ctx: {
               deferredResultDone?.usage ?? state.partialUsage,
               diagnostics,
             );
-            emitOnce({
+            const delivered = emitOnce({
               type: "done",
               stopReason: "tool_use",
               endTurn: false,
               ...(terminalUsage ? { usage: terminalUsage } : {}),
             });
-            finishTurn("tool_use_parked");
+            finishTurn(delivered?.type === "done" ? "tool_use_parked" : "incomplete");
             return;
           }
         } catch (err) {

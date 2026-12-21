@@ -22,6 +22,12 @@ import { parseValidAutoCompactWindow } from "./stream-control";
 import { prepareClaudeReplay, refuseLossyClaudeReplay, runPersistentClaudeTurn, type PersistentClaudeTurnInput, type ClaudePersistentDeps } from "./sdk-session";
 import { claudeTranscriptCapacity, type TranscriptAdmission, waitForTranscriptCapacity } from "./transcript-capacity";
 import { getClaudeReplayHistories } from "./session-pool";
+import {
+  ClaudeStructuredOutputSchemaError,
+  createClaudeStructuredOutputEmitter,
+  prepareClaudeStructuredOutput,
+  type ClaudeStructuredOutputSpec,
+} from "./structured-output";
 export { clearClaudeCliSessionsForTests, retireAllClaudeSessions } from "./session-pool";
 
 // The coding-agent bridge is protocol-level infrastructure shared with CodeBuddy. Its MCP server
@@ -312,6 +318,22 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         emit({ type: "error", message: "Coding-agent turn was aborted before start." });
         return;
       }
+      let structuredOutput: ClaudeStructuredOutputSpec | undefined;
+      try {
+        structuredOutput = prepareClaudeStructuredOutput(parsed);
+      } catch (err) {
+        emit({
+          type: "error",
+          message: err instanceof ClaudeStructuredOutputSchemaError
+            ? err.message
+            : "Claude Code CLI could not validate the requested structured output schema.",
+          status: 400,
+          errorType: "invalid_request_error",
+          code: "structured_output_schema_invalid",
+          retryable: false,
+        });
+        return;
+      }
       const admission = await (deps.usageAdmission ?? checkClaudeUsageAdmission)(parsed.modelId);
       if (admission.state === "exhausted") {
         emit({ type: "error", message: admission.message ?? "Claude subscription usage is exhausted; launches are paused until the reset.", status: 429, errorType: "rate_limit_error", code: "claude_subscription_cooldown", retryable: false });
@@ -357,7 +379,24 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         ? "External tool names in client instructions refer to these exact callable MCP names:\n"
           + JSON.stringify(Object.fromEntries([...bridge.emittedNameMap].map(([cliName, wireName]) => [wireName, cliName])))
         : "";
-      const stagedSystemPrompt = [system, CLAUDE_REPLAY_SYSTEM_PROMPT, ...(toolBridge ? [TOOL_BRIDGE_SYSTEM_PROMPT, toolNames] : [])].filter(Boolean).join("\n\n");
+      const stagedSystemPrompt = [system, CLAUDE_REPLAY_SYSTEM_PROMPT, structuredOutput?.promptGuidance, ...(toolBridge ? [TOOL_BRIDGE_SYSTEM_PROMPT, toolNames] : [])].filter(Boolean).join("\n\n");
+      let replay: ReturnType<typeof prepareClaudeReplay> | undefined;
+      const emitWithLoginHint = withClaudeLoginHint(emit);
+      let deliveredTerminal: Extract<AdapterEvent, { type: "done" | "incomplete" | "error" }> | undefined;
+      const deliverClientEvent = (event: AdapterEvent): void => {
+        if (event.type === "done" || event.type === "incomplete" || event.type === "error") deliveredTerminal = event;
+        replay?.observe?.(event);
+        emitWithLoginHint(event);
+      };
+      const structuredEmit = structuredOutput
+        ? createClaudeStructuredOutputEmitter(structuredOutput, deliverClientEvent)
+        : undefined;
+      const turnEmit = (event: AdapterEvent): AdapterEvent | undefined => {
+        deliveredTerminal = undefined;
+        if (structuredEmit) structuredEmit.emit(event);
+        else deliverClientEvent(event);
+        return deliveredTerminal;
+      };
       const onCliOutputError = (message: string, rateLimitResetAt?: number): void => {
         // The model id is caller input that reaches the CLI verbatim, and the CLI may reflect it
         // inside its own error wording. When the model id itself carries the reset-clock
@@ -384,18 +423,18 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
         emit({ type: "error", message: "Coding-agent turn was aborted before start.", retryable: false });
         return;
       }
-      let replay: ReturnType<typeof prepareClaudeReplay> | undefined;
       if (owner) {
         const autoCompactWindow = parseValidAutoCompactWindow(process.env.CLAUDE_CODE_AUTO_COMPACT_WINDOW);
         const turn: PersistentClaudeTurnInput = {
           provider,
           parsed,
           incoming,
-          emit: withClaudeLoginHint(emit),
+          emit: turnEmit,
           owner,
           bridge,
           ...(toolBridge ? { toolBridge } : {}),
           stagedSystemPrompt,
+          ...(structuredOutput ? { structuredOutput: true } : {}),
           effort: resolveClaudeCliEffort(parsed, provider),
           autoCompactWindow,
           buildArgs: (profile, req, prov, promptFilePath, opts) =>
@@ -415,7 +454,11 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           return;
         }
         if (storage === true) {
-          await runPersistentClaudeTurn(turn);
+          try {
+            await runPersistentClaudeTurn(turn);
+          } finally {
+            structuredEmit?.finish();
+          }
           return;
         }
       }
@@ -448,10 +491,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           provider,
           parsed,
           incoming,
-          emit: withClaudeLoginHint(event => {
-            replay?.observe?.(event);
-            emit(event);
-          }),
+          emit: turnEmit,
           classifyFailure: classifyClaudeFailure,
           onCliOutputError,
           ...(toolBridge ? { toolBridge } : {}),
@@ -461,6 +501,7 @@ export function createClaudeCliAdapter(provider: OcxProviderConfig, deps: Claude
           deps: { ...deps, which: deps.which ?? findClaudeCliBinary },
         });
       } finally {
+        structuredEmit?.finish();
         if (promptDir) await rm(promptDir, { recursive: true, force: true }).catch(() => {});
       }
     },

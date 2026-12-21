@@ -1,5 +1,5 @@
 import { markProxyError } from "../lib/client-error-body";
-import type { OcxConfig, OcxClaudeCodeConfig } from "../types";
+import type { OcxConfig, OcxClaudeCodeConfig, OcxRequestOptions } from "../types";
 import { isAnthropicOutputSchema, satisfiesOpenAiStrictSchema } from "../adapters/anthropic-output-schema";
 import { resolveAlias } from "./alias";
 import { configuredClassifierRoute } from "./classifier-routing";
@@ -105,6 +105,22 @@ export function formatFromOutputConfig(outputConfig: unknown, resolvedModel?: st
     strict: format.schema.type === "object"
       && !Object.hasOwn(format.schema, "anyOf") && !Object.hasOwn(format.schema, "oneOf")
       && satisfiesOpenAiStrictSchema(format.schema, isFineTunedOpenAiTarget(resolvedModel)),
+  };
+}
+
+/**
+ * The raw Messages `json_schema` format when the shared translator cannot represent its schema.
+ * Kept out of the translated body for other destinations; the Claude CLI adapter receives it
+ * process-locally and refuses the request before usage admission or spawn.
+ */
+export function rawMessagesJsonSchemaFormat(outputConfig: unknown): OcxRequestOptions["textFormat"] | undefined {
+  if (!isRec(outputConfig) || !isRec(outputConfig.format)) return undefined;
+  const format = outputConfig.format;
+  if (format.type !== "json_schema") return undefined;
+  return {
+    type: "json_schema",
+    name: "response",
+    ...(isRec(format.schema) ? { schema: format.schema } : {}),
   };
 }
 

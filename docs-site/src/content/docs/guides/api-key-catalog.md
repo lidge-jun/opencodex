@@ -1008,6 +1008,28 @@ without an active conversation owner, and persistent/resumable sessions with `--
   only the client's selected tools (the same bridge CodeBuddy uses). The CLI captures the call and
   the turn ends there; approval, sandboxing, execution and the returned result stay with Codex,
   Pi, or another client. Built-in tools and every other MCP server remain disabled.
+- **Structured output:** Responses `text.format` (`json_schema` and `json_object`) and Messages
+  `output_config.format` are enforced by OpenCodex around the existing Claude CLI route. The
+  supported `json_schema` subset is a root object using `string`, `number`, `boolean`, `integer`,
+  `object`, `array`, `null`, `properties`, `required`, `additionalProperties: false`, `items`,
+  `enum`, `const`, `type`, `title`, `description`; references, composition, unions, bounds,
+  patterns, formats and unsupported keywords are refused before any usage check or CLI launch with
+  `structured_output_schema_invalid`, as are missing schemas (including malformed Messages
+  `output_config.format` objects) and `strict: true` schemas outside the certifiable strict
+  subset. Chat Completions and Anthropic Messages return HTTP 400 for that refusal; Responses
+  returns HTTP 200 with `status: "failed"` and the same error code. `json_object` requires only a
+  plain JSON object. The normalized schema is staged as guidance in the private system prompt
+  (never in arguments, replay input or logs), while final JSON is buffered and validated against
+  the original caller schema (1 MiB, 64 levels, 100,000 values) before release; tool-call events
+  still stream immediately and a tool-use turn is not treated as the final structured answer.
+  Invalid, truncated, oversized, deep or cancelled output is never delivered as success; a
+  completed turn whose final output fails validation ends as `structured_output_not_conforming`.
+  Streaming Responses promotes that refusal to `response.failed` with the terminal-refusal
+  `invalid_prompt` error code and the structured-output message so Codex does not resend it;
+  buffered Responses keeps the reason on `response.incomplete`. Chat Completions and Anthropic
+  Messages return an explicit 502 error with code `structured_output_not_conforming` rather than a
+  finish frame or a retryable overload. Live Claude CLI schema enforcement is not assumed;
+  OpenCodex validates the returned JSON itself.
 - **Subscription limits and paid usage:** OpenCodex checks Anthropic's usage endpoint using
   the CLI's own sign-in. Measured 5-hour, weekly and model-specific exhaustion is cached for at
   most a minute, so a top-up or subscription reset can be detected before the old reset date.
