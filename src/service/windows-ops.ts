@@ -847,25 +847,12 @@ function recoverHeadlessWindowsReinstall(
   throw failure;
 }
 
-/**
- * Whether `ocx service repair` may launch a UAC elevation prompt on Windows.
- *
- * Non-interactive, background (`OCX_SERVICE=1`), SSH, CI, and orchestrated update runs have no
- * local desktop user to answer a UAC dialog, so `Start-Process -Verb RunAs -Wait` hangs forever
- * after the running task has already been stopped. Refuse elevation in those sessions so repair
- * immediately restores and restarts the existing task instead of wedging `ocx update`.
- */
+/** Permit UAC unless an explicit unattended-session signal is present. */
 export function windowsRepairAllowsUac(
   env: NodeJS.ProcessEnv = process.env,
-  stdinIsTTY?: boolean,
+  _stdinIsTTY?: boolean,
 ): boolean {
-  if (env.OCX_UPDATE_NO_UAC === "1" || env.OCX_SERVICE === "1" || env.OCX_UPDATE_ORCHESTRATED_CHILD === "1") {
-    return false;
-  }
-  if (env.CI === "1" || env.CI === "true") return false;
-  if (env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY) return false;
-  const isTTY = arguments.length >= 2 ? stdinIsTTY : process.stdin?.isTTY;
-  return isTTY === true;
+  return !(env.OCX_UPDATE_NO_UAC === "1" || env.CI || env.SSH_CONNECTION || env.SSH_CLIENT || env.SSH_TTY);
 }
 
 /**
@@ -873,7 +860,7 @@ export function windowsRepairAllowsUac(
  *
  * Reuses the fresh-install staging and registration path, so the same ownership and shape
  * validation applies. An access-denied `schtasks /create` escalates through UAC only when
- * interactive UAC is permitted (`windowsRepairAllowsUac()`); non-interactive sessions fail fast
+ * interactive UAC is permitted (`windowsRepairAllowsUac()`); explicitly unattended sessions fail fast
  * so `repairService` can immediately restart the previous task instead of hanging on UAC.
  */
 export async function reregisterWindowsSchedulerTask(

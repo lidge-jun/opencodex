@@ -198,16 +198,18 @@ describe("Windows PATH shadowing detection", () => {
   });
 });
 
-describe("Windows service refresh non-interactive UAC safety and bounded timeout", () => {
-  test("windowsRepairAllowsUac refuses non-interactive, SSH, CI, service, and update sessions", () => {
+describe("Windows service refresh unattended UAC safety", () => {
+  test("windowsRepairAllowsUac denies only explicit unattended signals", () => {
     expect(windowsRepairAllowsUac({}, true)).toBe(true);
-    expect(windowsRepairAllowsUac({}, false)).toBe(false);
-    expect(windowsRepairAllowsUac({}, undefined)).toBe(false);
+    expect(windowsRepairAllowsUac({}, false)).toBe(true);
+    expect(windowsRepairAllowsUac({}, undefined)).toBe(true);
     expect(windowsRepairAllowsUac({ OCX_UPDATE_NO_UAC: "1" }, true)).toBe(false);
-    expect(windowsRepairAllowsUac({ OCX_SERVICE: "1" }, true)).toBe(false);
-    expect(windowsRepairAllowsUac({ OCX_UPDATE_ORCHESTRATED_CHILD: "1" }, true)).toBe(false);
+    expect(windowsRepairAllowsUac({ OCX_SERVICE: "1" }, true)).toBe(true);
+    expect(windowsRepairAllowsUac({ OCX_UPDATE_ORCHESTRATED_CHILD: "1" }, true)).toBe(true);
     expect(windowsRepairAllowsUac({ CI: "true" }, true)).toBe(false);
     expect(windowsRepairAllowsUac({ SSH_CONNECTION: "1.2.3.4 5555 5.6.7.8 22" }, true)).toBe(false);
+    expect(windowsRepairAllowsUac({ SSH_CLIENT: "1" }, true)).toBe(false);
+    expect(windowsRepairAllowsUac({ CI: "anything" }, true)).toBe(false);
     expect(windowsRepairAllowsUac({ SSH_TTY: "/dev/pts/0" }, true)).toBe(false);
   });
 
@@ -266,7 +268,7 @@ describe("Windows service refresh non-interactive UAC safety and bounded timeout
     expect(events).toEqual(["stop", "write-assets", "reregister-denied", "start-existing"]);
   });
 
-  test("Node launcher service refresh bounds child execution with a timeout and sets OCX_UPDATE_NO_UAC on non-interactive Windows", () => {
+  test("Node launcher service refresh closes stdin without a kill timeout", () => {
     const source = readFileSync(repoPath("bin/ocx.mjs"), "utf8");
     const start = source.indexOf("  function refreshBackgroundServiceOrStartDirect()");
     const end = source.indexOf("  let updateLease =", start);
@@ -281,7 +283,7 @@ describe("Windows service refresh non-interactive UAC safety and bounded timeout
       ...guardedUpdateIo({
         spawnSync: (_file: string, args: string[], options: Record<string, unknown>) => {
           calls.push({ args, options });
-          return { status: null, signal: "SIGTERM", error: Object.assign(new Error("timed out"), { code: "ETIMEDOUT" }) };
+          return { status: 1 };
         },
       }),
       homePolicy,
@@ -292,7 +294,7 @@ describe("Windows service refresh non-interactive UAC safety and bounded timeout
       planUpdateRuntimeHandling,
       serviceRefreshArgs: () => ["new", "service", "repair"],
       serviceInstallArgs: () => ["new", "service", "install"],
-      readServiceInstalledFromStatus: () => { throw new Error("must not re-probe install state after timeout"); },
+      readServiceInstalledFromStatus: () => true,
       restartThroughServiceManager: () => "failed",
       probeProxyEndpoint: () => "live",
       startProxyDirectly: () => { throw new Error("must not start a second proxy while endpoint is live"); },
@@ -300,14 +302,15 @@ describe("Windows service refresh non-interactive UAC safety and bounded timeout
       bakePort: 10100,
       bakeHostname: "127.0.0.1",
       console: { log() {}, warn: (line: string) => warnings.push(line), error() {} },
-      process: { platform: "win32", execPath: "node.exe", stdin: { isTTY: false }, env: { OCX_BAKE_PORT: undefined } },
+      process: { platform: "win32", execPath: "node.exe", stdin: { isTTY: false }, env: { OCX_BAKE_PORT: undefined, CI: "true" } },
       unsupervisedRuntimeWarning: () => "unsupervised",
     });
     expect(outcome).toBe("unsettled");
     expect(calls).toHaveLength(1);
-    expect(calls[0]!.options.timeout).toBe(150_000);
+    expect(calls[0]!.options.timeout).toBeUndefined();
     expect(calls[0]!.options.stdio).toEqual(["ignore", "inherit", "inherit"]);
-    expect((calls[0]!.options.env as Record<string, string>).OCX_UPDATE_NO_UAC).toBe("1");
+    expect((calls[0]!.options.env as Record<string, string>).OCX_UPDATE_NO_UAC).toBeUndefined();
+    expect(warnings.some(line => line.includes("elevated terminal"))).toBe(true);
     expect(warnings.some(line => line.includes("already answers on port 10100"))).toBe(true);
   });
 });

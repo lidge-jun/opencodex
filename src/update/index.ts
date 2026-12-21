@@ -823,10 +823,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       process.env.OCX_BAKE_PORT = String(capturedListen.port);
       try {
         const restoreBaseEnv = mutation.controlEnvironment({ ...process.env, OCX_BAKE_PORT: String(capturedListen.port) });
-        const restoreEnv = process.platform === "win32" && (
-          !process.stdin?.isTTY || process.env?.OCX_SERVICE === "1" || process.env?.OCX_UPDATE_ORCHESTRATED_CHILD === "1"
-          || Boolean(process.env?.SSH_CONNECTION || process.env?.SSH_CLIENT || process.env?.SSH_TTY)
-        ) ? { ...restoreBaseEnv, OCX_UPDATE_NO_UAC: "1" } : restoreBaseEnv;
+        const restoreEnv = restoreBaseEnv;
         const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
           stdio: updateChildStdio(), timeout: process.platform === "win32" ? 150_000 : 60_000, windowsHide: true,
           env: restoreEnv,
@@ -893,10 +890,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         if (!homePolicy.serviceAllowed) { await startProxyDirectly(); return; }
         if (!homePolicy.authorizeMutation("service")) { if (homePolicy.authorizeMutation("runtime")) await startProxyDirectly(); return; }
         const recoveryBaseEnv = mutation.controlEnvironment({ ...process.env, OCX_BAKE_PORT: String(capturedListen.port) });
-        const recoveryEnv = process.platform === "win32" && (
-          !process.stdin?.isTTY || process.env?.OCX_SERVICE === "1" || process.env?.OCX_UPDATE_ORCHESTRATED_CHILD === "1"
-          || Boolean(process.env?.SSH_CONNECTION || process.env?.SSH_CLIENT || process.env?.SSH_TTY)
-        ) ? { ...recoveryBaseEnv, OCX_UPDATE_NO_UAC: "1" } : recoveryBaseEnv;
+        const recoveryEnv = recoveryBaseEnv;
         const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
           stdio: updateChildStdio(), timeout: process.platform === "win32" ? 150_000 : 60_000, windowsHide: true,
           env: recoveryEnv,
@@ -1226,7 +1220,6 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
         if (!homePolicy.authorizeMutation("shim")) { restoreOwnStoppedTray(); return 1; }
         const shim = guardedSpawnSync(homePolicy.authorizeMutation, "shim", process.execPath, [postUpdateLauncher, "codex-shim", "install"], {
           stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
-          timeout: 60_000,
           windowsHide: true,
           env: mutation.unprivilegedEnvironment(),
         });
@@ -1240,7 +1233,6 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       if (!homePolicy.authorizeMutation("tray")) { restoreOwnStoppedTray(); return 1; }
       const tray = guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayArgs], {
         stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
-        timeout: 60_000,
         windowsHide: true,
         env: mutation.unprivilegedEnvironment(),
       });
@@ -1318,12 +1310,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           return homePolicy.authorizeMutation("publish") ? undefined : 1;
         }
         const svcStdio = updateChildStdio();
-        const svcTimeoutMs = process.platform === "win32" ? 150_000 : 60_000;
         const svcBaseEnv = mutation.controlEnvironment();
-        const svcEnv = process.platform === "win32" && (
-          !process.stdin?.isTTY || process.env?.OCX_SERVICE === "1" || process.env?.OCX_UPDATE_ORCHESTRATED_CHILD === "1"
-          || Boolean(process.env?.SSH_CONNECTION || process.env?.SSH_CLIENT || process.env?.SSH_TTY)
-        ) ? { ...svcBaseEnv, OCX_UPDATE_NO_UAC: "1" } : svcBaseEnv;
+        const svcEnv = svcBaseEnv;
         if (!homePolicy.authorizeMutation("runtime")) return 1;
         if (!homePolicy.serviceAllowed) return [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
         if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
@@ -1331,13 +1319,8 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           env: svcEnv,
           stdio: svcStdio,
           encoding: svcStdio === "pipe" ? "utf8" : undefined,
-          timeout: svcTimeoutMs,
           windowsHide: true,
         });
-        const svcTimedOut = (svc.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT" || (svc.status === null && Boolean(svc.signal));
-        if (svcTimedOut) {
-          console.warn(`⚠️  Service refresh timed out after ${Math.round(svcTimeoutMs / 1000)}s. Run 'ocx service start' or 'ocx service repair' to check the background service.`);
-        }
         if (!homePolicy.authorizeMutation("runtime")) return 1;
         if (!homePolicy.serviceAllowed) return [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
         if (svcStdio === "pipe") logSpawnOutput("", svc);
@@ -1350,6 +1333,9 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           } catch {
             serviceViable = false;
           }
+        }
+        if (!serviceRefreshed && process.platform === "win32" && (process.env.OCX_UPDATE_NO_UAC === "1" || process.env.CI || process.env.SSH_CONNECTION || process.env.SSH_CLIENT || process.env.SSH_TTY)) {
+          console.warn("⚠️  Service refresh failed without UAC. Run 'ocx service repair' from an elevated terminal (Run as administrator).");
         }
         if (!serviceRefreshed || !serviceViable) {
           // #7043: the manager first. Only a proxy it owns counts as recovered; everything
