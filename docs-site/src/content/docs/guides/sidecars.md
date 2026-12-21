@@ -43,7 +43,7 @@ key in `Authorization: Bearer` that authenticates model requests. With the OpenA
 mode, search uses the selected stored ChatGPT account; an account-qualified model uses only that
 account. OpenCodex never sends the Hub key upstream. The key's provider/model scopes and usage
 attribution still apply. If the selected account is unavailable, search fails without switching to
-another paid search backend, except that a proven routed session under a main-account hard lock can use its configured search backend. On the default loopback listener, use the dedicated admission header and leave the hub key out of Authorization. Direct mode continues to require caller-owned ChatGPT credentials;
+another paid search backend, except that a proven routed session under a main-account hard lock can use its configured search backend. A key scoped only to that backend may run Pool selection to verify the refusal. If selection finds a usable account, search returns the OpenAI scope denial without sending the query. On the default loopback listener, use the dedicated admission header and leave the hub key out of Authorization. Direct mode continues to require caller-owned ChatGPT credentials;
 the dedicated `X-OpenCodex-API-Key` admission header remains supported.
 
 Anthropic search-model calls and their connection-reset retries also consume the logical request's

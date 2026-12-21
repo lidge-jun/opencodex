@@ -178,10 +178,10 @@ describe("hard lock: Codex web search in a routed session", () => {
     expect(hosts).toEqual(["api.exa.ai"]);
   });
 
-  test("a cached main lock does not authorize fallback when another Pool account exists", async () => {
+  test("pool-only exclusion cannot trigger the paid hard-lock fallback", async () => {
     const cfg = config({ apiKeys: [{ id: "principal-a", name: "scoped", key: "ocx_data_" + "s".repeat(40),
       createdAt: "2026-01-01T00:00:00.000Z", allowedProviders: ["gateway", "exa"] }],
-      codexAccounts: [{ id: "other", email: "other@example.test", isMain: false }] } as Partial<OcxConfig>);
+      codexPool: { poolOnly: true }, codexAccounts: [] } as Partial<OcxConfig>);
     expect(await userTurn(cfg, "gateway/routed-a")).toBe(200);
     hosts = [];
     expect((await search(cfg)).status).toBe(403);

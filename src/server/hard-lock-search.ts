@@ -16,7 +16,14 @@ import type { OcxConfig } from "../types";
 import type { DataPlaneAdmission } from "./auth-cors";
 import type { HandleResponsesOptions } from "./responses/core-options";
 import { captureSessionProvenance, sessionSelectionFor } from "./responses/hard-lock-session-provenance";
-import { handleAlphaSearchSidecarFallback, resolveAlphaSearchSidecar } from "../web-search/alpha-search";
+import { alphaSearchBackendScopeDenial, handleAlphaSearchSidecarFallback, resolveAlphaSearchSidecar } from "../web-search/alpha-search";
+
+export function mayVerifySearchHardLock(req: Request, config: OcxConfig, body: unknown, admission?: DataPlaneAdmission): boolean {
+  const backend = resolveAlphaSearchSidecar(config);
+  if (backend.status !== "ready" || alphaSearchBackendScopeDenial(config, admission, body, backend.sidecar)) return false;
+  const provenance = captureSessionProvenance(req, config, { ...(admission ? { admission } : {}) } as HandleResponsesOptions, body);
+  return sessionSelectionFor(provenance, config, "own").kind === "routed";
+}
 
 export async function hardLockSearchAlternative(
   req: Request,

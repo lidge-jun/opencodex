@@ -1,4 +1,3 @@
-import { getMainAccountHardLockStatus } from "../codex/main-account-hard-lock";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { CodexAccountRouteUnavailableError, codexAccountFetch } from "../codex/account-egress-runtime";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
@@ -28,7 +27,7 @@ import {
   CodexPoolAuthenticationError,
   CodexThreadAffinityExpiredError,
 } from "../codex/auth-context";
-import { hardLockSearchAlternative } from "./hard-lock-search";
+import { hardLockSearchAlternative, mayVerifySearchHardLock } from "./hard-lock-search";
 import { codexAccountNamespaceForModel } from "../codex/account-namespace-match";
 import { NATIVE_RESERVE_MODEL } from "../codex/catalog/native-models";
 import { isCodexReserveRequestEligible } from "../codex/loopback-target";
@@ -155,20 +154,18 @@ export async function handleSearch(
     return handleAlphaSearchSidecarFallback(body, config, req.signal, logCtx, admission);
   }
 
+  let openAiDenial: Response | undefined;
   if (!accountNamespace) {
     // The canonical OpenAI candidate and requested model are known before Pool selection.
-    // Denied searches must not refresh credentials or claim a quota recovery probe.
+    // A backend-only routed session may run selection to prove a hard-lock refusal.
+    // If selection succeeds, release its probe and return the original OpenAI denial.
     const searchModel = typeof model === "string" && model.trim() ? model : undefined;
     const denial = admissionScopeDenial(config, admission, searchModel, {
       providerName: candidates[0]!.providerName, modelId: searchModel,
     });
     if (denial) {
-      if (candidates[0]?.accountMode === "pool" && !(config.codexAccounts ?? []).some(account => !account.isMain)
-          && getMainAccountHardLockStatus(config).state === "blocked") {
-        const alternative = await hardLockSearchAlternative(req, config, body, logCtx, admission, false);
-        if (alternative) return alternative;
-      }
-      return denial;
+      if (candidates[0]?.accountMode !== "pool" || !mayVerifySearchHardLock(req, config, body, admission)) return denial;
+      openAiDenial = denial;
     }
   }
 
@@ -180,6 +177,10 @@ export async function handleSearch(
       admission,
       beginCodexAccountSelection: codexAccountSelectionForTurn(turnAdmissionLease),
     });
+    if (openAiDenial) {
+      upstream?.releaseProbeLease?.();
+      return openAiDenial;
+    }
     if (!upstream) {
       return formatErrorResponse(
         401,
@@ -198,6 +199,7 @@ export async function handleSearch(
       const alternative = await hardLockSearchAlternative(req, config, body, logCtx, admission, exactAccount !== undefined);
       if (alternative) return alternative;
     }
+    if (openAiDenial) return openAiDenial;
     if (err instanceof CodexAccountCooldownError) {
       return cooldownErrorResponse(err, Date.now(), accountNamespace);
     }
