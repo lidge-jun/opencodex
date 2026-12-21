@@ -5,8 +5,6 @@
     "src/codex/catalog/bundled.ts",
     "src/codex/catalog/metadata.ts",
     "src/codex/catalog/parsing.ts",
-    "src/codex/inject/config-write-section.ts",
-    "src/codex/journal.ts",
     "src/oauth/anthropic-model-quota.ts",
     "src/oauth/anthropic-routing.ts",
     "src/oauth/devin.ts",
