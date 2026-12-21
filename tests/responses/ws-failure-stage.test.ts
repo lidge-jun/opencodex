@@ -225,7 +225,8 @@ describe("closedBeforeTerminalMessage", () => {
   test("leaves the oversized-frame guidance intact ahead of the stage", () => {
     const message = closedBeforeTerminalMessage({ code: 1009, reason: "Message Too Big" }, stage());
     expect(message).toMatch(/rejected the request frame as too large \(close 1009 Message Too Big\)/);
-    expect(message).toContain("must use the HTTP SSE transport [cause=");
+    expect(message).toContain("reduce the request size or use HTTP SSE [cause=");
+    expect(message).not.toContain("16777216");
   });
 
   test("omits the stage entirely when none is supplied", () => {
