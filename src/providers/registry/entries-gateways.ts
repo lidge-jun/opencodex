@@ -652,12 +652,13 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     liveModels: true,
     apiKeyValidation: "unknown",
     preserveCustomDestination: true,
-    defaultModel: "openai/gpt-5.6-terra",
+    defaultModel: "openai/gpt-6.2-sol",
     models: [
-      "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-6", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
+      "openai/gpt-6.2-sol", "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-6", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
       "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3",
     ],
     modelContextWindows: {
+      "openai/gpt-6.2-sol": 1_050_000,
       "openai/gpt-5.6-terra": 1_050_000,
       "openai/gpt-6.1-terra": 1_050_000,
       "anthropic/claude-sonnet-5-6": 1_000_000,
@@ -670,6 +671,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     // moonshot/kimi-k3 has no output cap here: /v1/models gives it no `outputMax` and its
     // docs-json sets no maximum for max_tokens, so there is no published value to seed.
     modelMaxOutputTokens: {
+      "openai/gpt-6.2-sol": 128_000,
       "openai/gpt-5.6-terra": 128_000,
       "openai/gpt-6.1-terra": 128_000,
       "anthropic/claude-sonnet-5-6": 128_000,
@@ -679,6 +681,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
       "z-ai/glm-5.3-flash": 131_072,
     },
     modelInputModalities: {
+      "openai/gpt-6.2-sol": ["text", "image"],
       "openai/gpt-5.6-terra": ["text", "image"],
       "openai/gpt-6.1-terra": ["text", "image"],
       "anthropic/claude-sonnet-5-6": ["text", "image"],

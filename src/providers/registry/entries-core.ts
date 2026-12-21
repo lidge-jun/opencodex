@@ -615,7 +615,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     oauthId: "orcarouter-oauth",
     featured: true,
     allowBaseUrlOverride: true,
-    defaultModel: "openai/gpt-5.5",
+    defaultModel: "openai/gpt-6.2-sol",
     models: ORCAROUTER_MODELS,
     liveModels: true,
     modelDiscovery: ORCAROUTER_MODEL_DISCOVERY,
@@ -1211,7 +1211,7 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     // Standard sponsor under SPONSORS.md (agreement signed 2026-09-07). Pins the row in the
     // picker and adds the chip; nothing about routing or defaults changes.
     sponsor: { tier: "standard", url: "https://www.orcarouter.ai/?utm_source=opencodex&utm_medium=readme" },
-    defaultModel: "openai/gpt-5.5",
+    defaultModel: "openai/gpt-6.2-sol",
     models: ORCAROUTER_MODELS,
     liveModels: true,
     modelDiscovery: ORCAROUTER_MODEL_DISCOVERY,
@@ -1244,9 +1244,10 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     // streams, and GET /v1/models returns the per-API-key allowed catalog in the
     // OpenAI list shape, so live model discovery narrows to what the key can use.
     id: "bizrouter", label: "BizRouter", adapter: "openai-chat", baseUrl: "https://api.bizrouter.ai/v1",
-    authKind: "key", dashboardUrl: "https://bizrouter.ai/settings/keys",
-    defaultModel: "openai/gpt-5.6-sol",
-    models: ["openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"],
+    authKind: "key", dashboardUrl: "https://bizrouter.ai/settings/keys", preserveCustomDestination: true,
+    defaultModel: "openai/gpt-6.2-sol",
+    modelWireDefaults: { "openai/gpt-6.2-sol": "openai-responses" },
+    models: ["openai/gpt-6.2-sol", "openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"],
     note: "Korean enterprise LLM gateway. Per-key allowed models are discovered live from /v1/models. Full catalog: https://bizrouter.ai/models",
   },
   { id: "groq", label: "Groq", adapter: "openai-chat", baseUrl: "https://api.groq.com/openai/v1", authKind: "key", featured: true, dashboardUrl: "https://console.groq.com/keys" },

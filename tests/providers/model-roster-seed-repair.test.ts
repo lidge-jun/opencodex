@@ -22,6 +22,48 @@ import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 const PREVIEW = "MiniMax-M3.1-Flash";
 
 describe.each([
+  ["orcarouter", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+  ["orcarouter-oauth", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+  ["aimlapi", "https://api.aimlapi.com/v1", "openai/gpt-5.6-terra", ["openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash", "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3"]],
+  ["bizrouter", "https://api.bizrouter.ai/v1", "openai/gpt-5.6-sol", ["openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"]],
+])("%s saved GPT roster upgrade", (provider, baseUrl, oldDefault, oldModels) => {
+  const make = (url = baseUrl, models = oldModels, model = oldDefault) => ({ providers: {
+    [provider]: { adapter: "openai-chat", baseUrl: url, defaultModel: model, models: [...models] },
+  } } as unknown as OcxConfig);
+  test("refreshes the untouched roster and migrates its old default", () => {
+    const first = projectStartupConfigRepairs(make());
+    expect(first.config.providers[provider]!.models).toContain("openai/gpt-6.2-sol");
+    expect(first.config.providers[provider]!.defaultModel).toBe("openai/gpt-6.2-sol");
+    expect(projectStartupConfigRepairs(structuredClone(first.config)).changed).toBe(false);
+  });
+  test("keeps custom destinations and model lists", () => {
+    expect(projectStartupConfigRepairs(make("https://other.example/v1")).changed).toBe(false);
+    expect(projectStartupConfigRepairs(make(baseUrl, [...oldModels, "custom"])).changed).toBe(false);
+    const customAdapter = make();
+    customAdapter.providers[provider]!.adapter = "openai-responses";
+    expect(projectStartupConfigRepairs(customAdapter).changed).toBe(false);
+  });
+  test("keeps a custom default while upgrading an untouched roster", () => {
+    expect(projectStartupConfigRepairs(make(baseUrl, oldModels, "custom")).config.providers[provider]!.defaultModel).toBe("custom");
+  });
+  test("upgrades the old default when a custom list already contains the new model", () => {
+    const models = [...oldModels, "custom", "openai/gpt-6.2-sol"];
+    const row = projectStartupConfigRepairs(make(baseUrl, models)).config.providers[provider]!;
+    expect(row.defaultModel).toBe("openai/gpt-6.2-sol");
+    expect(row.models).toEqual(models);
+  });
+  test("fills missing model metadata without replacing explicit metadata", () => {
+    const config = make();
+    config.providers[provider]!.modelInputModalities = { [oldDefault]: ["text"] };
+    const row = projectStartupConfigRepairs(config).config.providers[provider]!;
+    expect(row.modelInputModalities?.["openai/gpt-6.2-sol"]).toEqual(["text", "image"]);
+    const customized = make();
+    customized.providers[provider]!.modelInputModalities = { "openai/gpt-6.2-sol": ["text"] };
+    expect(projectStartupConfigRepairs(customized).config.providers[provider]!.modelInputModalities?.["openai/gpt-6.2-sol"]).toEqual(["text"]);
+  });
+});
+
+describe.each([
   ["openai-apikey", "openai-responses", "https://api.openai.com/v1", "gpt-5.5"],
   ["tokenlab", "openai-chat", "https://api.tokenlab.sh/v1", "gpt-5.6-terra"],
 ])("%s verified default upgrade", (provider, adapter, baseUrl, oldDefault) => {

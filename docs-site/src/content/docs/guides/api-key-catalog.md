@@ -271,7 +271,7 @@ is an OpenAI-compatible gateway at `https://api.aimlapi.com/v1`. Create an [API 
 then select **AI/ML API** in `ocx init` or the dashboard's **Add provider** picker, or run
 `ocx provider add aimlapi`. Provide the key directly or as `${AIMLAPI_API_KEY}`.
 The preset uses Chat Completions and preserves vendor-prefixed model IDs, such as
-`openai/gpt-5.6-terra` (the default). Live discovery filters the public `GET /v1/models` catalog
+`openai/gpt-6.2-sol` (the default). Live discovery filters the public `GET /v1/models` catalog
 to Chat Completions entries. The public catalog cannot validate API keys.
 Requests to the preset destination carry the `X-AIMLAPI-Source` attribution header. It is removed
 when the preset is configured with another origin.
@@ -381,7 +381,7 @@ models while filtering out image, video, speech, embedding and rerank entries. V
 default to OpenAI Responses for Codex and tool-calling compatibility; other models route through
 OpenAI Chat Completions, and explicit per-model `modelAdapters` entries still override the default.
 
-On upgrade, a saved CometAPI row on the canonical destination with the previous `gpt-6.1-sol` default moves to `gpt-6.2-sol` when its saved model list includes the new default. The same rule upgrades the old `gpt-5.5` OpenAI API and `gpt-5.6-terra` TokenLab defaults to `gpt-6.2-sol`. Other defaults and custom destinations remain unchanged.
+On upgrade, a saved CometAPI row on the canonical destination with the previous `gpt-6.1-sol` default moves to `gpt-6.2-sol` when its saved model list includes the new default. The same rule upgrades the old `gpt-5.5` OpenAI API and `gpt-5.6-terra` TokenLab defaults to `gpt-6.2-sol`. OrcaRouter (API and OAuth), AI/ML API and BizRouter similarly upgrade their old defaults to `openai/gpt-6.2-sol` when that model is in the saved list; an untouched previous seed gains it automatically. BizRouter uses Responses for this model on its canonical destination and now preserves a custom destination instead of retargeting it to BizRouter. Other defaults and custom destinations are not migrated.
 
 **[NodeHelix](https://nodehelix.io)** is a pay-as-you-go AI inference gateway operated by PT
 Trifidia Cipta Korpora with prepaid IDR billing via QRIS and Virtual Account. Create an

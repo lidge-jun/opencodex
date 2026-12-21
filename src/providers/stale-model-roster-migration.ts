@@ -136,6 +136,20 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
     inputModalities: ANTHROPIC_MODEL_INPUT_MODALITIES,
     destinationBaseUrls: ["https://api.anthropic.com"],
   })),
+  ...([
+    ["orcarouter", "https://api.orcarouter.ai/v1", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+    ["orcarouter-oauth", "https://api.orcarouter.ai/v1", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+    ["aimlapi", "https://api.aimlapi.com/v1", ["openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash", "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3"]],
+    ["bizrouter", "https://api.bizrouter.ai/v1", ["openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"]],
+  ] as const).map(([provider, destination, from]) => ({
+    provider, from,
+    // 261222: AI/ML also lists Claude Sonnet 5.6, seeded ahead of 5.5. No other row here seeds 5.5.
+    to: ["openai/gpt-6.2-sol", ...from.flatMap(id => id === "anthropic/claude-sonnet-5-5" ? ["anthropic/claude-sonnet-5-6", id] : [id])],
+    destinationBaseUrls: [destination],
+    contextWindows: { "openai/gpt-6.2-sol": 1_050_000, "anthropic/claude-sonnet-5-6": 1_000_000 },
+    maxOutputTokens: { "openai/gpt-6.2-sol": 128_000, "anthropic/claude-sonnet-5-6": 128_000 },
+    inputModalities: { "openai/gpt-6.2-sol": ["text", "image"], "anthropic/claude-sonnet-5-6": ["text", "image"] },
+  })),
   {
     provider: "neuralwatt",
     from: [
@@ -344,6 +358,10 @@ export function projectStaleModelRosters(
     ["cometapi", "gpt-6.1-sol", "gpt-6.2-sol", "https://api.cometapi.com/v1"],
     ["openai-apikey", "gpt-5.5", "gpt-6.2-sol", "https://api.openai.com/v1"],
     ["tokenlab", "gpt-5.6-terra", "gpt-6.2-sol", "https://api.tokenlab.sh/v1"],
+    ["orcarouter", "openai/gpt-5.5", "openai/gpt-6.2-sol", "https://api.orcarouter.ai/v1"],
+    ["orcarouter-oauth", "openai/gpt-5.5", "openai/gpt-6.2-sol", "https://api.orcarouter.ai/v1"],
+    ["aimlapi", "openai/gpt-5.6-terra", "openai/gpt-6.2-sol", "https://api.aimlapi.com/v1"],
+    ["bizrouter", "openai/gpt-5.6-sol", "openai/gpt-6.2-sol", "https://api.bizrouter.ai/v1"],
   ] as const) {
     const saved = config.providers?.[provider];
     const registry = PROVIDER_REGISTRY.find(row => row.id === provider);

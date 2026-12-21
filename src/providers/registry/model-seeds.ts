@@ -1240,6 +1240,7 @@ export const ORCAROUTER_MODEL_DISCOVERY: ProviderModelDiscoverySpec = {
 // selectors from the picker. `orcarouter/auto` is intentionally retained here even though the
 // public catalog did not enumerate it at the latest verification (2026-09-07).
 export const ORCAROUTER_MODELS = [
+  "openai/gpt-6.2-sol",
   "openai/gpt-5.5",
   "anthropic/claude-opus-4.8",
   "google/gemini-3.5-flash",

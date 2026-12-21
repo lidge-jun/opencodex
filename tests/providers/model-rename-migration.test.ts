@@ -523,6 +523,24 @@ describe("model rename startup persistence", () => {
   }
 
   test.each([
+    ["orcarouter", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+    ["orcarouter-oauth", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+    ["aimlapi", "https://api.aimlapi.com/v1", "openai/gpt-5.6-terra", ["openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash", "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3"]],
+    ["bizrouter", "https://api.bizrouter.ai/v1", "openai/gpt-5.6-sol", ["openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"]],
+  ])("persists the %s roster and default upgrade", (provider, baseUrl, oldDefault, models) => {
+    isolate("ocx-gpt-roster-");
+    const live = { port: 10100, defaultProvider: provider, providers: { [provider]: {
+      adapter: "openai-chat", baseUrl, apiKey: "fixture-key", defaultModel: oldDefault, models: [...models],
+    } } } as unknown as OcxConfig;
+    saveConfig(live);
+    runModelRenameStartupMigration(live);
+    const saved = loadConfig().providers[provider]!;
+    expect(saved.defaultModel).toBe("openai/gpt-6.2-sol");
+    expect(saved.models).toContain("openai/gpt-6.2-sol");
+    expect(runModelRenameStartupMigration(live).providers[provider]!.defaultModel).toBe("openai/gpt-6.2-sol");
+  });
+
+  test.each([
     ["openai-apikey", "openai-responses", "https://api.openai.com/v1", "gpt-5.5"],
     ["tokenlab", "openai-chat", "https://api.tokenlab.sh/v1", "gpt-5.6-terra"],
   ])("persists the %s default upgrade", (provider, adapter, baseUrl, oldDefault) => {
