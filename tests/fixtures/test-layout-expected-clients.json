@@ -192,6 +192,7 @@
   "link-status-projection.test.ts": "clients",
   "link-store.test.ts": "clients",
   "link-supervisor-one-route-identity.test.ts": "clients",
+  "link-supervisor-churn-eviction.test.ts": "clients",
   "link-supervisor.test.ts": "clients",
   "link-traffic-child-status.test.ts": "clients",
   "link-traffic.test.ts": "clients",
