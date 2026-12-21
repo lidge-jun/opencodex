@@ -24,6 +24,7 @@ let mainAccountIdentityGeneration = 0;
 let observedMainQuotaIdentityKey: string | undefined;
 const mainQuotaCredentialKey = randomBytes(32);
 let mainQuotaCredential: { bearerHmac: Buffer; writer: MainQuotaWriter; login: object; observedEpoch: number } | undefined;
+let pendingRefreshLogin: { bearerHmac: Buffer; accountId: string; login: object; epoch: number } | undefined;
 let mainQuotaCredentialGeneration = 0;
 let mainDecisionCredentialUsable = true;
 // Advisory-only generation for the decision row and its writers. It follows every core credential
@@ -68,6 +69,7 @@ export function observeMainQuotaIdentity(accountId: string): void {
   mainDecisionCredentialUsable = true;
   mainAccountIdentityGeneration += 1;
   mainQuotaCredential = undefined;
+  pendingRefreshLogin = undefined;
   mainQuotaCredentialGeneration += 1;
   mainDecisionGeneration += 1;
   publishMainDecisionRoster(true);
@@ -94,13 +96,26 @@ export function noteCommittedMainRefresh(previousToken: string | undefined, prev
   const login = previous && previousId === nextId && previousToken && matchesMainQuotaCredential(previousToken, previousId)
     && !mainCredentialChangedSince(previous.observedEpoch) ? previous.login : undefined;
   advanceCodexCredentialMutationEpoch();
-  observeOwnedMainCredential(nextToken, nextId, login);
+  // Do not observe the new bearer here: the quota credential generation advances only when an
+  // owned read observes it. Carry the login to that observation instead.
+  pendingRefreshLogin = login && nextToken ? { bearerHmac: createHmac("sha256", mainQuotaCredentialKey).update(nextToken).digest(),
+    accountId: nextId, login, epoch: codexCredentialMutationEpoch() } : undefined;
 }
 
-function observeOwnedMainCredential(accessToken: string, accountId: string, refreshedLogin?: object): MainQuotaWriter | undefined {
+/** The login a committed same-account refresh carries until its new bearer is observed. */
+function liveRefreshLogin(): object | undefined {
+  const pending = pendingRefreshLogin;
+  return pending && !mainCredentialChangedSince(pending.epoch) ? pending.login : undefined;
+}
+
+function observeOwnedMainCredential(accessToken: string, accountId: string): MainQuotaWriter | undefined {
   const writer = captureMainQuotaWriter(accountId);
   if (!accessToken || !writer) return undefined;
   const bearerHmac = createHmac("sha256", mainQuotaCredentialKey).update(accessToken).digest();
+  const pending = pendingRefreshLogin;
+  const refreshedLogin = pending && pending.accountId === accountId && timingSafeEqual(bearerHmac, pending.bearerHmac)
+    ? liveRefreshLogin() : undefined;
+  if (pending && (refreshedLogin || !timingSafeEqual(bearerHmac, pending.bearerHmac))) pendingRefreshLogin = undefined;
   const previous = mainQuotaCredential;
   const sameBearer = previous && isMainQuotaWriterLive(previous.writer) && timingSafeEqual(bearerHmac, previous.bearerHmac);
   if (!sameBearer) { mainQuotaCredentialGeneration += 1; mainDecisionGeneration += 1; }
@@ -171,8 +186,10 @@ export function isMainHealthDispatchLive(dispatch: MainQuotaDispatch): boolean {
 }
 
 export function isMainSearchQuotaLoginLive(dispatch: MainQuotaDispatch): boolean {
+  if (!dispatch.login || !isMainQuotaWriterLive(dispatch.writer)) return false;
+  if (dispatch.login === liveRefreshLogin()) return true;
   return !!mainQuotaCredential && dispatch.login === mainQuotaCredential.login
-    && isMainQuotaWriterLive(dispatch.writer) && !mainCredentialChangedSince(mainQuotaCredential.observedEpoch);
+    && !mainCredentialChangedSince(mainQuotaCredential.observedEpoch);
 }
 
 export function isMainQuotaDispatchLive(dispatch: MainQuotaDispatch): boolean {
@@ -214,6 +231,7 @@ export function clearMainAccountInfoCache(): void {
   observeMainHardLockOverrideIdentity(undefined);
   mainAccountIdentityGeneration += 1;
   mainQuotaCredential = undefined;
+  pendingRefreshLogin = undefined;
   mainQuotaCredentialGeneration += 1;
   mainDecisionGeneration += 1;
   publishMainDecisionRoster();
