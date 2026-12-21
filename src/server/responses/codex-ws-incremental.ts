@@ -66,8 +66,6 @@ export function codexWsCallerKey(principal: string | undefined): string | undefi
 }
 export type IncrementalPlan = { session: object; caller: string; frameText: string; fullFrameText: string; fullBytes: number; sentBytes: number;
   delta: boolean; envelope: string; items: string[]; retainable: boolean };
-/** True while any socket holds an acknowledged prefix, so an oversized create could still shrink to a delta. */
-export function codexWsIncrementalHasRetainedState(): boolean { return states.size > 0; }
 // The planner is an optimization only: a failure (for example a RangeError from deeply nested
 // items) must forget that socket's prefix and fall back to a full frame, never escape into the
 // caller after the session was reserved, where it would leave the pooled socket busy.
