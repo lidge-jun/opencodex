@@ -116,6 +116,34 @@ describe("CometAPI provider", () => {
   test("keeps a same-named custom destination instead of retargeting it", () => {
     const custom = config({ baseUrl: "https://relay.example.test/v1" });
     expect(routeModel(custom, "cometapi/custom-model").provider.baseUrl).toBe("https://relay.example.test/v1");
+    expect(resolveWireProtocolOverride("cometapi", "gpt-6.2-sol", custom.providers.cometapi!, "responses").adapter)
+      .toBe("openai-chat");
+  });
+
+  test("preserves GPT Responses routing when the CometAPI preset is saved under another name", () => {
+    const renamed = { ...providerConfigSeed(entry()), apiKey: "test-key" };
+    for (const inbound of ["responses", "chat", "anthropic"] as const) {
+      expect(resolveWireProtocolOverride("comet-work", "gpt-6.2-sol", renamed, inbound).adapter)
+        .toBe("openai-responses");
+      expect(resolveWireProtocolOverride("comet-work", "deepseek-v4.1-flash", renamed, inbound).adapter)
+        .toBe("openai-chat");
+    }
+    expect(
+      resolveWireProtocolOverride(
+        "comet-work",
+        "gpt-6.2-sol",
+        { ...renamed, modelAdapters: { "gpt-6.2-sol": "openai-chat" } },
+        "responses",
+      ).adapter,
+    ).toBe("openai-chat");
+    expect(
+      resolveWireProtocolOverride(
+        "comet-work",
+        "gpt-6.2-sol",
+        { ...renamed, baseUrl: "https://relay.example.test/v1" },
+        "responses",
+      ).adapter,
+    ).toBe("openai-chat");
   });
 
   test("lists only chat models from the authenticated live catalog", async () => {
