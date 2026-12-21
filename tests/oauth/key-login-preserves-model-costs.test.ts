@@ -1,7 +1,72 @@
 import { describe, expect, test } from "bun:test";
-import { mergeKeyLoginProviderRow, providerConfigFromKeyLoginProvider } from "../../src/oauth/login-cli";
+import { keyLoginDestinationConflict, mergeKeyLoginProviderRow, providerConfigFromKeyLoginProvider } from "../../src/oauth/login-cli";
 import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import type { OcxProviderConfig } from "../../src/types";
+
+describe("key login preserves a custom destination and disabled state", () => {
+  test("allows a key rotation on the built-in destination", () => {
+    expect(keyLoginDestinationConflict("subq", {
+      adapter: "openai-responses",
+      baseUrl: "https://api.subq.ai/v1/",
+      apiKey: "sk-old",
+      authMode: "key",
+    })).toBeUndefined();
+  });
+
+  test("refuses a conflicting same-named destination and ignores providers without the guard", () => {
+    expect(keyLoginDestinationConflict("subq", {
+      adapter: "openai-chat",
+      baseUrl: "https://relay.example.test/v1",
+      apiKey: "sk-relay",
+      authMode: "key",
+    })).toContain("already configured with a different destination");
+    expect(keyLoginDestinationConflict("umans", {
+      adapter: "anthropic",
+      baseUrl: "https://relay.example.test",
+      apiKey: "sk-relay",
+      authMode: "key",
+    })).toBeUndefined();
+    expect(keyLoginDestinationConflict("subq", undefined)).toBeUndefined();
+  });
+
+  test("allows key rotation for a saved destination alias that differs only by adapter", () => {
+    expect(keyLoginDestinationConflict("volcengine-coding-plan", {
+      adapter: "openai-chat",
+      baseUrl: "https://ark.cn-beijing.volces.com/api/coding/v3/",
+      apiKey: "sk-old",
+      authMode: "key",
+    })).toBeUndefined();
+    expect(keyLoginDestinationConflict("volcengine-coding-plan", {
+      adapter: "openai-chat",
+      baseUrl: "https://relay.example.test/api/coding/v3",
+      apiKey: "sk-old",
+      authMode: "key",
+    })).toContain("already configured with a different destination");
+  });
+
+  test("preserves disabled true across a credential update and invents nothing when absent", () => {
+    const replacement = providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.umans, "sk-rotated");
+    const merged = mergeKeyLoginProviderRow(replacement, {
+      ...replacement,
+      apiKey: "sk-old",
+      disabled: true,
+    });
+    expect(merged.disabled).toBe(true);
+    expect(merged.apiKey).toBe("sk-rotated");
+    expect(mergeKeyLoginProviderRow(replacement, undefined)).not.toHaveProperty("disabled");
+  });
+
+  test("preserves explicit per-model wire choices across a credential update", () => {
+    const replacement = providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.umans, "sk-rotated");
+    const merged = mergeKeyLoginProviderRow(replacement, {
+      ...replacement,
+      apiKey: "sk-old",
+      modelAdapters: { "umans-coder": "openai-chat" },
+    });
+    expect(merged.modelAdapters).toEqual({ "umans-coder": "openai-chat" });
+    expect(mergeKeyLoginProviderRow(replacement, undefined)).not.toHaveProperty("modelAdapters");
+  });
+});
 
 describe("key login preserves user-configured price overlays", () => {
   test("rotating the API key carries modelCosts onto the replacement row", () => {
