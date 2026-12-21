@@ -279,6 +279,12 @@ response exceed the disk limit even after compression, they stay in memory only.
 
 ### Filtering request logs
 
+For Codex requests, the reasoning column labels the client's initial `disabled` effort as
+**Persistent**. Hover over the label to see the recorded value. A later change appears as a
+separate step, such as **Persistent → high**. This identifies the requested mode and does
+not confirm how the provider ran the request. An outbound `disabled` value alone can also
+come from a provider mapping.
+
 In **Logs**, open a Codex login request and check **Basic information → Daybreak Blue request** alongside the served model. A saved chat preference does not prove that the client requested Blue on this turn. The row explains whether the incoming request omitted Blue, selected Standard, lacked a confirmed eligible account, stopped before dispatch, or lost the selection before transmission. After a Blue send, only the response can confirm Blue, report standard, omit confirmation, or report conflicting values. HTTP 200 alone and older records without this field cannot establish which program ran.
 
 To request Blue, use the Daybreak alias or send `access_programs.cyber=daybreak_blue` with a supported base model. For a concrete model, Pool filters accounts by the confirmed grant for that exact model before applying its normal preferences. A retry must meet the same requirement. Direct and pinned routes keep their credential restrictions.

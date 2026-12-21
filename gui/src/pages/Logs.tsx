@@ -1475,7 +1475,7 @@ function LogDetailDialog({
                   const attemptBilling = attemptCost?.kind === "value" ? attemptCost.estimate.billing : undefined;
                   const decodeRate = attempt.displayMetrics?.decodeTokPerSecond;
                   const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
-                  const attemptReasoning = reasoningEffortDisplay(attempt, t);
+                  const attemptReasoning = reasoningEffortDisplay(attempt, t, detail);
                   // A credit-billed attempt has no token allocation, so its resolved token key
                   // explains nothing about the amount; only a token-priced leg names one.
                   const matched = attemptCost?.kind === "value" && !attemptCost.estimate.billing
