@@ -133,7 +133,7 @@ import {
 import { mayRebindAffinityForQuota } from "./routing/cache-affinity";
 import {
   clearAllManualPreferences,
-  consumeManualPreference,
+  consumeManualPreference, currentManualSelectionRevision,
   forgetManualPreference,
   forgetRoutingPreferencesOutside,
   forgetRuntimeActiveCodexAccount,
@@ -859,6 +859,21 @@ export function previewCodexAccountForRequest(
   return active;
 }
 
+/** Read-only Pool choice for fallback authorization. Undefined means a mutable decision would be required. */
+export function previewCodexHardLockSelection(
+  threadId: string | null, config: OcxConfig, now: number, quotaScope: CodexQuotaScope | undefined,
+  options: CodexAccountUsabilityOptions, lineage?: CodexThreadLineage,
+): string | null | undefined {
+  const pin = pinnedCodexAccountId(config);
+  if (pin !== undefined && codexAccountPinDrainReason(config, pin, options, now) !== undefined) return undefined;
+  const affinity = (threadId && getThreadAffinity(threadId, quotaScope))
+    || (lineage?.legacyConversationKey && getThreadAffinity(lineage.legacyConversationKey, quotaScope));
+  if (affinity && (isThreadAffinityExpired(affinity, now) || isTransientOnlyAffinityBlock(config, affinity, now, quotaScope, options))) {
+    return undefined;
+  }
+  return previewCodexAccountForRequest(threadId, config, now, quotaScope, options, undefined, lineage);
+}
+
 export function resolveCodexAccountForThreadDetailed(
   threadId: string | null,
   config: OcxConfig,
@@ -1306,7 +1321,9 @@ export function recordCodexUpstreamOutcome(
     noteCodexFailureWindowOutcome(config, accountId, false, now, meta);
     // The operator's one-shot is spent by a dispatch that actually worked, and only by that.
     // A failed lookup leaves it unspent so the intent survives the failure.
-    consumeManualPreference(accountId, codexPoolKeyForScope(quotaScope));
+    if (meta.manualSelectionRevision === undefined || meta.manualSelectionRevision === currentManualSelectionRevision()) {
+      consumeManualPreference(accountId, codexPoolKeyForScope(quotaScope));
+    }
     const scopedProbe = meta.probeQuotaScope
       ? scopedHealthFor(accountId, meta.probeQuotaScope)
       : undefined;
