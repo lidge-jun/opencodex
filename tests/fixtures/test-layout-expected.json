@@ -1150,6 +1150,7 @@
   "update-home-launcher.test.ts": "update",
   "update-home-recovery.test.ts": "update",
   "update-home-worker.test.ts": "update",
+  "update-job-release-notes.test.ts": "update",
   "update-job-supervised-restart.test.ts": "update",
   "update-job.test.ts": "update",
   "update-managed-release.test.ts": "update",

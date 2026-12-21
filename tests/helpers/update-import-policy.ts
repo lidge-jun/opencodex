@@ -206,7 +206,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { defaultWorkerTrayHandoff } from \"./job-update-tray\";",
     "import { spawnWorkerPinnedStart } from \"./job-pinned-start\";",
     "import { spawnBindProbe, strictBindProbeScript } from \"./bind-probe\";",
-    "import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from \"./teardown-handover\";"
+    "import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from \"./teardown-handover\";",
+    // #9626 moved persisted job text into a pure leaf; it opens no process, file or network capability.
+    "import { isKnownNpmErrorCode, isKnownPosixSyscall, RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from \"./job-text\";"
   ],
   // #8911: a read-only accessor of the launch context the Node launcher bound at startup;
   // it opens no process, file or network capability and only selects update guidance.
