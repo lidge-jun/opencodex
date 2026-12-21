@@ -323,7 +323,7 @@
       "tier": 3,
       "title": "Streaming Health And WebSocket",
       "scope": "Heartbeat and stall deadlines, plus the opt-in WebSocket transport.",
-      "documents": ["src/server/"]
+      "documents": ["src/server/", "src/lib/sse-idle-keepalive.ts"]
     },
     {
       "path": "transports/inventory.md",
