@@ -13,7 +13,7 @@ const user = { type: "message", role: "user", content: [{ type: "input_text", te
 
 function wire(provider: OcxProviderConfig, model: string, effort: string, flagged: boolean): { input: Array<{ role?: string; content: Array<{ text: string }> }>; reasoning?: { effort?: string } } {
   const parsed = parseRequest({ model, input: [system, user], reasoning: { effort } });
-  if (flagged) parsed._claudePersistentInstructions = true;
+  if (flagged) parsed._anthropicInbound = true;
   const adapter = withTestTranslatorBudget(createResponsesPassthroughAdapter(provider));
   return JSON.parse(adapter.buildRequest(parsed).body);
 }
