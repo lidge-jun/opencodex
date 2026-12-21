@@ -10,11 +10,11 @@ import { nextQuotaQueryDelay } from "./quota-query-backoff";
 import { noteMainAccountActivity } from "./main-account-external-usage";
 import { codexAccountPriorityFailbackEnabled } from "./account-priority";
 import { isValidDateTimestampMs, type PoolQuotaWriter } from "./quota-types";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { callerIsCooledPoolAccount } from "./caller-cooled-account";
 import {
   CodexCredentialGenerationConflictError, CodexCredentialRefreshLockTimeoutError,
   CodexCredentialRefreshBusyError, CodexCredentialRefreshStaleError,
-  getCodexAccountCredential, getValidCodexToken, capturePoolQuotaWriter,
+  getValidCodexToken, capturePoolQuotaWriter,
   isCodexAccountGenerationLive, readCodexAccountRecord,
 } from "./account-store";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "./account-runtime-state";
@@ -33,7 +33,7 @@ import { waitForMainAccountPolicyBinding } from "./main-account-policy-wait";
 import {
   codexQuotaScopeForModel, getCodexQuotaHealthSnapshot, releaseCodexQuotaProbeLease,
   releaseCodexQuotaScopeProbeLease, tryAcquireCodexQuotaProbeLease, tryAcquireCodexQuotaScopeProbeLease,
-  pickAlternateCodexAccount, resolveCodexAccountForThreadDetailed,
+  pickAlternateCodexAccount, previewCodexHardLockSelection, resolveCodexAccountForThreadDetailed,
   type CodexAffinityDecision, type CodexThreadResolution, type TransientProbeGrant,
 } from "./routing";
 // The half-open TRANSIENT-HOLD lease (#4701). Not the quota-cooldown probe lease imported from
@@ -65,7 +65,7 @@ import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
 import { isolateCodexPoolAccountHeaders } from "./forward-transport-headers";
 import { captureConfigGeneration } from "../lib/state-store-sweeper";
-import { extractAccountId, extractEmail } from "../oauth/chatgpt";
+import { extractAccountId } from "../oauth/chatgpt";
 import { resolveMainAccountHardLockThresholds, getMainAccountHardLockStatus, isMainAccountHardLockEnabled, signalMainHardLockRecheck } from "./main-account-hard-lock";
 import {
   captureMainAccountIdentityGeneration, captureMainQuotaWriter, captureMainQuotaDispatch,
@@ -74,7 +74,7 @@ import {
 } from "./main-account-cache";
 import { CODEX_RESERVE_HELPER_UNSUPPORTED_MESSAGE, isCodexReserveHelperUnsupported, isCodexReserveRequestEligible } from "./loopback-target";
 import type { DataPlaneAdmission } from "../server/auth-cors";
-import { getMainReserveAuthorization, isMainReserveAuthorizationLive, nativeUserIdClaims, type MainReserveAuthorization } from "./reserve-availability";
+import { getMainReserveAuthorization, isMainReserveAuthorizationLive, type MainReserveAuthorization } from "./reserve-availability";
 import { UpstreamRetryEvidenceError } from "../lib/upstream-retry";
 import { CODEX_MAIN_DUPLICATE_ACTION, codexCollisionIdentityMatchesAny, configuredCodexMainDuplicate, type CodexCollisionIdentity } from "./collision-identity";
 import { AgentAssertionUnsupportedError, authorizationCredential, hasAgentAssertionAuthorization } from "../lib/authorization-scheme";
@@ -699,10 +699,11 @@ export function createCodexAuthDispatchGuard(
 
 function assertMainAccountPolicy(
   config: Pick<OcxConfig, "codexMainAccountHardLock" | "codexMainAccountHardLockThresholds" | "creditCodexAccountIds" | "codexUseRemainingQuotaAccountIds"> | undefined,
+  mode: "dispatch" | "preview" = "dispatch",
 ): void {
   if (config) {
     const status = getMainAccountHardLockStatus(config);
-    signalMainHardLockRecheck(status);
+    if (mode === "dispatch") signalMainHardLockRecheck(status);
     if (status.state === "blocked") throw new CodexMainAccountHardLockError(status.resetAt, status.thresholds, {
       windows: status.windows.filter(window => window.state === "blocked"),
       mode: providerCodexAccountMode("openai", (config as Partial<OcxConfig>).providers?.openai) === "pool" ? "pool" : "direct", recheck: "not-needed",
@@ -713,55 +714,7 @@ function assertMainAccountPolicy(
   }
   // Only an admitted request is opencodex's own use of the main account. Counting a refused one
   // would hide outside usage from the warning exactly while the lock is holding.
-  noteMainAccountActivity();
-}
-
-/** Constant-time digest comparison so bearer bytes never drive branch timing. */
-function sameCredentialMaterial(a: string, b: string): boolean {
-  return timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
-}
-
-/**
- * The early-cooldown caller-main fallback must not resurrect the subscription that is cooling
- * down. Fail closed on ambiguity: an unreadable caller identity cannot be distinguished from the
- * cooled account. A distinct workspace account id is always safe; an exact materialized
- * bearer + account tuple marks the same subscription. Beyond that, the stable native user id is
- * the strongest available evidence: it survives an email change and a token rotation, and it
- * separates members who share one workspace account id even when neither credential carries an
- * email. Email remains the fallback when no comparable user id exists on both sides. Coexisting
- * personal/business registrations with the same email and account id over-deny during the
- * cooldown — the safe direction.
- */
-function callerIsCooledPoolAccount(headers: Headers, config: OcxConfig, accountId: string): boolean {
-  const bearer = authorizationCredential(headers);
-  if (!bearer) return true;
-  const callerAccountId = headers.get("chatgpt-account-id") ?? extractAccountId(undefined, bearer);
-  if (callerAccountId === undefined) return true;
-  if (accountId === MAIN_CODEX_ACCOUNT_ID) {
-    // No physical-main read to identify the caller: the observed-main equality tag suffices.
-    return callerMatchesObservedMain(headers);
-  }
-  const stored = getCodexAccountCredential(accountId);
-  const entry = config.codexAccounts?.find(account => account.id === accountId);
-  const cooledAccountId = stored?.chatgptAccountId || entry?.chatgptAccountId;
-  if (!cooledAccountId) return true;
-  if (cooledAccountId !== callerAccountId) return false;
-  if (stored?.accessToken && sameCredentialMaterial(bearer, stored.accessToken)) return true;
-  // Same namespace on both sides, never `sub`: this is the ChatGPT per-user identity the reserve
-  // path already trusts. A credential whose own two encodings of it disagree cannot identify
-  // anyone, so it fails closed even when the disagreement is on the stored side.
-  const callerUser = nativeUserIdClaims(bearer);
-  const cooledUser = stored?.accessToken
-    ? nativeUserIdClaims(stored.accessToken)
-    : { userId: undefined, conflict: false };
-  if (callerUser.conflict || cooledUser.conflict) return true;
-  if (callerUser.userId !== undefined && cooledUser.userId !== undefined) {
-    return callerUser.userId === cooledUser.userId;
-  }
-  const callerEmail = extractEmail(undefined, bearer)?.trim().toLowerCase() || undefined;
-  const cooledEmail = entry?.email?.trim().toLowerCase() || undefined;
-  if (callerEmail !== undefined && cooledEmail !== undefined) return callerEmail === cooledEmail;
-  return true;
+  if (mode === "dispatch") noteMainAccountActivity();
 }
 
 /**
@@ -909,6 +862,8 @@ export function shouldMarkAccountNeedsReauthForCodexAuthFailure(cause: unknown):
 }
 
 export interface ResolveCodexAuthContextOptions {
+  /** Run Pool selection only to establish a policy refusal for fallback-only Search. */
+  verifyPoolHardLockOnly?: boolean;
   serviceTier?: string;
   admission?: Pick<DataPlaneAdmission, "source">;
   /** Live policy owner when the routing config is a caller-specific replay snapshot. */
@@ -1031,6 +986,7 @@ export async function resolveCodexAuthContext(
     const policy = options.codexAuthPolicy ?? config;
     const hardLock = error instanceof CodexMainAccountHardLockError;
     if (!hardLock && !(error instanceof CodexMainAccountCreditsOffError && codexAccountUsesCreditsAfterLimit(policy, MAIN_CODEX_ACCOUNT_ID))) throw error;
+    if (options.verifyPoolHardLockOnly) throw error;
     const { refreshMainPolicyBeforeRefusal } = await import("./auth-api/main-hard-lock-refusal-read");
     const outcome = await refreshMainPolicyBeforeRefusal(config, policy, hardLock ? { kind: "hard-lock", error, mode } : { kind: "credits-off" }, options.signal, callerOwnedMainRefusal(headers, mode, options));
     if (outcome === "recheck-policy") { assertMainAccountPolicy(policy); throw error; }
@@ -1320,7 +1276,7 @@ async function resolveCodexAuthContextUnannotated(
   try {
     // A fileless login can change identity even while its previous expiry observation is usable.
     // The selector discovers it before identity-bound quota or hard-lock policy; dispatch still revalidates it.
-    if (selectionAdmission && !nativeMainReadsForbidden && !options.isMainAccountTokenLive
+    if (selectionAdmission && !options.verifyPoolHardLockOnly && !nativeMainReadsForbidden && !options.isMainAccountTokenLive
       && !poolOnlyApplies
       && (fixedAccountId === undefined || fixedAccountId === MAIN_CODEX_ACCOUNT_ID)
       && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
@@ -1414,6 +1370,13 @@ async function resolveCodexAuthContextUnannotated(
     // routing inspect it. Selectors arriving after the fence skip reconciliation
     // and may still route to non-main pool accounts without touching switch state.
     if (reserve && !nativeMainReadsForbidden && !selectionAdmission) throw new CodexMainProfileDrainingError();
+    if (options.verifyPoolHardLockOnly) {
+      if (!poolOnlyApplies && !nativeMainReadsForbidden && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)) {
+        const selected = previewCodexHardLockSelection(affinityKey ?? null, config, Date.now(), quotaScope, selectionOptions, lineage);
+        if (selected === null || selected === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy, "preview");
+      }
+      throw new CodexPoolAuthenticationError("Pool selection did not prove a hard-lock refusal");
+    }
     // Annotated, not inferred. The two literals below carry neither `affinity` nor
     // `transientProbe`, so an inferred union makes `"k" in resolution` widen those reads to
     // `unknown` and a discriminant narrowing fail outright. Contextually typing every branch to

@@ -1,3 +1,4 @@
+import { isTransientOnlyAffinityBlock } from "./routing/transient-affinity-block";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import { clearIdleWindowSteering, pickIdleWindowAccount } from "./routing/idle-window";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
@@ -133,7 +134,7 @@ import {
 import { mayRebindAffinityForQuota } from "./routing/cache-affinity";
 import {
   clearAllManualPreferences,
-  consumeManualPreference,
+  consumeManualPreference, currentManualSelectionRevision,
   forgetManualPreference,
   forgetRoutingPreferencesOutside,
   forgetRuntimeActiveCodexAccount,
@@ -299,24 +300,6 @@ export function reconcileCodexRoutingHealth(context: GenerationContext): number 
  * capacity-first QUOTA routing; it says nothing about how a failure should be attributed, and
  * an operator who prefers capacity-first has not asked for three 503s to cost them a prefix.
  */
-function isTransientOnlyAffinityBlock(
-  config: OcxConfig,
-  entry: ThreadAffinityEntry,
-  now: number,
-  quotaScope?: CodexQuotaScope,
-  selectionOptions?: CodexAccountUsabilityOptions,
-): boolean {
-  if (!isThreadAffinityGenerationLive(entry)) return false;
-  if (hasUnrecoveredCodexQuotaRefusal(entry.accountId, quotaScope)) return false;
-  if (isCodexAccountPaused(config, entry.accountId)) return false;
-  if (isCodexAccountRotationExcluded(config, entry.accountId, now, selectionOptions)) return false;
-  if (!isCodexAccountUsable(config, entry.accountId, selectionOptions)) return false;
-  if (getCodexQuotaHealthSnapshot(entry.accountId, quotaScope, now) !== null) return false;
-  if (isCodexQuotaAvoided(entry.accountId, quotaScope, now)) return false;
-  return shouldFailover(config, entry.accountId, now)
-    || isCodexAccountSoftAvoided(entry.accountId, now)
-    || isCodexPoolRefreshCooling(entry.accountId, now);
-}
 
 /**
  * Is every pin this thread holds on the failing account past its hold window?
@@ -859,6 +842,21 @@ export function previewCodexAccountForRequest(
   return active;
 }
 
+/** Read-only Pool choice for fallback authorization. Undefined means a mutable decision would be required. */
+export function previewCodexHardLockSelection(
+  threadId: string | null, config: OcxConfig, now: number, quotaScope: CodexQuotaScope | undefined,
+  options: CodexAccountUsabilityOptions, lineage?: CodexThreadLineage,
+): string | null | undefined {
+  const pin = pinnedCodexAccountId(config);
+  if (pin !== undefined && codexAccountPinDrainReason(config, pin, options, now) !== undefined) return undefined;
+  const affinity = (threadId && getThreadAffinity(threadId, quotaScope))
+    || (lineage?.legacyConversationKey && getThreadAffinity(lineage.legacyConversationKey, quotaScope));
+  if (affinity && (isThreadAffinityExpired(affinity, now) || isTransientOnlyAffinityBlock(config, affinity, now, quotaScope, options))) {
+    return undefined;
+  }
+  return previewCodexAccountForRequest(threadId, config, now, quotaScope, options, undefined, lineage);
+}
+
 export function resolveCodexAccountForThreadDetailed(
   threadId: string | null,
   config: OcxConfig,
@@ -1306,7 +1304,9 @@ export function recordCodexUpstreamOutcome(
     noteCodexFailureWindowOutcome(config, accountId, false, now, meta);
     // The operator's one-shot is spent by a dispatch that actually worked, and only by that.
     // A failed lookup leaves it unspent so the intent survives the failure.
-    consumeManualPreference(accountId, codexPoolKeyForScope(quotaScope));
+    if (meta.manualSelectionRevision === undefined || meta.manualSelectionRevision === currentManualSelectionRevision()) {
+      consumeManualPreference(accountId, codexPoolKeyForScope(quotaScope));
+    }
     const scopedProbe = meta.probeQuotaScope
       ? scopedHealthFor(accountId, meta.probeQuotaScope)
       : undefined;

@@ -33,6 +33,10 @@ Además de ChatGPT y Claude, hay tres backends de búsqueda adicionales. Todos r
 
 ## Sidecar de búsqueda web
 
+En los listeners que validan credenciales de plano de datos, `POST /v1/alpha/search` acepta la clave de OpenCodex en `Authorization` como `Authorization: Bearer`. En modo Pool usa la cuenta de ChatGPT almacenada y seleccionada; un modelo que indica una cuenta usa solo esa cuenta. La clave del Hub nunca se envía al proveedor y se aplican sus límites de proveedor y modelo. Una sesión enrutada y comprobada, bloqueada por el hard lock de la cuenta principal, puede usar el backend de búsqueda configurado. Si una clave solo permite ese backend, la selección de Pool puede comprobar el bloqueo sin obtener credenciales ni enviar una solicitud a OpenAI.
+
+El listener loopback predeterminado no valida claves de admisión: `X-OpenCodex-API-Key` no aplica sus límites allí y enviar la clave del Hub como bearer al relay de ChatGPT devuelve 401. En listeners que sí validan claves, usa el encabezado dedicado para separar la clave del Hub de una credencial de ChatGPT propia. Las búsquedas sin cuenta explícita en modo Direct requieren credenciales de ChatGPT propias; un modelo con cuenta explícita usa la cuenta almacenada indicada incluso en modo Direct.
+
 Cuando un cliente de Responses solicita `web_search` o `web_search_preview` alojado para un modelo enrutado sin paso, opencodex:
 
 1. **Sustituye** la herramienta alojada `web_search` por una función sintética `web_search(query)` que el modelo enrutado puede invocar. Conserva las opciones originales para la llamada al sidecar.
