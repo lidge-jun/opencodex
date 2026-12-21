@@ -1589,6 +1589,7 @@ export const ko: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "{value} ms 후 응답 헤더를 기다리다 시간이 초과되었습니다",
   "logs.failureDetail.connectTimeout": "공급자 연결이 {value} ms 후 시간 초과되었습니다",
   "logs.failureDetail.connectFailed": "공급자에 연결할 수 없습니다",
+  "logs.failureDetail.connectionReset": "공급자가 응답하기 전에 연결이 재설정되었습니다",
   "logs.failureDetail.clientClosed": "클라이언트가 요청을 닫았습니다",
   "logs.failureDetail.bodyStall": "응답 본문이 {value} ms 동안 멈췄습니다",
   "logs.failureDetail.bodyOverflow": "응답 본문이 {value} 바이트를 초과했습니다",

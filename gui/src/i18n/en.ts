@@ -1610,6 +1610,7 @@ export const en = {
   "logs.failureDetail.headerTimeoutAfter": "Timed out waiting for response headers after {value} ms",
   "logs.failureDetail.connectTimeout": "Connecting to the provider timed out after {value} ms",
   "logs.failureDetail.connectFailed": "Could not connect to the provider",
+  "logs.failureDetail.connectionReset": "The connection was reset before the provider responded",
   "logs.failureDetail.clientClosed": "The client closed the request",
   "logs.failureDetail.bodyStall": "The response body stalled for {value} ms",
   "logs.failureDetail.bodyOverflow": "The response body exceeded {value} bytes",

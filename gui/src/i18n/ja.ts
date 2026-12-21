@@ -1491,6 +1491,7 @@ export const ja: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "{value} ms 後にレスポンスヘッダーの待機がタイムアウトしました",
   "logs.failureDetail.connectTimeout": "プロバイダーへの接続が {value} ms 後にタイムアウトしました",
   "logs.failureDetail.connectFailed": "プロバイダーに接続できませんでした",
+  "logs.failureDetail.connectionReset": "プロバイダーが応答する前に接続がリセットされました",
   "logs.failureDetail.clientClosed": "クライアントがリクエストを閉じました",
   "logs.failureDetail.bodyStall": "レスポンス本文が {value} ms 停止しました",
   "logs.failureDetail.bodyOverflow": "レスポンス本文が {value} バイトを超えました",

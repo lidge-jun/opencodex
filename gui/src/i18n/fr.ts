@@ -1591,6 +1591,7 @@ export const fr: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "Délai dépassé en attendant les en-têtes de réponse après {value} ms",
   "logs.failureDetail.connectTimeout": "La connexion au fournisseur a expiré après {value} ms",
   "logs.failureDetail.connectFailed": "Impossible de se connecter au fournisseur",
+  "logs.failureDetail.connectionReset": "La connexion a été réinitialisée avant la réponse du fournisseur",
   "logs.failureDetail.clientClosed": "Le client a fermé la requête",
   "logs.failureDetail.bodyStall": "Le corps de la réponse est resté bloqué pendant {value} ms",
   "logs.failureDetail.bodyOverflow": "Le corps de la réponse a dépassé {value} octets",

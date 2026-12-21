@@ -1567,6 +1567,7 @@ export const ru: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "Истекло время ожидания заголовков ответа через {value} мс",
   "logs.failureDetail.connectTimeout": "Подключение к провайдеру истекло через {value} мс",
   "logs.failureDetail.connectFailed": "Не удалось подключиться к провайдеру",
+  "logs.failureDetail.connectionReset": "Соединение было сброшено до ответа провайдера",
   "logs.failureDetail.clientClosed": "Клиент закрыл запрос",
   "logs.failureDetail.bodyStall": "Тело ответа простаивало {value} мс",
   "logs.failureDetail.bodyOverflow": "Тело ответа превысило {value} байт",

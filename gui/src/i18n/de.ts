@@ -1550,6 +1550,7 @@ export const de: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "Zeitüberschreitung beim Warten auf Antwort-Header nach {value} ms",
   "logs.failureDetail.connectTimeout": "Verbindung zum Anbieter nach {value} ms abgelaufen",
   "logs.failureDetail.connectFailed": "Verbindung zum Anbieter nicht möglich",
+  "logs.failureDetail.connectionReset": "Die Verbindung wurde zurückgesetzt, bevor der Anbieter geantwortet hat",
   "logs.failureDetail.clientClosed": "Der Client hat die Anfrage geschlossen",
   "logs.failureDetail.bodyStall": "Der Antwortinhalt ist {value} ms lang stehen geblieben",
   "logs.failureDetail.bodyOverflow": "Der Antwortinhalt hat {value} Bytes überschritten",

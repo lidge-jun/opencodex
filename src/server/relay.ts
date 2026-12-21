@@ -14,7 +14,8 @@ import { redactSecretString } from "../lib/redact";
 import { isTranslatorBudgetExceededError } from "../lib/translator-budget";
 import { ExplicitBodyStallError } from "../lib/response-body-inactivity";
 import { carryPacedStream, pacedQueuingStrategy } from "../lib/paced-stream";
-import { carryReplayRefusal, isReplayRefusalResponse } from "../lib/upstream-retry";
+import { carryReplayRefusal } from "../lib/upstream-retry";
+import { recordSyntheticReplayRefusal } from "./request-log-failure-detail";
 import { isUsageDebugEnabled } from "../usage/debug";
 import { ESTIMATED_USAGE_HEADER } from "./responses/estimated-usage";
 import {
@@ -974,11 +975,7 @@ export function responseWithDeferredRequestLog(
   addLog: (entry: RequestLogEntry) => void = addRequestLog,
   inspectionSource?: string,
 ): Response {
-  // A synthetic 429 is a transport verdict, not evidence that the provider declined the turn.
-  if (isReplayRefusalResponse(response)) {
-    logCtx.causeHint = "transport-ambiguous";
-    logCtx.terminalSource = "synthetic";
-  }
+  recordSyntheticReplayRefusal(logCtx, response);
   const contentType = response.headers.get("content-type")?.toLowerCase() ?? "";
   if (isUsageDebugEnabled() && !logCtx.usageDebugContentType && contentType) {
     logCtx.usageDebugContentType = contentType;

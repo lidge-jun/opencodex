@@ -1562,6 +1562,7 @@ export const zh: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "等待响应头 {value} 毫秒后超时",
   "logs.failureDetail.connectTimeout": "连接提供方在 {value} 毫秒后超时",
   "logs.failureDetail.connectFailed": "无法连接到提供方",
+  "logs.failureDetail.connectionReset": "连接在提供方响应之前被重置",
   "logs.failureDetail.clientClosed": "客户端关闭了请求",
   "logs.failureDetail.bodyStall": "响应正文停滞了 {value} 毫秒",
   "logs.failureDetail.bodyOverflow": "响应正文超过了 {value} 字节",

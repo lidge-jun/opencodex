@@ -1597,6 +1597,7 @@ export const es = {
   "logs.failureDetail.headerTimeoutAfter": "Se agotó el tiempo de espera de los encabezados de respuesta tras {value} ms",
   "logs.failureDetail.connectTimeout": "Se agotó el tiempo de conexión con el proveedor tras {value} ms",
   "logs.failureDetail.connectFailed": "No se pudo conectar con el proveedor",
+  "logs.failureDetail.connectionReset": "La conexión se interrumpió antes de que el proveedor respondiera",
   "logs.failureDetail.clientClosed": "El cliente cerró la solicitud",
   "logs.failureDetail.bodyStall": "El cuerpo de la respuesta se detuvo durante {value} ms",
   "logs.failureDetail.bodyOverflow": "El cuerpo de la respuesta superó {value} bytes",

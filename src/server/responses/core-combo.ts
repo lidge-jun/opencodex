@@ -5,7 +5,7 @@ import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surf
 import { comboLogLabel, comboTargetLogLabel } from "../../combos/resolve";
 import { targetSpeedTiersForCombo } from "../../combos/speed";
 import { clientFacingModelLabel, clientFacingModelText } from "../../lib/error-destination";
-import { carryLocalFailureState, projectLocalModelRefusalLog, upstreamErrorIsLocal } from "../request-log-failure-detail";
+import { carryLocalFailureState, projectLocalModelRefusalLog, recordSyntheticReplayRefusal, upstreamErrorIsLocal } from "../request-log-failure-detail";
 import { carryProxyErrorContext, hasProxyErrorMessage, isPausedTurn, isProxyQuotaExhaustion, markProxyError, rememberPausedTurn } from "../../lib/client-error-body";
 import { isXaiPrivacyModeRefusal } from "../../providers/xai-privacy-mode";
 import { classifyUpstreamCondition } from "../../lib/upstream-condition";
@@ -170,7 +170,7 @@ import {
   streamingIncompleteResponse,
 } from "./context-overflow";
 import { mandatoryResponsesReasoningReplayUnavailable } from "./core-replay";
-import { carryReplayRefusalToClient, isReplayRefusalCode, isReplayRefusalResponse, settleOperatorReplacement, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
+import { carryReplayRefusalToClient, isReplayRefusalCode, settleOperatorReplacement, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
@@ -1673,11 +1673,8 @@ export async function executeComboResponses(
     );
     const visionDescriptionRefused = isComboVisionDescriptionRefusal(failure.response);
     if (visionDescriptionRefused) visionRejectedTargets.add(targetKey(pick.target));
-    const replayRefusal = isReplayRefusalResponse(failure.response);
+    const replayRefusal = recordSyntheticReplayRefusal(childLog, failure.response);
     if (replayRefusal) {
-      // Numeric 429 is a client replay policy here, not an upstream quota observation.
-      childLog.causeHint = "transport-ambiguous";
-      childLog.terminalSource = "synthetic";
       childLog.errorCode = isReplayRefusalCode(failure.upstreamCode) ? failure.upstreamCode : UPSTREAM_RESET_REPLAY_REFUSED_CODE;
       if (!sealedCredentialRefusals.has(attempt)) attempt.errorCode = childLog.errorCode;
     }

@@ -1573,6 +1573,7 @@ export const vi: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "Hết thời gian chờ tiêu đề phản hồi sau {value} ms",
   "logs.failureDetail.connectTimeout": "Kết nối tới nhà cung cấp đã hết thời gian sau {value} ms",
   "logs.failureDetail.connectFailed": "Không thể kết nối tới nhà cung cấp",
+  "logs.failureDetail.connectionReset": "Kết nối bị đặt lại trước khi nhà cung cấp phản hồi",
   "logs.failureDetail.clientClosed": "Máy khách đã đóng yêu cầu",
   "logs.failureDetail.bodyStall": "Nội dung phản hồi bị dừng trong {value} ms",
   "logs.failureDetail.bodyOverflow": "Nội dung phản hồi vượt quá {value} byte",

@@ -1605,6 +1605,7 @@ export const pt: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "Tempo esgotado aguardando os cabeçalhos da resposta após {value} ms",
   "logs.failureDetail.connectTimeout": "A conexão com o provedor expirou após {value} ms",
   "logs.failureDetail.connectFailed": "Não foi possível conectar ao provedor",
+  "logs.failureDetail.connectionReset": "A conexão foi redefinida antes de o provedor responder",
   "logs.failureDetail.clientClosed": "O cliente fechou a solicitação",
   "logs.failureDetail.bodyStall": "O corpo da resposta ficou parado por {value} ms",
   "logs.failureDetail.bodyOverflow": "O corpo da resposta excedeu {value} bytes",

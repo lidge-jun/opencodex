@@ -2,6 +2,7 @@ import { upstreamValidationIssues, type ValidationIssue } from "../lib/upstream-
 import { isDeveloperRoleRejection } from "../lib/developer-role-rejection";
 import { clientFacingModelText, errorDestinationText, providerErrorDestinationLabel } from "../lib/error-destination";
 import { knownModelIdentity } from "../lib/model-identity";
+import { isReplayRefusalResponse, replayRefusalDetail } from "../lib/upstream-retry";
 /**
  * Proxy-authored failure detail for request logs.
  *
@@ -40,6 +41,24 @@ export function recordLocalFailureDetail(
 /** True when the context's upstreamError is proxy text; the final row then carries no upstream evidence. */
 export function upstreamErrorIsLocal(logCtx: object): boolean {
   return localOnly.has(logCtx);
+}
+
+/**
+ * Record a replay refusal this process synthesized. Its 429 is a transport verdict, not a provider
+ * rate limit. The row also names what ended the exchange when the transport saw it; an unknown cause
+ * adds no detail. Returns false, writing nothing, for any other response, so a refusal code read from
+ * an upstream body never becomes a cause this process did not observe.
+ */
+export function recordSyntheticReplayRefusal(
+  logCtx: Pick<import("./request-log").RequestLogContext, "causeHint" | "terminalSource" | "failureDetail">,
+  response: Response,
+): boolean {
+  if (!isReplayRefusalResponse(response)) return false;
+  logCtx.causeHint = "transport-ambiguous";
+  logCtx.terminalSource = "synthetic";
+  const detail = replayRefusalDetail(response);
+  if (detail) logCtx.failureDetail = detail;
+  return true;
 }
 
 /** One attempt's local verdict on a reused context: the proxy-text mark and the detail recorded with it. */

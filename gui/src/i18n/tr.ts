@@ -1594,6 +1594,7 @@ export const tr: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "{value} ms sonra yanıt başlıkları beklenirken zaman aşımı oluştu",
   "logs.failureDetail.connectTimeout": "Sağlayıcıya bağlantı {value} ms sonra zaman aşımına uğradı",
   "logs.failureDetail.connectFailed": "Sağlayıcıya bağlanılamadı",
+  "logs.failureDetail.connectionReset": "Sağlayıcı yanıt vermeden önce bağlantı sıfırlandı",
   "logs.failureDetail.clientClosed": "İstemci isteği kapattı",
   "logs.failureDetail.bodyStall": "Yanıt gövdesi {value} ms boyunca durdu",
   "logs.failureDetail.bodyOverflow": "Yanıt gövdesi {value} baytı aştı",

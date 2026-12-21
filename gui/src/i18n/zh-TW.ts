@@ -1295,6 +1295,7 @@ export const zhTW: Record<TKey, string> = {
   "logs.failureDetail.headerTimeoutAfter": "等待回應標頭 {value} 毫秒後逾時",
   "logs.failureDetail.connectTimeout": "連線至供應商在 {value} 毫秒後逾時",
   "logs.failureDetail.connectFailed": "無法連線至供應商",
+  "logs.failureDetail.connectionReset": "連線在供應商回應之前遭到重設",
   "logs.failureDetail.clientClosed": "用戶端關閉了請求",
   "logs.failureDetail.bodyStall": "回應內文停滯了 {value} 毫秒",
   "logs.failureDetail.bodyOverflow": "回應內文超過 {value} 位元組",
