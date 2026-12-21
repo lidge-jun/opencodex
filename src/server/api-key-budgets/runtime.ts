@@ -946,15 +946,20 @@ export function recordApiKeyBudgetMigrationIntent(before: Pick<OcxConfig, "apiKe
 
 /**
  * Remove from the migration intent the budgets a carry made durable, and the intent once none is
- * left. Budgets of another migration of this run stay until their own carry. Never throws: an
- * intent left as it was is judged again at the next start.
+ * left. Budgets of another migration of this run stay until their own carry, and a carried budget
+ * stays while an earlier re-pointing of it still waits. Never throws: an intent left as it was is
+ * judged again at the next start.
  */
 function forgetMigrationIntent(carried: readonly MigratedBudget[]): void {
   try {
     const pending = readIntentBudgets();
     if (pending === undefined) return;
     const done = new Set(carried.map(intentBudgetKey));
-    const left = pending.filter(budget => !done.has(intentBudgetKey(budget)));
+    const waiting = pending.filter(budget => !done.has(intentBudgetKey(budget)));
+    // A carried re-pointing stays while an earlier one of the same budget waits: it is the link
+    // from where that one left the budget to where the config names it now (`intentReaches`).
+    const left = pending.filter(budget => !done.has(intentBudgetKey(budget))
+      || waiting.some(other => other.keyId === budget.keyId && other.budgetId === budget.budgetId));
     if (left.length === pending.length) return;
     if (left.length === 0) removeFile(migrationIntentPath());
     else atomicWriteFile(migrationIntentPath(), JSON.stringify({ budgets: left }) + "\n");

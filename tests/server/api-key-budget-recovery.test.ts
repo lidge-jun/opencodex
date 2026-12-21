@@ -293,9 +293,10 @@ describe("API key budget recovery", () => {
   });
 
   test.each([
-    ["is published", true],
-    ["is never published", false],
-  ])("a budget two migrations re-pointed keeps the first one's pending aliases when the second %s", async (_label, publishSecond) => {
+    ["is published", true, false],
+    ["is published and carried", true, true],
+    ["is never published", false, false],
+  ])("a budget two migrations re-pointed keeps the first one's pending aliases when the second %s", async (_label, publishSecond, carrySecond) => {
     const budget = { id: "a", metric: "requests" as const, limit: 10, period: "total" as const, provider: "old-p", model: "old-m" };
     const start: OcxConfig = { port: 0, providers: {}, apiKeys: [key({ budgets: [budget] })] };
     const first: OcxConfig = { ...start, apiKeys: [key({ budgets: [{ ...budget, provider: "new-p" }] })] };
@@ -318,9 +319,10 @@ describe("API key budget recovery", () => {
       } finally {
         addAliases.mockRestore();
       }
-      // A second migration moves the same budget's model, and stops before its carry.
+      // A second migration moves the same budget's model, and may stop before its carry.
       recordApiKeyBudgetMigrationIntent(first, second);
       if (publishSecond) saveConfig(second);
+      if (carrySecond) carryApiKeyBudgetUsage(first, second);
     } finally {
       warn.mockRestore();
     }

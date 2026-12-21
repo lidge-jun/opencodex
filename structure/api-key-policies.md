@@ -82,7 +82,7 @@ Before the config is published, each of the three migrations records the same al
 with the provider and model it moves to. An intent that cannot be recorded keeps the config from
 being published: the Alibaba and Devin migrations stop the start, as a failed backup does, and the
 model renames apply in memory for the run. Budgets another migration of the run recorded and has not
-carried stay in the intent beside the new ones. A carry removes its own budgets from the intent once
+carried stay in the intent beside the new ones. A carry removes its own budgets from the intent, except one an earlier waiting re-pointing of the same budget still chains through, once
 their aliases are written or saved as held, and the intent once none is left. A run that stops
 between the two finds the intent at its next start and keeps the aliases of each budget the config,
 read passively, names with the recorded provider and model, or with those a later migration of
