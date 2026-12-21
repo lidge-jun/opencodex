@@ -1,4 +1,4 @@
-import { ghEnvironment } from "../../src/github/gh-environment";
+import { escapeDbusAddressValue, ghEnvironment } from "../../src/github/gh-environment";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import {
   spawnGh,
@@ -228,6 +228,12 @@ test("gh environment disables autolaunch only for headless Linux", () => {
   // A bus under a nondefault runtime directory is passed explicitly, since gh may only probe /run/user/<uid>.
   const customBus = (path: string) => path === "/tmp/rt/bus";
   expect(ghEnvironment({ XDG_RUNTIME_DIR: "/tmp/rt" }, "linux", customBus, 1000).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/tmp/rt/bus");
+  // Address values are escaped, so a comma or semicolon in the path cannot split the address.
+  const oddBus = (path: string) => path === "/tmp/rt,private;x=1/bus";
+  expect(ghEnvironment({ XDG_RUNTIME_DIR: "/tmp/rt,private;x=1" }, "linux", oddBus, 1000).DBUS_SESSION_BUS_ADDRESS)
+    .toBe("unix:path=/tmp/rt%2Cprivate%3Bx%3D1/bus");
+  expect(escapeDbusAddressValue("/run/user/1000/bus")).toBe("/run/user/1000/bus");
+  expect(escapeDbusAddressValue("/tmp/ä b")).toBe("/tmp/%C3%A4%20b");
   expect(ghEnvironment({ DBUS_SESSION_BUS_ADDRESS: "unix:path=/bus" }, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/bus");
   expect(ghEnvironment({}, "darwin", missing).DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
   // Without XDG_RUNTIME_DIR, the systemd user bus at /run/user/<uid>/bus still counts as a session bus.

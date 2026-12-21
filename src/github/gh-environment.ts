@@ -16,10 +16,24 @@ export function ghEnvironment(
   const runtimeDirs = [env.XDG_RUNTIME_DIR, uid === undefined ? undefined : `/run/user/${uid}`];
   for (const dir of runtimeDirs) {
     const bus = dir ? posix.join(dir, "bus") : undefined;
-    if (bus && exists(bus)) return { ...env, DBUS_SESSION_BUS_ADDRESS: `unix:path=${bus}` };
+    if (bus && exists(bus)) return { ...env, DBUS_SESSION_BUS_ADDRESS: `unix:path=${escapeDbusAddressValue(bus)}` };
   }
   // The D-Bus specification triggers autolaunch only for an unset address or
   // "autolaunch:". An unsupported transport fails without launching a bus:
   // https://dbus.freedesktop.org/doc/dbus-specification.html#message-bus-types-login
   return { ...env, DBUS_SESSION_BUS_ADDRESS: "disabled:" };
+}
+
+/**
+ * Escape a D-Bus address value. Bytes outside [-0-9A-Za-z_/.\*] must be written as %XX, or a
+ * path with a comma, semicolon or equals sign would split the address.
+ * https://dbus.freedesktop.org/doc/dbus-specification.html#addresses
+ */
+export function escapeDbusAddressValue(value: string): string {
+  let out = "";
+  for (const byte of new TextEncoder().encode(value)) {
+    const char = String.fromCharCode(byte);
+    out += /[-0-9A-Za-z_/.\*]/.test(char) ? char : `%${byte.toString(16).toUpperCase().padStart(2, "0")}`;
+  }
+  return out;
 }
