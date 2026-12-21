@@ -16,6 +16,12 @@ export const CLI_COMMANDS: CliCommandEntry[] = [
     details: ["Review and dry runs work offline. Live commands use the active key of the local official OpenAI provider and require openaiBatch.enabled and a direct route. Paid submit and approve refuse agent-driven runs. Approve also requires an interactive confirmation that defaults to No. No running proxy or open chat required."],
   },
   {
+    name: "skills",
+    usage: "ocx skills <list|get> [options]",
+    summary: "Read version-matched operating guides bundled with this CLI.",
+    details: ["Try: ocx skills get ocx. Reads offline without starting the proxy or installing a harness skill."],
+  },
+  {
     name: "codex-provider",
     usage: "ocx codex-provider <status|allow <id> [--yes]|revoke <id>>",
     summary: "Explicitly allow or revoke local routing management for a custom Codex provider.",
