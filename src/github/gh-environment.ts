@@ -6,10 +6,14 @@ export function ghEnvironment(
   env: NodeJS.ProcessEnv = process.env,
   platform: NodeJS.Platform = process.platform,
   exists: (path: string) => boolean = existsSync,
+  uid: number | undefined = process.getuid?.(),
 ): NodeJS.ProcessEnv {
   const address = env.DBUS_SESSION_BUS_ADDRESS;
-  if (platform !== "linux" || (address && address !== "autolaunch:")
-    || (env.XDG_RUNTIME_DIR && exists(join(env.XDG_RUNTIME_DIR, "bus")))) return { ...env };
+  if (platform !== "linux" || (address && address !== "autolaunch:")) return { ...env };
+  // godbus also finds the systemd user bus at /run/user/<uid>/bus without XDG_RUNTIME_DIR
+  // (SSH sessions often lack it), so an existing default socket is left to gh as well.
+  const runtimeDir = env.XDG_RUNTIME_DIR || (uid === undefined ? undefined : `/run/user/${uid}`);
+  if (runtimeDir && exists(join(runtimeDir, "bus"))) return { ...env };
   // The D-Bus specification triggers autolaunch only for an unset address or
   // "autolaunch:". An unsupported transport fails without launching a bus:
   // https://dbus.freedesktop.org/doc/dbus-specification.html#message-bus-types-login

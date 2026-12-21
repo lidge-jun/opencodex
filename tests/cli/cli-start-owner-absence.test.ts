@@ -235,7 +235,9 @@ test("an adopted update journal does not fence its own replacement process", asy
     const mismatch = hasLiveStartupJournalOwner();
     writeFileSync(path, JSON.stringify({ ...adopted, owner: { kind: "process", pid: ${process.pid} } }));
     const foreign = hasLiveStartupJournalOwner();
-    console.log(JSON.stringify({ owner: adopted.owner, fenced, mismatch, foreign }));
+    writeFileSync(path, JSON.stringify({ ...adopted, owner: { kind: "process", pid: process.pid } }));
+    const unidentifiedSelf = hasLiveStartupJournalOwner();
+    console.log(JSON.stringify({ owner: adopted.owner, fenced, mismatch, foreign, unidentifiedSelf }));
   `);
   const child = Bun.spawn([process.execPath, script], { env: {
     HOME: root, USERPROFILE: root, OPENCODEX_HOME: home, CODEX_HOME: codex,
@@ -249,4 +251,6 @@ test("an adopted update journal does not fence its own replacement process", asy
   expect(result.fenced).toBe(false);
   expect(result.mismatch).toBe(true);
   expect(result.foreign).toBe(true);
+  // A same-PID owner without a recorded identity is not proof of self (CodeRabbit on #9992).
+  expect(result.unidentifiedSelf).toBe(true);
 }, watchdogMs(30_000));

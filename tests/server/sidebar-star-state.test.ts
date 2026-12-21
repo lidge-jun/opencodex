@@ -227,6 +227,11 @@ test("gh environment disables autolaunch only for headless Linux", () => {
   expect(ghEnvironment({ XDG_RUNTIME_DIR: "/run/user/1" }, "linux", present).DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
   expect(ghEnvironment({ DBUS_SESSION_BUS_ADDRESS: "unix:path=/bus" }, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/bus");
   expect(ghEnvironment({}, "darwin", missing).DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+  // Without XDG_RUNTIME_DIR, the systemd user bus at /run/user/<uid>/bus still counts as a session bus.
+  const defaultBus = (path: string) => path === "/run/user/1000/bus";
+  expect(ghEnvironment({}, "linux", defaultBus, 1000).DBUS_SESSION_BUS_ADDRESS).toBeUndefined();
+  expect(ghEnvironment({}, "linux", defaultBus, 1001).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
+  expect(ghEnvironment({}, "linux", missing, undefined).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
 });
 
 test("dashboard gh spawn receives its scoped environment", async () => {
