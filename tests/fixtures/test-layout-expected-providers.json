@@ -32,6 +32,7 @@
   "claude-cli-fixture-stdout-flush.test.ts": "providers",
   "claude-cli-hardening.test.ts": "providers",
   "claude-cli-sdk-parity.test.ts": "providers",
+  "claude-cli-sdk-structured-output.test.ts": "providers",
   "claude-cli-structured-output.test.ts": "providers",
   "claude-cli-structured-output-http.test.ts": "providers",
   "claude-cli-tool-capture.test.ts": "providers",
