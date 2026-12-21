@@ -41,17 +41,18 @@ function config(): OcxConfig {
   } } };
 }
 
-test("two providers sharing a destination retain independent selected family bases", async () => {
+test("shared-destination projection follows the same current evidence as routing", async () => {
   globalThis.fetch = (async () => Response.json(cca())) as typeof fetch;
   const cfg = config();
   cfg.runtimeRole = "hub";
   cfg.providers[provider]!.selectedModels = [`${base}-high`];
-  cfg.providers.backup = { ...cfg.providers[provider]! };
   await gatherRoutedModels(cfg);
+  cfg.providers.backup = { ...cfg.providers[provider]! };
+  await gatherRoutedModels({ ...cfg, providers: { backup: cfg.providers.backup } });
   const models = [provider, "backup"].map(name => ({ slug: `${name}/${base}` }));
-  expect(projectHubDiscoveries({ models }, cfg)?.models.map(row => row.slug)).toEqual(models.map(row => row.slug));
+  expect(projectHubDiscoveries({ models }, cfg)?.models.map(row => row.slug)).toEqual([models[1]!.slug]);
   clearModelCache("backup");
-  expect(projectHubDiscoveries({ models }, cfg)?.models.map(row => row.slug)).toEqual([models[0]!.slug]);
+  expect(projectHubDiscoveries({ models }, cfg)?.models.map(row => row.slug)).toEqual([]);
 });
 
 test("cold, cached and refreshed catalog retain discovered family efforts and wire routing", async () => {

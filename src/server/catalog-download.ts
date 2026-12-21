@@ -211,7 +211,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
       }
       if (selectors.length === 0) {
         for (const slug of baselineNatives) {
-          if (!ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(slug)) replacements.set(slug, true);
+          if (!replacements.has(slug) && !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(slug)) replacements.set(slug, true);
         }
       }
       visibleRows = restoreAccountHiddenBareNatives(rows, replacements, exclusions);

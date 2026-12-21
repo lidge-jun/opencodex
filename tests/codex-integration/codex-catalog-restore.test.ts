@@ -219,10 +219,14 @@ describe("Codex catalog restore", () => {
       console.log(JSON.stringify([before !== catalogProjectionKey(cfg), rows(cfg), rows({ ...cfg, customModels: [],
         disabledModels: ["gpt-6-astra"] }), catalogProjectionKey(cfg) !== catalogProjectionKey({ ...cfg, customModels: [] }),
         ...[[], ["gpt-6-astra"]].map(disabledModels => projectHubDiscoveries({ models: [{ slug: "gpt-6-astra", visibility: "hide" }] },
-          { ...cfg, disabledModels, codexAccountPickerEnabled: false, omitDisabledNativeModels: false }).models[0].visibility)]));
+          { ...cfg, disabledModels, codexAccountPickerEnabled: false, omitDisabledNativeModels: false }).models[0].visibility),
+        ...[["hide"], ["list", "hide"], ["list"]].map(values => projectHubDiscoveries({ models: [
+          { slug: "gpt-6-astra", visibility: "hide" }, ...values.map((visibility, i) => ({
+            slug: "account-" + i + "/gpt-6-astra", visibility, opencodex_catalog_kind: "account-selector-v1" }))] },
+          { ...cfg, codexAccountPickerEnabled: false, omitDisabledNativeModels: false }).models[0].visibility)]));
     `);
     expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual([true, ["vendor/saved", "gpt-6-astra"], [], true, "list", "hide"]);
+    expect(JSON.parse(result.stdout)).toEqual([true, ["vendor/saved", "gpt-6-astra"], [], true, "list", "hide", "hide", "hide", "list"]);
   });
 
   test("hub preserves an enabled physical combo provider", () => {
