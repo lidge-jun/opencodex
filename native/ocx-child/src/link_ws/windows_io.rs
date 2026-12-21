@@ -92,7 +92,11 @@ impl Write for FrameWriter<'_> {
                 Some(blocked::WaitFor::Writable) => {
                     (Err(io::ErrorKind::WouldBlock.into()), POLLWRNORM)
                 }
-                None => (self.socket.write(chunk), POLLWRNORM),
+                None => {
+                    let sent = self.socket.write(chunk);
+                    blocked::observe_send(&sent);
+                    (sent, POLLWRNORM)
+                }
             };
             #[cfg(not(test))]
             let (result, events) = (self.socket.write(chunk), POLLWRNORM);

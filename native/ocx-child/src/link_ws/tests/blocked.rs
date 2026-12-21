@@ -77,9 +77,73 @@ pub(in crate::link_ws) enum WaitFor {
 }
 
 #[cfg(windows)]
+enum SendWatch {
+    Filling(mpsc::Sender<()>, mpsc::Receiver<()>),
+    Retrying,
+}
+
+#[cfg(windows)]
 thread_local! {
+    static SEND_WATCH: std::cell::Cell<Option<SendWatch>> = const { std::cell::Cell::new(None) };
     static GATE: std::cell::Cell<Option<WaitFor>> = const { std::cell::Cell::new(None) };
     static STARTED: std::cell::Cell<Option<mpsc::Sender<()>>> = const { std::cell::Cell::new(None) };
+}
+
+// Called only after a real send. Pause its first WouldBlock until the
+// test cuts this socket, then require the retry itself to see WSAESHUTDOWN.
+#[cfg(windows)]
+pub(in crate::link_ws) fn observe_send(sent: &std::io::Result<usize>) {
+    let Some(watch) = SEND_WATCH.take() else {
+        return;
+    };
+    if let SendWatch::Filling(tx, resume) = watch {
+        if sent
+            .as_ref()
+            .is_err_and(|e| e.kind() == std::io::ErrorKind::WouldBlock)
+        {
+            tx.send(()).unwrap();
+            resume.recv_timeout(Duration::from_secs(5)).unwrap();
+            SEND_WATCH.set(Some(SendWatch::Retrying));
+        } else {
+            SEND_WATCH.set(Some(SendWatch::Filling(tx, resume)));
+        }
+    } else {
+        assert_eq!(sent.as_ref().unwrap_err().raw_os_error(), Some(10058));
+    }
+}
+
+#[cfg(windows)]
+#[test]
+fn shutdown_interrupts_a_real_would_block_on_the_same_socket() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let _unread_peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (socket, _) = listener.accept().unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let cut = socket.try_clone().unwrap();
+    let (tx, blocked) = mpsc::channel();
+    let (release, resume) = mpsc::channel();
+    let writer = thread::spawn(move || {
+        SEND_WATCH.set(Some(SendWatch::Filling(tx, resume)));
+        let mut sink = windows_io::FrameWriter::new(&socket, TEST_BOUND);
+        let chunk = vec![b'w'; 64 * KIB];
+        for _ in 0..1024 {
+            if let Err(e) = sink.write_all(&chunk) {
+                assert!(SEND_WATCH.take().is_none(), "missing send retry: {e}");
+                return e;
+            }
+        }
+        panic!("no WouldBlock after 64 MiB");
+    });
+    let observed = blocked.recv_timeout(Duration::from_secs(5));
+    cut.shutdown(Shutdown::Both).unwrap();
+    if observed.is_ok() {
+        release.send(()).unwrap();
+    }
+    drop(release);
+    assert!(finished(&writer, Duration::from_secs(2)), "writer stuck");
+    let error = writer.join().unwrap();
+    observed.expect("no real WouldBlock before shutdown");
+    assert_eq!(error.raw_os_error(), Some(10058));
 }
 
 #[cfg(windows)]
@@ -136,6 +200,25 @@ pub(super) fn writer(shared: &Arc<SocketShared>) -> thread::JoinHandle<std::io::
         .recv_timeout(Duration::from_secs(5))
         .expect("data writer did not block");
     writer
+}
+
+#[cfg(windows)]
+#[test]
+fn write_stall_times_out_without_a_reaper_or_peer_cleanup() {
+    let listener = TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let _peer = TcpStream::connect(listener.local_addr().unwrap()).unwrap();
+    let (socket, _) = listener.accept().unwrap();
+    socket.set_nonblocking(true).unwrap();
+    let (tx, polled) = mpsc::channel();
+    arm(tx);
+    let stall = Duration::from_millis(200);
+    let mut sink = windows_io::FrameWriter::new(&socket, stall);
+    let start = Instant::now();
+    let error = sink.write_all(b"x").unwrap_err();
+    polled.try_recv().expect("no readiness poll");
+    assert_eq!(error.kind(), std::io::ErrorKind::TimedOut);
+    assert!(start.elapsed() >= stall);
+    assert!(matches!(GATE.take(), Some(WaitFor::Peer)));
 }
 
 #[cfg(windows)]

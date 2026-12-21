@@ -43,6 +43,7 @@ use crate::relay::{
 use crate::relay_auth::LINK_RELAY_SESSION_HEADER;
 use crate::routes::RelayAuthKind;
 
+mod output;
 #[cfg(windows)]
 mod windows_io;
 
@@ -549,8 +550,8 @@ pub(crate) struct SocketShared {
     closing: AtomicBool,
     /// Set under Codex's write lock once the local 101 is written: no frame reaches Codex before it.
     upgraded: AtomicBool,
-    codex_write: Mutex<()>,
-    home_write: Mutex<()>,
+    codex_write: Mutex<output::Output>,
+    home_write: Mutex<output::Output>,
     state: Mutex<SockState>,
     cv: Condvar,
     limits: Limits,
@@ -594,11 +595,11 @@ fn write_frame(
     };
     let token = register_deadline(Instant::now() + bound, shared);
     let result = (|| {
-        let (lock_m, stream) = match leg {
+        let (lock_m, socket) = match leg {
             Leg::Codex => (&shared.codex_write, &shared.codex),
             Leg::Home => (&shared.home_write, &shared.home),
         };
-        let _guard = lock(lock_m);
+        let mut output = lock(lock_m);
         if leg == Leg::Codex && !shared.upgraded.load(Ordering::SeqCst) {
             // Before the local 101 Codex's connection is still HTTP; its owner answers it.
             return Err(std::io::Error::new(
@@ -618,20 +619,26 @@ fn write_frame(
             tests::data_locked();
         }
         #[cfg(windows)]
-        let mut stream = windows_io::FrameWriter::new(stream, shared.limits.stall);
+        let mut stream = windows_io::FrameWriter::new(socket, shared.limits.stall);
         #[cfg(not(windows))]
-        let mut stream = stream;
+        let mut stream = socket;
         let mask = (leg == Leg::Home).then(random_mask);
-        if opcode >= 8 {
-            stream.write_all(&control_frame(opcode, &payload, mask))?;
+        let result = if opcode >= 8 {
+            output.send(&mut stream, &control_frame(opcode, &payload, mask), &[])
         } else {
-            stream.write_all(&frame_header(opcode, payload.len(), mask))?;
             if let Some(m) = mask {
                 mask_in_place(&mut payload, m);
             }
-            stream.write_all(&payload)?;
+            output.send(
+                &mut stream,
+                &frame_header(opcode, payload.len(), mask),
+                &payload,
+            )
+        };
+        if output.partial() {
+            let _ = socket.shutdown(Shutdown::Both);
         }
-        stream.flush()
+        result
     })();
     clear_deadline(token);
     result
@@ -968,8 +975,8 @@ fn open(
             home: home_clone,
             closing: AtomicBool::new(false),
             upgraded: AtomicBool::new(false),
-            codex_write: Mutex::new(()),
-            home_write: Mutex::new(()),
+            codex_write: Mutex::default(),
+            home_write: Mutex::default(),
             state: Mutex::new(SockState {
                 lifecycle: Lifecycle::Registered,
                 terminal_started: false,
