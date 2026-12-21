@@ -344,14 +344,14 @@ so the management route stays the single domain schema.
 
 The source runs on Bun, but the published package does **not** require a user-installed Bun.
 `package.json` `bin` points at `bin/ocx.mjs` (a Node shim), and the Bun runtime ships as the `bun`
-npm dependency pinned to `1.4.4` (esbuild-style: a tiny main package plus platform-specific `@oven/bun-*`
+npm dependency pinned to `1.5.0` (esbuild-style: a tiny main package plus platform-specific `@oven/bun-*`
 `optionalDependencies`, finalized by the dependency's own `postinstall: node install.js`).
 
 Invariants:
 
 - `bin/ocx.mjs` selects explicit override, bundled Bun, allowed installer recovery, then validated PATH Bun.
   `src/lib/bun-path-runtime.mjs` requires absolute entries, canonical regular/executable files, the >=1 MB gate, and rejects group/world-writable resolved files or parent directories on POSIX.
-  Bounded version-policy and identity checks require `--version` to match `-e`'s `Bun.version`, a stable version with the pinned major at or above the pinned version (currently 1.4.4 ≤ version < 2.0.0).
+  Bounded version-policy and identity checks require `--version` to match `-e`'s `Bun.version`, a stable version with the pinned major at or above the pinned version (currently 1.5.0 ≤ version < 2.0.0).
   PATH selection stamps `process`; failure may name an installed Desktop CLI without executing it.
   The [Windows service wrapper](#windows-service-wrapper-and-incomplete-updates) keeps its own placeholder wait gate; updater inspection never runs installer recovery.
 - `package.json` carries `"trustedDependencies": ["bun"]` so `bun install` runs the dependency's
@@ -374,7 +374,7 @@ drain-and-restart handoff without waiting for another request. A temporarily unr
 is polled until readable and then receives a fresh full stability interval, while a return to the
 startup identity cancels the pending restart. The replacement spawns `process.execPath`, which an in-place npm install leaves as the `bun` package's small placeholder until its postinstall runs, so while that path fails the `REAL_BUN_MIN_BYTES` gate the restart waits the same way and then debounces afresh; meanwhile `installedVersion` stays unreported, so a manual restart is refused as unsettled. Failed restart admission retries after the same
 bounded delay. Stopping the server before the accepted restart begins vetoes it, and a service child
-restarts only while it still owns the service home. Source checkouts and standalone binaries remain outside this fence.
+restarts only while it still owns the service home. Source checkouts and standalone binaries remain outside this fence: compiled executables have no npm package tree, so their guard returns healthy without reading a manifest, reporting an installed replacement version, or scheduling this restart.
 
 mise installs every version in its own directory and repoints a floating link, so `mise upgrade`
 never changes the manifest the fence watches: the proxy would keep serving the old version, and once
@@ -416,6 +416,7 @@ Docs publishing is separate. Dispatch inputs are `tag` (`latest` or `preview`), 
 (default `true`), `expected-sha`, `version` and `resume-after-npm-publish`; `scripts/release.ts`
 dispatches ordinary runs only, so a resume is dispatched by hand.
 
+Each Darwin standalone executable is a thin Mach-O whose sole LC_UUID is rewritten by `scripts/build-standalone.ts` from the product, package version and target architecture before signing. Desktop sidecar preparation consumes these outputs before universal assembly; malformed or missing UUID commands fail the build. This gives each release slice its own stable identity for macOS Local Network privacy.
 The `package-standalone` job in `.github/workflows/release.yml` also builds Bun compiled
 `ocx` archives for Linux, macOS, and Windows, bundles `gui/dist`, smoke-tests `/healthz`, and
 publishes SHA-256 sidecars for the attach job. The compiler receives the bundled worker table as a virtual module; successful and failed builds preserve the source checkout's worker placeholder. Each archive also carries the target-matching

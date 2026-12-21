@@ -81,6 +81,8 @@ export type OAuthAccountRow = AccountQuotaReading & {
   autoSwitchThresholdOverride?: number | null;
   autoSwitchThreshold?: number;
   effectiveAutoSwitchThreshold?: number;
+  /** Selection order; present only where the pool can be ordered (Anthropic OAuth). */
+  priority?: number;
   plan?: string | null;
   /** Anthropic: display-only name of the organization the grant serves. */
   organizationName?: string;
@@ -120,6 +122,7 @@ export interface ProviderAuthHandlers {
   pendingAffinityResets?: Readonly<Record<string, { accountId: string }>>;
   onRetryAffinityReset?: (provider: string) => void | Promise<void>;
   onAccountThreshold?: (provider: string, account: OAuthAccountRow, threshold: number | null) => Promise<boolean>;
+  onAccountPriority?: (provider: string, account: OAuthAccountRow, priority: number) => Promise<boolean>;
   onAccountPoolThreshold?: (provider: string, threshold: number) => void | Promise<boolean>;
   onRemoveAccount: (provider: string, account: OAuthAccountRow) => void | Promise<void>;
   onRetryAccounts?: (provider: string) => void | Promise<void>;

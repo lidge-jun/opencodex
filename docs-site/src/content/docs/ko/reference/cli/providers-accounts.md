@@ -27,6 +27,8 @@ ocx batch submit --model gpt-4.1-mini --prompt "세 줄로 요약" --file one.tx
 ocx batch submit --model gpt-4.1-mini --prompt="-- 세 줄로 요약" --file one.txt --dry-run
 ```
 
+`--dry-run`을 빼면 터미널에 모델, 요청 수, 바이트 수와 SHA-256 해시가 표시됩니다. **Yes**를 선택해야 활성 API 키의 프로젝트에 비용이 청구됩니다. 기본값은 **No**입니다. `--json`을 사용해도 표준 입력과 표준 오류는 터미널에 연결돼 있어야 합니다. 표준 출력은 파일로 돌려 JSON 결과를 저장할 수 있습니다. 프로젝트를 직접 지정하려면 `batch review`와 `batch approve`를 사용하세요.
+
 제출 출력을 보관하세요. 접수 번호, 상태, 입력 파일 ID가 함께 나옵니다. `--json > batch-receipt.json`을 붙이면 `job.id`와 `job.input_file_id`가 담긴 JSON 접수증을 파일로 저장할 수 있습니다.
 
 제출한 항목은 OpenCodex 사용 기록에 `openai-apikey`의 `ocx-batch` 요청으로, 사용량 미보고 상태로 남습니다. OpenAI는 작업이 끝나야 토큰 수를 알려주므로 최종 비용은 API 프로젝트의 사용량 페이지에서 확인하세요.
@@ -280,7 +282,7 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-first>]  Pool placement strategy; omit the value to read it.
+strategy <provider> [<quota|round-robin|fill-first|reset-first|preserve-long-quota>]  Pool placement strategy; preserve-long-quota is Codex-only; omit the value to read it.
 sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.

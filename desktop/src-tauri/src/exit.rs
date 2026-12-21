@@ -80,8 +80,8 @@ pub enum ExitDecision {
 pub enum DrainVerdict {
     /// The runtime this app owned is gone, or there was never one of ours to stop.
     Drained,
-    /// The stop was refused, or the endpoint still answered after the deadline.
-    Failed,
+    /// The stop was refused, or the endpoint still answered; carries its bounded UI category.
+    Failed(runtime_stop::StopFailureCategory),
     /// The process answering could not be identified, so nothing was stopped.
     OwnershipUnknown,
 }
@@ -92,7 +92,7 @@ pub enum RestartReadiness {
     /// The runtime is confirmed stopped. The install may proceed.
     Ready,
     /// The drain did not complete, so the install must not start.
-    DrainFailed,
+    DrainFailed(runtime_stop::StopFailureCategory),
     /// The runtime drained, but the service check, resume record or stop failed.
     ServicePreparationFailed,
     /// Who owns the runtime could not be established.
@@ -105,18 +105,18 @@ impl RestartReadiness {
     fn after_drain(drained: DrainVerdict, verdict: DrainVerdict) -> Self {
         match (drained, verdict) {
             (DrainVerdict::Drained, DrainVerdict::Drained) => Self::Ready,
-            (DrainVerdict::Drained, DrainVerdict::Failed) => Self::ServicePreparationFailed,
+            (DrainVerdict::Drained, DrainVerdict::Failed(_)) => Self::ServicePreparationFailed,
             (DrainVerdict::OwnershipUnknown, _) | (_, DrainVerdict::OwnershipUnknown) => {
                 Self::OwnershipUnknown
             }
-            _ => Self::DrainFailed,
+            (DrainVerdict::Failed(category), _) => Self::DrainFailed(category),
         }
     }
 
     pub fn describe(self) -> &'static str {
         match self {
             Self::Ready => "the runtime is stopped",
-            Self::DrainFailed => "the runtime did not stop",
+            Self::DrainFailed(category) => category.describe(),
             Self::ServicePreparationFailed => "background service preparation failed",
             Self::OwnershipUnknown => "the running proxy could not be identified",
             Self::Busy => "the app is already stopping its runtime",
@@ -134,10 +134,10 @@ impl RestartReadiness {
     /// outcomes, and a session without a tray, have no step the app can name.
     pub fn recovery(self, tray_available: bool) -> Option<&'static str> {
         match self {
-            Self::DrainFailed if tray_available => {
+            Self::DrainFailed(_) if tray_available => {
                 Some("Choose Stop proxy in the tray menu, then select Install update again.")
             }
-            Self::DrainFailed
+            Self::DrainFailed(_)
             | Self::Ready
             | Self::ServicePreparationFailed
             | Self::OwnershipUnknown
@@ -321,7 +321,7 @@ impl ExitCoordinator {
     pub fn finish_drain(&self, verdict: DrainVerdict) {
         self.inner().phase = match verdict {
             DrainVerdict::Drained => ExitPhase::Drained,
-            DrainVerdict::Failed => ExitPhase::DrainFailed,
+            DrainVerdict::Failed(_) => ExitPhase::DrainFailed,
             DrainVerdict::OwnershipUnknown => ExitPhase::OwnershipUnknown,
         };
     }
@@ -526,7 +526,7 @@ impl DrainVerdict {
     pub fn describe(self) -> &'static str {
         match self {
             Self::Drained => "the runtime is stopped",
-            Self::Failed => "the stop was refused or the runtime still answered",
+            Self::Failed(category) => category.describe(),
             Self::OwnershipUnknown => "the running proxy could not be identified",
         }
     }
@@ -647,7 +647,7 @@ where
                 "the background service could not be stopped for the update",
                 &reason,
             );
-            DrainVerdict::Failed
+            DrainVerdict::Failed(runtime_stop::StopFailureCategory::Unknown)
         }
     }
 }
@@ -701,7 +701,8 @@ pub async fn drain_current(app: &AppHandle) -> DrainVerdict {
                 // The CLI's own outcome and exit code, carried rather than reinterpreted. A stop
                 // that did not end in exit 0 with the runtime down is a stop that did not happen.
                 crate::logging::log_once("the bundled stop did not complete", &result.describe());
-                DrainVerdict::Failed
+                let category = result.failure_category().unwrap_or_default();
+                DrainVerdict::Failed(category)
             }
         }
     }
@@ -752,6 +753,7 @@ mod tests {
         decide, with_service_stopped, AbortedRestart, DrainVerdict, ExitCoordinator, ExitDecision,
         ExitPhase, ExitReason, RestartReadiness, Supervision,
     };
+    use crate::runtime_stop::StopFailureCategory;
     use crate::tray_availability::TrayAvailability;
 
     #[test]
@@ -763,7 +765,7 @@ mod tests {
             tauri::async_runtime::block_on(with_service_stopped(DrainVerdict::Drained, || async {
                 Err("ocx service stop exited with 1".to_owned())
             }));
-        assert_eq!(refused, DrainVerdict::Failed);
+        assert_eq!(refused, DrainVerdict::Failed(StopFailureCategory::Unknown));
         assert_eq!(
             RestartReadiness::after_drain(DrainVerdict::Drained, refused),
             RestartReadiness::ServicePreparationFailed
@@ -778,13 +780,14 @@ mod tests {
             RestartReadiness::Ready
         );
         // A drain that did not finish never reaches the service stop.
-        for verdict in [DrainVerdict::Failed, DrainVerdict::OwnershipUnknown] {
+        let failed = DrainVerdict::Failed(StopFailureCategory::Unknown);
+        for verdict in [failed, DrainVerdict::OwnershipUnknown] {
             let kept = tauri::async_runtime::block_on(with_service_stopped(verdict, || async {
                 panic!("the service stop must not run after an unfinished drain")
             }));
             assert_eq!(kept, verdict);
-            let expected = if verdict == DrainVerdict::Failed {
-                RestartReadiness::DrainFailed
+            let expected = if verdict == failed {
+                RestartReadiness::DrainFailed(StopFailureCategory::Unknown)
             } else {
                 RestartReadiness::OwnershipUnknown
             };
@@ -863,7 +866,7 @@ mod tests {
     fn a_failed_update_returns_the_app_to_a_running_runtime() {
         for verdict in [
             DrainVerdict::Drained,
-            DrainVerdict::Failed,
+            DrainVerdict::Failed(StopFailureCategory::Unknown),
             DrainVerdict::OwnershipUnknown,
         ] {
             let coordinator = ExitCoordinator::new();
@@ -916,12 +919,13 @@ mod tests {
 
     #[test]
     fn only_an_unfinished_drain_names_the_tray_stop_and_that_stop_outlasts_another_failure() {
+        let drain_failed = RestartReadiness::DrainFailed(StopFailureCategory::Unknown);
         assert_eq!(
-            RestartReadiness::DrainFailed.recovery(true),
+            drain_failed.recovery(true),
             Some("Choose Stop proxy in the tray menu, then select Install update again.")
         );
         // Without a tray there is no Stop item to name.
-        assert_eq!(RestartReadiness::DrainFailed.recovery(false), None);
+        assert_eq!(drain_failed.recovery(false), None);
         for readiness in [
             RestartReadiness::Ready,
             RestartReadiness::ServicePreparationFailed,
@@ -942,7 +946,7 @@ mod tests {
             coordinator.claim_drain(ExitReason::CoordinatedRestart),
             Some(ExitReason::CoordinatedRestart)
         );
-        coordinator.finish_drain(DrainVerdict::Failed);
+        coordinator.finish_drain(DrainVerdict::Failed(StopFailureCategory::Unknown));
         assert_eq!(
             coordinator.abort_restart(),
             Some(AbortedRestart {
@@ -1052,12 +1056,10 @@ mod tests {
         assert_eq!(coordinator.abort_restart(), None);
         assert_eq!(coordinator.phase(), ExitPhase::Draining);
     }
-
     #[test]
     fn a_bare_gesture_hides_when_there_is_a_tray_to_come_back_from() {
         assert_eq!(decide(ExitPhase::Idle, None, true), ExitDecision::Hide);
     }
-
     #[test]
     fn a_bare_gesture_quits_through_the_drain_when_there_is_no_tray() {
         assert_eq!(
@@ -1065,7 +1067,6 @@ mod tests {
             ExitDecision::Drain(ExitReason::UserQuit)
         );
     }
-
     #[test]
     fn an_explicit_quit_drains_even_though_a_tray_exists() {
         assert_eq!(
@@ -1088,7 +1089,6 @@ mod tests {
             assert_eq!(decide(phase, None, false), ExitDecision::Wait);
         }
     }
-
     #[test]
     fn only_a_reported_drain_lets_the_process_end() {
         assert_eq!(
@@ -1110,17 +1110,15 @@ mod tests {
             );
         }
     }
-
     #[test]
     fn a_failed_drain_is_not_recorded_as_a_drain() {
         let coordinator = ExitCoordinator::new();
         coordinator.claim_drain(ExitReason::CoordinatedRestart);
-        coordinator.finish_drain(DrainVerdict::Failed);
+        coordinator.finish_drain(DrainVerdict::Failed(StopFailureCategory::Unknown));
         assert_eq!(coordinator.phase(), ExitPhase::DrainFailed);
         // The restart that asked for it does not get to proceed on that.
         assert_eq!(coordinator.decision(), ExitDecision::Refuse);
     }
-
     #[test]
     fn an_unidentified_runtime_is_its_own_state() {
         let coordinator = ExitCoordinator::new();
@@ -1134,7 +1132,7 @@ mod tests {
     fn a_refused_restart_can_be_tried_again() {
         let coordinator = ExitCoordinator::new();
         coordinator.claim_drain(ExitReason::CoordinatedRestart);
-        coordinator.finish_drain(DrainVerdict::Failed);
+        coordinator.finish_drain(DrainVerdict::Failed(StopFailureCategory::Unknown));
         // The update stayed pending, so pressing Install again runs the stop again rather than
         // finding the app permanently unable to try.
         assert_eq!(
@@ -1232,7 +1230,7 @@ mod tests {
     fn an_undrained_runtime_is_never_reported_as_ready_to_install_over() {
         assert_eq!(RestartReadiness::Ready.describe(), "the runtime is stopped");
         for refused in [
-            RestartReadiness::DrainFailed,
+            RestartReadiness::DrainFailed(StopFailureCategory::Unknown),
             RestartReadiness::ServicePreparationFailed,
             RestartReadiness::OwnershipUnknown,
             RestartReadiness::Busy,

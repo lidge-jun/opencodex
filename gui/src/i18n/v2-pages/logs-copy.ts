@@ -74,6 +74,20 @@ const rows = {
   debugTail: ["Live tail", "실시간 로그", "Live-Protokoll", "Flux en direct", "实时日志", "即時日誌", "Журнал в реальном времени", "ライブログ", "Canlı akış", "Log trực tiếp", "Log ao vivo", "Últimas líneas en vivo"],
   debugLines: ["{count} lines", "{count}줄", "{count} Zeilen", "{count} lignes", "{count} 行", "{count} 行", "Строк: {count}", "{count} 行", "{count} satır", "{count} dòng", "{count} linhas", "{count} líneas"],
   debugStream: ["Stream", "스트림", "Stream", "Flux", "数据流", "資料流", "Поток", "ストリーム", "Akış", "Luồng", "Fluxo", "Flujo"],
+  pricingInputsMissing: [
+    "The reported total has no input/output token breakdown, which is required to estimate a cost.",
+    "보고된 총계에 비용을 추정하는 데 필요한 입력/출력 토큰 세부 정보가 없습니다.",
+    "Der gemeldete Gesamtwert enthält keine Aufschlüsselung in Eingabe- und Ausgabetokens, die zur Kostenschätzung erforderlich ist.",
+    "Le total communiqué ne comporte pas de ventilation des jetons d’entrée et de sortie, nécessaire pour estimer un coût.",
+    "上报的总数缺少估算费用所需的输入/输出 token 明细。",
+    "上報的總數缺少估算費用所需的輸入／輸出 token 明細。",
+    "В указанном итоге нет разбивки на входные и выходные токены, необходимой для оценки стоимости.",
+    "報告された合計には、費用を推定するために必要な入力／出力トークンの内訳がありません。",
+    "Bildirilen toplamda maliyet tahmini için gereken giriş/çıkış jeton dökümü yok.",
+    "Tổng được báo cáo không có chi tiết token đầu vào/đầu ra cần thiết để ước tính chi phí.",
+    "O total informado não tem detalhamento de tokens de entrada/saída, necessário para estimar um custo.",
+    "El total informado no incluye el desglose de tokens de entrada/salida necesario para estimar un coste.",
+  ],
 } satisfies Record<string, Row>;
 
 export const logsV2Copy = copyTable("logsV2", rows);

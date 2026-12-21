@@ -176,7 +176,7 @@ if (typeof Bun !== "undefined" && Bun.isMainThread === false
         message: error instanceof Error ? error.message : "cli_update_worker_failed",
       } satisfies CodexCliUpdateWorkerReply);
     } finally {
-      // Bun 1.4.4 has no self.close(). Drop the handler only when native owners
+      // Bun 1.5.0 has no self.close(). Drop the handler only when native owners
       // have released every token; referenced child/I/O work must also drain.
       // The parent's close event is not proof that every OS descendant exited.
       lifetime.finish();

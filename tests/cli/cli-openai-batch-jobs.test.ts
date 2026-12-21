@@ -16,6 +16,7 @@ const ok = (value: unknown) => Response.json(value);
 const cfg = () => ({ openaiBatch: { enabled: true }, providers: { "openai-apikey": { adapter: "openai-responses", authMode: "key", baseUrl: "https://api.openai.com/v1", apiKey: "example" } } }) as unknown as OcxConfig;
 // A person at a terminal with no proxy variables. CI runners set CI, which marks a run agent-driven.
 const human: NodeJS.ProcessEnv = {};
+const consent = { isatty: () => true, write: () => {}, confirm: async () => true };
 const originalHome = process.env.OPENCODEX_HOME;
 let home = "";
 beforeEach(() => { home = mkdtempSync(join(tmpdir(), "ocx-batch-home-")); process.env.OPENCODEX_HOME = home; });
@@ -72,7 +73,7 @@ describe("deferred OpenAI Responses work", () => {
         }
         return ok(job);
       });
-      expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt=" + prompt], cfg, api, human)).toBe(0);
+      expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt=" + prompt], cfg, api, human, undefined, consent)).toBe(0);
       expect(calls).toBe(2);
     }
     for (const args of [["--prompt", "--dry-run"], ["--prompt"], ["--prompt="], ["--prompt=first", "--prompt", "second"]]) {
@@ -166,7 +167,7 @@ describe("Batch safety boundaries", () => {
       for (const config of [direct, exempt, globalExempt]) {
         expect(batchCredential(config, "model", () => "unit", proxied)).toBe("unit");
         const inits: RequestInit[] = [];
-        expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt", "Explain"], () => config, recordingFetch(inits), proxied)).toBe(0);
+        expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt", "Explain"], () => config, recordingFetch(inits), proxied, undefined, consent)).toBe(0);
         expect(await handleOpenAiBatchCommand(["status", "batch_abc"], () => config, recordingFetch(inits), proxied)).toBe(0);
         expect(inits).toHaveLength(3);
         for (const init of inits) { expect((init as RequestInit & { proxy?: unknown }).proxy).toBe(false); expect(init.redirect).toBe("error"); }
@@ -204,6 +205,77 @@ describe("Batch safety boundaries", () => {
     } finally { restore(); }
   });
 
+  test("direct submission needs terminal input and stderr, defaults to No and keeps prompts out of JSON", async () => {
+    const restore = quiet();
+    const args = ["submit", "--model", "gpt-4.1-mini", "--prompt", "private contents", "--json"];
+    try {
+      for (const absent of [0, 2, undefined]) {
+        const inits: RequestInit[] = [];
+        let message = "", loads = 0;
+        const prompts: { stderr: boolean; defaultYes: boolean; question: string }[] = [];
+        const result = await handleOpenAiBatchCommand(args, () => { loads++; return cfg(); }, recordingFetch(inits), human, never, {
+          isatty: fd => fd !== absent,
+          write: text => { message += text; },
+          confirm: async options => {
+            prompts.push({ stderr: options.output === process.stderr, defaultYes: options.defaultYes, question: options.question });
+            return false;
+          },
+        });
+        expect([result, loads, inits.length, prompts.length]).toEqual([1, 1, 0, absent === undefined ? 1 : 0]);
+        if (absent === undefined) {
+          expect(prompts[0]).toEqual({ stderr: true, defaultYes: false, question: expect.stringContaining("credit") });
+          expect(message).toContain("gpt-4.1-mini");
+          expect(message).toContain("Requests: 1");
+          expect(message).not.toContain("private contents");
+        } else expect(message).toBe("");
+        expect(ledger()).toEqual([]);
+      }
+    } finally { restore(); }
+  });
+
+  test("a changed key selection or revoked paid mode cancels a direct submit without uploading", async () => {
+    const restore = quiet();
+    try {
+      for (const change of ["key", "disabled"]) {
+        const inits: RequestInit[] = [];
+        const config = cfg();
+        let prompts = 0;
+        const args = ["submit", "--model", "gpt-4.1-mini", "--prompt", "Explain"];
+        const result = await handleOpenAiBatchCommand(args, () => config, recordingFetch(inits), human, never, {
+          ...consent, confirm: async () => {
+            prompts++;
+            if (change === "key") config.providers["openai-apikey"]!.apiKey = "replacement";
+            else delete config.openaiBatch;
+            return true;
+          },
+        });
+        expect([result, prompts, inits.length]).toEqual([1, 1, 0]);
+        expect(ledger()).toEqual([]);
+      }
+    } finally { restore(); }
+  });
+
+  test("direct confirmation covers the exact prepared bytes even when a source file changes", async () => {
+    const file = join(home, "source.txt");
+    writeFileSync(file, "first");
+    const expected = prepareBatch("gpt-4.1-mini", "Explain", [file]).jsonl;
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      const inits: RequestInit[] = [];
+      let message = "", prompts = 0;
+      const args = ["submit", "--model", "gpt-4.1-mini", "--prompt", "Explain", "--file", file, "--json"];
+      expect(await handleOpenAiBatchCommand(args, cfg, recordingFetch(inits), human, never, {
+        ...consent, write: text => { message += text; },
+        confirm: async () => { prompts++; writeFileSync(file, "second"); return true; },
+      })).toBe(0);
+      expect([prompts, inits.length]).toEqual([1, 2]);
+      expect(message).toContain(createHash("sha256").update(expected).digest("hex"));
+      expect(await ((inits[0]!.body as FormData).get("file") as Blob).text()).toBe(expected);
+      expect(output).toHaveBeenCalledTimes(1);
+      expect(JSON.parse(String(output.mock.calls[0]![0])).job.id).toBe(job.id);
+    } finally { output.mockRestore(); }
+  });
+
   test("a confirmed submit records one unreported ledger row per item and prints the input file", async () => {
     const dir = mkdtempSync(join(tmpdir(), "ocx-batch-items-"));
     const lines: string[] = [];
@@ -214,7 +286,7 @@ describe("Batch safety boundaries", () => {
       const before = Date.now();
       expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt", "Summarize", "--file", paths[0]!, "--file", paths[1]!, "--dry-run"], never, fake(never), human)).toBe(0);
       expect(ledger()).toEqual([]);
-      expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt", "Summarize", "--file", paths[0]!, "--file", paths[1]!], cfg, recordingFetch([]), human)).toBe(0);
+      expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt", "Summarize", "--file", paths[0]!, "--file", paths[1]!], cfg, recordingFetch([]), human, undefined, consent)).toBe(0);
       const rows = ledger();
       expect(rows.map(row => row.requestId)).toEqual(["batch_abc:item-0001-a.txt", "batch_abc:item-0002-b.txt"]);
       for (const row of rows) {
@@ -230,9 +302,9 @@ describe("Batch safety boundaries", () => {
     const restore = quiet();
     try {
       const create = (reply: () => Response | Promise<Response>) => fake(url => url.endsWith("/files") ? ok({ id: "file-input" }) : reply());
-      expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt", "Explain"], cfg, create(() => new Response("{}", { status: 400 })), human)).toBe(1);
+      expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt", "Explain"], cfg, create(() => new Response("{}", { status: 400 })), human, undefined, consent)).toBe(1);
       expect(ledger()).toEqual([]);
-      expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt", "Explain"], cfg, create(() => { throw new TypeError("socket closed"); }), human)).toBe(1);
+      expect(await handleOpenAiBatchCommand(["submit", "--model", "gpt-4.1-mini", "--prompt", "Explain"], cfg, create(() => { throw new TypeError("socket closed"); }), human, undefined, consent)).toBe(1);
       const rows = ledger();
       expect(rows.map(row => row.requestId)).toEqual(["file-input:item-0001"]);
       expect(rows[0]).toMatchObject({ provider: "openai-apikey", usageStatus: "unreported", clientName: "ocx-batch" });
