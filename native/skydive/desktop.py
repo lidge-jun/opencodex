@@ -1,4 +1,4 @@
-"""One explicit screen request from a Mac, independent of Skydive engine settings."""
+"""One explicit screen or image request, independent of Skydive engine settings."""
 
 import argparse
 import asyncio
@@ -16,6 +16,10 @@ import protocol
 
 
 def capture():
+    if sys.platform == "win32":
+        from PIL import ImageGrab
+        # This is an explicit one-shot request. No clipboard or capture file.
+        return ImageGrab.grab(all_screens=False).convert("RGB")
     # The system capture utility respects the terminal's Screen Recording permission.
     with tempfile.TemporaryDirectory() as folder:
         path = Path(folder, "screen.png")
@@ -91,6 +95,8 @@ async def run(args):
         frame = capture()
     else:
         with Image.open(args.image) as image:
+            if image.width * image.height > 16_777_216:
+                raise ValueError("image too large")
             frame = image.copy()
     started = time.monotonic()
     picture = protocol.screenshot(frame)
@@ -117,8 +123,10 @@ def main():
     args = parser.parse_args()
     if args.control and not args.screen:
         parser.error("--control requires --screen")
-    if args.screen and sys.platform != "darwin":
-        parser.error("--screen requires macOS")
+    if args.screen and sys.platform not in ("darwin", "win32"):
+        parser.error("--screen requires macOS or Windows")
+    if args.control and sys.platform != "darwin":
+        parser.error("Local pointer control requires macOS")
     if not args.model.strip() or not 1 <= args.proxy_port <= 65535:
         parser.error("Invalid model or port.")
     try:

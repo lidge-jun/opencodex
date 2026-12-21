@@ -4,7 +4,7 @@ export const INTEGRATION_CAPABILITIES: readonly Capability[] = [
   {
     command: ["chatgpt", "skydive"],
     usage: "ocx chatgpt skydive (--model <id> | --follow-model) --cert <pem> --key <pem> --token-file <path> [--port <port>] [--worker-dir <absolute-path>] [--control]",
-    summary: "Serve an experimental loopback Skydive engine for a compatible client on macOS or Linux.",
+    summary: "Serve an experimental loopback Skydive engine for a compatible client on macOS, Linux or Windows.",
     flags: [
       { name: "--model", value: "string", summary: "Pin a vision model instead of following the saved selection." },
       { name: "--follow-model", value: "boolean", summary: "Read the saved Skydive model for each new request." },
@@ -35,7 +35,7 @@ export const INTEGRATION_CAPABILITIES: readonly Capability[] = [
     routes: [], mutates: true, json: "none",
     flags: [
       { name: "--image", value: "string", summary: "Send one saved image." },
-      { name: "--screen", value: "boolean", summary: "Send one primary screen capture on macOS." },
+      { name: "--screen", value: "boolean", summary: "Send one primary screen capture on macOS or Windows." },
       { name: "--model", value: "string", summary: "Override the saved choice for this request only." },
       { name: "--worker-dir", value: "string", summary: "Absolute path to a trusted native/skydive worker." },
     ],

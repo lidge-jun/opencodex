@@ -3,6 +3,7 @@
 import asyncio
 import base64
 import io
+import datetime as dt
 import json
 import time
 import unittest
@@ -10,6 +11,7 @@ import os
 from pathlib import Path
 import shutil
 import socket
+import subprocess
 import ssl
 import sys
 import tempfile
@@ -25,7 +27,32 @@ import engine
 import protocol
 
 
+def make_certificate(key_path, cert_path):
+    # A short-lived local certificate. No openssl command, machine trust or user store.
+    from cryptography import x509
+    from cryptography.hazmat.primitives import hashes, serialization
+    from cryptography.hazmat.primitives.asymmetric import rsa
+
+    key = rsa.generate_private_key(public_exponent=65537, key_size=2048)
+    name = x509.Name([x509.NameAttribute(x509.NameOID.COMMON_NAME, "localhost")])
+    now = dt.datetime.now(dt.timezone.utc)
+    cert = (x509.CertificateBuilder().subject_name(name).issuer_name(name)
+            .public_key(key.public_key()).serial_number(x509.random_serial_number())
+            .not_valid_before(now - dt.timedelta(minutes=1)).not_valid_after(now + dt.timedelta(hours=1))
+            .add_extension(x509.SubjectAlternativeName([x509.DNSName("localhost")]), critical=False)
+            .sign(key, hashes.SHA256()))
+    key_path.write_bytes(key.private_bytes(serialization.Encoding.PEM, serialization.PrivateFormat.PKCS8,
+                                          serialization.NoEncryption()))
+    cert_path.write_bytes(cert.public_bytes(serialization.Encoding.PEM))
+
+
 class ProtocolTests(unittest.TestCase):
+    def test_explicit_windows_capture_is_primary_only(self):
+        with patch.object(sys, "platform", "win32"), patch("PIL.ImageGrab.grab") as grab:
+            grab.return_value = Image.new("RGBA", (16, 12), "green")
+            self.assertEqual(desktop.capture().mode, "RGB")
+            grab.assert_called_once_with(all_screens=False)
+
     def test_coordinates_and_restrictions(self):
         def reply(payload, control=True):
             return protocol.reply_event(json.dumps(payload), (512, 300), (1024, 600), 11, control, 7)
@@ -42,6 +69,7 @@ class ProtocolTests(unittest.TestCase):
             reply(click, False)
         self.assertEqual(reply(dict(answer=" hello\nthere "), False)["title"], "hello there")
 
+    @unittest.skipIf(sys.platform == "win32", "Windows selection is verified by the CLI")
     def test_invalid_saved_selection_never_falls_back(self):
         with tempfile.TemporaryDirectory() as directory:
             path = Path(directory, "model.json")
@@ -56,6 +84,18 @@ class ProtocolTests(unittest.TestCase):
             alias.symlink_to(path)
             with self.assertRaises(OSError):
                 engine.selected_model(alias)
+
+    def test_windows_never_reads_posix_permissions_or_controls_the_pointer(self):
+        with patch.object(sys, "platform", "win32"):
+            with self.assertRaises(ValueError):
+                engine.selected_model("unused")
+            with patch.object(sys, "argv", ["desktop.py", "--model", "vision", "--screen", "--control", "test"]), \
+                    patch("desktop.capture") as grab, patch("desktop.pointer") as pointer, \
+                    patch.object(sys, "stderr", io.StringIO()), self.assertRaises(SystemExit) as error:
+                desktop.main()
+            self.assertEqual(error.exception.code, 2)
+            grab.assert_not_called()
+            pointer.assert_not_called()
 
     def test_no_context_or_failed_output(self):
         self.assertIsNone(protocol.user_text([{"role": "system", "content": "private"}]))
@@ -96,6 +136,10 @@ class DesktopTests(unittest.TestCase):
 
 
 class WebRTCTests(unittest.IsolatedAsyncioTestCase):
+    if sys.platform == "win32":
+        # Match the worker socket loop. Run process waits in threads.
+        loop_factory = asyncio.SelectorEventLoop
+
     async def asyncSetUp(self):
         self.calls = asyncio.Queue()
         self.messages = asyncio.Queue()
@@ -139,7 +183,31 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         await self.client.start_server()
         self.addAsyncCleanup(self.client.close)
         self.pc = RTCPeerConnection(RTCConfiguration(iceServers=[]))
-        self.addAsyncCleanup(self.pc.close)
+        self.addAsyncCleanup(self.close_peer)
+
+    async def close_peer(self):
+        await asyncio.wait_for(self.pc.close(), 8)
+
+    async def test_worker_stdin_eof_releases_private_transport(self):
+        proc = subprocess.Popen([
+            sys.executable, "-B", "-E", "-s", "-X", "utf8", str(Path(__file__).with_name("engine.py")),
+            "--stdio", "--proxy-port", str(self.proxy.port), "--proxy-pid", str(self.pid), "--model", "test"],
+            stdin=subprocess.PIPE, stdout=subprocess.PIPE)
+        try:
+            self.assertEqual(await asyncio.wait_for(asyncio.to_thread(proc.stdout.readline), 15), b"ready\n")
+            proc.stdin.write(json.dumps({"offer": "invalid!"}).encode() + b"\n")
+            proc.stdin.flush()
+            result = json.loads(await asyncio.wait_for(asyncio.to_thread(proc.stdout.readline), 5))
+            self.assertEqual(result, {"status": 400})
+            proc.stdin.close()
+            self.assertEqual(await asyncio.to_thread(proc.wait, timeout=5), 0)
+            self.assertTrue(self.calls.empty())
+        finally:
+            if proc.returncode is None:
+                proc.kill()
+                await asyncio.to_thread(proc.wait, timeout=5)
+            proc.stdin.close()
+            proc.stdout.close()
 
     async def test_bad_offers(self):
         for headers, status in [({"Authorization": "unexpected"}, 401), (dict(self.headers, Origin="https://example.org"), 401),
@@ -242,11 +310,11 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual(self.messages.get_nowait()["type"], "input.accepted")
         self.assertTrue(self.messages.empty())
 
-    @unittest.skipUnless(sys.platform in ("linux", "darwin") and shutil.which("bun"), "needs Unix and Bun")
+    @unittest.skipUnless(sys.platform in ("linux", "darwin", "win32") and shutil.which("bun"), "needs Bun")
     async def test_ocx_tls_to_private_worker(self):
         await self.cli_round_trip(follow=False)
 
-    @unittest.skipUnless(sys.platform in ("linux", "darwin") and shutil.which("bun"), "needs Unix and Bun")
+    @unittest.skipUnless(sys.platform in ("linux", "darwin", "win32") and shutil.which("bun"), "needs Bun")
     async def test_ocx_live_switch_and_image(self):
         await self.cli_round_trip(follow=True)
 
@@ -267,19 +335,16 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         }))
         env = {"HOME": str(home), "PATH": os.environ["PATH"], "OPENCODEX_HOME": str(config),
                "CODEX_HOME": str(home / "codex"), "TMPDIR": str(home), "CI": "1"}
+        if sys.platform == "win32":
+            env.update(SystemRoot=os.environ["SystemRoot"], USERPROFILE=str(home), TEMP=str(home),
+                       TMP=str(home), LOCALAPPDATA=str(home / "local"), APPDATA=str(home / "appdata"))
         command = [shutil.which("bun"), "--no-env-file", "src/cli/index.ts", "chatgpt", "skydive"]
 
         async def run(*args, expected=0):
-            task = await asyncio.create_subprocess_exec(
-                *command, *args, cwd=root, env=env, stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.DEVNULL)
-            try:
-                out, _ = await asyncio.wait_for(task.communicate(), 30)
-                self.assertEqual(task.returncode, expected)
-                return out.decode()
-            finally:
-                if task.returncode is None:
-                    task.kill()
-                    await task.wait()
+            task = await asyncio.to_thread(subprocess.run, [*command, *args], cwd=root, env=env,
+                                           stdout=subprocess.PIPE, stderr=subprocess.DEVNULL, timeout=30)
+            self.assertEqual(task.returncode, expected)
+            return task.stdout.decode()
 
         if follow:
             choices = await run("list")
@@ -289,47 +354,45 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
             await run("set", "other/vision")
             await run("set", "other/text", expected=1)
             selection = config / "skydive-model.json"
-            self.assertEqual(selection.stat().st_mode & 0o777, 0o600)
+            if sys.platform != "win32":
+                self.assertEqual(selection.stat().st_mode & 0o777, 0o600)
             self.assertEqual(json.loads(selection.read_text()), {"model": "other/vision"})
-            image = home / "sample.png"
+            image = home / "sample 한글.png"
             Image.new("RGB", (80, 60), "green").save(image)
-            out = await run("ask", "--image", str(image), "color?")
+            out = await run("ask", "--image", str(image), "무슨 색인가요?")
             self.assertEqual(out.strip(), "green")
-            self.assertEqual(self.calls.get_nowait()["model"], "other/vision")
+            first = self.calls.get_nowait()
+            self.assertEqual(first["model"], "other/vision")
+            self.assertEqual(first["input"][0]["content"][0]["text"], "무슨 색인가요?")
             await run("ask", "--image", str(image), "--model", "next/eyes", "color?")
             self.assertEqual(self.calls.get_nowait()["model"], "next/eyes")
             self.assertEqual(json.loads(selection.read_text()), {"model": "other/vision"})
 
         key, cert, token = home / "key", home / "cert", home / "token"
         token.write_text(protocol.identifier() * 2)
-        openssl_config = home / "openssl.cnf"
-        openssl_config.write_text("[req]\ndistinguished_name=dn\nx509_extensions=ext\n[dn]\n[ext]\nsubjectAltName=DNS:localhost\n")
-        generation = await asyncio.create_subprocess_exec(
-            "/usr/bin/openssl", "req", "-config", str(openssl_config), "-new", "-newkey", "rsa:2048",
-            "-x509", "-nodes", "-days", "1", "-subj", "/CN=localhost", "-keyout", str(key), "-out", str(cert),
-            stdout=asyncio.subprocess.DEVNULL, stderr=asyncio.subprocess.DEVNULL)
-        self.assertEqual(await generation.wait(), 0)
+        await asyncio.to_thread(make_certificate, key, cert)
         with socket.socket() as listener:
             listener.bind(("127.0.0.1", 0))
             port = listener.getsockname()[1]
-        proc = await asyncio.create_subprocess_exec(
+        proc = subprocess.Popen([
             *command, *(["--follow-model"] if follow else ["--model", "other/vision"]),
             "--port", str(port), "--token-file", str(token),
-            "--key", str(key), "--cert", str(cert), cwd=root, env=env,
-            stdout=asyncio.subprocess.PIPE, stderr=asyncio.subprocess.STDOUT)
+            "--key", str(key), "--cert", str(cert)], cwd=root, env=env,
+            stdout=subprocess.PIPE, stderr=subprocess.STDOUT)
 
         async def stop():
             if proc.returncode is None:
                 proc.terminate()
                 try:
-                    await asyncio.wait_for(proc.wait(), 5)
-                except asyncio.TimeoutError:
+                    await asyncio.to_thread(proc.wait, timeout=5)
+                except subprocess.TimeoutExpired:
                     proc.kill()
-                    await proc.wait()
+                    await asyncio.to_thread(proc.wait, timeout=5)
+            proc.stdout.close()
 
         self.addAsyncCleanup(stop)
         while True:
-            line = await asyncio.wait_for(proc.stdout.readline(), 40)
+            line = await asyncio.wait_for(asyncio.to_thread(proc.stdout.readline), 40)
             if not line:
                 self.fail("OpenCodex listener exited before readiness")
             if b"Skydive listener ready" in line:
@@ -350,6 +413,11 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
         self.assertEqual((await asyncio.wait_for(self.messages.get(), 3))["type"], "input.accepted")
         await self.verify_reply("next/eyes" if follow else "other/vision")
         if follow:
+            selection.write_text('{"model":false}', encoding="utf-8")
+            self.channel.send(json.dumps({"type": "input.text.append", "event_id": "bad", "text": "color?"}))
+            self.assertEqual((await asyncio.wait_for(self.messages.get(), 3))["type"], "input.accepted")
+            self.assertEqual((await asyncio.wait_for(self.messages.get(), 10))["error"]["code"], "model_unavailable")
+            self.assertTrue(self.calls.empty())
             selection.unlink()
             self.channel.send(json.dumps({"type": "input.text.append", "event_id": "3", "text": "color?"}))
             self.assertEqual((await asyncio.wait_for(self.messages.get(), 3))["type"], "input.accepted")
@@ -357,6 +425,7 @@ class WebRTCTests(unittest.IsolatedAsyncioTestCase):
             self.assertEqual(failure["error"]["code"], "model_unavailable")
             self.assertTrue(self.calls.empty())
         await self.client.close()
-        await self.pc.close()
+        await self.close_peer()
         await stop()
-        self.assertEqual(proc.returncode, 0)
+        # terminate() uses TerminateProcess on Windows. It does not deliver SIGTERM.
+        self.assertEqual(proc.returncode, 1 if sys.platform == "win32" else 0)

@@ -1,5 +1,7 @@
 import { existsSync, statSync } from "node:fs";
 import { isAbsolute, join, resolve } from "node:path";
+import { tmpdir } from "node:os";
+import { pythonForWorker, workerEnv } from "./skydive-worker";
 import { localProxy, savedModel, validSelector } from "./skydive-model";
 
 export const ASK_USAGE = "ocx chatgpt skydive ask (--image <file> | --screen) [--model <id>] [--worker-dir <absolute-path>] <prompt>";
@@ -28,13 +30,13 @@ export function parseAsk(args: string[]) {
 export async function askSkydive(args: string[], platform: NodeJS.Platform): Promise<number> {
   const options = parseAsk(args);
   if (!options) { console.error(ASK_USAGE); return 64; }
-  if (options.screen && platform !== "darwin") {
-    console.error("Screen capture requires macOS. Use --image with a saved file.");
+  if (options.screen && platform !== "darwin" && platform !== "win32") {
+    console.error("Screen capture requires macOS or Windows. Use --image with a saved file.");
     return 1;
   }
   const model = options.model ?? savedModel();
   if (!model) { console.error("First run ocx chatgpt skydive set <id> or pass --model <id>."); return 1; }
-  const python = join(options.workerDir, ".venv/bin/python");
+  const python = pythonForWorker(options.workerDir, platform);
   const script = join(options.workerDir, "desktop.py");
   if (!existsSync(python) || !existsSync(script)) {
     console.error("Install the native/skydive worker environment or specify --worker-dir.");
@@ -48,11 +50,11 @@ export async function askSkydive(args: string[], platform: NodeJS.Platform): Pro
   if (!proxy) { console.error("Skydive requires a running OpenCodex IPv4 loopback proxy."); return 1; }
   console.error(`Sending one ${options.screen ? "primary screen capture" : "image"} and prompt to ${model} via OpenCodex.`);
   // The one-shot client has no listener, token or pointer permissions.
-  const child = Bun.spawn([python, "-B", "-E", "-s", script, "--proxy-port", String(proxy.port),
+  const child = Bun.spawn([python, "-B", "-E", "-s", "-X", "utf8", script, "--proxy-port", String(proxy.port),
     "--proxy-pid", String(proxy.pid), "--model", model,
     ...(options.image ? ["--image", options.image] : ["--screen"]), "--", options.prompt], {
     cwd: options.workerDir, stdin: "ignore", stdout: "inherit", stderr: "inherit",
-    env: { PATH: "/usr/bin:/bin", TMPDIR: process.env.TMPDIR },
+    env: workerEnv(platform === "win32" ? tmpdir() : undefined),
   });
   return await child.exited;
 }

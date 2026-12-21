@@ -1420,7 +1420,7 @@
       "path": "clients/chatgpt-desktop.md",
       "tier": 5,
       "title": "ChatGPT Desktop",
-      "scope": "Experimental macOS app-server shim, launch and restore, and Skydive vision routing on macOS and Linux.",
+      "scope": "Experimental macOS app-server shim, launch and restore, and Skydive vision routing on macOS, Linux and Windows.",
       "documents": [
         "src/chatgpt/",
         "src/cli/",

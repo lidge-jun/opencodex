@@ -1,6 +1,7 @@
-import { closeSync, constants, fstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
+import { closeSync, constants, fstatSync, lstatSync, mkdirSync, openSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
+import { verifySecretPathAcl } from "../lib/windows-secret-acl";
 import { getConfigDir } from "../config/paths";
 import { directLocalHttpFetch } from "../server/direct-local-http";
 import { findLiveProxy, proxyIdentityAt } from "../server/proxy-liveness";
@@ -16,10 +17,22 @@ export function validSelector(id: unknown): id is string {
 export function savedModel(): string | undefined {
   try {
     // Match the worker's checks so one-shot and live turns trust the same selection.
-    const fd = openSync(modelFile(), constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
+    const file = modelFile();
+    const windows = process.platform === "win32";
+    if (windows && !lstatSync(file).isFile()) return;
+    const fd = openSync(file, windows ? constants.O_RDONLY :
+      constants.O_RDONLY | constants.O_NOFOLLOW | constants.O_NONBLOCK);
     try {
       const info = fstatSync(fd);
-      if (!info.isFile() || info.uid !== process.getuid?.() || (info.mode & 0o022) || info.size > 4096) return;
+      if (!info.isFile() || info.nlink !== 1 || info.size > 4096) return;
+      if (windows) {
+        // Windows mode bits cannot establish file ownership or write access.
+        // Verify the same object that was opened, including after an atomic switch.
+        if (!verifySecretPathAcl(file)) return;
+        const current = lstatSync(file, { bigint: true });
+        const opened = fstatSync(fd, { bigint: true });
+        if (!current.isFile() || current.ino !== opened.ino || current.dev !== opened.dev) return;
+      } else if (info.uid !== process.getuid?.() || (info.mode & 0o022)) return;
       const id = JSON.parse(readFileSync(fd, "utf8"))?.model;
       return validSelector(id) ? id : undefined;
     } finally { closeSync(fd); }
@@ -73,6 +86,10 @@ export async function chooseModel(port: number, target?: string): Promise<number
   }
   mkdirSync(getConfigDir(), { recursive: true, mode: 0o700 });
   atomicWriteFileNoFollow(modelFile(), JSON.stringify({ model: target }) + "\n");
+  if (process.platform === "win32" && savedModel() !== target) {
+    console.error("Cannot verify the saved Skydive preference. Check your OpenCodex home permissions.");
+    return 1;
+  }
   console.log(`Saved ${target}. Listeners using --follow-model will use it for new requests.`);
   return 0;
 }

@@ -310,7 +310,7 @@ opencodex reescribe `models_cache.json` con un envoltorio de caché deliberadame
 
 Después de escribir un catálogo o modelo de caché, OpenCodex invalida su observación de aplicación-servidor en caché para que la siguiente solicitud verifique la frescura del proceso nuevamente. Una sincronización de configuración también invalida la observación cuando el contenido del catálogo no cambia. Esta actualización no reinicia los procesos Codex.
 
-## Enrutamiento experimental de Skydive en macOS y Linux
+## Enrutamiento experimental de Skydive en Windows, macOS y Linux
 
 El selector de modelos de Codex y `ocx sync` no cambian el motor de Skydive.
 Para conectarlo, el cliente debe admitir una URL de motor externo y un token
@@ -326,10 +326,25 @@ prepara el entorno de Python y sustituye el ID de ejemplo por uno de la lista
 que admita imágenes. El proveedor recibirá la imagen y la pregunta y puede
 cobrar por la solicitud.
 
+En Windows, usa PowerShell con Python 3.14.
+
+```powershell
+bun install --frozen-lockfile
+py -3.14 -m venv native/skydive/.venv
+.\native\skydive\.venv\Scripts\python.exe -m pip install --only-binary=:all: -r native/skydive/requirements.txt
+```
+
+En macOS y Linux, usa los siguientes comandos.
+
 ```sh
 bun install --frozen-lockfile
 python3 -m venv native/skydive/.venv
 native/skydive/.venv/bin/python -m pip install -r native/skydive/requirements.txt
+```
+
+Después, ejecuta estos comandos en cualquiera de las tres plataformas.
+
+```sh
 bun src/cli/index.ts chatgpt skydive list
 bun src/cli/index.ts chatgpt skydive set 'provider/vision-model'
 bun src/cli/index.ts chatgpt skydive ask --image ./example.png 'Describe the toolbar'
@@ -337,10 +352,10 @@ bun src/cli/index.ts chatgpt skydive ask --image ./example.png 'Describe the too
 
 La selección se guarda en el directorio de configuración de OpenCodex.
 Para usar otro modelo una sola vez, añade `--model <id>` antes de la pregunta.
-En macOS, puedes sustituir `--image <file>` por `--screen` para capturar toda
-la pantalla principal. Cierra las ventanas con datos privados antes de hacerlo.
-Necesitas permiso de grabación de pantalla. Estas pruebas funcionan sin
-configurar un motor externo en la aplicación.
+En Windows y macOS, si sustituyes `--image <file>` por `--screen`, se envía al
+proveedor elegido una sola captura de toda la pantalla principal. Cierra las ventanas
+con datos privados antes de hacerlo. En macOS necesitas permiso de grabación de
+pantalla. Puedes usar `ask` sin configurar un motor externo en la aplicación.
 
 ### Cambiar de modelo durante una conexión
 
@@ -348,10 +363,10 @@ Para iniciar el servidor opcional, proporciona un certificado de confianza
 para localhost, su clave privada y un archivo con un token aleatorio exclusivo
 para el motor. Nunca reutilices credenciales de tu cuenta ni del proveedor.
 
+Sustituye las rutas de ejemplo por las de tus archivos fuera del repositorio.
+
 ```sh
-bun src/cli/index.ts chatgpt skydive --follow-model \
-  --cert /path/to/localhost.pem --key /path/to/localhost.key \
-  --token-file /path/to/engine.token
+bun src/cli/index.ts chatgpt skydive --follow-model --cert /path/to/localhost.pem --key /path/to/localhost.key --token-file /path/to/engine.token
 ```
 
 En una instalación que incluya esta función, el comando equivalente es
@@ -368,8 +383,9 @@ durante toda la conexión, sustituye `--follow-model` por `--model <id>`
 al iniciar el servidor. Ctrl-C lo detiene. Las conversaciones habituales
 de Codex conservan su configuración.
 
-La respuesta predeterminada es una etiqueta breve. La opción `--control`
-permite un movimiento o un clic izquierdo por solicitud sin pedir confirmación
-en la terminal. Úsala solo con un cliente que revise las acciones antes de
-ejecutarlas. No se admiten la entrada de voz ni la automatización continua.
+La respuesta predeterminada es una etiqueta breve. Con `--control`, el servidor puede
+enviar al cliente una orden de movimiento o clic izquierdo por solicitud sin pedir
+confirmación en la terminal. El servidor nunca mueve el puntero local. Usa un cliente
+que revise las órdenes antes de ejecutarlas. No se admiten la entrada de voz ni la
+automatización continua.
 Consulta `native/skydive/README.md` para la instalación y las pruebas sin conexión.
