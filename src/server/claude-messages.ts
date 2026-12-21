@@ -1,3 +1,4 @@
+import { transferNativeReplayToBody, translationBufferMessage } from "../claude/native-replay-budget";
 import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
@@ -709,14 +710,14 @@ export async function handleClaudeMessages(
 }
 
 /** The client answer for a Messages body the translation (or the direct decode) refused. */
-function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { requestId: string; start: number } | undefined): Response {
+function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { requestId: string; start: number } | undefined, budget: TranslatorBudget): Response {
   const overflow = isTranslatorBudgetExceededError(err);
   const unavailable = err instanceof DesktopModelMappingUnavailableError;
   const status = overflow ? 413 : unavailable ? 503 : err instanceof AnthropicRequestError ? 400 : 500;
   if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, status, { closeReason: "non_stream" });
   if (unavailable) return desktopMappingUnavailableResponse(err);
   const originalMessage = err instanceof Error ? err.message : String(err);
-  const clientMessage = overflow ? "request translation buffer exceeded the safe limit"
+  const clientMessage = overflow ? translationBufferMessage(budget)
     : err instanceof Error && isProxyError(err) ? err.message : "The proxy could not translate the Messages request.";
   const code = overflow ? "translation_buffer_limit" : undefined;
   const type = overflow ? "request_too_large" : undefined;
@@ -1019,6 +1020,7 @@ async function handleClaudeMessagesWithBudget(
       body: directPlan.settingsBody,
       cacheKeySource: directPlan.cacheKeySource,
       nativeReasoningReplay: directPlan.conversation.nativeReasoningReplay,
+      nativeReplayChargedBytes: 0,
     };
     try {
       translation ??= messagesToResponsesTranslation(anthropicBody, cc, translatorBudget);
@@ -1038,12 +1040,12 @@ async function handleClaudeMessagesWithBudget(
     // inbound one.
     if (fastRow) internalBody.service_tier = "priority";
     const internalBodyBytes = jsonUtf8Bytes(internalBody);
-    translatorBudget.chargeRetained(internalBodyBytes, { kind: "request_copies" });
+    transferNativeReplayToBody(translatorBudget, internalBodyBytes, translation.nativeReplayChargedBytes);
     if (directPlan) directSettingsBodyBytes = internalBodyBytes;
     cacheKeySource = translation.cacheKeySource;
     nativeReasoningReplay = translation.nativeReasoningReplay;
   } catch (err) {
-    return translationFailure(err, logCtx, logIds);
+    return translationFailure(err, logCtx, logIds, translatorBudget);
   }
 
   if (!requestedModel) requestedModel = (anthropicBody as Rec).model as string;
@@ -1110,7 +1112,7 @@ async function handleClaudeMessagesWithBudget(
       internalBody = translation.body;
       if (fastRow) internalBody.service_tier = "priority";
       internalBody.stream = true;
-      translatorBudget.chargeRetained(jsonUtf8Bytes(internalBody), { kind: "request_copies" });
+      transferNativeReplayToBody(translatorBudget, jsonUtf8Bytes(internalBody), translation.nativeReplayChargedBytes);
       cacheKeySource = translation.cacheKeySource;
       nativeReasoningReplay = translation.nativeReasoningReplay;
       return undefined;
@@ -1193,7 +1195,7 @@ async function handleClaudeMessagesWithBudget(
     /* unknown model: let handleResponses shape the 404 */
   }
   if (directPlan && !settledRoute) directLeaveError ??= leaveDirectPlan();
-  if (directLeaveError !== undefined) return translationFailure(directLeaveError, logCtx, logIds);
+  if (directLeaveError !== undefined) return translationFailure(directLeaveError, logCtx, logIds, translatorBudget);
   const directRoute = directPlan && settledRoute ? settledRoute : undefined;
   // The direct lane answers through the direct encoder whatever `directEncoders` says: neither
   // direction passes through the internal Responses body.
@@ -1447,7 +1449,7 @@ async function handleClaudeMessagesWithBudget(
   } catch (err) {
     if (!isTranslatorBudgetExceededError(err)) throw err;
     if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 413, { closeReason: "non_stream" });
-    return anthropicErrorResponse(413, "request translation buffer exceeded the safe limit", "request_too_large", "translation_buffer_limit");
+    return anthropicErrorResponse(413, translationBufferMessage(translatorBudget), "request_too_large", "translation_buffer_limit");
   }
 
   // Request-log wiring mirrors the /v1/responses route: native passthrough finalizes

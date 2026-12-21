@@ -1,3 +1,4 @@
+import { markNativeReplay } from "../../claude/native-replay-budget";
 import { messagesRolePresentation } from "../../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, markProxyError } from "../../lib/client-error-body";
 /**
@@ -399,6 +400,7 @@ export function messagesConversationToIr(
               // The provider's own blob goes back only to the model that minted it.
               const nat = owned.nat.model === requestedModel ? owned.nat : undefined;
               if (nat) {
+                markNativeReplay(budget);
                 const previous = nativeReasoningReplay.get(nat.enc);
                 nativeReasoningReplay.set(nat.enc, previous === undefined || previous === nat.tag ? nat.tag : "");
                 budget.chargeRetained(2 * nat.enc.length, { kind: "reasoning" });

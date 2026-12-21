@@ -1,3 +1,4 @@
+import { markNativeReplay } from "./native-replay-budget";
 import { messagesRolePresentation } from "../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, markProxyError } from "../lib/client-error-body";
 /**
@@ -322,7 +323,7 @@ function userMessageToItems(content: unknown, input: Rec[], elide: SkillElisionC
   pushUserMessage(input, pending);
 }
 
-function assistantMessageToItems(content: unknown, input: Rec[], budget: TranslatorBudget, requestedModel: string, nativeReasoningReplay: Map<string, string>): void {
+function assistantMessageToItems(content: unknown, input: Rec[], budget: TranslatorBudget, requestedModel: string, nativeReasoningReplay: Map<string, string>, replayCharge: { bytes: number }): void {
   if (typeof content === "string") {
     if (content.length > 0) input.push({ type: "message", role: "assistant", content: [{ type: "output_text", text: content }] });
     return;
@@ -360,10 +361,11 @@ function assistantMessageToItems(content: unknown, input: Rec[], budget: Transla
             // model gets the visible text alone, as before this envelope field existed.
             const nat = owned.nat.model === requestedModel ? owned.nat : undefined;
             if (nat) {
+              markNativeReplay(budget);
               const previous = nativeReasoningReplay.get(nat.enc);
               nativeReasoningReplay.set(nat.enc, previous === undefined || previous === nat.tag ? nat.tag : "");
             }
-            if (nat) budget.chargeRetained(2 * nat.enc.length, { kind: "reasoning" });
+            if (nat) { budget.chargeRetained(2 * nat.enc.length, { kind: "reasoning" }); replayCharge.bytes += 2 * nat.enc.length; }
             if (thinking.length === 0 && !nat) break;
             input.push({
               type: "reasoning",
@@ -433,6 +435,7 @@ export interface ClaudeInboundTranslation {
   body: Rec;
   cacheKeySource: ClaudeCacheKeySource;
   nativeReasoningReplay: ReadonlyMap<string, string>;
+  nativeReplayChargedBytes: number;
 }
 
 /**
@@ -473,6 +476,7 @@ function translateAnthropicRequest(
 
   const input: Rec[] = [];
   const nativeReasoningReplay = new Map<string, string>();
+  const replayCharge = { bytes: 0 };
   const blockedNames = effectiveBlockedSkillNames(cc);
   const elide: SkillElisionContext = {
     callIds: blockedSkillCallIds(raw.messages, blockedNames),
@@ -483,7 +487,7 @@ function translateAnthropicRequest(
     const msg = raw.messages[i];
     if (!isRec(msg)) throw markProxyError(new AnthropicRequestError("each message must be an object"));
     if (msg.role === "user") userMessageToItems(msg.content, input, elide, i === raw.messages.length - 1 ? finalText : undefined);
-    else if (msg.role === "assistant") assistantMessageToItems(msg.content, input, budget, raw.model, nativeReasoningReplay);
+    else if (msg.role === "assistant") assistantMessageToItems(msg.content, input, budget, raw.model, nativeReasoningReplay, replayCharge);
     else if (msg.role === "system") {
       const text = systemMessageText(msg.content);
       // Keep it where the client put it. `developer` is first-class in the Responses
@@ -520,7 +524,7 @@ function translateAnthropicRequest(
   const tools = toolsToResponses(raw.tools);
   if (tools) body.tools = tools;
   const cacheKeySource = applyAnthropicSettings(raw, body, system.cacheSystem, tools);
-  return { body, cacheKeySource, nativeReasoningReplay };
+  return { body, cacheKeySource, nativeReasoningReplay, nativeReplayChargedBytes: replayCharge.bytes };
 }
 
 function assertAnthropicRequestShape(raw: unknown): asserts raw is Rec & { model: string; messages: unknown[] } {
