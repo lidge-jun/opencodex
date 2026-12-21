@@ -18,12 +18,14 @@ describe("Google Gemini API preset (ai.google.dev models, deprecations and prici
   });
 
   test("seeds every GA Gemini 4 model and drops the two redirected Flash ids from the picker", () => {
-    for (const id of ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon"]) {
+    for (const id of ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-4-argon"]) {
       expect(google.models).toContain(id);
       expect(google.modelContextWindows?.[id]).toBe(1_048_576);
       expect(google.modelInputModalities?.[id]).toEqual(["text", "image"]);
       expect(google.modelReasoningEfforts?.[id]?.length).toBeGreaterThan(0);
     }
+    expect(google.modelReasoningEfforts?.["gemini-helium"]).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
+    expect(google.modelDefaultReasoningEfforts?.["gemini-helium"]).toBe("high");
     expect(google.models).not.toContain("gemini-3.5-flash");
     expect(google.models).not.toContain("gemini-3.7-flash");
     // Saved selections of the redirected ids keep their metadata.
@@ -196,9 +198,45 @@ describe("saved static rosters follow the refreshed seeds without losing an id t
     expect(changed).toBe(true);
     expect(idempotent).toBe(true);
     expect(row.defaultModel).toBe("gemini-3.5-flash");
-    for (const id of [...before, "gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon"]) expect(row.models).toContain(id);
+    for (const id of [...before, "gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon"]) expect(row.models).toContain(id);
     expect((row.modelContextWindows as Record<string, number>)["gemini-4-neon"]).toBe(1_048_576);
+    expect((row.modelContextWindows as Record<string, number>)["gemini-helium"]).toBe(1_048_576);
     expect((row.modelDefaultReasoningEfforts as Record<string, string>)["gemini-4-hydrogen"]).toBe("high");
+    expect((row.modelDefaultReasoningEfforts as Record<string, string>)["gemini-helium"]).toBe("high");
+  });
+
+  test("the immediately previous Google seeds gain gemini-helium without disturbing hand-edited lists or custom destinations", () => {
+    const fresh261126 = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"];
+    const migrated261126 = [...fresh261126, "gemini-3.5-flash", "gemini-3.7-flash"];
+
+    const fresh = refresh("google", {
+      adapter: "google", baseUrl: "https://generativelanguage.googleapis.com", models: [...fresh261126],
+      modelContextWindows: {}, modelDefaultReasoningEfforts: {},
+    });
+    expect(fresh.changed).toBe(true);
+    expect(fresh.idempotent).toBe(true);
+    expect(fresh.row.models).toEqual(getProviderRegistryEntry("google")!.models);
+    expect(fresh.row.models).not.toContain("gemini-3.5-flash");
+    expect(fresh.row.models).not.toContain("gemini-3.7-flash");
+    expect((fresh.row.modelContextWindows as Record<string, number>)["gemini-helium"]).toBe(1_048_576);
+    expect((fresh.row.modelDefaultReasoningEfforts as Record<string, string>)["gemini-helium"]).toBe("high");
+
+    const retained = refresh("google", {
+      adapter: "google", baseUrl: "https://generativelanguage.googleapis.com", models: [...migrated261126], defaultModel: "gemini-3.5-flash",
+      modelContextWindows: {}, modelDefaultReasoningEfforts: {},
+    });
+    expect(retained.changed).toBe(true);
+    expect(retained.idempotent).toBe(true);
+    expect(retained.row.models).toContain("gemini-helium");
+    expect(retained.row.models).toContain("gemini-3.5-flash");
+    expect(retained.row.models).toContain("gemini-3.7-flash");
+    expect((retained.row.modelContextWindows as Record<string, number>)["gemini-helium"]).toBe(1_048_576);
+    expect((retained.row.modelDefaultReasoningEfforts as Record<string, string>)["gemini-helium"]).toBe("high");
+
+    for (const models of [fresh261126.slice(1), [...fresh261126].reverse(), [...fresh261126, "custom-gemini"]]) {
+      expect(refresh("google", { adapter: "google", baseUrl: "https://generativelanguage.googleapis.com", models }).changed).toBe(false);
+    }
+    expect(refresh("google", { adapter: "google", baseUrl: "https://gateway.example/v1", models: [...fresh261126] }).changed).toBe(false);
   });
 
   const glmBefore = ["glm-5.3", "glm-5.3[1m]", "glm-5.3-flash", "glm-5.2", "glm-5.2[1m]", "glm-5.1", "glm-5", "glm-4.6"];

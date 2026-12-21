@@ -135,16 +135,33 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
     destinationBaseUrls: ["https://api.deepseek.com", "https://api.deepseek.com/v1"],
   },
   // 261126 Gemini API refresh: Gemini 4 Neon/Hydrogen/Carbon join; the redirected 3.5/3.7 Flash ids
-  // left the picker but stay on a saved row, whose defaultModel may name one.
-  {
+  // left the picker but stay on a saved row, whose defaultModel may name one. Subsequent seed
+  // updates (e.g. gemini-helium) migrate both fresh and retained 261126 rows as well.
+  ...[
+    // Pre-261126 seed (before Gemini 4 Neon/Hydrogen/Carbon joined and 3.5/3.7 Flash left the picker).
+    ["gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.7-flash"],
+    // 261126 fresh seed (immediately before gemini-helium joined).
+    ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"],
+    // 261126 migrated seed (retained redirected 3.5/3.7 Flash ids).
+    ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash", "gemini-3.7-flash"],
+  ].map(from => ({
     provider: "google",
-    from: ["gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.7-flash"],
+    from,
     to: GOOGLE_GEMINI_API_MODELS,
     retain: ["gemini-3.5-flash", "gemini-3.7-flash"],
-    contextWindows: { "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-4-carbon": 1_048_576 },
-    defaultReasoningEfforts: { "gemini-4-neon": "high", "gemini-4-hydrogen": "high" },
+    contextWindows: {
+      "gemini-4-neon": 1_048_576,
+      "gemini-4-hydrogen": 1_048_576,
+      "gemini-helium": 1_048_576,
+      "gemini-4-carbon": 1_048_576,
+    },
+    defaultReasoningEfforts: {
+      "gemini-4-neon": "high",
+      "gemini-4-hydrogen": "high",
+      "gemini-helium": "high",
+    },
     destinationBaseUrls: ["https://generativelanguage.googleapis.com"],
-  },
+  })),
   // 261126 GLM-5.4 joined every Coding Plan tier; each static row's previous seed picks it up.
   ...([
     ["zai", ZAI_CODING_PLAN_MODELS, 1_048_576, ["https://api.z.ai"]],

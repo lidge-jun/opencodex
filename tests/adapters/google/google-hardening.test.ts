@@ -774,7 +774,12 @@ describe("google provider hardening", () => {
     const vertex = PROVIDER_REGISTRY.find(entry => entry.id === "google-vertex");
 
     expect(google?.defaultModel).toBe("gemini-3.6-flash");
-    expect(google?.models).toEqual(["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"]);
+    expect(google?.models).toEqual(["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"]);
+    expect(google?.modelContextWindows?.["gemini-helium"]).toBe(1_048_576);
+    expect(google?.modelInputModalities?.["gemini-helium"]).toEqual(["text", "image"]);
+    expect(google?.modelReasoningEfforts?.["gemini-helium"]).toEqual(["minimal", "low", "medium", "high", "xhigh"]);
+    expect(google?.modelDefaultReasoningEfforts?.["gemini-helium"]).toBe("high");
+    expect(google?.modelReasoningEffortMap?.["gemini-helium"]).toEqual({ minimal: "minimal" });
     expect(google?.modelContextWindows?.["gemini-3.8-flash"]).toBe(1_048_576);
     expect(google?.modelInputModalities?.["gemini-3.8-flash"]).toEqual(["text", "image"]);
     // `minimal` is a documented validation error on this generation, so the ladder must not
@@ -804,6 +809,27 @@ describe("google provider hardening", () => {
       "low", "medium", "high",
     ]);
     expect(vertex?.defaultModel).toBe("gemini-3-pro");
+  });
+
+  test("preserves gemini-helium minimal and xhigh thinking levels on the Google wire", async () => {
+    const google = PROVIDER_REGISTRY.find(entry => entry.id === "google")!;
+    const direct = createGoogleAdapter(provider({
+      modelReasoningEfforts: google.modelReasoningEfforts,
+      modelReasoningEffortMap: google.modelReasoningEffortMap,
+    }));
+    const minimal = await direct.buildRequest({
+      ...parsed(),
+      modelId: "gemini-helium",
+      options: { reasoning: "minimal" },
+    });
+    const xhigh = await direct.buildRequest({
+      ...parsed(),
+      modelId: "gemini-helium",
+      options: { reasoning: "xhigh" },
+    });
+
+    expect(JSON.parse(minimal.body).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "minimal" });
+    expect(JSON.parse(xhigh.body).generationConfig.thinkingConfig).toEqual({ thinkingLevel: "xhigh" });
   });
 
   test("registers gemini-3.5-flash-lite with its multimodal context metadata", () => {
