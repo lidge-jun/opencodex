@@ -953,7 +953,7 @@ En la búsqueda web alojada, cada cuenta secundaria usa su propio proxy o, si no
 | `failureBackoffMaxSeconds?` | `number` | `3600` | Techo de retroceso y retraso de falla permanente. |
 | `codexWarmupEnabled?` | `boolean` | `false` | Opte por la validación sintética de la cuenta de grupo Codex. |
 | `codexWarmupMaxAgeSeconds?` | `number` | `691200` | Revalida una cuenta después de 8 días. |
-| `codexWarmupModel?` | `string` | `gpt-5.6-luna` | Modelo nativo utilizado para el calentamiento opcional. |
+| `codexWarmupModel?` | `string` | `gpt-6-luna` | Modelo nativo utilizado para el calentamiento opcional. |
 
 <a id="fixed-provider-endpoints"></a>
 

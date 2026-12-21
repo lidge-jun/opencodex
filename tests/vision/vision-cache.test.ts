@@ -146,7 +146,7 @@ test("vision admission distinguishes an unavailable route from a refused route",
     visionSidecar: { backend: "routed", model: "helper/vision" },
   };
   const request = parsed([{ type: "input_image", image_url: DATA_A }]);
-  const scope = { providers: ["openai"], models: ["openai/gpt-5.6-luna"] };
+  const scope = { providers: ["openai"], models: ["openai/gpt-6-luna"] };
   const forward = plan().forwardSidecar;
   const resolveAuth = () => shouldResolveOpenAiVisionSidecar(config, textOnlyProvider, "text-model", request, "main", scope);
   const makePlan = () => planVisionSidecar(config, textOnlyProvider, "text-model", request, forward, { admissionScope: scope });
@@ -155,7 +155,7 @@ test("vision admission distinguishes an unavailable route from a refused route",
   expect(makePlan()).toBeUndefined();
   delete config.providers.helper;
   expect(resolveAuth()).toBe(true);
-  expect(makePlan()?.settings.model).toBe("gpt-5.6-luna");
+  expect(makePlan()?.settings.model).toBe("gpt-6-luna");
   scope.models = ["openai/another-model"];
   expect(resolveAuth()).toBe(false);
   expect(makePlan()).toBeUndefined();
