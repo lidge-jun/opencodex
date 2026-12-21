@@ -150,7 +150,6 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     dashboardUrl: "https://console.mistral.ai/api-keys", defaultModel: "codestral-latest", promptCacheKey: true,
     foldDeveloperRoleToSystem: true,
     // Native text-only input enrolls this model in the existing vision sidecar.
-    modelInputModalities: { "zai-glm-5-3": ["text"] },
     // Images per request above the documented 8, measured on api.mistral.ai on 2026-11-04 as the
     // largest count accepted before a refusal (Flash answers HTTP 503, code 3800, at 21; Large 4
     // answers HTTP 400 at 101). GLM 5.3 Flash accepted every count tried, up to 256.
@@ -164,12 +163,35 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     // Mistral refuses medium/xhigh (400) and ultra (422). GLM 5.3/5.3 Flash/5.4 and Large 4
     // follow docs.mistral.ai/capabilities/reasoning; DeepSeek V4.1 Flash 1017 is the measured
     // HTTP 200 set (2026-11). An operator modelReasoningEfforts entry replaces any row here.
+    modelContextWindows: {
+      "mistral-5-flash": 1_000_000,
+      "mistral-5-0-flash": 1_000_000,
+      "mistral-5-nano": 1_000_000,
+      "mistral-5-0-nano": 1_000_000,
+    },
+    modelMaxOutputTokens: {
+      "mistral-5-flash": 256_000,
+      "mistral-5-0-flash": 256_000,
+      "mistral-5-nano": 256_000,
+      "mistral-5-0-nano": 256_000,
+    },
+    modelInputModalities: {
+      "zai-glm-5-3": ["text"],
+      "mistral-5-flash": ["text", "image"],
+      "mistral-5-0-flash": ["text", "image"],
+      "mistral-5-nano": ["text", "image"],
+      "mistral-5-0-nano": ["text", "image"],
+    },
     modelReasoningEfforts: {
       "zai-glm-5-3": ["low", "high", "max"],
       "zai-glm-5-3-flash": ["low", "high", "max"],
       "zai-glm-5-4": ["low", "high", "max"],
       "mistral-large-4": ["low", "medium", "high"],
       "mistral-large-4-0": ["low", "medium", "high"],
+      "mistral-5-flash": ["low", "medium", "high"],
+      "mistral-5-0-flash": ["low", "medium", "high"],
+      "mistral-5-nano": ["low", "medium", "high"],
+      "mistral-5-0-nano": ["low", "medium", "high"],
       "deepseek-v4-1-flash-1017": ["low", "high", "xhigh", "max"],
     },
   },

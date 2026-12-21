@@ -50,6 +50,21 @@ describe("Google Gemini API preset (ai.google.dev models, deprecations and prici
   });
 });
 
+describe("Mistral 5 Flash and Nano (docs.mistral.ai model pages, 2026-12-17)", () => {
+  const mistral = getProviderRegistryEntry("mistral")!;
+  const models = ["mistral-5-flash", "mistral-5-0-flash", "mistral-5-nano", "mistral-5-0-nano"];
+
+  test("seeds both documented aliases with the same context, output, image and effort contract", () => {
+    expect(mistral.defaultModel).toBe("codestral-latest");
+    for (const model of models) {
+      expect(mistral.modelContextWindows?.[model]).toBe(1_000_000);
+      expect(mistral.modelMaxOutputTokens?.[model]).toBe(256_000);
+      expect(mistral.modelInputModalities?.[model]).toEqual(["text", "image"]);
+      expect(mistral.modelReasoningEfforts?.[model]).toEqual(["low", "medium", "high"]);
+    }
+  });
+});
+
 describe("GitHub Copilot cold-start seed (docs.github.com supported-models, 2026-11-26)", () => {
   const copilot = getProviderRegistryEntry("github-copilot")!;
 
