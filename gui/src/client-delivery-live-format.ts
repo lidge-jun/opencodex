@@ -4,8 +4,8 @@ import type { Locale, TKey } from "./i18n/shared";
 
 /** Formatting and URL helpers for live client-delivery progress (#9692). */
 
-export function clientDeliveryModeLabelKey(facts: ClientDeliveryFacts | undefined, live = false): TKey {
-  if (!facts?.mode) return live ? "clientDelivery.liveWaitingMode" : "clientDelivery.notMeasured";
+export function clientDeliveryModeLabelKey(facts: ClientDeliveryFacts | undefined): TKey {
+  if (!facts?.mode) return "clientDelivery.notMeasured";
   return facts.mode === "sse" ? "clientDelivery.modeSse"
     : facts.mode === "json" ? "clientDelivery.modeJson"
       : "clientDelivery.modeBufferedSse";

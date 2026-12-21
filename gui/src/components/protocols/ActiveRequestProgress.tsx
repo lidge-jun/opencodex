@@ -61,7 +61,7 @@ export function ActiveRequestsPanel({
               <span className="flex w-full min-w-0 flex-wrap items-center gap-x-1.5 text-[11.5px] text-fg-subtle">
                 <code>stream={facts?.stream ?? "unknown"}</code>
                 <span aria-hidden>·</span>
-                <span>{t(clientDeliveryModeLabelKey(facts, true))}</span>
+                <span>{t(clientDeliveryModeLabelKey(facts))}</span>
                 {facts?.mode === "sse" && facts.textDeltas !== undefined && (
                   <>
                     <span aria-hidden>·</span>

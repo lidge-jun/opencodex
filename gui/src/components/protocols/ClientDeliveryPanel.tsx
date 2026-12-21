@@ -34,7 +34,7 @@ export function ClientDeliveryPanel({ delivery, messages, t, live }: {
             <span className="muted">{t("clientDelivery.stream")}</span>
             <span><code>{facts.stream}</code></span>
             <span className="muted">{t("clientDelivery.mode")}</span>
-            <span>{t(clientDeliveryModeLabelKey(facts, live !== undefined))}</span>
+            <span>{t(clientDeliveryModeLabelKey(facts))}</span>
             {facts.mode === "sse" && (
               <>
                 <span className="muted">{t("clientDelivery.textDeltas")}</span>

@@ -254,7 +254,7 @@ test("Logs shows active requests, polls live detail progress, and retains final 
 
   expect(container.textContent).toContain("Active requests");
   expect(container.textContent).toContain("ocx-live-1");
-  expect(container.textContent).toContain("Waiting for response");
+  expect(container.textContent).toContain("Not measured");
   const liveButton = container.querySelector<HTMLButtonElement>('button[aria-label*="ocx-live-1"]');
   expect(liveButton).not.toBeNull();
   await act(async () => { liveButton!.click(); });
