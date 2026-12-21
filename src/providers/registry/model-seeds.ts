@@ -1517,3 +1517,51 @@ export const NODECODE_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
 export const NODECODE_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
   "nodecode-cyber-v1": ["text", "image"],
 };
+
+/*
+ * NodeHelix catalog checked 2026-12-19 against GET https://nodehelix.io/api/v1/models,
+ * https://nodehelix.io/pricing.json, and https://nodehelix.io/api/v1/openapi.json.
+ * GET /api/v1/models is public (no API key required; returns 200 for any Bearer value) and also
+ * lists image (seedream-*) and video (seedance-*) models, so the preset seeds only the 12 LLM
+ * chat models (liveModels: false) and sets apiKeyValidation: "unknown". Context windows,
+ * max output tokens (32,768 across all LLM models, matching the gateway cap in openapi.json),
+ * and input modalities come from pricing.json. deepseek-v4-pro, glm-5.2, and deepseek-v4-flash
+ * are text-only; the other nine models accept text and image input.
+ */
+export const NODEHELIX_MODELS = [
+  "deepseek-v4.1-flash-economy",
+  "deepseek-v4.1-flash",
+  "deepseek-v4-pro",
+  "glm-5.4",
+  "glm-5.3-flash",
+  "glm-5.2",
+  "seed-2.1-turbo",
+  "seed-2.0-pro",
+  "seed-2.0-lite",
+  "seed-2.0-mini",
+  "deepseek-v4-flash",
+  "seed-2.0-code",
+];
+export const NODEHELIX_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "deepseek-v4.1-flash-economy": 1_024_000,
+  "deepseek-v4.1-flash": 1_024_000,
+  "deepseek-v4-pro": 1_024_000,
+  "glm-5.4": 1_024_000,
+  "glm-5.3-flash": 1_024_000,
+  "glm-5.2": 1_024_000,
+  "seed-2.1-turbo": 256_000,
+  "seed-2.0-pro": 256_000,
+  "seed-2.0-lite": 256_000,
+  "seed-2.0-mini": 256_000,
+  "deepseek-v4-flash": 1_048_576,
+  "seed-2.0-code": 262_144,
+};
+export const NODEHELIX_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = Object.fromEntries(
+  NODEHELIX_MODELS.map(id => [id, 32_768]),
+);
+const NODEHELIX_TEXT_ONLY_MODELS = ["deepseek-v4-pro", "glm-5.2", "deepseek-v4-flash"];
+export const NODEHELIX_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  NODEHELIX_MODELS.map(id => [
+    id, NODEHELIX_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"],
+  ]),
+);

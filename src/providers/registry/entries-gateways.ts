@@ -68,6 +68,10 @@ import {
   NODECODE_MODEL_CONTEXT_WINDOWS,
   NODECODE_MODEL_MAX_OUTPUT_TOKENS,
   NODECODE_MODEL_INPUT_MODALITIES,
+  NODEHELIX_MODELS,
+  NODEHELIX_MODEL_CONTEXT_WINDOWS,
+  NODEHELIX_MODEL_MAX_OUTPUT_TOKENS,
+  NODEHELIX_MODEL_INPUT_MODALITIES,
   ANTHROPIC_MODELS,
   ANTHROPIC_MODEL_CONTEXT_WINDOWS,
   ANTHROPIC_MODEL_INPUT_MODALITIES,
@@ -790,6 +794,34 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
     reasoningEffortMap: { none: "none", minimal: "minimal" },
     note: "Pay-per-token API for Cyber v1 (nodecode-cyber-v1), an abliterated open-weight coding and security model operated by Foresight Labs (EU, Dutch KvK 97182214) with memory-only zero data retention. Create an API key at nodecode.ai/account/keys. GET /v1/models validates Bearer keys (401 on invalid keys); live discovery is off because /v1/models also lists classifier and image models. Sends every client through Chat Completions.",
+  },
+  {
+    // NodeHelix (PT Trifidia Cipta Korpora; https://nodehelix.io/terms and
+    // https://nodehelix.io/privacy), checked 2026-12-19 against https://nodehelix.io/docs,
+    // https://nodehelix.io/api/v1/openapi.json, and https://nodehelix.io/pricing.json.
+    // GET /api/v1/models is public (security: [], answers 200 without a key and with an invalid
+    // Bearer token) and also lists image (seedream-*) and video (seedance-*) models, so live
+    // discovery is off (liveModels: false) and key validation reports unknown
+    // (apiKeyValidation: "unknown"). Chat Completions serves every seeded chat model, so every
+    // inbound routes through Chat rather than the service's Anthropic Messages endpoint.
+    // Output tokens are capped at 32,768 across the gateway per openapi.json.
+    // The env reference derived from the id is ${NODEHELIX_API_KEY}.
+    id: "nodehelix",
+    label: "NodeHelix",
+    adapter: "openai-chat",
+    baseUrl: "https://nodehelix.io/api/v1",
+    authKind: "key",
+    dashboardUrl: "https://nodehelix.io/dashboard/ai",
+    liveModels: false,
+    apiKeyValidation: "unknown",
+    preserveCustomDestination: true,
+    defaultModel: "deepseek-v4.1-flash",
+    models: NODEHELIX_MODELS,
+    modelContextWindows: NODEHELIX_MODEL_CONTEXT_WINDOWS,
+    modelMaxOutputTokens: NODEHELIX_MODEL_MAX_OUTPUT_TOKENS,
+    defaultMaxOutputTokens: 32_768,
+    modelInputModalities: NODEHELIX_MODEL_INPUT_MODALITIES,
+    note: "Pay-as-you-go AI inference gateway operated by PT Trifidia Cipta Korpora with prepaid IDR billing (QRIS and Virtual Account). Create an API key at nodehelix.io/dashboard/ai. Seeds the 12 DeepSeek, GLM, and Seed chat models with deepseek-v4.1-flash as the default; live discovery is off and key validation reports unknown because GET /api/v1/models is public and also lists image and video models. Sends every client through Chat Completions.",
   },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
