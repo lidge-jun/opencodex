@@ -2,6 +2,7 @@ import { codexAccountNamespaceAccountId } from "../codex/account-namespace-match
 import { isBareOpenAiFamilyModel } from "../codex/control-plane-models";
 import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import { isCanonicalOpenAiAccountProvider } from "../providers/openai-forward-destination";
+import { resolveProviderSelectorName } from "../providers/provider-selector";
 import type { OcxComboTarget, OcxConfig, OcxProviderConfig } from "../types";
 
 export interface ComboCodexAccountBinding {
@@ -46,10 +47,11 @@ export function resolveComboTargetProvider(
       codexAccountId: accountId,
     };
   }
+  const providerName = resolveProviderSelectorName(config.providers, target.provider);
   return {
     namespaced: false,
-    providerName: target.provider,
-    provider: Object.hasOwn(config.providers, target.provider) ? config.providers[target.provider] : undefined,
+    providerName: providerName ?? target.provider,
+    provider: providerName === undefined ? undefined : config.providers[providerName],
   };
 }
 
