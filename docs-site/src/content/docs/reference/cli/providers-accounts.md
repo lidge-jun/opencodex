@@ -111,6 +111,10 @@ ocx models --provider anthropic --json
 ocx models live --provider ark --json
 ```
 
+In Codex Pool mode, `ocx provider quota --json` excludes a seat from five-hour coverage when
+its current quota observation confirms it has no short limit. Unknown or unreadable five-hour
+quota still counts as missing coverage when the pool reports a five-hour window.
+
 `--jsonl` writes only configured providers, one JSON object per line, and omits the
 `registryCount` summary from `--json`. Each object has the same fields as an item in the `configured` array.
 Use it for scripts that process one configured provider object per line.

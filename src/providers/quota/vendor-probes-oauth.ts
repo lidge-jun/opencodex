@@ -82,6 +82,7 @@ export async function fetchChatGptForwardQuota(
   const capacityAccounts = accounts.map(account => ({
     ...account,
     active: account.id === activeId,
+    shortWindowAbsent: account.quota?.shortWindowAbsent,
     quota: providerQuotaFromCodexQuota(account.quota),
   }));
   const active = capacityAccounts.find(account => account.active)
