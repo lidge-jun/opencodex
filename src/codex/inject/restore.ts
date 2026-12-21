@@ -1,4 +1,4 @@
-import { existsSync, lstatSync, readFileSync, rmdirSync, unlinkSync } from "node:fs";
+import { existsSync, lstatSync, readFileSync, rmdirSync, statSync, unlinkSync } from "node:fs";
 import { atomicWriteFileNoFollowUnclaimed } from "../../config/atomic-write";
 import { restoreApprovedCodexProviders } from "../provider-routing";
 import { beginCodexWriteSection, cleanExternalProviderJournal, publishCodexArtifact } from "./config-write-section";
@@ -283,7 +283,10 @@ function externalProviderRestoreResult(activeProvider: string, options: RestoreC
         if (currentExternalCodexModelProvider() !== activeProvider) throw new Error("Codex provider changed during restore.");
         catalog = restoreCodexCatalogArtifact(options.revalidateDesiredState === true, null, undefined, options, true);
         if (catalog.state !== "failed" && !existsSync(marker)) guardedRestoreWrite(options, () =>
-          publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => removeJournal(hooks)));
+          publishCodexArtifact(JOURNAL_PATH, held, (_path, hooks) => {
+            removeJournal(hooks);
+            if (existsSync(JOURNAL_PATH)) throw new Error("Journal removal did not complete.");
+          }));
       });
       if (!locked.ok) journalFailure = configWriteLockFailureMessage(locked);
     } catch (error) {
@@ -686,13 +689,13 @@ function restoreCodexCatalogArtifact(
           const configPath = activeCodexConfigPath();
           const binding = readCodexCatalogBinding(configPath);
           if (!binding && !hasUnboundCodexCatalog(configPath)) throw new Error("Cannot verify the external provider's catalog binding.");
-          const custom = journaledInjectedCatalogPath();
-          if (custom && !sameCodexCatalogPath(configPath, custom, defaultPath)
-              && (!binding || !sameCodexCatalogPath(configPath, custom, binding))) {
-            additional = restoreCodexCatalogWithPermit(permit, owningCodexHome, custom, true);
-            progress = { changed: additional.removed > 0, removed: additional.removed, kept: additional.kept };
-          }
-          if (binding && sameCodexCatalogPath(configPath, binding, defaultPath)) {
+          // External handoff: a historical custom path identifies no particular file version.
+          // Only the default marker can prove ownership. Follow the consumer's binding for
+          // identity comparison only; never use it as a write destination.
+          const boundFile = binding && statSync(binding, { bigint: true, throwIfNoEntry: false });
+          const preservedFile = lstatSync(defaultPath, { bigint: true, throwIfNoEntry: false });
+          if (binding && (sameCodexCatalogPath(configPath, binding, defaultPath)
+              || (boundFile && preservedFile && boundFile.ino === preservedFile.ino && boundFile.dev === preservedFile.dev))) {
             removePreservationMarker(preserved);
             return additional ?? "adopted";
           }

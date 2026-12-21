@@ -1,7 +1,7 @@
 // Holds INV-RESTORE-01 from structure/overview.md; keep the id here if this file is split or renamed.
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { dirname, join, resolve } from "node:path";
@@ -250,16 +250,17 @@ describe("Codex catalog restore", () => {
   test("disabling a retained reviewer clears its root stamp from the downloaded catalog", () => {
     const result = runScript(codexHome, opencodexHome, `
       import { loadConfig } from "./src/config";
-      import { projectHubDiscoveries } from "./src/server/catalog-download";
+      import { catalogProjectionKey, projectHubDiscoveries } from "./src/server/catalog-download";
       const cfg = { ...loadConfig(), runtimeRole: "hub", providers: { vendor: {} },
         autoReviewOverride: { enabled: true, model: "vendor/reviewer" } };
       const initial = projectHubDiscoveries({ models: [{ slug: "gpt-5", visibility: "list" },
         { slug: "vendor/reviewer", visibility: "list" }] }, cfg);
       const next = projectHubDiscoveries(initial, { ...cfg, providers: { vendor: { disabled: true } } });
-      console.log(JSON.stringify([initial.models[0].auto_review_model_override, next.models[0].auto_review_model_override ?? null]));
+      console.log(JSON.stringify([initial.models[0].auto_review_model_override, next.models[0].auto_review_model_override ?? null,
+        catalogProjectionKey(cfg) !== catalogProjectionKey({ ...cfg, providers: { vendor: { modelAliases: { judge: "reviewer" } } } })]));
     `);
     expect(result.status, result.stderr).toBe(0);
-    expect(JSON.parse(result.stdout)).toEqual(["vendor/reviewer", null]);
+    expect(JSON.parse(result.stdout)).toEqual(["vendor/reviewer", null, true]);
   });
 
   test("hub preserves an enabled physical combo provider", () => {
@@ -453,18 +454,27 @@ describe("Codex catalog restore", () => {
       if (!require("./src/codex/journal").journaledInjectedCatalogPath()?.endsWith("old-journal-owned.json")) throw Error("missing custom injection journal");
     `);
     expect(injected.status, injected.stderr).toBe(0);
-    const external = `model_provider = "vendor"\nmodel_catalog_json = "${adopted ? "opencodex-catalog.json" : "external.json"}"\n`;
+    const indirect = adopted && mode === "async";
+    if (indirect) (process.platform === "win32" ? linkSync : symlinkSync)(path, join(codexHome, "adopted.json"));
+    const external = `model_provider = "vendor"\nmodel_catalog_json = "${indirect ? "adopted.json" : adopted ? "opencodex-catalog.json" : "external.json"}"\n`;
     writeFileSync(configPath, external);
     const restored = runScript(codexHome, opencodexHome, `
       import { restoreNativeCodex, restoreNativeCodexAsync } from "./src/codex/inject";
-      const result = await ${mode === "sync" ? "restoreNativeCodex" : "restoreNativeCodexAsync"}();
-      if (!result.success || result.externalProvider !== "vendor" || result.artifacts.catalog.removed !== ${adopted ? 1 : 2}) throw Error(JSON.stringify(result));
+      const restore = ${mode === "sync" ? "restoreNativeCodex" : "restoreNativeCodexAsync"};
+      const journal = await import("./src/codex/journal");
+      const removal = (await import("bun:test")).spyOn(journal, "removeJournal").mockImplementation(() => {});
+      try {
+        const partial = await restore();
+        if (partial.success || !partial.artifacts.config.retryable || partial.artifacts.catalog.removed !== ${adopted ? 0 : 1}) throw Error(JSON.stringify(partial));
+      } finally { removal.mockRestore(); }
+      const result = await restore();
+      if (!result.success || result.externalProvider !== "vendor" || require("node:fs").existsSync(journal.JOURNAL_PATH)) throw Error(JSON.stringify(result));
     `);
     expect(restored.status, restored.stderr).toBe(0);
     expect(existsSync(path + ".preserved-hub")).toBe(false);
     expect(JSON.parse(readFileSync(path, "utf8")).models).toEqual(adopted ? [{ slug: "mock/route" }] : []);
     expect(readFileSync(custom, "utf8")).toBe(bytes);
-    expect(JSON.parse(readFileSync(owned, "utf8")).models).toEqual([]);
+    expect(readFileSync(owned, "utf8")).toBe(bytes);
     expect(readFileSync(configPath, "utf8")).toBe(external);
   });
 

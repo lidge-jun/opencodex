@@ -117,7 +117,7 @@ export function catalogProjectionKey(config: OcxConfig): string {
     [...desktopAllowlistSuppressedNativeSlugs(config)], shouldIncludeNativeOpenAi(config),
     shouldIncludeAccountBoundNativeOpenAi(config), visibleCodexAccountSelectors(config), config.subagentModels,
     customModelKeys(config), reserveSelectors(config), backedUpNativeSlugs(config), config.modelPickerOrder, websocketsEnabled(config), resolveMultiAgentMode(config), config.keepNativeChatGptOnV1,
-    config.autoReviewOverride, readConfiguredAutoReviewModel(), Object.entries(config.providers).map(([name, provider]) => [name, provider.autoReviewModel, provider.autoReviewModelOverrides])]);
+    config.autoReviewOverride, readConfiguredAutoReviewModel(), Object.entries(config.providers).map(([name, provider]) => [name, provider.autoReviewModel, provider.autoReviewModelOverrides, provider.modelAliases])]);
 }
 
 export { catalogEtag };
