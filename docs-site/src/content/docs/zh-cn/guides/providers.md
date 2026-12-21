@@ -594,8 +594,10 @@ opencodex 会以明确的错误拒绝结构化输出请求（`text.format`），
 内置提供商 ID `vllm` 默认使用 Chat Completions，即使保存了 `adapter: "openai-responses"` 也一样。
 设置此组合时，仪表板会在保存前请求确认，并在提供商设置中说明原因。
 如需为单个模型启用 Responses，请在 `providers.vllm` 中添加 `"modelAdapters": { "org/model": "openai-responses" }`。
-将 `org/model` 替换为上游 `/v1/models` 返回的完整 ID。如需默认使用 Responses，请使用其他 ID（例如 `vllm-res`）
-创建自定义提供商，并选择 `openai-responses`。
+将 `org/model` 替换为上游服务器模型列表（通常位于 `/v1/models`）中的完整 ID。
+如需默认使用 Responses，请使用其他 ID（例如 `vllm-res`）创建自定义提供商，并选择 `openai-responses`。
+自定义 ID 不会继承本地预设的网络访问权限。仅在连接到可信的本地或私有网络服务器时，
+才为该提供商设置 `"allowPrivateNetwork": true`。
 
 ## 任意 OpenAI 兼容端点
 

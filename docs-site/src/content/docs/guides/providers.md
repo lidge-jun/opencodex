@@ -889,8 +889,10 @@ Point opencodex at a local OpenAI-compatible server — usually with a blank key
 The built-in `vllm` ID uses Chat Completions by default even if you save `adapter: "openai-responses"`.
 The dashboard asks for confirmation when you set this combination and explains it in provider settings.
 For one model, add `"modelAdapters": { "org/model": "openai-responses" }` to `providers.vllm`.
-Replace `org/model` with the exact ID from the upstream `/v1/models`. For a Responses default across
-models, use a custom ID such as `vllm-res` with `adapter: "openai-responses"`.
+Replace `org/model` with the exact ID in the upstream server’s model list (usually `/v1/models`).
+For a Responses default across models, use a custom ID such as `vllm-res` with `adapter: "openai-responses"`.
+A custom ID does not inherit the local preset’s network permissions. Set `"allowPrivateNetwork": true`
+on that provider only when connecting to a trusted local or private endpoint.
 
 ## Any OpenAI-compatible endpoint
 

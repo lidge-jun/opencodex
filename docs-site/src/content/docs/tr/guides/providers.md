@@ -771,8 +771,10 @@ anahtarla:
 Yerleşik `vllm` sağlayıcısı, `adapter: "openai-responses"` kaydedilse bile varsayılan olarak Chat Completions kullanır.
 Pano bu birleşimi kaydetmeden önce onay ister ve sağlayıcı ayarlarında nedenini açıklar.
 Tek model için `providers.vllm` alanına `"modelAdapters": { "org/model": "openai-responses" }` ekleyin.
-`org/model` yerine üst sunucunun `/v1/models` uç noktasından dönen kimliği aynen yazın. Responses’ı varsayılan yapmak
-için `vllm-res` gibi farklı bir kimlikle özel sağlayıcı oluşturup `openai-responses` seçin.
+`org/model` yerine üst sunucunun model listesindeki (genellikle `/v1/models`) kimliği aynen yazın.
+Responses’ı varsayılan yapmak için `vllm-res` gibi farklı bir kimlikle özel sağlayıcı oluşturup `openai-responses` seçin.
+Özel kimlik, yerel sağlayıcının ağ izinlerini devralmaz. Bu sağlayıcıda `"allowPrivateNetwork": true` ayarını
+yalnızca güvendiğiniz yerel veya özel ağdaki bir sunucuya bağlanıyorsanız kullanın.
 
 ## Herhangi bir OpenAI uyumlu uç nokta
 

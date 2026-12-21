@@ -115,7 +115,7 @@ async function fillProvider(name: string, responses = true) {
   const url = host.querySelectorAll<HTMLInputElement>("input.input")[1]!;
   await act(async () => {
     setInputValue(nameInput(), name);
-    setInputValue(url, "https://example.test/v1");
+    setInputValue(url, "https://example.test/proxy/v1");
   });
   const adapter = selectTrigger(host, '[role="combobox"][aria-label="Adapter"]');
   if (responses) await chooseOption(adapter, "openai-responses");
@@ -129,7 +129,9 @@ test("a custom form using the vllm ID keeps the draft until the Chat default is 
   await act(async () => { add.click(); });
   const dialog = host.querySelector<HTMLDialogElement>("dialog[open]")!;
   expect(document.activeElement).toBe(dialog.querySelector(".modal-actions .btn-ghost"));
-  expect(dialog.textContent).toContain("/v1/chat/completions");
+  expect(dialog.textContent).toContain("openai-chat");
+  expect(dialog.textContent).not.toContain("/v1/chat/completions");
+  expect(dialog.querySelector("details")?.textContent).toContain("Allow local/private network");
   expect(dialog.querySelector("details code")?.textContent).toContain("modelAdapters");
   expect(posts).toHaveLength(0);
 
@@ -151,7 +153,7 @@ test("a custom form using the vllm ID keeps the draft until the Chat default is 
   await act(async () => { host.querySelector<HTMLButtonElement>("dialog .btn-primary")!.click(); });
   expect(host.querySelector("dialog[open]")).toBeNull();
   expect(posts).toHaveLength(1);
-  expect(posts[0]).toMatchObject({ name: "vllm", provider: { adapter: "openai-responses", baseUrl: "https://example.test/v1" } });
+  expect(posts[0]).toMatchObject({ name: "vllm", provider: { adapter: "openai-responses", baseUrl: "https://example.test/proxy/v1" } });
 });
 
 test.each([["vllm", "openai-chat"], ["vllm-res", "openai-responses"]])(

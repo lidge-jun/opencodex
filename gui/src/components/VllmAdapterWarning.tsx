@@ -10,9 +10,11 @@ function VllmExamples() {
   return (
     <details className="ppp-vllm-examples">
       <summary>{t("pws.vllm.examples")}</summary>
-      <p>{t("pws.vllm.override", { path: "providers.vllm", model: exampleModel, models: "/v1/models" })}</p>
+      <p>{t("pws.vllm.override", { path: "providers.vllm", model: exampleModel })}</p>
       <pre><code>{example}</code></pre>
-      <p>{t("pws.vllm.custom", { id: "vllm-res", adapter: "openai-responses" })}</p>
+      <p>{t("pws.vllm.custom", {
+        id: "vllm-res", adapter: "openai-responses", network: t("modal.allowPrivateNetwork"),
+      })}</p>
     </details>
   );
 }
@@ -21,7 +23,7 @@ function VllmExplanation({ id }: { id?: string }) {
   const t = useT();
   return (
     <p id={id}>{t("pws.vllm.reason", {
-      id: "vllm", saved: "openai-responses", effective: "openai-chat", path: "/v1/chat/completions",
+      id: "vllm", saved: "openai-responses", effective: "openai-chat",
     })}</p>
   );
 }

@@ -101,7 +101,9 @@ test("explains the saved vllm adapter mismatch alongside a model exception", asy
   const notice = container.querySelector('[role="note"]')!;
   expect(notice.textContent).toContain("openai-responses");
   expect(notice.textContent).toContain("openai-chat");
-  expect(notice.textContent).toContain("/v1/chat/completions");
+  expect(notice.textContent).toContain("Chat Completions");
+  expect(notice.textContent).not.toContain("/v1/chat/completions");
+  expect(notice.textContent).toContain("Allow local/private network");
   expect(notice.textContent).toContain("vllm-res");
   expect(JSON.parse(notice.querySelector("pre")!.textContent!)).toEqual({ modelAdapters: { "org/model": "openai-responses" } });
   expect(container.querySelector("table")?.textContent).toContain("wide");
