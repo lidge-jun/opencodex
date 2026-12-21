@@ -224,7 +224,7 @@ your API key's own delivery policy decides how TokenLab serves each request.
 
 The [model catalog](https://tokenlab.sh/docs/en/api-reference/models/list-models) is public without
 a key, but a supplied key is validated and scopes results to its model permissions and delivery
-policy. Use a valid key with a funded workspace for inference. `gpt-5.6-terra` is the seeded
+policy. Use a valid key with a funded workspace for inference. `gpt-6.2-sol` is the seeded
 default; choose another discovered model if your key does not allow it. The provider and model
 prefixes remain separate: `tokenlab/gpt-5.6-terra` sends `gpt-5.6-terra` upstream.
 TokenLab's [terms](https://tokenlab.sh/tos) and [privacy policy](https://tokenlab.sh/privacy-policy)
@@ -381,7 +381,7 @@ models while filtering out image, video, speech, embedding and rerank entries. V
 default to OpenAI Responses for Codex and tool-calling compatibility; other models route through
 OpenAI Chat Completions, and explicit per-model `modelAdapters` entries still override the default.
 
-On upgrade, a saved CometAPI row on the canonical destination with the previous `gpt-6.1-sol` default moves to `gpt-6.2-sol` when its saved model list includes the new default. Other defaults and custom destinations remain unchanged.
+On upgrade, a saved CometAPI row on the canonical destination with the previous `gpt-6.1-sol` default moves to `gpt-6.2-sol` when its saved model list includes the new default. The same rule upgrades the old `gpt-5.5` OpenAI API and `gpt-5.6-terra` TokenLab defaults to `gpt-6.2-sol`. Other defaults and custom destinations remain unchanged.
 
 **[NodeHelix](https://nodehelix.io)** is a pay-as-you-go AI inference gateway operated by PT
 Trifidia Cipta Korpora with prepaid IDR billing via QRIS and Virtual Account. Create an

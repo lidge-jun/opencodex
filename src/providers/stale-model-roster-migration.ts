@@ -340,15 +340,19 @@ export function projectStaleModelRosters(
     );
   }
 
-  const cometapi = config.providers?.cometapi;
-  const cometapiRegistry = PROVIDER_REGISTRY.find(row => row.id === "cometapi");
-  if (cometapi && cometapiRegistry?.defaultModel === "gpt-6.2-sol"
-    && cometapi.adapter === cometapiRegistry.adapter
-    && servesRoster(cometapi.baseUrl, ["https://api.cometapi.com/v1"])
-    && cometapi.defaultModel === "gpt-6.1-sol" && cometapi.models?.includes("gpt-6.2-sol")) {
-    cometapi.defaultModel = "gpt-6.2-sol";
-    changed = true;
-    warnings.push('updated the saved "cometapi" default from gpt-6.1-sol to gpt-6.2-sol.');
+  for (const [provider, from, to, destination] of [
+    ["cometapi", "gpt-6.1-sol", "gpt-6.2-sol", "https://api.cometapi.com/v1"],
+    ["openai-apikey", "gpt-5.5", "gpt-6.2-sol", "https://api.openai.com/v1"],
+    ["tokenlab", "gpt-5.6-terra", "gpt-6.2-sol", "https://api.tokenlab.sh/v1"],
+  ] as const) {
+    const saved = config.providers?.[provider];
+    const registry = PROVIDER_REGISTRY.find(row => row.id === provider);
+    if (saved && registry?.defaultModel === to && saved.adapter === registry.adapter
+      && servesRoster(saved.baseUrl, [destination]) && saved.defaultModel === from && saved.models?.includes(to)) {
+      saved.defaultModel = to;
+      changed = true;
+      warnings.push(`updated the saved "${provider}" default from ${from} to ${to}.`);
+    }
   }
 
   return { config, changed, warnings };

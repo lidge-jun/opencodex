@@ -546,9 +546,9 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     sponsor: { tier: "standard", url: "https://tokenlab.sh/r/OPENCODEX" },
     liveModels: true,
     preserveCustomDestination: true,
-    defaultModel: "gpt-5.6-terra",
+    defaultModel: "gpt-6.2-sol",
     // 261027 preemptive: GPT-6.1 Terra (OpenAI API limits; TokenLab listing unverified).
-    // 261118 preemptive: GPT-6.2 Sol and Astra, same basis; 261212 preemptive: GPT-6.3 Astra.
+    // GPT-6.2 Sol is listed at https://api.tokenlab.sh/v1/models; Astra and GPT-6.3 remain preemptive.
     models: ["gpt-5.6-terra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"],
     modelContextWindows: { "gpt-5.6-terra": 1_050_000, "gpt-6.1-terra": 1_050_000, "gpt-6.2-sol": 1_050_000, "gpt-6.2-astra": 1_050_000, "gpt-6.3-astra": 1_050_000 },
     modelMaxOutputTokens: { "gpt-5.6-terra": 128_000, "gpt-6.1-terra": 128_000, "gpt-6.2-sol": 128_000, "gpt-6.2-astra": 128_000, "gpt-6.3-astra": 128_000 },

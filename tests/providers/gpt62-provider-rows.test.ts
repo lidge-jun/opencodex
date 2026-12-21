@@ -71,10 +71,10 @@ describe("GPT-6.2 preemptive provider rows", () => {
     }
   });
 
-  test("TokenLab keeps its default and seeds API limits; OpenRouter opts both routes into Fast", () => {
+  test("TokenLab seeds API limits; OpenRouter opts both routes into Fast", () => {
     const tokenlab = getProviderRegistryEntry("tokenlab")!;
     const openrouter = getProviderRegistryEntry("openrouter")!;
-    expect(tokenlab.defaultModel).toBe("gpt-5.6-terra");
+    expect(tokenlab.defaultModel).toBe("gpt-6.2-sol");
     for (const model of GPT62) {
       expect(tokenlab.modelContextWindows?.[model]).toBe(1_050_000);
       expect(tokenlab.modelMaxOutputTokens?.[model]).toBe(128_000);

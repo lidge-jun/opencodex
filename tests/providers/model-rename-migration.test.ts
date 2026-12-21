@@ -522,6 +522,20 @@ describe("model rename startup persistence", () => {
     return { port: 10100, defaultProvider: "alibaba-token-plan-intl", ...staleConfig() } as OcxConfig;
   }
 
+  test.each([
+    ["openai-apikey", "openai-responses", "https://api.openai.com/v1", "gpt-5.5"],
+    ["tokenlab", "openai-chat", "https://api.tokenlab.sh/v1", "gpt-5.6-terra"],
+  ])("persists the %s default upgrade", (provider, adapter, baseUrl, oldDefault) => {
+    isolate("ocx-verified-default-");
+    const live = { port: 10100, defaultProvider: provider, providers: { [provider]: {
+      adapter, baseUrl, apiKey: "fixture-key", defaultModel: oldDefault, models: [oldDefault, "gpt-6.2-sol"],
+    } } } as unknown as OcxConfig;
+    saveConfig(live);
+    runModelRenameStartupMigration(live);
+    expect(loadConfig().providers[provider]!.defaultModel).toBe("gpt-6.2-sol");
+    expect(runModelRenameStartupMigration(live).providers[provider]!.defaultModel).toBe("gpt-6.2-sol");
+  });
+
   test("persists the CometAPI default upgrade and does not repeat it", () => {
     isolate("ocx-cometapi-default-");
     const live = { port: 10100, defaultProvider: "cometapi", providers: { cometapi: {

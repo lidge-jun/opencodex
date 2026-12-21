@@ -21,6 +21,27 @@ import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 const PREVIEW = "MiniMax-M3.1-Flash";
 
+describe.each([
+  ["openai-apikey", "openai-responses", "https://api.openai.com/v1", "gpt-5.5"],
+  ["tokenlab", "openai-chat", "https://api.tokenlab.sh/v1", "gpt-5.6-terra"],
+])("%s verified default upgrade", (provider, adapter, baseUrl, oldDefault) => {
+  const makeConfig = (model = oldDefault, url = baseUrl, models = [oldDefault, "gpt-6.2-sol"]) => ({ providers: {
+    [provider]: { adapter, baseUrl: url, defaultModel: model, models },
+  } } as unknown as OcxConfig);
+  test("fresh seed and saved old default use GPT-6.2 Sol", () => {
+    expect(PROVIDER_REGISTRY.find(row => row.id === provider)!.defaultModel).toBe("gpt-6.2-sol");
+    const first = projectStartupConfigRepairs(makeConfig());
+    expect(first.config.providers[provider]!.defaultModel).toBe("gpt-6.2-sol");
+    expect(first.changed).toBe(true);
+    expect(projectStartupConfigRepairs(structuredClone(first.config)).changed).toBe(false);
+  });
+  test("keeps customized defaults and destinations, and rows missing the new model", () => {
+    for (const config of [makeConfig("custom"), makeConfig("gpt-6.2-sol"), makeConfig(oldDefault, "https://other.example/v1"), makeConfig(oldDefault, baseUrl, [oldDefault])]) {
+      expect(projectStartupConfigRepairs(config).changed).toBe(false);
+    }
+  });
+});
+
 describe("CometAPI default upgrade", () => {
   const configFor = (defaultModel = "gpt-6.1-sol", baseUrl = "https://api.cometapi.com/v1", models = ["gpt-6.1-sol", "gpt-6.2-sol"]) => ({ providers: { cometapi: {
     adapter: "openai-chat", baseUrl, defaultModel, models,
