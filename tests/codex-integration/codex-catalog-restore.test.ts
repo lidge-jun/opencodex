@@ -176,10 +176,10 @@ describe("Codex catalog restore", () => {
       const renamed = { ...disabled, combos: { other: config.combos.saved } };
       const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
       console.log(JSON.stringify([rows({ ...config, disabledModels: [slug] }), rows(disabled), rows(renamed),
-        catalogProjectionKey(disabled) !== catalogProjectionKey(renamed)]));
+        catalogProjectionKey(disabled) !== catalogProjectionKey(renamed), rows({ ...config, combos: {}, codexAccountPickerEnabled: false })]));
     `);
     expect(projected.status).toBe(0);
-    expect(JSON.parse(projected.stdout)).toEqual([["gpt-5.6-sol"], [], ["gpt-5.6-sol"], true]);
+    expect(JSON.parse(projected.stdout)).toEqual([["gpt-5.6-sol"], [], ["gpt-5.6-sol"], true, ["gpt-5.6-sol"]]);
   });
 
   test("hub preserves an enabled physical combo provider", () => {
@@ -199,10 +199,11 @@ describe("Codex catalog restore", () => {
         rows({ ...enabled, providers: { ...enabled.providers, combo: { disabled: true } } }),
         catalogProjectionKey(config) !== catalogProjectionKey(enabled),
         rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false, models: ["other"] } } }),
-        rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false, models: ["test"] } } })]));
+        rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false, models: ["test"] } } }),
+        rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false } }, customModels: [{ provider: "combo", modelId: "test" }] })]));
     `);
     expect(projected.status).toBe(0);
-    expect(JSON.parse(projected.stdout)).toEqual([["combo/test"], [], [], true, [], ["combo/test"]]);
+    expect(JSON.parse(projected.stdout)).toEqual([["combo/test"], [], [], true, [], ["combo/test"], ["combo/test"]]);
   });
 
   test("hub preservation requires positive evidence that native Codex has no binding", () => {

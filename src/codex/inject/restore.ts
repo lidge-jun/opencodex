@@ -426,10 +426,15 @@ function restoreCodexConfigInline(
     beforeRestoreConfigForTests?.(kind);
     assertCodexHomeOwner(getCodexHome());
     const preImages = captureCodexPreImages();
-    let result = restoreCodexConfigInlineImpl(kind, options, held);
+    let restored: CodexRestoreConfigResult["restoredJournalCatalog"];
+    const restoreOwnedCatalog = () => {
+      if (cleanup && !restored) restored = restoreCodexCatalogWithPermit(cleanup.permit, getCodexHome(), cleanup.path, true);
+    };
+    let result = restoreCodexConfigInlineImpl(kind, options, held, restoreOwnedCatalog);
     if (result.state !== "failed" && cleanup) {
       try {
-        result.restoredJournalCatalog = restoreCodexCatalogWithPermit(cleanup.permit, getCodexHome(), cleanup.path, true);
+        restoreOwnedCatalog();
+        result.restoredJournalCatalog = restored;
       } catch (error) {
         result = { state: "failed", action: "failed", changed: false, retryable: true,
           message: `Could not restore journal-owned catalog ${cleanup.path}: ${error instanceof Error ? error.message : String(error)}` };
@@ -457,6 +462,7 @@ function restoreCodexConfigInlineImpl(
   kind: string,
   options: RestoreConfigOptions,
   heldConfigWriteLock: LockHandle,
+  beforeJournalRemove: () => void,
 ): CodexRestoreConfigResult {
   try {
     const disposition = resolveRestoreHistoryDisposition(options.removeProviderTable);
@@ -475,7 +481,7 @@ function restoreCodexConfigInlineImpl(
     // The one caller that must not capture is the explicit removal flag: it is the user
     // accepting that tagged conversations stop opening.
     const capturedBlock = options.removeProviderTable === true ? null : readOcxProviderTableBlock();
-    const journal = restoreJournalState({ heldConfigWriteLock });
+    const journal = restoreJournalState({ heldConfigWriteLock, beforeRemove: beforeJournalRemove });
     if (journal.ownershipRefusal) throw new CodexHomeOwnerRefusal(journal.ownershipRefusal);
     if (journal.lockUnsafe) return { state: "failed", changed: false, action: "failed", retryable: false, message: journal.lockUnsafe };
     if (journal.lockBusy) {

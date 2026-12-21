@@ -39,7 +39,11 @@ function disabledProviderNames(config: OcxConfig): string[] {
 function staticPhysicalComboSlugs(config: OcxConfig): string[] | undefined {
   const provider = config.providers.combo;
   if (!preservesPhysicalComboProvider(config) || provider?.liveModels !== false) return undefined;
-  return configuredProviderModelIds(provider).map(id => routedSlug("combo", id)).sort();
+  const ids = new Set(configuredProviderModelIds(provider));
+  for (const model of config.customModels ?? []) {
+    if (model.provider === "combo") ids.add(model.modelId);
+  }
+  return [...ids].map(id => routedSlug("combo", id)).sort();
 }
 
 function enabledComboSlugs(config: OcxConfig): string[] {
@@ -118,12 +122,16 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   const staticSlugs = staticPhysicalComboSlugs(config);
   const physicalRoster = staticSlugs && new Set(staticSlugs);
   const combos = new Set(enabledComboSlugs(config));
+  const suppressed = desktopAllowlistSuppressedNativeSlugs(config);
+  const retiredNativeAliases = new Set<string>();
   const retained = (catalog.models ?? []).flatMap(entry => {
     const slug = String(entry.slug);
     const physicalComboRow = physicalCombo && slug.startsWith("combo/") && !hasComboRoutedOriginMarker(entry)
       && (!physicalRoster || physicalRoster.has(slug));
     if (isNativeAliasCatalogEntry(entry) || (!physicalComboRow && hasOcxComboAuthorship(entry))) {
-      return combos.has(slug) ? [entry] : [];
+      if (combos.has(slug)) return [entry];
+      if (isNativeAliasCatalogEntry(entry) && !suppressed.has(slug)) retiredNativeAliases.add(slug);
+      return [];
     }
     const native = trustedAccountBoundNativeCatalogSlug(entry);
     const owner = slug.split("/", 1)[0]!;
@@ -136,7 +144,6 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
   });
   // Converged rows already carry runtime clamps, account policy and user presentation.
   // Fill gaps only: discovery must never replace those finalized rows.
-  const suppressed = desktopAllowlistSuppressedNativeSlugs(config);
   const occupied = new Set(retained.map(entry => String(entry.slug)));
   function finalize(rows: RawEntry[]): RawCatalog {
     let visibleRows = rows;
@@ -152,7 +159,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
     return { ...catalog, models: omitDisabledNativeCatalogEntries(visibleRows, config) };
   }
   const slugs = shouldIncludeNativeOpenAi(config)
-    ? discoveredNativeOpenAiModels().filter(slug => upstreamNativeEntry(slug) !== null).sort() : [];
+    ? [...new Set([...discoveredNativeOpenAiModels(), ...retiredNativeAliases])].filter(slug => upstreamNativeEntry(slug) !== null).sort() : [];
   if (slugs.length === 0) return finalize(retained);
   const entries = buildCatalogEntriesFromObservedState({
     template: null, gptSlugs: slugs, goModels: [], featured: config.subagentModels,
