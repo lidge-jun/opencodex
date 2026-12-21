@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mergeConfiguredModelsIntoLiveCatalog } from "../../src/codex/catalog/provider-fetch";
 import { routedMaxOutputTokens } from "../../src/codex/catalog/model-hints";
 import { projectStartupConfigRepairs } from "../../src/providers/model-rename-startup";
-import { projectStaleModelRosters, STALE_MODEL_ROSTERS } from "../../src/providers/stale-model-roster-migration";
+import { PROVIDER_DEFAULT_MODEL_MOVES, PROVIDER_DEFAULT_MODELS_VERSION, projectStaleModelRosters, STALE_MODEL_ROSTERS } from "../../src/providers/stale-model-roster-migration";
 import {
   ALIBABA_TOKEN_PLAN_MAX_OUTPUT_TOKENS,
   META_MODEL_API_MODELS,
@@ -37,11 +37,16 @@ describe.each([
     expect(projectStartupConfigRepairs(structuredClone(first.config)).changed).toBe(false);
   });
   test("keeps custom destinations and model lists", () => {
-    expect(projectStartupConfigRepairs(make("https://other.example/v1")).changed).toBe(false);
-    expect(projectStartupConfigRepairs(make(baseUrl, [...oldModels, "custom"])).changed).toBe(false);
+    // The one-time marker is recorded whenever a moved preset is present, so compare the row.
+    const untouched = (config: OcxConfig) => {
+      const before = structuredClone(config.providers![provider]);
+      expect(projectStartupConfigRepairs(config).config.providers![provider]).toEqual(before);
+    };
+    untouched(make("https://other.example/v1"));
+    untouched(make(baseUrl, [...oldModels, "custom"]));
     const customAdapter = make();
     customAdapter.providers[provider]!.adapter = "openai-responses";
-    expect(projectStartupConfigRepairs(customAdapter).changed).toBe(false);
+    untouched(customAdapter);
   });
   test("keeps a custom default while upgrading an untouched roster", () => {
     expect(projectStartupConfigRepairs(make(baseUrl, oldModels, "custom")).config.providers[provider]!.defaultModel).toBe("custom");
@@ -79,27 +84,45 @@ describe.each([
   });
   test("keeps customized defaults and destinations, and rows missing the new model", () => {
     for (const config of [makeConfig("custom"), makeConfig("gpt-6.2-sol"), makeConfig(oldDefault, "https://other.example/v1"), makeConfig(oldDefault, baseUrl, [oldDefault])]) {
-      expect(projectStartupConfigRepairs(config).changed).toBe(false);
+      const before = structuredClone(config.providers![provider]);
+      expect(projectStartupConfigRepairs(config).config.providers![provider]).toEqual(before);
     }
   });
 });
 
-describe("CometAPI default upgrade", () => {
-  const configFor = (defaultModel = "gpt-6.1-sol", baseUrl = "https://api.cometapi.com/v1", models = ["gpt-6.1-sol", "gpt-6.2-sol"]) => ({ providers: { cometapi: {
-    adapter: "openai-chat", baseUrl, defaultModel, models,
+describe("saved default moves run once", () => {
+  const openai = (defaultModel: string, extra: Record<string, unknown> = {}) => ({ ...extra, providers: { "openai-apikey": {
+    adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", defaultModel, models: ["gpt-5.5", "gpt-6.2-sol"],
   } } } as unknown as OcxConfig);
 
-  test("updates the old default once when the new model is available", () => {
-    const first = projectStartupConfigRepairs(configFor());
-    expect(first.changed).toBe(true);
-    expect(first.config.providers.cometapi!.defaultModel).toBe("gpt-6.2-sol");
-    expect(projectStartupConfigRepairs(structuredClone(first.config)).changed).toBe(false);
+  test("records the marker, so a later deliberate choice of the old model stays", () => {
+    const first = projectStartupConfigRepairs(openai("gpt-5.5"));
+    expect(first.config.providers!["openai-apikey"]!.defaultModel).toBe("gpt-6.2-sol");
+    expect(first.config.providerDefaultModelsVersion).toBe(PROVIDER_DEFAULT_MODELS_VERSION);
+    const reselected = structuredClone(first.config);
+    reselected.providers!["openai-apikey"]!.defaultModel = "gpt-5.5";
+    const second = projectStartupConfigRepairs(reselected);
+    expect(second.changed).toBe(false);
+    expect(second.config.providers!["openai-apikey"]!.defaultModel).toBe("gpt-5.5");
   });
 
-  test("leaves new and customized defaults, custom destinations and missing targets alone", () => {
-    for (const config of [configFor("gpt-6.2-sol"), configFor("custom"), configFor("gpt-6.1-sol", "https://example.com/v1"), configFor("gpt-6.1-sol", "https://api.cometapi.com/v1", ["gpt-6.1-sol"])]) {
-      expect(projectStartupConfigRepairs(config).changed).toBe(false);
-    }
+  test("a config already past the marker is left alone", () => {
+    const config = openai("gpt-5.5", { providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION });
+    expect(projectStartupConfigRepairs(config).changed).toBe(false);
+  });
+
+  test("a config with none of the moved presets gets no marker", () => {
+    const config = { providers: { groq: { adapter: "openai-chat", baseUrl: "https://api.groq.com/openai/v1" } } } as unknown as OcxConfig;
+    const projection = projectStartupConfigRepairs(config);
+    expect(projection.config.providerDefaultModelsVersion).toBeUndefined();
+  });
+
+  test("CometAPI is not migrated: no released registry shipped it", () => {
+    expect(PROVIDER_DEFAULT_MODEL_MOVES.map(([provider]) => provider)).not.toContain("cometapi");
+    const config = { providers: { cometapi: {
+      adapter: "openai-chat", baseUrl: "https://api.cometapi.com/v1", defaultModel: "gpt-6.1-sol", models: ["gpt-6.1-sol", "gpt-6.2-sol"],
+    } } } as unknown as OcxConfig;
+    expect(projectStartupConfigRepairs(config).config.providers!.cometapi!.defaultModel).toBe("gpt-6.1-sol");
   });
 });
 

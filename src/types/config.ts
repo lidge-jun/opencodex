@@ -488,6 +488,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   openaiProviderTierVersion?: 1 | 2;
   /** One-time migration marker for Antigravity's static-catalog defaults. */
   googleAntigravityStaticCatalogVersion?: 1 | 2;
+  /** One-time marker for moving saved rows off a released preset's older default (stale-model-roster-migration). */
+  providerDefaultModelsVersion?: number;
   /** Claude Code inbound + launcher settings. */
   claudeCode?: OcxClaudeCodeConfig;
   /** Opt-in weekly reserve for explicitly marked caller-forward Claude subscription turns. */

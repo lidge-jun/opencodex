@@ -315,6 +315,21 @@ function fillExisting<T>(container: Record<string, T> | undefined, values: Reado
   return filled;
 }
 
+/** Bump when PROVIDER_DEFAULT_MODEL_MOVES gains a released preset's next default move. */
+export const PROVIDER_DEFAULT_MODELS_VERSION = 1;
+/**
+ * [provider, default a released registry shipped, verified new default, canonical destination].
+ * Evidence for each new default is in tests/helpers/current-gen-defaults.ts.
+ */
+export const PROVIDER_DEFAULT_MODEL_MOVES = [
+  ["openai-apikey", "gpt-5.5", "gpt-6.2-sol", "https://api.openai.com/v1"],
+  ["tokenlab", "gpt-5.6-terra", "gpt-6.2-sol", "https://api.tokenlab.sh/v1"],
+  ["orcarouter", "openai/gpt-5.5", "openai/gpt-6.2-sol", "https://api.orcarouter.ai/v1"],
+  ["orcarouter-oauth", "openai/gpt-5.5", "openai/gpt-6.2-sol", "https://api.orcarouter.ai/v1"],
+  ["aimlapi", "openai/gpt-5.6-terra", "openai/gpt-6.2-sol", "https://api.aimlapi.com/v1"],
+  ["bizrouter", "openai/gpt-5.6-sol", "openai/gpt-6.2-sol", "https://api.bizrouter.ai/v1"],
+] as const;
+
 /** Pure projection. The caller decides whether to persist. */
 export function projectStaleModelRosters(
   config: OcxConfig,
@@ -354,22 +369,25 @@ export function projectStaleModelRosters(
     );
   }
 
-  for (const [provider, from, to, destination] of [
-    ["cometapi", "gpt-6.1-sol", "gpt-6.2-sol", "https://api.cometapi.com/v1"],
-    ["openai-apikey", "gpt-5.5", "gpt-6.2-sol", "https://api.openai.com/v1"],
-    ["tokenlab", "gpt-5.6-terra", "gpt-6.2-sol", "https://api.tokenlab.sh/v1"],
-    ["orcarouter", "openai/gpt-5.5", "openai/gpt-6.2-sol", "https://api.orcarouter.ai/v1"],
-    ["orcarouter-oauth", "openai/gpt-5.5", "openai/gpt-6.2-sol", "https://api.orcarouter.ai/v1"],
-    ["aimlapi", "openai/gpt-5.6-terra", "openai/gpt-6.2-sol", "https://api.aimlapi.com/v1"],
-    ["bizrouter", "openai/gpt-5.6-sol", "openai/gpt-6.2-sol", "https://api.bizrouter.ai/v1"],
-  ] as const) {
-    const saved = config.providers?.[provider];
-    const registry = PROVIDER_REGISTRY.find(row => row.id === provider);
-    if (saved && registry?.defaultModel === to && saved.adapter === registry.adapter
-      && servesRoster(saved.baseUrl, [destination]) && saved.defaultModel === from && saved.models?.includes(to)) {
-      saved.defaultModel = to;
+  // Owner decision 2026-12-22: a saved row still on the default a released registry shipped
+  // moves to the verified current-generation default, once. The marker makes it one-time: a
+  // later deliberate choice of the old model is the user's, and stays.
+  if ((config.providerDefaultModelsVersion ?? 0) < PROVIDER_DEFAULT_MODELS_VERSION) {
+    let examined = false;
+    for (const [provider, from, to, destination] of PROVIDER_DEFAULT_MODEL_MOVES) {
+      const saved = config.providers?.[provider];
+      if (!saved) continue;
+      examined = true;
+      const registry = PROVIDER_REGISTRY.find(row => row.id === provider);
+      if (registry?.defaultModel === to && saved.adapter === registry.adapter
+        && servesRoster(saved.baseUrl, [destination]) && saved.defaultModel === from && saved.models?.includes(to)) {
+        saved.defaultModel = to;
+        warnings.push(`updated the saved "${provider}" default from ${from} to ${to}.`);
+      }
+    }
+    if (examined) {
+      config.providerDefaultModelsVersion = PROVIDER_DEFAULT_MODELS_VERSION;
       changed = true;
-      warnings.push(`updated the saved "${provider}" default from ${from} to ${to}.`);
     }
   }
 

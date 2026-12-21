@@ -554,18 +554,6 @@ describe("model rename startup persistence", () => {
     expect(runModelRenameStartupMigration(live).providers[provider]!.defaultModel).toBe("gpt-6.2-sol");
   });
 
-  test("persists the CometAPI default upgrade and does not repeat it", () => {
-    isolate("ocx-cometapi-default-");
-    const live = { port: 10100, defaultProvider: "cometapi", providers: { cometapi: {
-      adapter: "openai-chat", baseUrl: "https://api.cometapi.com/v1", apiKey: "fixture-key",
-      defaultModel: "gpt-6.1-sol", models: ["gpt-6.1-sol", "gpt-6.2-sol"],
-    } } } as unknown as OcxConfig;
-    saveConfig(live);
-    runModelRenameStartupMigration(live);
-    expect(loadConfig().providers.cometapi!.defaultModel).toBe("gpt-6.2-sol");
-    expect(runModelRenameStartupMigration(live).providers.cometapi!.defaultModel).toBe("gpt-6.2-sol");
-  });
-
   afterEach(() => {
     setPersistedConfigMutationBeforeCommitForTests(null);
     if (originalHome === undefined) delete process.env.OPENCODEX_HOME;
