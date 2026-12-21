@@ -446,7 +446,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     },
     liveModels: true,
     preserveCustomDestination: true,
-    defaultModel: "gpt-6.1-sol",
+    defaultModel: "gpt-6.2-sol",
     models: [
       "gpt-6.2-sol",
       "gpt-6.2-astra",
@@ -530,7 +530,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
         ],
       },
     },
-    note: "Pay-as-you-go multi-model API gateway with one key for 480+ models including GPT, Claude, Gemini, Grok and DeepSeek. Create an API key at cometapi.com. Live /v1/models discovery validates the key and lists chat models available to your key (filtering out image, video, speech, embedding and rerank entries). Verified GPT models default to OpenAI Responses for Codex and tool-calling compatibility; other models use OpenAI Chat Completions. gpt-6.1-sol is the default.",
+    note: "Pay-as-you-go multi-model API gateway with one key for 480+ models including GPT, Claude, Gemini, Grok and DeepSeek. Create an API key at cometapi.com. Live /v1/models discovery validates the key and lists chat models available to your key (filtering out image, video, speech, embedding and rerank entries). Verified GPT models default to OpenAI Responses for Codex and tool-calling compatibility; other models use OpenAI Chat Completions. gpt-6.2-sol is the default.",
   },
   {
     // Public contract checked 2026-09-29: https://docs.tokenlab.sh/api-reference/models/list-models

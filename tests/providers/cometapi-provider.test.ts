@@ -74,7 +74,7 @@ describe("CometAPI provider", () => {
       sponsor: "standard",
       sponsorUrl,
     });
-    expect(KEY_LOGIN_PROVIDERS.cometapi?.defaultModel).toBe("gpt-6.1-sol");
+    expect(KEY_LOGIN_PROVIDERS.cometapi?.defaultModel).toBe("gpt-6.2-sol");
   });
 
   test("seeds the verified models with live discovery on", () => {
@@ -82,7 +82,7 @@ describe("CometAPI provider", () => {
     expect(seeded).toMatchObject({
       adapter: "openai-chat",
       baseUrl,
-      defaultModel: "gpt-6.1-sol",
+      defaultModel: "gpt-6.2-sol",
       liveModels: true,
     });
     expect(entry().models).toEqual([...MODELS]);

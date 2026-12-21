@@ -880,7 +880,7 @@ to `https://runapi.host/v1` to follow the preset.
 [CometAPI](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main)
 is a Standard sponsor; the link keeps its campaign parameters. Select **CometAPI** in
 **Add provider** or `ocx init`, or run `ocx provider add cometapi` and enter a CometAPI API key
-(or `${COMETAPI_API_KEY}`). The preset targets `https://api.cometapi.com/v1` with `gpt-6.1-sol`
+(or `${COMETAPI_API_KEY}`). The preset targets `https://api.cometapi.com/v1` with `gpt-6.2-sol`
 as the default model. Live `/v1/models` discovery validates the key (`401` on missing or invalid
 keys) and lists chat models available to your key while filtering out image, video, speech,
 embedding and rerank entries. Verified GPT models (`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`,
