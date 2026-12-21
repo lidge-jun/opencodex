@@ -423,6 +423,14 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
       exitCode: HEADLESS_EXIT.elevationRequired,
     });
     expect(userUnwritable.message).toContain("EACCES");
+
+    // A probe that fails for a reason other than denied access is not reported as an elevation problem.
+    fetched.length = 0;
+    const diskFull = await runHeadlessDesktopUpdate({ check: false }, baseDeps("C:\\Users\\super\\AppData\\Local\\Programs\\OpenCodex", {
+      writableDir: dir => ({ ok: false, dir, code: "ENOSPC", systemDir: false, message: "The install folder probe failed (ENOSPC)" }),
+    }));
+    expect(diskFull.outcome).not.toBe("elevation-required");
+    expect(diskFull.exitCode).not.toBe(HEADLESS_EXIT.elevationRequired);
   });
 
   test("transactionalNpmUpdate retries transient EBUSY swaps with sleep hook and surfaces EACCES stage failure guidance", () => {

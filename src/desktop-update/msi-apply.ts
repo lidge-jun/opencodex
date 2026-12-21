@@ -87,7 +87,9 @@ export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps)
         input.verify(deps.staging.read(msiPath));
         if (deps.writableDir) {
           const access = deps.writableDir(install.dir);
-          if (!access.ok) {
+          // Only a denied write is an elevation question. Disk-full, missing-path or probe
+          // cleanup failures keep their own error and take the ordinary failure path.
+          if (!access.ok && (access.code === "EACCES" || access.code === "EPERM")) {
             discard([]);
             return {
               kind: "stopped",
@@ -99,6 +101,7 @@ export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps)
               message: `${access.message} Nothing was installed.`,
             };
           }
+          if (!access.ok) throw new Error(`${access.message} Nothing was installed.`);
         }
         try { moved = deps.moveAsideOwnImage(); }
         catch (error) {
