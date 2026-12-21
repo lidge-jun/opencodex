@@ -130,7 +130,7 @@ describe("Codex catalog restore", () => {
       expect(JSON.parse(omitted.stdout).models.map((row: { slug: string }) => row.slug)).not.toContain(native.slug);
       const hidden = { slug: "gpt-6-astra", visibility: "hide", priority: 7 };
       const replacement = { slug: "work/gpt-6-astra", visibility: "list", opencodex_catalog_kind: "account-selector-v1" };
-      writeFileSync(catalogPath, JSON.stringify({ models: [...models, hidden, replacement, native] }));
+      writeFileSync(catalogPath, JSON.stringify({ models: [...models, hidden, replacement, native, { ...native, slug: "work/gpt-5.4" }] }));
       const changed = runScript(codexHome, opencodexHome, `
         import { loadConfig } from "./src/config";
         import { serializePersistedCatalog, catalogProjectionKey } from "./src/server/catalog-download";
@@ -143,12 +143,13 @@ describe("Codex catalog restore", () => {
           JSON.parse((await serializePersistedCatalog(after)).body).models,
           JSON.parse((await serializePersistedCatalog({ ...after, disabledModels: ["gpt-6-astra"] })).body).models,
           JSON.parse((await serializePersistedCatalog({ ...config, codexAccountNamespaces: { personal: "@main" } })).body).models.find(row => row.slug === "gpt-6-astra").visibility,
+          JSON.parse((await serializePersistedCatalog(config)).body).models.some(row => row.slug === "work/gpt-5.4"),
           JSON.parse((await serializePersistedCatalog(config)).body).models.find(row => row.slug === "work/gpt-5").visibility,
           JSON.parse((await serializePersistedCatalog(config)).body).models.find(row => row.slug === "gpt-6-astra").visibility
         ]));
       `);
       expect(changed.status).toBe(0);
-      expect(JSON.parse(changed.stdout)).toEqual([true, true, [models[0], { ...hidden, visibility: "list" }], [models[0], hidden], "list", "list", "hide"]);
+      expect(JSON.parse(changed.stdout)).toEqual([true, true, [models[0], { ...hidden, visibility: "list" }], [models[0], hidden], "list", false, "list", "hide"]);
       writeFileSync(catalogPath, JSON.stringify({ models }));
 
       const binding = join(codexHome, "custom.json");
@@ -202,10 +203,13 @@ describe("Codex catalog restore", () => {
         catalogProjectionKey(config) !== catalogProjectionKey(enabled),
         rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false, models: ["other"] } } }),
         rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false, models: ["test"] } } }),
+        projectHubDiscoveries({ models: [{ slug: "combo/deepseek-v4-flash", description: "Routed via opencodex → combo (deepseek-v4-flash)." }] },
+          { ...enabled, providers: { combo: { adapter: "openai-chat", liveModels: false,
+            baseUrl: "https://ark.cn-beijing.volces.com/api/plan/v3" } } }).models.map(row => row.slug),
         rows({ ...enabled, providers: { ...enabled.providers, combo: { liveModels: false } }, customModels: [{ provider: "combo", modelId: "test" }] })]));
     `);
     expect(projected.status).toBe(0);
-    expect(JSON.parse(projected.stdout)).toEqual([["combo/test"], [], [], true, [], ["combo/test"], ["combo/test"]]);
+    expect(JSON.parse(projected.stdout)).toEqual([["combo/test"], [], [], true, [], ["combo/test"], ["combo/deepseek-v4-flash"], ["combo/test"]]);
   });
 
   test("hub preservation requires positive evidence that native Codex has no binding", () => {
@@ -287,6 +291,14 @@ describe("Codex catalog restore", () => {
         if (!observed || !saved.equals(readFileSync(target)) || !journal.equals(readFileSync(JOURNAL_PATH))) {
           throw Error("failed coordinator commit lost catalog recovery evidence");
         }
+        const disabled = { ...config, clientIntegrations: { ...config.clientIntegrations, codex: false } };
+        saveConfig(disabled);
+        setBeforeCoordinatorCommitForTests(() => saveConfig({ ...config, clientIntegrations: { ...config.clientIntegrations, codex: true } }));
+        try {
+          const skipped = await restoreNativeCodexAsync({ revalidateDesiredState: true });
+          if (!skipped.success || !skipped.artifacts.config.changed || skipped.artifacts.catalog.state !== "skipped"
+              || !saved.equals(readFileSync(target)) || !readFileSync(JOURNAL_PATH).length) throw Error(JSON.stringify(skipped));
+        } finally { setBeforeCoordinatorCommitForTests(undefined); saveConfig(disabled); }
       }
       writeFileSync(target, "{");
       const restore = ${mode === "sync" ? "restoreNativeCodex" : "restoreNativeCodexAsync"};

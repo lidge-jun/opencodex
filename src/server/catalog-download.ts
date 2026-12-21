@@ -21,7 +21,8 @@ import { catalogEtag } from "../lib/catalog-etag";
 import type { OcxConfig } from "../types";
 import type { RawCatalog, RawEntry } from "../codex/catalog/parsing";
 
-import { discoveredNativeOpenAiModels } from "../codex/catalog/native-models";
+import { enrichProviderFromRegistry } from "../providers/derive";
+import { discoveredNativeOpenAiModels, RETIRED_NATIVE_OPENAI_MODELS } from "../codex/catalog/native-models";
 import { isOcxAuthoredRoutedEntry, applyFullModelPickerOrder, buildCatalogEntriesFromObservedState } from "../codex/catalog/build-entries";
 import { isNativeAliasCatalogEntry, applyNativeVisibility, desktopAllowlistSuppressedNativeSlugs, nativeContextLimits,
     shouldIncludeNativeOpenAi, shouldIncludeAccountBoundNativeOpenAi, upstreamNativeEntry } from "../codex/catalog/metadata";
@@ -39,7 +40,9 @@ function disabledProviderNames(config: OcxConfig): string[] {
 function staticPhysicalComboSlugs(config: OcxConfig): string[] | undefined {
   const provider = config.providers.combo;
   if (!preservesPhysicalComboProvider(config) || provider?.liveModels !== false) return undefined;
-  const ids = new Set(configuredProviderModelIds(provider));
+  const enriched = structuredClone(provider);
+  enrichProviderFromRegistry("combo", enriched);
+  const ids = new Set(configuredProviderModelIds(enriched));
   for (const model of config.customModels ?? []) {
     if (model.provider === "combo") ids.add(model.modelId);
   }
@@ -135,7 +138,7 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
     }
     const native = trustedAccountBoundNativeCatalogSlug(entry);
     const owner = slug.split("/", 1)[0]!;
-    if (native !== undefined && !eligibleSelectors.has(owner)) return [];
+    if (native !== undefined && (!eligibleSelectors.has(owner) || RETIRED_NATIVE_OPENAI_MODELS.has(native))) return [];
     if (native !== undefined) {
       const hidden = disabled.has(slugEquivalenceKey(native)) || disabled.has(slugEquivalenceKey(slug));
       return [{ ...entry, visibility: hidden ? "hide" : "list" }];
