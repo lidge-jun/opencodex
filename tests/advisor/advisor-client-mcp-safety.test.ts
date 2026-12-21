@@ -358,13 +358,13 @@ describe("Advisor client MCP safety", () => {
     expect(unmountAdvisorMcpForClient("workbuddy", { ...opts, execPath: "/new/bun" }).ok).toBe(true);
     expect(JSON.parse(readFileSync(join(shared, "mcp.json"), "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeUndefined();
   });
-  test("switching clients preserves a shared config reached through a directory symlink", () => {
+  test("switching clients preserves a shared config reached through a directory alias", () => {
     const home = tempHome("ocx-advisor-path-alias-");
     const configDir = join(home, ".opencodex");
     const realDir = join(home, "qoder-real");
     const alias = join(home, "qoder-alias");
     mkdirSync(realDir);
-    symlinkSync(realDir, alias, "dir");
+    symlinkSync(realDir, alias, process.platform === "win32" ? "junction" : "dir");
     const opts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: realDir, QODERCN_CONFIG_DIR: alias }, execPath: "/same/bun" };
     expect(mountAdvisorMcpForClient("qoder", opts).ok).toBe(true);
     const config = { advisor: { enabled: true, model: "expert/m", contextSharingConsent: "v1", mcpClients: ["qoder-cn"] } } as Pick<OcxConfig, "advisor">;
@@ -605,7 +605,7 @@ describe("Advisor client MCP safety", () => {
     const real = join(home, "qoder-real");
     const alias = join(home, "qoder-alias");
     mkdirSync(real, { recursive: true });
-    symlinkSync(real, alias, "dir");
+    symlinkSync(real, alias, process.platform === "win32" ? "junction" : "dir");
     expect(mountAdvisorMcpForClient("qoder", { homeDir: home, configDir, env: { QODER_CONFIG_DIR: real } }).ok).toBe(true);
     expect(mountAdvisorMcpForClient("qoder-cn", { homeDir: home, configDir, env: { QODERCN_CONFIG_DIR: alias } }).ok).toBe(true);
     const groups = JSON.parse(readFileSync(join(real, "settings.json"), "utf8")).hooks.UserPromptSubmit;
