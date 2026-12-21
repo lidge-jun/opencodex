@@ -53,7 +53,7 @@ When the Responses-to-Chat converter receives that typed heartbeat, it emits the
 comment after ensuring the initial assistant-role chunk. Chat clients therefore keep receiving
 transport bytes during long reasoning without a fabricated content/tool/usage event. The comment
 does not reset a semantic-progress watchdog, and it does not alter the bridge's upstream stall or
-cancellation decisions.
+cancellation decisions. Translated streaming Chat Completions add client-facing SSE comments after 15 seconds without output via `src/lib/sse-idle-keepalive.ts`. The pull-driven wrapper emits only between complete events, stops comments after `[DONE]`, preserves one pending source read, and cancels its timer on termination. It sits after translation and request accounting; buffered Chat responses are unaffected. Responses passthrough has multiple delivery paths and is not covered by this wrapper.
 
 > Decision record: [ADR-5805](../decisions/ADR-5805-chat-completions-heartbeat-relay.md)
 

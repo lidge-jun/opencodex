@@ -98,12 +98,18 @@ failure text, image order and sticky error status. Empty hints are applied once 
 text-empty group, not once per chunk; local grouping state never enters the wire payload.
 
 `src/responses/task-input.ts` recognizes complete external Codex task-input envelopes
-before translated Responses adapters: `function_call_output`, no `call_id` property,
+before translated Responses adapters: `function_call_output`, no usable pairing key,
 nonblank `id`/`name`/`namespace`, and fully representable nonempty text/image output.
+For Codex CLI standalone notifications with an `fco_<UUID>` item ID and nonblank name,
+the namespace may be omitted; explicit blank/invalid namespaces remain ineligible.
 `parser.ts` emits a user turn, clears pending reasoning and includes that turn in the
 existing continuation conversation-boundary calculation. The metadata is structural,
 not authentication. Unknown/opaque/malformed parts reject the entire conversion;
 ordinary missing/empty tool call ids retain the existing translated-route 400 guard.
+Retained continuation state keeps the original envelope, including an omitted namespace,
+so full client replays still match exact item fingerprints. Downgrading to a reader that
+requires a namespace cannot resume such history; re-upgrade the reader rather than mutate
+or discard the stored notification. No new snapshot format or invented namespace is used.
 On an expanded continuation, `src/responses/parser.ts` records where the new wire input starts
 in the parsed messages. This includes leading tool results. Developer guidance still follows
 those results and precedes the next conversational message.

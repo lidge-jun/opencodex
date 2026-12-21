@@ -12,6 +12,13 @@ function isTokenCount(value: unknown): value is number {
   return typeof value === "number" && Number.isSafeInteger(value) && value >= 0;
 }
 
+/** Usage a failed Responses terminal reported, from the event or its response object. */
+export function failedTerminalUsage(payload: unknown): OcxUsage | undefined {
+  if (!payload || typeof payload !== "object") return undefined;
+  const source = "response" in payload ? payload.response : payload;
+  return source && typeof source === "object" && "usage" in source ? usageFromResponsesPayload(source.usage) : undefined;
+}
+
 export function usageFromResponsesPayload(usage: unknown): OcxUsage | undefined {
   if (!usage || typeof usage !== "object" || Array.isArray(usage)) return undefined;
   const raw = usage as {
