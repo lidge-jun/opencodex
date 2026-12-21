@@ -22,7 +22,7 @@ import type { OcxConfig } from "../types";
 import type { RawCatalog, RawEntry } from "../codex/catalog/parsing";
 
 import { enrichProviderFromRegistry } from "../providers/derive";
-import { discoveredNativeOpenAiModels, RETIRED_NATIVE_OPENAI_MODELS } from "../codex/catalog/native-models";
+import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS, discoveredNativeOpenAiModels, RETIRED_NATIVE_OPENAI_MODELS } from "../codex/catalog/native-models";
 import { isOcxAuthoredRoutedEntry, applyFullModelPickerOrder, buildCatalogEntriesFromObservedState } from "../codex/catalog/build-entries";
 import { isNativeAliasCatalogEntry, applyNativeVisibility, desktopAllowlistSuppressedNativeSlugs, nativeContextLimits,
     shouldIncludeNativeOpenAi, shouldIncludeAccountBoundNativeOpenAi, upstreamNativeEntry } from "../codex/catalog/metadata";
@@ -164,8 +164,10 @@ export function projectHubDiscoveries(catalog: RawCatalog | null, config: OcxCon
     }
     return { ...catalog, models: omitDisabledNativeCatalogEntries(visibleRows, config) };
   }
+  // A download has no fresh per-account entitlement snapshot. Keep existing gated rows,
+  // but leave materialization of missing gated rows to normal catalog sync.
   const slugs = shouldIncludeNativeOpenAi(config)
-    ? [...new Set([...discoveredNativeOpenAiModels(), ...retiredNativeAliases])].filter(slug => !RETIRED_NATIVE_OPENAI_MODELS.has(slug) && upstreamNativeEntry(slug) !== null).sort() : [];
+    ? [...new Set([...discoveredNativeOpenAiModels(), ...retiredNativeAliases])].filter(slug => !RETIRED_NATIVE_OPENAI_MODELS.has(slug) && !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(slug) && upstreamNativeEntry(slug) !== null).sort() : [];
   if (slugs.length === 0) return finalize(retained);
   const entries = buildCatalogEntriesFromObservedState({
     template: null, gptSlugs: slugs, goModels: [], featured: config.subagentModels,

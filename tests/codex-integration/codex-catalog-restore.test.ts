@@ -178,10 +178,12 @@ describe("Codex catalog restore", () => {
       const renamed = { ...disabled, combos: { other: config.combos.saved } };
       const rows = cfg => projectHubDiscoveries(catalog, cfg).models.map(row => row.slug);
       console.log(JSON.stringify([rows({ ...config, disabledModels: [slug] }), rows(disabled), rows(renamed),
-        catalogProjectionKey(disabled) !== catalogProjectionKey(renamed), rows({ ...config, combos: {}, codexAccountPickerEnabled: false })]));
+        catalogProjectionKey(disabled) !== catalogProjectionKey(renamed), rows({ ...config, combos: {}, codexAccountPickerEnabled: false }),
+        projectHubDiscoveries({ models: [{ ...catalog.models[0], slug: "gpt-6-astra-minor" }] },
+          { ...config, combos: {}, codexAccountNamespaces: { work: "@main" } }).models.map(row => row.slug)]));
     `);
     expect(projected.status).toBe(0);
-    expect(JSON.parse(projected.stdout)).toEqual([["gpt-5.6-sol"], [], ["gpt-5.6-sol"], true, ["gpt-5.6-sol"]]);
+    expect(JSON.parse(projected.stdout)).toEqual([["gpt-5.6-sol"], [], ["gpt-5.6-sol"], true, ["gpt-5.6-sol"], []]);
   });
 
   test("hub preserves an enabled physical combo provider", () => {
