@@ -255,7 +255,8 @@ function decodeColdRosterFallback(
       return decodeRoutedModelId(decoded, declared);
     }
   }
-  const listed = lastListedModelIds(config, provName, prov.baseUrl);
+  // With live models off, no later fetch would ever replace the saved list.
+  const listed = prov.liveModels === false ? [] : lastListedModelIds(config, provName, prov.baseUrl);
   // Self-namespaced native id: keep it whole, as the live roster does.
   if (listed.includes(modelId)) return modelId;
   // A slug never keeps an inner slash, so this is already a native id.

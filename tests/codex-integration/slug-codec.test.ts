@@ -464,6 +464,13 @@ describe("routeModel decode (proxy layer)", () => {
       expect(discover(config, tooMany, "discovery")).toBe(false);
     });
 
+    test("turning live models off ends use of the saved list", () => {
+      const config = gateway();
+      discover(config, ["a/b"]);
+      config.providers.gw!.liveModels = false;
+      expect(routeModel(config, "gw/a-b").modelId).toBe("a-b");
+    });
+
     test("two saved ids that share a slug are refused the way the live list refuses them", () => {
       const config = gateway();
       discover(config, ["a/b", "a-b"]);
