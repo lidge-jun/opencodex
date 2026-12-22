@@ -7,7 +7,7 @@ import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-type
 import { sleepWithAbort } from "../lib/upstream-retry";
 import { codexAccountUnusableReason } from "../codex/account-usability";
 import { isCodexAccountPaused } from "../codex/account-pause";
-import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "../codex/routing/health-store";
+import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot, scopedHealthFor } from "../codex/routing/health-store";
 import { hasCodexQuotaHeadroom, isCodexAccountHeldAtUsageLimit } from "../codex/routing/selection";
 import { comboAccountNamespaceTargetUsable, resolveComboTargetProvider, type ComboCodexAccountBinding } from "./target-provider";
 import {
@@ -155,8 +155,14 @@ function codexAccountTargetExclusionReason(
   if (codexAccountUnusableReason(config, accountId, { explicitAccountSelector: true }) !== undefined) {
     return "account unavailable";
   }
+  const quotaScope = codexQuotaScopeForModel(model);
+  const scoped = quotaScope ? scopedHealthFor(accountId, quotaScope) : undefined;
+  if (scoped?.cooldownSource === "reset-derived"
+    && typeof scoped.cooldownUntil === "number" && Number.isFinite(scoped.cooldownUntil) && scoped.cooldownUntil > now) {
+    return "quota exhausted";
+  }
   if (isCodexAccountHeldAtUsageLimit(config, accountId, now)) return "quota exhausted";
-  const cooldown = getCodexQuotaHealthSnapshot(accountId, codexQuotaScopeForModel(model), now);
+  const cooldown = getCodexQuotaHealthSnapshot(accountId, quotaScope, now);
   if (cooldown !== null) return cooldown.cooldownSource === "reset-derived" ? "quota exhausted" : "cooldown";
   // Unknown usage and a zero threshold count as headroom; only a confirmed reading at or
   // above this fixed account's own cap excludes a namespace target.
@@ -216,11 +222,12 @@ function comboTargetWaitExpiry(
   if (reason === "account unavailable") return undefined;
   if (reason === undefined) return targetExpiry;
   if (reason === "quota exhausted" && isCodexAccountHeldAtUsageLimit(config, resolved.codexAccountId, now)) return undefined;
-  const accountExpiry = getCodexQuotaHealthSnapshot(
-    resolved.codexAccountId, codexQuotaScopeForModel(target.model), now,
-  )?.cooldownUntil;
+  const scope = codexQuotaScopeForModel(target.model);
+  const accountExpiry = getCodexQuotaHealthSnapshot(resolved.codexAccountId, scope, now)?.cooldownUntil;
   if (typeof accountExpiry !== "number" || !Number.isFinite(accountExpiry) || accountExpiry <= now) return undefined;
-  return Math.max(accountExpiry, targetExpiry ?? 0);
+  const scopedUntil = scope ? scopedHealthFor(resolved.codexAccountId, scope)?.cooldownUntil : undefined;
+  const scopedExpiry = typeof scopedUntil === "number" && Number.isFinite(scopedUntil) ? scopedUntil : 0;
+  return Math.max(accountExpiry, scopedExpiry, targetExpiry ?? 0);
 }
 
 function earliestWaitCooldown(

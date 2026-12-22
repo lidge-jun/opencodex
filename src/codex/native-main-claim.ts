@@ -42,10 +42,15 @@ export function nativeMainClaimPath(context: NativeProfileContext): string {
   return join(context.codexHome, NATIVE_MAIN_CLAIM_DB);
 }
 
+const errorCodes = new WeakMap<object, string | undefined>();
+
+/** Read once per error, so the repair, the mapping and the log line all decide on the same code. */
 function errorCode(error: unknown): string | undefined {
-  return error && typeof error === "object" && "code" in error
-    ? String((error as { code?: unknown }).code)
-    : undefined;
+  if (!error || typeof error !== "object") return undefined;
+  if (!errorCodes.has(error)) {
+    errorCodes.set(error, "code" in error ? String((error as { code?: unknown }).code) : undefined);
+  }
+  return errorCodes.get(error);
 }
 
 function isBusy(error: unknown): boolean {
@@ -135,7 +140,7 @@ async function openClaimDatabase(
   const noteRepair = (outcome: SecretRepairOutcome) => { repair = outcome; };
   try {
     // A claim file without any permission entry is refused before the step below could restore it.
-    file = await openWithSecretRepair(path, () => openStableLockFile(path, platform), noteRepair);
+    file = await openWithSecretRepair(path, () => openStableLockFile(path, platform), noteRepair, errorCode);
     const identity = `${file.dev}:${file.ino}`;
     if (hardenedIdentities.get(path) !== identity) {
       step = "permissions";
@@ -151,7 +156,7 @@ async function openClaimDatabase(
       rememberHardenedIdentity(path, identity);
     }
     step = "database";
-    database = await openWithSecretRepair(path, () => new Database(path, { create: true }), noteRepair);
+    database = await openWithSecretRepair(path, () => new Database(path, { create: true }), noteRepair, errorCode);
     // Journal-mode negotiation itself may need a database lock. Disable
     // SQLite's synchronous busy wait first so a contender never blocks Bun's
     // event loop while the current shared holder is waiting for JS to release.

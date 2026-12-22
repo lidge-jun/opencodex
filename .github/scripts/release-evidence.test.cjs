@@ -101,7 +101,7 @@ test('selector authenticates policy and chooses the descendant, independent of r
     throw new Error(`unexpected API request ${url}`);
   };
   // The run reports the current job set, so the approved entry records its Windows leg count.
-  const approved = [{kind:'ci',version:1,windowsShards:14,files:{'.github/workflows/ci.yml':blob}}];
+  const approved = [{kind:'ci',version:1,windowsShards:CI_JOBS.filter(name => name.startsWith('windows ')).length,files:{'.github/workflows/ci.yml':blob}}];
   assert.deepEqual(await createEvidence(api, approved).select('ci'), {sourceSha:newer,ciRunId:1});
   assert.deepEqual(await createEvidence(api, approved).select('ci', older), {sourceSha:older,ciRunId:2});
   const historical = {kind:'ci',version:1,files:{'.github/workflows/absent.yml':blob,'.github/workflows/ci.yml':blob}};
@@ -302,13 +302,20 @@ test('a run is held to the Windows leg count of the policy entry its revision ma
   // Nor does a legacy entry accept a fourteen-leg run missing nothing but the old names.
   const mismatched = boundedFixture({runs:[seed.makeRun(7,source)], windowsShards:14, policyShards:'legacy'});
   await assert.rejects(createEvidence(mismatched.api,mismatched.policies).select('ci',source), /no qualifying/);
+  // Eight legs belong to the entry of the smaller Windows set, and to no other.
+  const eight = boundedFixture({runs:[seed.makeRun(9,source)], windowsShards:8});
+  assert.deepEqual(await createEvidence(eight.api,eight.policies).select('ci',source), {sourceSha:source,ciRunId:9});
+  for (const [windowsShards, policyShards] of [[8, 14], [14, 8]]) {
+    const crossed = boundedFixture({runs:[seed.makeRun(10,source)], windowsShards, policyShards});
+    await assert.rejects(createEvidence(crossed.api,crossed.policies).select('ci',source), /no qualifying/);
+  }
   // An unreadable count fails closed instead of skipping the run.
   const invalid = boundedFixture({runs:[seed.makeRun(8,source)], policyShards:0});
   await assert.rejects(createEvidence(invalid.api,invalid.policies).select('ci',source), /invalid ci policy windowsShards/);
   // The current job set follows the newest approved entry.
   const policies = require('./release-evidence-policy.json');
   const current = windowsShardsOf(policies.filter(p => p.kind === 'ci').at(-1));
-  assert.equal(current, 14);
+  assert.equal(current, 8);
   assert.equal(CI_JOBS.filter(name => /^windows \d+\/\d+$/.test(name)).length, current);
 });
 

@@ -205,6 +205,31 @@ describe("checked Windows stop, part A", () => {
     expect(endCaps).toEqual(outcome === "stopped" ? [2_000] : []);
   });
 
+  test("scheduler restart gives a slow snapshot spare deadline without spending later reserves", async () => {
+    const h = harness({}, []);
+    const caps: number[] = [];
+    h.deps.enumerate = cap => { caps.push(cap); h.clock.advance(6_500); return []; };
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + 60_000, budget: { orphanDiscovery: false, partB: false }, schedulerRestart: true },
+    });
+    expect(result.outcome).toBe("stopped");
+    expect(caps).toEqual([10_000]);
+  });
+
+  test("scheduler restart leaves later reserves intact when the snapshot runs out of time", async () => {
+    const h = harness({}, []);
+    const budget = { orphanDiscovery: false, partB: false };
+    const minimum = windowsStopWorstCase({ ...budget, managers: { scheduler: true, winsw: false, stray: false }, enumerationReused: false }).totalMs;
+    const caps: number[] = [];
+    h.deps.enumerate = cap => { caps.push(cap); h.clock.advance(5_001); return []; };
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + minimum, budget, schedulerRestart: true },
+    });
+    expect(result.outcome).toBe("unknown");
+    expect(caps).toEqual([5_000]);
+    expect(mutations(h.calls)).toEqual([]);
+  });
+
   // #9270: inside an update, one completed read without a usable list is read again while a whole
   // enumeration cap still fits before the reserved time; the stop binds to the second read alone.
   test.each([

@@ -51,7 +51,7 @@ import {
 import { mayResolveModelsOAuth } from "../../oauth/model-discovery-auth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, keepReasoningLevels } from "../../reasoning-effort";
 import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
@@ -578,7 +578,7 @@ async function fetchProviderModelsUncached(
         { signal: AbortSignal.timeout(8_000), ...(zedFetch ? { fetchFn: zedFetch } : {}) },
       );
       const discovered = live.models.map(model => {
-        const reasoningEfforts = sanitizeCodexReasoningEfforts(model.supportedEffortLevels);
+        const reasoningEfforts = keepReasoningLevels(model.supportedEffortLevels);
         return {
           id: model.id,
           provider: name,
@@ -1119,8 +1119,9 @@ async function fetchProviderModelsUncached(
     // current capture's retain set on read (warm-cache OCX-111 / #1308).
     // Azure hints depend on the admitted config root. Keep only upstream evidence in the
     // shared TTL/stale cache; every read reapplies metadata and retention for its own root.
-    const forCache = azureMetadata ? upstream : withConfiguredRetention(live, { retainComboTargets: false });
-    const returned = withConfiguredRetention(azureMetadata ? live : forCache, { warnDrops: true });
+    const rawCache = !!azureMetadata || captured.policy.reserveReasoningOutputHeadroom;
+    const forCache = rawCache ? upstream : withConfiguredRetention(live, { retainComboTargets: false });
+    const returned = withConfiguredRetention(rawCache ? live : forCache, { warnDrops: true });
     const droppedConfiguredIds = configured
       .map(model => model.id)
       .filter(id => !returned.some(model => model.id === id));

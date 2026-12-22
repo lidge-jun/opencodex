@@ -302,6 +302,14 @@ function activeProviderEntries(config: OcxConfig): [string, OcxProviderConfig][]
       && !(name === "anthropic2" && anthropicInstanceRowShapeMatches(name, provider)));
 }
 
+/** An admitted Combo account-namespace binding is no longer live or usable. */
+export class ComboCodexAccountBindingUnavailableError extends Error {
+  constructor(namespace: string) {
+    super(`Combo target Codex account namespace "${namespace}" binding is unavailable`);
+    this.name = "ComboCodexAccountBindingUnavailableError";
+  }
+}
+
 export class NoEnabledOpenAiProviderError extends Error {
   constructor(modelId: string) {
     super(
@@ -806,11 +814,12 @@ function routeComboTargetInternal(
 ): RouteResult {
   const provider = resolveComboTargetProvider(config, target);
   if (!provider.provider) {
-    if (provider.namespaced || codexAccountBinding) throw new NoEnabledOpenAiProviderError(target.model);
+    if (codexAccountBinding) throw new ComboCodexAccountBindingUnavailableError(target.provider);
+    if (provider.namespaced) throw new NoEnabledOpenAiProviderError(target.model);
     throw new Error(`Combo target provider is not configured: ${target.provider}`);
   }
   if (codexAccountBinding && !comboCodexAccountBindingUsable(config, target, codexAccountBinding)) {
-    throw new Error(`Combo target Codex account namespace "${target.provider}" binding is unavailable`);
+    throw new ComboCodexAccountBindingUnavailableError(target.provider);
   }
   const routed = routeModelInternal(
     codexAccountBinding

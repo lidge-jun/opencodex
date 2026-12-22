@@ -1,4 +1,4 @@
-import { canonicalizeReasoningEfforts, isDeclaredReasoningEffort } from "../reasoning-effort";
+import { canonicalizeListedReasoningLevels, isListableReasoningLevel } from "../reasoning-effort";
 import { isValidProviderName } from "../config/provider-name";
 import { CliUsageError, takeOptionWithSyntax } from "./runtime-api";
 
@@ -29,11 +29,11 @@ export function parseReasoningArgs(
       if (parts.some(part => part === "")) {
         return { error: "--reasoning-efforts must be comma-separated values from none, minimal, low, medium, high, xhigh, max, ultra (\"\" for no reasoning, \"-\" to inherit)" };
       }
-      const invalid = parts.filter(value => !isDeclaredReasoningEffort(value));
+      const invalid = parts.filter(value => !isListableReasoningLevel(value));
       if (invalid.length > 0) {
-        return { error: `unsupported reasoning effort: ${invalid.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra)` };
+        return { error: `unsupported reasoning effort: ${invalid.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra, or another level name the provider uses)` };
       }
-      reasoningEfforts = canonicalizeReasoningEfforts(parts);
+      reasoningEfforts = canonicalizeListedReasoningLevels(parts);
     }
   }
   let defaultReasoningEffort: string | undefined;
@@ -42,8 +42,8 @@ export function parseReasoningArgs(
     if (trimmed === "-") {
       defaultReasoningEffort = undefined;
     } else {
-      if (!isDeclaredReasoningEffort(trimmed)) {
-        return { error: `unsupported reasoning effort: ${trimmed} (allowed: none, minimal, low, medium, high, xhigh, max, ultra)` };
+      if (!isListableReasoningLevel(trimmed)) {
+        return { error: `unsupported reasoning effort: ${trimmed} (allowed: none, minimal, low, medium, high, xhigh, max, ultra, or another level name the provider uses)` };
       }
       if (!reasoningEfforts || reasoningEfforts.length === 0) {
         return { error: "--default-reasoning-effort requires --reasoning-efforts" };
