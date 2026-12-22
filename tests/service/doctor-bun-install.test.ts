@@ -6,7 +6,7 @@ import { getDefaultConfig } from "../../src/config";
 import { existsSync, mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { runDoctor } from "../../src/cli/doctor";
+import { runDoctor } from "../../src/cli/doctor-command";
 import { collectBundledBunDiagnostic, formatBundledBunDiagnosticLines } from "../../src/cli/bundled-bun-diagnostic";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { STORE_BUDGET_MS } from "../helpers/test-budget";
