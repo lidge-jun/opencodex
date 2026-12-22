@@ -44,6 +44,17 @@ function ignored(result: Extract<ModelFeedParseResult, { ok: true }>, reason: Mo
 }
 
 describe("model feed payload parser", () => {
+  test("accepts new vendor lookup keys but rejects malformed vendors", () => {
+    const result = parsed({ ...base(), models: [model({ vendor: "new-vendor2" })], prices: [price({ vendor: "new-vendor2" })] });
+    expect(result.feed.findModel("new-vendor2", "claude-opus-5-9")).toBeDefined();
+    expect(result.feed.pricesFor("new-vendor2", "claude-opus-5-9")).toHaveLength(1);
+    for (const vendor of ["Upper", "2bad", "bad_name", "a".repeat(65), ""]) {
+      const invalid = parsed({ ...base(), models: [model({ vendor })], prices: [price({ vendor })] });
+      expect(invalid.feed.models).toHaveLength(0);
+      expect(invalid.feed.prices).toHaveLength(0);
+    }
+  });
+
   test("accepts new well-formed reasoning levels and rejects switches and malformed names", () => {
     const good = parsed({ ...base(), models: [model({ reasoningEfforts: ["low", "super-high_2"], defaultReasoningEffort: "super-high_2" })] });
     expect(good.feed.models[0]?.defaultReasoningEffort).toBe("super-high_2");

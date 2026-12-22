@@ -1,5 +1,4 @@
 import { CODEX_REASONING_LEVELS, isNewReasoningLevel } from "../reasoning-levels";
-import { MODEL_CAPABILITY_VENDORS } from "./vendors";
 import type { Cost4 } from "../usage/expected-prices";
 import { COST4_RATE_KEYS, validCost4 } from "../usage/user-cost-validation";
 
@@ -13,8 +12,6 @@ export const MODEL_FEED_MAX_ROWS = 2_000;
 export const MODEL_FEED_MAX_ID_LENGTH = 128;
 /** Token limits are positive safe integers no greater than one billion. */
 export const MODEL_FEED_MAX_TOKEN_LIMIT = 1_000_000_000;
-/** Model-feed vendors reuse the original-vendor capability list. */
-export const MODEL_FEED_VENDORS = MODEL_CAPABILITY_VENDORS;
 /** Authoring sources accepted by model and price rows. */
 export const MODEL_FEED_SOURCES = Object.freeze(["vendor-docs", "vendor-api", "vendor-announcement", "measured"] as const);
 /** Input modalities accepted by the existing provider capability contract. */
@@ -27,7 +24,7 @@ export const MODEL_FEED_RULE_VALUES = Object.freeze({
   sampling: Object.freeze(["accepted", "one-of", "refused"] as const),
 });
 
-export type ModelFeedVendor = typeof MODEL_FEED_VENDORS[number];
+export type ModelFeedVendor = string;
 export type ModelFeedSource = typeof MODEL_FEED_SOURCES[number];
 export type ModelFeedInputModality = typeof MODEL_FEED_INPUT_MODALITIES[number];
 export type ModelFeedReasoningEffort = typeof CODEX_REASONING_LEVELS[number]["effort"];
@@ -117,7 +114,7 @@ const PRICE_FIELDS = new Set(["vendor", "id", "usdPerMillion", "effectiveFrom", 
 const RULE_VALUES = new Map<string, ReadonlySet<string>>(
   Object.entries(MODEL_FEED_RULE_VALUES).map(([name, values]) => [name, new Set(values)]),
 );
-const VENDORS = new Set<string>(MODEL_FEED_VENDORS);
+const validVendor = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(value);
 const SOURCES = new Set<string>(MODEL_FEED_SOURCES);
 const MODALITIES = new Set<string>(MODEL_FEED_INPUT_MODALITIES);
 const REASONING_EFFORTS = new Set<string>(CODEX_REASONING_LEVELS.map(level => level.effort));
@@ -180,7 +177,7 @@ function parseModelRow(value: unknown): { row?: ModelFeedModel; reason?: ModelFe
   if (unknown) return { reason: unknown };
   if (typeof value.vendor !== "string" || typeof value.id !== "string" || typeof value.source !== "string"
     || typeof value.verifiedAt !== "string") return { reason: "model-invalid-type" };
-  if (!VENDORS.has(value.vendor) || !validId(value.id) || !SOURCES.has(value.source)
+  if (!validVendor(value.vendor) || !validId(value.id) || !SOURCES.has(value.source)
     || !validDate(value.verifiedAt)) return { reason: "model-invalid-value" };
   if (value.aliases !== undefined) {
     if (!Array.isArray(value.aliases) || !value.aliases.every(item => typeof item === "string")) return { reason: "model-invalid-type" };
@@ -242,7 +239,7 @@ function parsePriceRow(value: unknown): { row?: ModelFeedPrice; reason?: ModelFe
   if (!plainObject(value)) return { reason: "price-invalid-type" };
   const unknown = unknownFieldReason(value, PRICE_FIELDS, "price");
   if (unknown) return { reason: unknown };
-  if (!VENDORS.has(typeof value.vendor === "string" ? value.vendor : "") || !validId(value.id)
+  if (!validVendor(value.vendor) || !validId(value.id)
     || !validDate(value.effectiveFrom) || typeof value.source !== "string" || !SOURCES.has(value.source)
     || !validDate(value.verifiedAt)) return { reason: "price-invalid-value" };
   if (!plainObject(value.usdPerMillion)) return { reason: "price-invalid-type" };
