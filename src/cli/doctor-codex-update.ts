@@ -108,8 +108,12 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
   const blocks = probes.blocks(configDir);
   const { records, unclear } = blocks === false ? { records: [], unclear: false } : describeRecords(folder, probes);
   const open = blocks ?? (records.length > 0 || unclear);
-  if (locks.length === 0 && !open) return null;
   const lines: string[] = [];
+  if (blocks === null && !open) {
+    lines.push("  !!  Windows took too long to check the permissions of the Codex update records, so it is not known whether one is open.",
+      "      Codex settings and updates can be refused for the same reason. Run 'ocx doctor' again when the PC is less busy.");
+  }
+  if (locks.length === 0 && !open) return lines.length > 0 ? { lines, failed: true } : null;
   for (const { lock } of locks) lines.push("  !!  A Codex update left its lock, so the next update is refused: " + lock);
   if (open) lines.push("  !!  A Codex update has an open record, so Codex settings and updates can be refused: " + folder);
   const parents = [...new Set(records.map(record => record.parentPid))].filter(pid => probes.processAlive(pid));

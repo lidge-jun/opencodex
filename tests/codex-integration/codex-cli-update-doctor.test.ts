@@ -35,12 +35,18 @@ describe("ocx doctor after an unfinished Codex update", () => {
     expect(checkCodexUpdateLeftovers(s.config, [s.command], probes({ blocks: false }))).toBeNull();
   });
 
-  test("a check of the records that ran out of time is no open record by itself", () => {
+  test("a check of the records that ran out of time is said, and is no open record by itself", () => {
     const s = setup();
-    s.record({ phase: "terminal" });
-    expect(checkCodexUpdateLeftovers(s.config, [s.command], probes({ blocks: null }))).toBeNull();
-    s.record({ phase: "armed" }); s.record({ phase: "terminal" }, ".terminal"); s.record("{", ".pending");
-    expect(checkCodexUpdateLeftovers(s.config, [s.command], probes({ blocks: null }))).toBeNull();
+    for (const files of [{ ".json": { phase: "terminal" } }, { ".json": { phase: "armed" }, ".terminal": { phase: "terminal" }, ".pending": "{" }]) {
+      for (const [suffix, body] of Object.entries(files)) s.record(body, suffix);
+      const report = checkCodexUpdateLeftovers(s.config, [s.command], probes({ blocks: null }))!;
+      expect(report).toMatchObject({ failed: true, lines: [expect.stringContaining("Windows took too long"), expect.stringContaining("Run 'ocx doctor' again")] });
+      expect(report.lines.some(line => REMOVE.test(line))).toBe(false);
+    }
+    mkdirSync(s.lock);
+    const { lines } = checkCodexUpdateLeftovers(s.config, [s.command], probes({ blocks: null }))!;
+    expect(lines[0]).toContain("Windows took too long");
+    expect(lines.filter(line => REMOVE.test(line)).map(line => line.includes(".lock'"))).toEqual([true]);
     const t = setup(); t.record({ phase: "armed" });
     expect(checkCodexUpdateLeftovers(t.config, [t.command], probes({ blocks: null }))).not.toBeNull();
   });
