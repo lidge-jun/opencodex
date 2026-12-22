@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, setSystemTime, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { bindCodexPoolRoutingConfigForTests, bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
@@ -221,6 +221,35 @@ describe("Codex quota window auto refresh", () => {
     expect(calls).toEqual({ warm: 1, refresh: 0 });
     await runCodexQuotaAutoRefresh(after, now + week, deps);
     expect(calls.warm).toBe(2);
+  });
+
+  test("readings from before a completed scheduled start cannot start the same window again", async () => {
+    const { cfg, now, publish, deps } = idleFixture({ fiveHour: true });
+    const row = cfg.codexQuotaAutoRefresh!["pool-a"]!;
+    row.nextFiveHourResetAt = now + 60_000;
+    row.lastFiveHourResetAt = now - 86_400_000;
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(cfg));
+    const live = loadConfig();
+    const minutes: number[] = [];
+    let refuse = true;
+    const sweep = async (minute: number, reading: boolean) => {
+      const at = now + minute * 60_000;
+      setSystemTime(new Date(at));
+      if (reading) publish(at, { shortPercent: 0, shortWindowSeconds: 18_000, shortResetAt: at + 18_000_000 });
+      await runCodexQuotaAutoRefresh(live, at, { ...deps, warmAccount: async () => {
+        if (refuse) { refuse = false; throw new CodexWarmupError("http_status", "refused"); }
+        minutes.push(minute); // Succeeds without quota headers, so no newer reading exists.
+      } });
+    };
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      for (const minute of [2, 4, 6, 8]) await sweep(minute, true);
+      for (const minute of [10, 12]) await sweep(minute, false);
+      expect(minutes).toEqual([8]);
+      // Two later readings that still slide show that the window did not start.
+      for (const minute of [14, 16]) await sweep(minute, true);
+      expect(minutes).toEqual([8, 16]);
+    } finally { warn.mockRestore(); setSystemTime(); }
   });
 
   test("traffic after a sliding clock replaces the obsolete deadline without another warmup", async () => {

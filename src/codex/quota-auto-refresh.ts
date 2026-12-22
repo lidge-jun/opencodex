@@ -487,7 +487,8 @@ export async function runCodexQuotaAutoRefresh(
         const evidence = record ? recentPoolActivationSamples(accountId, record) : [];
         const decisionAt = clock();
         const { start, anchored } = observedActivation(evidence, record?.generation ?? -1, current,
-          setting, scheduledByAccount.get(accountId) ?? {}, decisionAt, config.codexQuotaActivationHolds?.[accountId]);
+          setting, scheduledByAccount.get(accountId) ?? {}, decisionAt, config.codexQuotaActivationHolds?.[accountId],
+          liveCompletion(accountId)?.sentAt);
         rememberWindows(config, accountId, current, anchored, undefined, decisionAt);
         // Backoff from a replaced credential is dropped here, so reauthenticating or rotating an
         // account never waits out the failures of the credential it replaced.
@@ -515,7 +516,8 @@ export async function runCodexQuotaAutoRefresh(
           const observed = quotaFor(accountId);
           const pair = recentPoolActivationSamples(accountId, live);
           const check = observedActivation(pair, live.generation, observed, config.codexQuotaAutoRefresh![accountId]!,
-            scheduledByAccount.get(accountId) ?? {}, at, config.codexQuotaActivationHolds?.[accountId]);
+            scheduledByAccount.get(accountId) ?? {}, at, config.codexQuotaActivationHolds?.[accountId],
+            liveCompletion(accountId)?.sentAt);
           // A single header from the new generation cannot anchor a pair.
           // Retain its running reset so the next sweep cannot revive the old deadline.
           const latest = pair.at(-1);
@@ -558,6 +560,7 @@ export async function runCodexQuotaAutoRefresh(
           return due ? "due" : early.fiveHour || early.weekly ? "idle" : false;
         };
         const verify = record ? beforeSend : undefined;
+        const requestedAt = clock();
         try {
           if (deps.warmAccount) {
             if (verify && !verify(true)) return;
@@ -568,11 +571,13 @@ export async function runCodexQuotaAutoRefresh(
           const priorReceipt = liveCompletion(accountId);
           const completed = { ...priorReceipt?.windows, ...windows };
           const claims = { ...priorReceipt?.claims };
+          const sentAt = { ...priorReceipt?.sentAt };
           const after = quotaFor(accountId);
           const rearmed: CodexQuotaAutoRefreshWindows = { ...priorReceipt?.rearmed };
           for (const key of activationWindows) {
             const reset = normalizeResetAt(key === "weekly" ? after?.weeklyResetAt : after?.shortResetAt);
             if (windows[key] !== undefined) {
+              sentAt[key] = requestedAt;
               delete claims[key];
               delete rearmed[key];
             }
@@ -582,7 +587,7 @@ export async function runCodexQuotaAutoRefresh(
             }
           }
           if (ownerReplaced(accountId, historyOwner)) return;
-          completedByAccount.set(accountId, { windows: completed, historyOwner, rearmed, claims });
+          completedByAccount.set(accountId, { windows: completed, historyOwner, rearmed, claims, sentAt });
           const finishedAt = clock();
           const saved = persist(config, accountId, completed, rearmed, historyOwner, finishedAt);
           if (saved || !historyOwner) {

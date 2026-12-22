@@ -41,7 +41,7 @@ function sliding(sample: ReadonlyQuotaHistorySample, key: ActivationWindow): boo
 export function observedActivation(
   rows: readonly ReadonlyQuotaHistorySample[], generation: number, quota: StoredAccountQuota | null,
   setting: ActivationSetting, retained: CodexQuotaAutoRefreshWindows, now: number,
-  holds: CodexQuotaAutoRefreshWindows = {},
+  holds: CodexQuotaAutoRefreshWindows = {}, sentAt: CodexQuotaAutoRefreshWindows = {},
 ) {
   const start: CodexQuotaAutoRefreshWindows = {};
   const anchored: CodexQuotaAutoRefreshWindows = {};
@@ -62,7 +62,7 @@ export function observedActivation(
     if (normalizeResetAt(weekly ? quota.weeklyResetAt : quota.shortResetAt) !== current.reset
       || (weekly ? quota.weeklyPercent : quota.shortPercent) !== current.used) continue;
     const last = normalizeResetAt(weekly ? setting.lastWeeklyResetAt : setting.lastFiveHourResetAt) ?? 0;
-    if (prior.observedAt <= last) continue;
+    if (prior.observedAt <= Math.max(last, sentAt[key] ?? 0)) continue;
     if ((latest.source === "response-header" || prior.source === "response-header")
       && current.used >= previous.used && current.reset > due && current.reset === previous.reset
       && (current.used > 0 || latest.observedAt - prior.observedAt >= GAP)) {
