@@ -18,7 +18,8 @@ import { concreteComboRequestBody } from "../../src/combos/request";
 import { parseReasoningArgs } from "../../src/cli/models-custom-input";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import shippedReasoningLists from "../../src/providers/data/shipped-reasoning-lists.json";
-import { addCurrentLists } from "../../scripts/shipped-reasoning-lists";
+import { addCurrentLists, addCurrentSets, reasoningSet, type ShippedSets } from "../../scripts/shipped-reasoning-lists";
+import shippedReasoningSets from "../../src/providers/data/shipped-reasoning-sets.json";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 /** An invented level. A provider can add one at any time. */
@@ -58,6 +59,25 @@ beforeEach(() => {
     return Response.json({ id: "c", object: "chat.completion", model: body.model,
       choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
   } });
+});
+
+test("shipped reasoning sets track the complete current combination with unordered lists and maps", () => {
+  const known = structuredClone(shippedReasoningSets) as ShippedSets;
+  expect(addCurrentSets(known)).toEqual([]);
+  const item = reasoningSet(["high", "low"], { high: "b", low: "a" }, "high");
+  expect(item).toEqual(reasoningSet(["low", "high"], { low: "a", high: "b" }, "high"));
+  const seed = PROVIDER_REGISTRY.find(entry => entry.id === "kimi")!;
+  const model = "k3";
+  const current = reasoningSet(seed.modelReasoningEfforts![model]!, seed.modelReasoningEffortMap![model], seed.modelDefaultReasoningEfforts![model]);
+  for (const replacement of [
+    [current[0], { ...current[1], low: "changed" }, current[2]],
+    [current[0], current[1], "changed"],
+  ]) {
+    const changed = structuredClone(known);
+    changed.kimi![model] = changed.kimi![model]!.filter(value => JSON.stringify(value) !== JSON.stringify(current));
+    changed.kimi![model]!.push(replacement as typeof current);
+    expect(addCurrentSets(changed)).toContain(`kimi/${model}`);
+  }
 });
 
 afterEach(async () => {
