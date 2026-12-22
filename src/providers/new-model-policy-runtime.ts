@@ -1,9 +1,10 @@
 import { isDeepStrictEqual } from "node:util";
-import { mutatePersistedConfig, readConfigDiagnostics, validateConfigCandidate } from "../config";
+import { mutatePersistedConfig, readConfigDiagnostics, validateConfigCandidate, withExpectedConfigGenerationSync } from "../config";
+import type { ConfigGeneration } from "../codex/convergence-types";
 import { fileBackedConfigPath } from "../config/rebase-provenance";
 import { getConfigPath } from "../config/paths";
 import { observeModelCacheRevision } from "../codex/model-cache";
-import { adoptPersistedModelDiscovery } from "../config/live-reconcile";
+import { adoptPersistedModelDiscovery, canRefreshModelChoices } from "../config/live-reconcile";
 import type { OcxConfig } from "../types";
 import { reconcileSuccessfulModelDiscoveries } from "./new-model-policy";
 
@@ -22,19 +23,18 @@ function inventory(config: OcxConfig): unknown {
     policy: validated.config.modelDiscovery?.newModelPolicy }));
 }
 
-/** Management and timer refreshes have already prepared their catalog from this view. */
-export function persistCatalogDiscovery(
-  live: OcxConfig,
-  updates: Pick<OcxConfig, "modelDiscovery" | "disabledModels"> & { selectedModels: Record<string, string[] | undefined> },
-): boolean {
-  const filePath = fileBackedConfigPath(live);
-  if (filePath !== undefined && filePath !== getConfigPath()) return false;
-  const expected = inventory(live);
-  if (expected === null) return false;
+type CatalogDiscovery = Pick<OcxConfig, "modelDiscovery" | "disabledModels">
+  & { selectedModels: Record<string, string[] | undefined> };
+type DiscoverySave = "committed" | "stale" | "failed" | "published";
+
+function sameChoices(a: OcxConfig, b: Pick<OcxConfig, "modelDiscovery" | "disabledModels">): boolean {
+  return isDeepStrictEqual(a.disabledModels ?? [], b.disabledModels ?? [])
+    && isDeepStrictEqual(a.modelDiscovery ?? {}, b.modelDiscovery ?? {});
+}
+
+function saveChoices(live: OcxConfig, updates: CatalogDiscovery, expected: unknown): Exclude<DiscoverySave, "published"> {
   const saved = mutatePersistedConfig(fresh => {
-    if (!isDeepStrictEqual(expected, inventory(fresh))
-      || !isDeepStrictEqual(live.disabledModels ?? [], fresh.disabledModels ?? [])
-      || !isDeepStrictEqual(live.modelDiscovery ?? {}, fresh.modelDiscovery ?? {})) {
+    if (!isDeepStrictEqual(expected, inventory(fresh)) || !sameChoices(live, fresh)) {
       return { changed: false, value: false };
     }
     fresh.modelDiscovery = structuredClone(updates.modelDiscovery);
@@ -45,7 +45,69 @@ export function persistCatalogDiscovery(
     }
     return { changed: true, value: true };
   });
-  return saved.status === "committed" && saved.value;
+  if (saved.status === "unavailable") return saved.reason === "conflict" ? "stale" : "failed";
+  return saved.value ? "committed" : "stale";
+}
+
+/** A rename survives failure of the later generation bump or transaction commit. */
+function recoverChoices(live: OcxConfig, updates: CatalogDiscovery, outcome: "stale" | "failed"): DiscoverySave {
+  const disk = readConfigDiagnostics({ passive: true });
+  if (disk.source !== "file") return outcome;
+  const fresh = disk.config;
+  const selectedModels: CatalogDiscovery["selectedModels"] = Object.create(null);
+  const providers = { ...live.providers };
+  for (const [name, provider] of Object.entries(live.providers)) {
+    const selected = fresh.providers[name]?.selectedModels;
+    if (!isDeepStrictEqual(selected, provider.selectedModels)) {
+      selectedModels[name] = selected;
+      providers[name] = { ...provider, selectedModels: selected };
+    }
+  }
+  // Read back selection changes only. A different provider, registration, route or policy needs a fresh load.
+  const actual = inventory(fresh);
+  if (actual === null || !isDeepStrictEqual(actual, inventory({ ...live, providers }))) return outcome;
+  if (outcome === "failed" && sameChoices(fresh, updates)
+    && Object.keys(selectedModels).every(name => Object.hasOwn(updates.selectedModels, name))
+    && Object.entries(updates.selectedModels).every(([name, list]) =>
+      Object.hasOwn(fresh.providers, name) && isDeepStrictEqual(list, fresh.providers[name]?.selectedModels))) {
+    adoptPersistedModelDiscovery(live, updates);
+    return "published";
+  }
+  if (outcome === "stale" && canRefreshModelChoices(live)) {
+    adoptPersistedModelDiscovery(live, { modelDiscovery: fresh.modelDiscovery,
+      disabledModels: fresh.disabledModels, selectedModels });
+  }
+  return outcome;
+}
+
+/** Management and timer refreshes have already published the catalog from this view. */
+export function persistCatalogDiscovery(
+  live: OcxConfig, updates: CatalogDiscovery, generation: ConfigGeneration,
+): DiscoverySave {
+  const filePath = fileBackedConfigPath(live);
+  if (filePath !== undefined && filePath !== getConfigPath()) return "failed";
+  let outcome: Exclude<DiscoverySave, "published">;
+  let saved = false;
+  try {
+    const expected = inventory(live);
+    if (expected === null) return "failed";
+    const result = withExpectedConfigGenerationSync(generation, () => {
+      const write = saveChoices(live, updates, expected);
+      saved = write === "committed";
+      return write;
+    });
+    if (result.kind === "matched") outcome = result.value;
+    else if (result.kind === "conflict" || (!saved && result.reason === "busy")) outcome = "stale";
+    else outcome = "failed";
+  } catch {
+    outcome = "failed";
+  }
+  if (outcome === "committed") {
+    adoptPersistedModelDiscovery(live, updates);
+    return outcome;
+  }
+  try { return recoverChoices(live, updates, outcome); }
+  catch { return outcome; }
 }
 
 export function captureModelDiscoveryBaseline(config: OcxConfig) {

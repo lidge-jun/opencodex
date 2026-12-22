@@ -7,7 +7,6 @@ import { getConfigDir, ultraFastTierEnabled, websocketsEnabled, withExpectedConf
 import { resolveMultiAgentMode, resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { reconcileSuccessfulModelDiscoveries } from "../providers/new-model-policy";
 import { persistCatalogDiscovery } from "../providers/new-model-policy-runtime";
-import { adoptPersistedModelDiscovery } from "../config/live-reconcile";
 import { capturePolicySelections } from "../providers/model-policy-choices";
 import { pendingModelSelectionProviders } from "../providers/initial-model-selection";
 import { COMBO_NAMESPACE } from "../combos";
@@ -789,20 +788,16 @@ export async function convergeCodexCatalog(
   if (committed.kind === "committed" && state.discovery) {
     // The catalog write has finished. Only publish choices to the running
     // process after the config transaction revalidates the candidate.
-    const discovery = state.discovery;
-    const result = withExpectedConfigGenerationSync(state.generation, () => {
-      try { return persistCatalogDiscovery(snapshot.config as OcxConfig, discovery); }
-      catch { return false; }
-    });
-    if (result.kind !== "matched" || !result.value) {
+    const saved = persistCatalogDiscovery(snapshot.config as OcxConfig, state.discovery, state.generation);
+    if (saved !== "committed") {
+      const stale = saved === "stale";
       return {
         changed: committed.changed,
-        catalogRefresh: { status: "failed", reason: "disk", phase: "commit", retryable: false,
-          partialWrite: committed.changed || committed.writes.keyedBackup === "written"
+        catalogRefresh: { status: "failed", reason: stale ? "admission" : "disk", phase: "commit", retryable: stale,
+          partialWrite: saved === "published" || committed.changed || committed.writes.keyedBackup === "written"
             || committed.writes.legacyBackup === "written" },
       };
     }
-    adoptPersistedModelDiscovery(snapshot.config as OcxConfig, discovery);
   }
   if (committed.kind === "committed" && state.pickerSnapshot) {
     persistMostUsedPickerSnapshot(snapshot.config as OcxConfig, state.pickerSnapshot);

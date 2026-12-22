@@ -1,7 +1,8 @@
+import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, loadConfig, saveConfig } from "../../src/config";
 import { setPersistedConfigMutationBeforeCommitForTests } from "../../src/config/persisted-mutation";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { readCodexCatalogPath } from "../../src/codex/catalog/parsing";
@@ -129,7 +130,7 @@ function catalogSlugs(): string[] {
   return (catalog.models ?? []).flatMap(entry => typeof entry.slug === "string" ? [entry.slug] : []);
 }
 
-test.each(["edit", "failure"])("catalog publication preserves live policy on a late %s", mode => lifecycle.run(async () => {
+function selectionRefresh(arm = true) {
   startUpstream();
   seedCodexCatalog();
   const initial = persistedConfig({ global: "on" });
@@ -137,10 +138,16 @@ test.each(["edit", "failure"])("catalog publication preserves live policy on a l
   initial.providers[provider]!.selectedModels = ["model-a"];
   saveConfig(initial);
   const live = loadConfig();
-  const previous = structuredClone(live.modelDiscovery);
+  if (arm) armClaudeCodeBaseline(live);
   ids = [...existing, arrival];
   const refresh = () => convergeCodexCatalog(captureCatalogAdmissionSnapshot(live),
     createCatalogConvergeRequest({ deadlineMs: SERVER_BUDGET_MS }));
+  return { live, refresh };
+}
+
+test.each(["edit", "failure"])("catalog publication reports a late %s", mode => lifecycle.run(async () => {
+  const { live, refresh } = selectionRefresh();
+  const previous = structuredClone(live.modelDiscovery);
   let seen = false;
   setPersistedConfigMutationBeforeCommitForTests(() => {
     seen = true;
@@ -151,15 +158,56 @@ test.each(["edit", "failure"])("catalog publication preserves live policy on a l
   });
   const attempt = await refresh();
   expect(seen).toBe(true);
-  expect(attempt.catalogRefresh).toMatchObject({ status: "failed", phase: "commit", partialWrite: true });
-  expect(live.providers[provider]?.selectedModels).toEqual(["model-a"]);
+  expect(attempt.catalogRefresh).toMatchObject({ status: "failed", phase: "commit", partialWrite: true,
+    retryable: mode === "edit", reason: mode === "edit" ? "admission" : "disk" });
+  const winner = mode === "edit" ? "model-b" : "model-a";
+  expect(live.providers[provider]?.selectedModels).toEqual([winner]);
   expect(live.modelDiscovery).toEqual(previous);
   expect(loadConfig().modelDiscovery).toEqual(previous);
-  expect(loadConfig().providers[provider]?.selectedModels).toEqual(mode === "edit" ? ["model-b"] : ["model-a"]);
-  if (mode === "failure") {
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual([winner]);
+  clearModelCache(provider);
+  expect((await refresh()).catalogRefresh.status).toBe("committed");
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual([winner, arrival]);
+  expect(catalogSlugs()).toContain(`${provider}/${arrival}`);
+}), SERVER_BUDGET_MS);
+
+test.each([true, false])("a stale refresh preserves a pending picker edit (armed %s)", armed => lifecycle.run(async () => {
+  const { live, refresh } = selectionRefresh(armed);
+  live.providers[provider]!.selectedModels = ["model-b"];
+  const attempt = await refresh();
+  expect(attempt.catalogRefresh).toMatchObject({ status: "failed", retryable: true });
+  expect(live.providers[provider]?.selectedModels).toEqual(["model-b"]);
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual(["model-a"]);
+}), SERVER_BUDGET_MS);
+
+test("failure after config replacement reconciles the published picker and its baseline", () => lifecycle.run(async () => {
+  const { live, refresh } = selectionRefresh();
+  const path = home.path("config-mutation.sqlite");
+  const db = new Database(path, { create: false });
+  try {
+    const generation = () => db.query("SELECT value FROM config_generation WHERE singleton = 1").get();
+    const before = generation();
+    db.exec("CREATE TRIGGER reject_bump BEFORE UPDATE ON config_generation BEGIN SELECT RAISE(ABORT, 'fixture'); END");
+    const attempt = await refresh();
+    expect(attempt.catalogRefresh).toMatchObject({
+      status: "failed", phase: "commit", reason: "disk", retryable: false, partialWrite: true,
+    });
+    expect(generation()).toEqual(before);
+    const disk = loadConfig();
+    expect(disk.providers[provider]?.selectedModels).toEqual(["model-a", arrival]);
+    expect(live.providers[provider]?.selectedModels).toEqual(disk.providers[provider]?.selectedModels);
+    expect(live.modelDiscovery).toEqual(disk.modelDiscovery);
+    db.exec("DROP TRIGGER reject_bump");
     clearModelCache(provider);
     expect((await refresh()).catalogRefresh.status).toBe("committed");
-    expect(loadConfig().providers[provider]?.selectedModels).toEqual(["model-a", arrival]);
+    // An ordinary later save must preserve a newer disk choice, not replay discovery as a pending edit.
+    const newer = loadConfig();
+    newer.providers[provider]!.selectedModels = ["model-b"];
+    saveConfig(newer);
+    saveConfig(live);
+    expect(loadConfig().providers[provider]?.selectedModels).toEqual(["model-b"]);
+  } finally {
+    db.close();
   }
 }), SERVER_BUDGET_MS);
 

@@ -134,6 +134,18 @@ function applyPriceMultiplierReplacement(config: OcxConfig): void {
   else provider.priceMultiplier = replacement.multiplier;
 }
 
+/** Only a retained snapshot whose picker still matches its baseline can absorb a competing disk edit. */
+export function canRefreshModelChoices(config: OcxConfig): boolean {
+  const base = liveConfigBaseline.get(config);
+  return base !== undefined
+    && !hasPendingConfigTopLevelDeletion(config, "modelDiscovery")
+    && !hasPendingConfigTopLevelDeletion(config, "disabledModels")
+    && deepEqual(config.modelDiscovery, base.modelDiscovery)
+    && deepEqual(config.disabledModels, base.disabledModels)
+    && Object.entries(config.providers).every(([name, provider]) =>
+      Object.hasOwn(base.providers, name) && deepEqual(provider.selectedModels, base.providers[name]?.selectedModels));
+}
+
 /**
  * Adopt a committed discovery decision and its merge baseline as one synchronous step.
  * Visibility writers assign and save synchronously; any future writer yielding between
