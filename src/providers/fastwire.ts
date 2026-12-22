@@ -384,7 +384,7 @@ export function createAdapterTierMetadata(
   const effectiveFastRequested = context.capability === true
     && context.fastWire !== null
     && (context.demandDecision === "force-fast"
-      || (context.demandDecision === "inherit" && callerCanonicalFast));
+      || (context.demandDecision === "inherit" && callerFastFamilyIntent));
   // Known-unsupported routes still need a downgrade when the caller/config expressed Fast intent,
   // but they are deliberately outside the effective-demand calculation above.
   const fastIntent = context.demandDecision === "force-fast"

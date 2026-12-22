@@ -106,17 +106,27 @@ test("an upstream completed response echoing default leaves Ultra Fast eligibili
       { headers: { "content-type": "text/event-stream" } });
   }) as typeof fetch;
   try {
-    const dispatch = async () => {
+    const dispatch = async (stream: boolean) => {
+      const logCtx = { model: "", provider: "" };
       const response = await handleResponses(new Request("http://localhost/v1/responses", {
         method: "POST", headers: { "content-type": "application/json" },
-        body: JSON.stringify({ model, service_tier: "ultrafast", stream: false, input: "hello" }),
-      }), cfg, { model: "", provider: "" }, {});
+        body: JSON.stringify({ model, service_tier: "ultrafast", stream, input: "hello" }),
+      }), cfg, logCtx, {});
       expect(response.status).toBe(200);
       await response.text();
+      expect(logCtx.activeAttempt?.tierOutcome).toMatchObject({
+        wireKind: "service-tier",
+        wireValue: "ultrafast",
+        responseServiceTier: "default",
+        responseTierAuthoritative: false,
+        fastOutcome: "unknown",
+        confirmation: "unknown",
+      });
+      expect(logCtx.activeAttempt?.tierOutcome).not.toHaveProperty("fastDowngradeReason");
     };
-    await dispatch();
+    await dispatch(false);
     expect(cachedCodexUltraFastModelsByAccount(cfg).get("pool-a")).toEqual([model]);
-    await dispatch();
+    await dispatch(true);
     expect(cachedCodexUltraFastModelsByAccount(cfg).get("pool-a")).toEqual([model]);
     expect(sends).toEqual([
       { tier: "ultrafast", authorization: "Bearer access-pool-a" },
