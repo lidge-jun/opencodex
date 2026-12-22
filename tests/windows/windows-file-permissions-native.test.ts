@@ -11,6 +11,7 @@ import {
   type WindowsPermissionEntry,
 } from "../../src/lib/windows-file-permissions";
 import { judgeWindowsAclStepResult } from "../../src/lib/windows-secret-acl-verify";
+import { ADMINISTRATORS, startWithPermissions, SYSTEM } from "../helpers/windows-permissions";
 
 const windowsX64 = process.platform === "win32" && process.arch === "x64";
 test.skipIf(!windowsX64)("permission lists match saved output", () => {
@@ -44,11 +45,17 @@ test.skipIf(!windowsX64)("permission lists match saved output", () => {
   try {
     writeFileSync(file, "sample");
     compare();
-    icacls(file, "/inheritance:r", "/grant:r", `*${sid}:F`);
+    startWithPermissions(file, [[sid, "(F)"]]);
     const protectedResult = compare();
     expect(protectedResult.entries).toEqual([{ type: 0, flags: 0, mask: 0x1f01ff, sid }]);
     expect(judgeWindowsFilePermissions(protectedResult, sid, "file").state).toBe("private");
-    for (const entry of protectedResult.entries) icacls(file, entry.type === 1 ? "/remove:d" : "/remove:g", `*${entry.sid}`);
+    // Entries of other accounts stay when inheritance goes. Both readers have to show them.
+    startWithPermissions(file, [[SYSTEM, "(F)"], [ADMINISTRATORS, "(F)"], [sid, "(F)"]]);
+    const three = compare();
+    expect(three.entries.map(entry => entry.sid).sort()).toEqual([SYSTEM, ADMINISTRATORS, sid].sort());
+    expect(judgeWindowsFilePermissions(three, sid, "file").state).toBe("other");
+    expect(judgeWindowsAclStepResult(three, false, sid)).toBe("private");
+    for (const entry of three.entries) icacls(file, entry.type === 1 ? "/remove:d" : "/remove:g", `*${entry.sid}`);
     const emptied = compare();
     expect(emptied.entries).toHaveLength(0);
     expect(judgeWindowsFilePermissions(emptied, sid, "file").state).toBe("no-access");

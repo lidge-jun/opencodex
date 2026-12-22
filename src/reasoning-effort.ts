@@ -74,6 +74,20 @@ export function isDeclaredReasoningEffort(effort: string): boolean {
   return effort === "none" || effort === "minimal" || CODEX_REASONING_SET.has(effort);
 }
 
+const LEVEL_NAME = /^[a-z][a-z0-9_-]{0,31}$/;
+/** Words providers list beside levels that switch reasoning instead of grading it. Persistent has its own rules. */
+const NOT_A_LEVEL = new Set(["enabled", "disabled", "on", "off", "true", "false", "auto", "default", PERSISTENT_REASONING_EFFORT]);
+
+/** True for a level name this version has no rank for, as a provider can add at any time (#10031). */
+export function isNewReasoningLevel(effort: unknown): boolean {
+  return typeof effort === "string" && LEVEL_NAME.test(effort) && !NOT_A_LEVEL.has(effort) && !isDeclaredReasoningEffort(effort);
+}
+
+/** A level a person may list for a model: a known one, or one their provider added since. */
+export function isListableReasoningLevel(effort: unknown): boolean {
+  return typeof effort === "string" && (isDeclaredReasoningEffort(effort) || isNewReasoningLevel(effort));
+}
+
 /**
  * Reorder any declared subset (low..ultra, plus the optional `none`/`minimal` sentinels
  * first, in that order) into canonical order and drop duplicates. Catalog
@@ -85,6 +99,11 @@ export function canonicalizeReasoningEfforts(values: readonly string[]): string[
   const ordered = CODEX_REASONING_ORDER.filter(effort => seen.has(effort));
   const sentinels = ["none", "minimal"].filter(effort => seen.has(effort));
   return [...sentinels, ...ordered];
+}
+
+/** The same order for a list that may hold new levels: they follow the known ones, as given. */
+export function canonicalizeListedReasoningLevels(values: readonly string[]): string[] {
+  return [...canonicalizeReasoningEfforts(values), ...new Set(values.filter(isNewReasoningLevel))];
 }
 
 /**
@@ -176,6 +195,15 @@ export function sanitizeCodexReasoningEfforts(efforts: readonly string[] | undef
 }
 
 /**
+ * The same list with new levels kept, after the known ones and in the order given. Their rank is
+ * unknown, so they never come first and never become an implicit default beside a known level.
+ */
+export function keepReasoningLevels(efforts: readonly string[] | undefined): string[] | undefined {
+  if (efforts === undefined) return undefined;
+  return [...sanitizeCodexReasoningEfforts(efforts)!, ...new Set(efforts.filter(isNewReasoningLevel))];
+}
+
+/**
  * Provider/model configured reasoning levels for the Codex catalog. `undefined` means “no override”,
  * while an empty array means “intentionally expose no effort control for this model”.
  * Read-only callers can suppress stale-snapshot refresh without changing the returned ladder.
@@ -191,10 +219,10 @@ export function configuredReasoningEfforts(
   // config or models.dev), so a learned refusal is honoured even when the ladder is pinned in
   // code; otherwise a rejected pinned rung would replay-and-fail on every request.
   if (modelEfforts !== undefined) {
-    return dropLearnedUnsupportedReasoningEfforts(provider, modelId, healMappedTiers(provider, modelId, sanitizeCodexReasoningEfforts(modelEfforts) ?? []));
+    return dropLearnedUnsupportedReasoningEfforts(provider, modelId, healMappedTiers(provider, modelId, keepReasoningLevels(modelEfforts) ?? []));
   }
   if (provider.reasoningEfforts !== undefined) {
-    return dropLearnedUnsupportedReasoningEfforts(provider, modelId, healMappedTiers(provider, modelId, sanitizeCodexReasoningEfforts(provider.reasoningEfforts) ?? []));
+    return dropLearnedUnsupportedReasoningEfforts(provider, modelId, healMappedTiers(provider, modelId, keepReasoningLevels(provider.reasoningEfforts) ?? []));
   }
   // models.dev publishes the per-model ladder that routed providers never expose on /models.
   // (OpenCode Zen Go answers ids only). Only consulted when nothing was configured for this
@@ -228,7 +256,7 @@ function healMappedTiers(provider: OcxProviderConfig, modelId: string, efforts: 
   if (!wireMap) return efforts;
   const mappedTiers = Object.values(wireMap).filter(isCodexReasoningEffort);
   if (mappedTiers.length === 0) return efforts;
-  return sanitizeCodexReasoningEfforts([...efforts, ...mappedTiers]) ?? efforts;
+  return keepReasoningLevels([...efforts, ...mappedTiers]) ?? efforts;
 }
 
 function requestToCodexEffort(requested: string): string | undefined {
@@ -237,7 +265,8 @@ function requestToCodexEffort(requested: string): string | undefined {
   return CODEX_REASONING_SET.has(requested) ? requested : undefined;
 }
 
-function clampToSupportedCodexEffort(requested: string, supported: readonly string[]): string | undefined {
+function clampToSupportedCodexEffort(requested: string, listed: readonly string[]): string | undefined {
+  const supported = listed.filter(effort => !isNewReasoningLevel(effort));
   if (supported.length === 0) return undefined;
   const codex = requestToCodexEffort(requested);
   if (!codex) return undefined;
@@ -289,6 +318,8 @@ export function mapReasoningEffort(provider: OcxProviderConfig, modelId: string,
   }
 
   const supported = configuredReasoningEfforts(provider, modelId);
+  // A new level has no rank to clamp by: the model lists it, or it is not sent.
+  if (isNewReasoningLevel(boundary)) return supported?.includes(boundary) ? boundary : undefined;
   const codexEffort = supported !== undefined ? clampToSupportedCodexEffort(boundary, supported) : requestToCodexEffort(boundary);
   if (!codexEffort) return undefined;
 

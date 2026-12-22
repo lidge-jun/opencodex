@@ -385,6 +385,8 @@ describe("per-model settings API", () => {
 
   test("an explicit empty ladder is stored as the no-reasoning override", async () => {
     const h = harness();
+    const mixed = await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["minimal", "none"] });
+    expect((await mixed.json() as { reasoningEfforts: string[] }).reasoningEfforts).toEqual(["none", "minimal"]);
     await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: [] });
     expect(h.config.providers[PROVIDER]!.modelReasoningEfforts).toEqual({ [MODEL]: [] });
   });
@@ -400,7 +402,7 @@ describe("per-model settings API", () => {
       ...["__proto__", "constructor", "prototype", " leading", "control\u0000char", "x".repeat(1025)]
         .map(id => [{ provider: PROVIDER, modelId: id, contextWindow: 200000 }, "modelId"] as [unknown, string]),
       [{ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low"], defaultReasoningEffort: "max" }, "not in the declared reasoningEfforts ladder"],
-      [{ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["turbo"] }, "unsupported reasoning effort"],
+      [{ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["Turbo Mode"] }, "unsupported reasoning effort"],
       [{ provider: PROVIDER }, "provider and modelId are required"],
       [{ provider: "nope", modelId: MODEL }, "unknown model settings provider"],
       [{ provider: "openai", modelId: "gpt-5.6-luna" }, "only available for routed providers"],

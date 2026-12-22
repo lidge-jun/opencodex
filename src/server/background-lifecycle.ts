@@ -34,6 +34,7 @@ import {
   type MemoryWatchdog,
 } from "./memory-watchdog";
 import { getActiveTurnCount } from "./lifecycle";
+import { createRequestHistoryMaintenance } from "./request-history-maintenance";
 import { homeServesKeyedPassiveUsage, startUsageIndexMaintenance, type UsageIndexMaintenance } from "./usage-index-maintenance";
 import { ensureQuotaPoolIdentity } from "../quota-pool/identity";
 import { installApiKeyCooldownPersistence, uninstallApiKeyCooldownPersistence } from "../providers/api-key-cooldown-store";
@@ -137,6 +138,7 @@ function startProcessLoops(applyPolicy: PolicyApply): ProcessLoops {
         const owner = owners.at(-1);
         return owner ? homeServesKeyedPassiveUsage(owner.cooldownHome.config, owner.cooldownHome.dir) : false;
       },
+      afterInspection: createRequestHistoryMaintenance(),
     });
     setLivePolicyOwner(applyPolicy);
     startStorageCleanupScheduler();

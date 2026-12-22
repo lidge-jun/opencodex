@@ -113,10 +113,10 @@ export function rememberLiveModelIds(provider: string, destination: string | und
       store.delete(provider);
       if (next) store.set(provider, next);
       while (store.size > MAX_PROVIDERS) store.delete(store.keys().next().value!);
-      const content = JSON.stringify({ version: 1, providers: [...store].map(([name, entry]) => ({ name, ...entry })) });
+      const content = JSON.stringify({ version: 1, providers: [...store].map(([name, entry]) => ({ name, ...entry })) }) + "\n";
       if (Buffer.byteLength(content, "utf8") > MAX_FILE_BYTES) return;
       mkdirSync(dir, { recursive: true, mode: 0o700 });
-      atomicWriteFile(join(dir, FILE_NAME), content + "\n");
+      atomicWriteFile(join(dir, FILE_NAME), content);
     }
     stores.set(dir, store);
   } catch { /* The in-memory live list still serves this process. */ }

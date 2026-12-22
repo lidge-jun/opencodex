@@ -5,6 +5,7 @@ import { claudeTierDisplayName, claudeToolSearchEnv, isClaudeTierLabelSlot, reso
 import { PROXY_MARKER, defaultAuthDetectDeps, detectClaudeAuth, ownAdmissionTokens, resolveClaudeKeychainPresence, type AuthDetectDeps } from "../claude/auth-detect";
 import { resolveClaudeAuthMode } from "../claude/auth-mode";
 import { ANTHROPIC_PARENT_ENV_SLOTS, trustedNodeLauncherContext, type AnthropicParentEnvSlot } from "../cli/launcher-context";
+import { olderClaudeCodeTierLines, type OlderClaudeCodeTier } from "../claude/shell-tier-fallback";
 import type { OcxConfig } from "../types";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { localAdmissionToken, localInferenceDestination } from "../lib/local-destinations";
@@ -90,6 +91,7 @@ export function writeShellEnvFile(
   modelEnv: Record<string, string> = {},
   auto?: AutoContextMode,
   deps: SystemEnvDeps = {},
+  olderTiers: readonly OlderClaudeCodeTier[] = [],
 ): void {
   // Same local destination the launchd domain gets, resolved through the same resolver rather
   // than re-derived: the unauthenticated loopback listener when one is enabled, otherwise the
@@ -133,6 +135,9 @@ export function writeShellEnvFile(
       ? conditional(name, value)
       : `${conditional(name, value)} && [ -z "\${${name}_NAME+x}" ] && export ${name}_NAME=${shellValue(label)}`);
   }
+  // The shared values follow the CLI the proxy found; this shell may run an older one (#10025).
+  // Placed after the exports so it also covers a value the shell inherited from launchd.
+  lines.push(...olderClaudeCodeTierLines(olderTiers, shellValue));
   const maxCtx = config.claudeCode?.maxContextTokens;
   if (typeof maxCtx === "number" && Number.isFinite(maxCtx) && maxCtx > 0) {
     lines.push(conditional("CLAUDE_CODE_MAX_CONTEXT_TOKENS", String(Math.floor(maxCtx))));

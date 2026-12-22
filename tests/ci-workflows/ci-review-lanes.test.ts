@@ -38,7 +38,7 @@ describe("CI review lanes", () => {
 
     for (const [path, expectedKeys] of [
       // No `branches`: the stacked-base exemption has no enumerable branch list.
-      [".github/workflows/ci.yml", []],
+      [".github/workflows/ci.yml", ["types"]],
       [".github/workflows/service-lifecycle.yml", ["branches", "paths"]],
     ] as const) {
       const workflow = Bun.YAML.parse(await readText(path)) as {
@@ -64,8 +64,8 @@ describe("CI review lanes", () => {
       expect(Object.keys(trigger).sort()).toEqual([...expectedKeys].sort());
       if ("types" in trigger) {
         // If a future change genuinely needs `types`, it must still cover the
-        // three events the default covers.
-        expect([...(trigger.types as string[])].sort()).toEqual(["opened", "reopened", "synchronize"]);
+        // three events the default covers. A label change is the opt-in for heavier lanes.
+        expect([...(trigger.types as string[])].sort()).toEqual(["labeled", "opened", "reopened", "synchronize", "unlabeled"]);
       }
     }
 
@@ -172,7 +172,7 @@ describe("CI review lanes", () => {
     expect(changesJob?.outputs?.ci).toBe("${{ steps.scope.outputs.ci }}");
     expect(scopeStep?.id).toBe("scope");
     expect(scopeStep?.shell).toBe("bash");
-    expect(scopeStep?.env?.CI_SCOPE).toBe("${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.filter.outputs.ci }}");
+    expect(scopeStep?.env?.CI_SCOPE).toBe("${{ (github.event_name == 'schedule' || github.event_name == 'workflow_dispatch' && (github.event.inputs.lane == '' || github.event.inputs.lane == 'all')) && 'true' || steps.labels.outputs.full == 'true' && 'true' || steps.filter.outputs.ci }}");
     expect(scopeStep?.run).not.toContain("${{");
     expect(scopeStep?.run).toContain('case "$CI_SCOPE" in');
     expect(scopeStep?.run).toContain("true|false)");
@@ -223,12 +223,12 @@ describe("CI review lanes", () => {
     };
     // These job conditions use boolean operators and lowercase string comparisons.
     // Evaluate the checked-in expressions, rather than a second implementation of them.
-    const enabled = (job: string, event: string, lane: string, scope = "true", packaging = "true", native = "true", windows = "false", smoke = "true") => {
+    const enabled = (job: string, event: string, lane: string, scope = "true", packaging = "true", native = "true", windows = "false", smoke = "true", labels: Record<string, string> = {}) => {
       const condition = ci.jobs[job]!.if ?? "true";
       const evaluate = new Function("github", "needs", `return (${condition});`);
       return evaluate(
         { event_name: event, event: { inputs: { lane } } },
-        { changes: { outputs: { ci: scope, packaging, native, windows, docker: smoke, keyring: smoke } } },
+        { changes: { outputs: { ci: scope, packaging, native, windows, docker: smoke, keyring: smoke, ...labels } } },
       );
     };
     for (const [event, lane, windows, control] of [
@@ -284,9 +284,23 @@ describe("CI review lanes", () => {
       expect(enabled("npm-global-smoke", event, lane, "true", "false")).toBe(false);
     }
     for (const windows of ["true", "false", ""]) {
-      // Even a Windows-sensitive pull request runs only the fast Ubuntu subset.
+      // A Windows-sensitive pull request still runs only the fast Ubuntu subset by default.
       expect(enabled("platform-windows", "pull_request", "", "true", "true", "true", windows)).toBe(false);
     }
+    // Each label adds its own platform shards to a pull request, whatever the paths, and nothing else.
+    const labelled = (job: string, event: string, labels: Record<string, string>, scope = "true", lane = "") =>
+      enabled(job, event, lane, scope, "true", "true", "false", "true", labels);
+    for (const scope of ["true", "false"]) {
+      expect(labelled("platform-windows", "pull_request", { want_windows: "true", want_macos: "false" }, scope)).toBe(true);
+      expect(labelled("platform-macos", "pull_request", { want_windows: "true", want_macos: "false" }, scope)).toBe(false);
+      expect(labelled("platform-windows", "pull_request", { want_windows: "false", want_macos: "true" }, scope)).toBe(false);
+      expect(labelled("platform-macos", "pull_request", { want_windows: "false", want_macos: "true" }, scope)).toBe(true);
+    }
+    for (const job of ["widget", "macos-control"]) {
+      expect(labelled(job, "pull_request", { want_windows: "true", want_macos: "true" })).toBe(false);
+    }
+    // A label value never widens a manual lane.
+    expect(labelled("platform-windows", "workflow_dispatch", { want_windows: "true" }, "true", "release-gates")).toBe(false);
     expect(enabled("platform-windows", "schedule", "", "false", "false", "false")).toBe(true);
     expect(enabled("macos-control", "schedule", "", "false", "false", "false")).toBe(true);
     expect(ci.jobs["select-windows-runner"]!.if).toBeUndefined();
@@ -425,14 +439,17 @@ describe("Windows and nightly CI contracts", () => {
     expect(diagnosticCheckouts).toBe(1);
   });
 
-  test.skipIf(process.platform === "win32" || !Bun.which("jq"))("aggregate never requests Windows on a pull request and requests both diagnostic jobs nightly", async () => {
+  test.skipIf(process.platform === "win32" || !Bun.which("jq"))("aggregate requests Windows on a pull request only with its label and requests both diagnostic jobs nightly", async () => {
     const ci = Bun.YAML.parse(await readText(".github/workflows/ci.yml")) as {
       jobs: Record<string, { needs?: string[]; steps?: Array<{ name?: string; shell?: string; env?: Record<string, string>; run?: string }> }>;
     };
     const aggregate = ci.jobs.ci!;
     const step = aggregate.steps?.find(candidate => candidate.name === "Assert every job this event requested succeeded");
     expect(step?.shell).toBe("bash");
-    expect(step?.env?.CHANGES_WINDOWS).toBe("${{ needs.changes.outputs.windows }}");
+    // The Windows-sensitive path flag is advice. Only the label requests the shards.
+    expect(step?.env?.CHANGES_WINDOWS).toBeUndefined();
+    expect(step?.env?.WANT_MACOS).toBe("${{ needs.changes.outputs.want_macos }}");
+    expect(step?.env?.WANT_WINDOWS).toBe("${{ needs.changes.outputs.want_windows }}");
     // Execute only the expectation block (as ci-scope-reduction.test.ts does): the
     // leg count after it calls the Actions API, which a test must not reach.
     const script = step!.run!;
@@ -444,8 +461,7 @@ describe("Windows and nightly CI contracts", () => {
     const slice = script.slice(start, last + "RESULTS_EOF".length);
     for (const [event, lane, windows, expectWindows, expectControl] of [
       ["schedule", "", undefined, "requested", "requested"],
-      // Pull requests run only the fast Ubuntu subset, even when the change is Windows-sensitive.
-      ["pull_request", "", "true", "not-requested", "not-requested"],
+      ["pull_request", "", "true", "requested", "not-requested"],
       ["pull_request", "", "false", "not-requested", "not-requested"],
       ["pull_request", "", undefined, "not-requested", "not-requested"],
       ["push", "", "true", "not-requested", "not-requested"],
@@ -460,7 +476,7 @@ describe("Windows and nightly CI contracts", () => {
         CHANGES_DESKTOP: "false", CHANGES_DOCS: "false", CHANGES_STRUCTURE: "false",
         CHANGES_SETUP_ACTION: "false", CHANGES_REMOTE_HELPER: "false",
         CHANGES_DOCKER: "false", CHANGES_KEYRING: "false",
-        ...(windows === undefined ? {} : { CHANGES_WINDOWS: windows }),
+        ...(windows === undefined ? {} : { WANT_WINDOWS: windows }),
       };
       const result = spawnSync("bash", ["-c", `set -u\n${slice}\necho "WIN=$(expected_for platform-windows)"\necho "CTL=$(expected_for macos-control)"`], {
         encoding: "utf8", timeout: 5_000, env,
