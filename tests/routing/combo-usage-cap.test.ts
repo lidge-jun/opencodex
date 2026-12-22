@@ -223,4 +223,58 @@ describe("combo lanes skip a provider account pool at its usage cap", () => {
       else process.env.CODEX_HOME = previousCodexHome;
     }
   });
+
+  test("a capped fixed Codex account is excluded from a namespace target while unknown usage stays usable", () => {
+    const previousCodexHome = process.env.CODEX_HOME;
+    process.env.CODEX_HOME = home;
+    try {
+      for (const id of ["a", "b"]) {
+        saveCodexAccountCredential(id, {
+          accessToken: `access-${id}`, refreshToken: `refresh-${id}`,
+          expiresAt: Date.now() + 300_000, chatgptAccountId: `chatgpt-${id}`,
+        });
+      }
+      clearAccountQuota();
+      updateAccountQuota("a", 90);
+      const cfg = {
+        providers: {
+          openai: {
+            adapter: "openai-responses", baseUrl: "https://chatgpt.com/backend-api/codex",
+            authMode: "forward", codexAccountMode: "pool",
+          },
+          backup: BACKUP,
+        },
+        codexPool: { poolOnly: true },
+        autoSwitchThreshold: 80,
+        codexAccounts: [{ id: "a", isMain: false }, { id: "b", isMain: false }],
+        codexAccountNamespaces: { "team-a": "a", "team-b": "b" },
+        combos: {
+          capped: { strategy: "failover", targets: [
+            { provider: "team-a", model: "gpt-6.1-sol" },
+            { provider: "backup", model: "m2" },
+          ] },
+          unknown: { strategy: "failover", targets: [
+            { provider: "team-b", model: "gpt-6.1-sol" },
+            { provider: "backup", model: "m2" },
+          ] },
+        },
+      } as unknown as OcxConfig;
+      const now = Date.now();
+      expect(providerUsageCapReached(cfg, "openai", "gpt-6.1-sol", now)).toBe(false);
+      expect(comboDestinationQuotaExhausted(cfg, { provider: "team-a", model: "gpt-6.1-sol" }, now)).toBe(true);
+      expect(pickComboTarget(cfg, "capped")?.target.provider).toBe("backup");
+      expect(comboExclusion(cfg, "capped").reasons).toContain("quota exhausted");
+      expect(pickComboTarget(cfg, "unknown")?.target.provider).toBe("team-b");
+
+      updateAccountQuota("b", 90);
+      expect(providerUsageCapReached(cfg, "openai", "gpt-6.1-sol", now)).toBe(true);
+      expect(comboDestinationQuotaExhausted(cfg, { provider: "team-b", model: "gpt-6.1-sol" }, now)).toBe(true);
+      clearComboSelectionState();
+      expect(pickComboTarget(cfg, "unknown")?.target.provider).toBe("backup");
+    } finally {
+      clearAccountQuota();
+      if (previousCodexHome === undefined) delete process.env.CODEX_HOME;
+      else process.env.CODEX_HOME = previousCodexHome;
+    }
+  });
 });

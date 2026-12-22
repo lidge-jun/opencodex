@@ -30,10 +30,13 @@ configured `auto-switch` usage cap: Codex Pool, Anthropic OAuth pools, and gener
 including Google Antigravity. Every usable account must be measured at or over its own effective
 threshold (per-account override, else provider/global default) for the requested model or quota
 family; unknown usage and a `0` threshold count as headroom, and paused, reauth or model-omitting
-accounts do not count. The target is reported as `quota exhausted` without recording a cooldown and
-becomes eligible again when its reading drops below the cap, so an ordered Combo moves to its next
-configured provider before an upstream `429` or `402` refusal. Configure caps with
-`ocx account auto-switch <provider> threshold <n>` and per-account overrides with `--account <id>`.
+accounts do not count. A fixed Codex account namespace target is checked against that same
+confirmed-usage rule for its pinned account even while other accounts in the pool are below their
+caps; unknown usage is not treated as exhaustion. The target is reported as `quota exhausted`
+without recording a cooldown and becomes eligible again when its reading drops below the cap, so an
+ordered Combo moves to its next configured provider before an upstream `429` or `402` refusal.
+Configure caps with `ocx account auto-switch <provider> threshold <n>` and per-account overrides
+with `--account <id>`.
 
 **Switch only when quota runs out** (`quotaOnlyFallback`) follows the declared order after confirmed
 quota or billing exhaustion. When the attempted target fails with a temporary limit, an
@@ -167,9 +170,9 @@ model ids are valid, and the canonical `openai` forward provider must be configu
 The same target shape works with the CLI `--targets-file`, the management API and `config.json`.
 Two selectors can address the same model on different accounts; duplicate validation separates
 different bindings while repeated ordinary `provider/model` targets stay duplicates. A binding
-whose account is missing, removed, paused, spent, cooling, reauthenticating or otherwise unusable
-is treated as unavailable and fails over only to another combo target, never to the default
-account or another account inside the same target. The resolved account stays pinned through
+whose account is missing, removed, paused, spent, at or over its confirmed auto-switch cap, cooling,
+reauthenticating or otherwise unusable is treated as unavailable and fails over only to another
+combo target, never to the default account or another account inside the same target. The resolved account stays pinned through
 dispatch. Changing a namespace mapping applies to the next request. Removing the selector from
 saved configuration fails combo validation and the loader drops that combo, as with any
 unconfigured target provider. Physical-provider targets keep their existing behavior.
