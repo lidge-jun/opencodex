@@ -27,8 +27,8 @@ const NAMES_LEDGER = /\busageLogPath\b|["'`]usage\.jsonl["'`]/;
 const READS_BY_DESCRIPTOR = /\b(openSync|readSync|fstatSync|createReadStream)\b/;
 const READS_ANY_WAY = /\b(openSync|readSync|fstatSync|createReadStream|readFileSync|readFile|openAsBlob)\b|\bBun\.file\(/;
 
-/** The reader itself, and the compressed parts it is made of. */
-const STORAGE = ["src/usage/ledger-file.ts", "src/usage/ledger-layout.ts", "src/usage/ledger-part.ts"];
+/** The reader itself, the compressed parts it is made of, and what moves rows between the files. */
+const STORAGE = ["src/usage/ledger-compaction.ts", "src/usage/ledger-file.ts", "src/usage/ledger-layout.ts", "src/usage/ledger-part.ts"];
 
 /**
  * Why a source file counts as a second ledger reader, or null. A text scan: it cannot see a general

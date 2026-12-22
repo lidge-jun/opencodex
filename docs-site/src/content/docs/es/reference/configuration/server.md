@@ -454,10 +454,12 @@ Está desactivado por defecto. Cuando se activa, OpenCodex mueve la parte antigu
 El trabajo se hace en segundo plano y a baja velocidad. Un archivo sin comprimir solo se borra después de escribir su copia comprimida en el disco, volver a leerla y compararla, y nunca antes de que pase una hora. Hasta entonces ambas copias ocupan espacio. Si una comprobación falla, el archivo sin comprimir se conserva.
 
 ```bash
-ocx storage ledger status    # tamaño, espacio ahorrado y el motivo si no se ahorra nada
-ocx storage ledger print     # todas las filas como líneas JSON, para scripts
-ocx storage ledger restore   # vuelve a un único usage.jsonl sin comprimir
+ocx storage ledger status    # size, saved space, and why nothing is saved if a check fails
+ocx storage ledger print     # every row as plain JSON lines, for scripts
+ocx storage ledger restore   # back to one plain usage.jsonl
 ```
+
+Los tres comandos muestran, por orden, el tamaño y el ahorro (o el motivo de un fallo), todas las filas como líneas JSON, y devuelven el historial a un único archivo.
 
 - **Antes de volver a una versión anterior**, desactive la opción, ejecute `ocx stop` y después `ocx storage ledger restore --yes`. Una versión anterior solo lee `usage.jsonl`, así que mostraría solo las filas más recientes. No se borra nada, y una versión más nueva vuelve a mostrarlo todo.
 - **Dos instalaciones en la misma carpeta**: la compresión espera mientras una instalación que no puede leer los archivos comprimidos haya usado esta carpeta en los últimos 30 días. El comando de estado la nombra.
