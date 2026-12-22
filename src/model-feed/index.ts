@@ -1,4 +1,4 @@
-import { CODEX_REASONING_LEVELS } from "./reasoning-levels";
+import { CODEX_REASONING_LEVELS } from "../reasoning-levels";
 import { MODEL_CAPABILITY_VENDORS } from "./vendors";
 import type { Cost4 } from "../usage/expected-prices";
 import { COST4_RATE_KEYS, validCost4 } from "../usage/user-cost-validation";

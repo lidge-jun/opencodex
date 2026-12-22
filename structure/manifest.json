@@ -99,7 +99,7 @@
       "tier": 1,
       "title": "Runtime",
       "scope": "Entrypoints, process lifecycle, CLI surface, and the Remote Hub, sideband, and request-compatibility contracts on that path.",
-      "documents": ["bin/", "src/adapters/", "src/chat/", "src/claude/", "src/cli.ts", "src/cli/", "src/client/", "src/codex/", "src/combos/", "src/compatibility/", "src/config.ts", "src/config/", "src/generated/", "src/github/", "src/grok/", "src/images/", "src/index.ts", "src/lab/", "src/lib/", "src/oauth/", "src/providers/", "src/reasoning-effort.ts", "src/remote/", "src/responses/", "src/router.ts", "src/server/", "src/service.ts", "src/service/", "src/stall-timeout.ts", "src/storage/", "src/tray/", "src/types.ts", "src/update/", "src/usage/", "src/vision/", "src/web-search/", "src/config/persisted-mutation.ts"]
+      "documents": ["bin/", "src/adapters/", "src/chat/", "src/claude/", "src/cli.ts", "src/cli/", "src/client/", "src/codex/", "src/combos/", "src/compatibility/", "src/config.ts", "src/config/", "src/generated/", "src/github/", "src/grok/", "src/images/", "src/index.ts", "src/lab/", "src/lib/", "src/oauth/", "src/providers/", "src/reasoning-effort.ts", "src/reasoning-levels.ts", "src/remote/", "src/responses/", "src/router.ts", "src/server/", "src/service.ts", "src/service/", "src/stall-timeout.ts", "src/storage/", "src/tray/", "src/types.ts", "src/update/", "src/usage/", "src/vision/", "src/web-search/", "src/config/persisted-mutation.ts"]
     },
     {
       "path": "routing-policy.md",

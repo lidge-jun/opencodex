@@ -1,9 +1,9 @@
 import type { OcxProviderConfig } from "./types";
 import { modelInList } from "./types";
 import { dropLearnedUnsupportedReasoningEfforts, ensureReasoningMetadataSnapshot, reasoningEffortsFromMetadata } from "./providers/reasoning-metadata";
+import { CODEX_REASONING_LEVELS } from "./reasoning-levels";
 
-import { CODEX_REASONING_LEVELS } from "./model-feed/reasoning-levels";
-export { CODEX_REASONING_LEVELS } from "./model-feed/reasoning-levels";
+export { CODEX_REASONING_LEVELS } from "./reasoning-levels";
 
 /**
  * One canonical rung. Catalog writers that hold a partially populated ladder derive their
