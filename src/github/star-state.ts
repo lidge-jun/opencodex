@@ -16,6 +16,7 @@
 import { existsSync } from "node:fs";
 import { homedir } from "node:os";
 import { posix, win32 } from "node:path";
+import { ghEnvironment } from "./gh-environment";
 import { commandInvocation } from "../lib/win-exec";
 
 export const STAR_REPO = "lidge-jun/opencodex";
@@ -55,13 +56,13 @@ export interface StarDeps {
  * not just this sidebar poll. Output is discarded rather than captured, so `gh`
  * diagnostics (which can name the authenticated account) can never reach a response.
  */
-async function spawnGh(args: string[], timeoutMs: number): Promise<{ status: number | null } | null> {
+export async function spawnGh(args: string[], timeoutMs: number, resolveExecutable = resolveTrustedGhExecutable): Promise<{ status: number | null } | null> {
   try {
-    const executable = resolveTrustedGhExecutable();
+    const executable = resolveExecutable();
     if (!executable) return null;
     const trustedPath = (process.platform === "win32" ? win32 : posix).dirname(executable);
     const env = Object.fromEntries(
-      Object.entries(process.env).filter(([key]) => key.toLowerCase() !== "path"),
+      Object.entries(ghEnvironment()).filter(([key]) => key.toLowerCase() !== "path"),
     );
     env.PATH = trustedPath;
     const invocation = commandInvocation(executable, args);
