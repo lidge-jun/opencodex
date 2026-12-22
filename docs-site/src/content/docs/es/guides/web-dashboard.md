@@ -182,6 +182,8 @@ El material capturado puede incluir mensajes privados y resultados de herramient
 
 El inspector estima el tamaño de los datos de diagnóstico una vez descomprimidos. Admite hasta 16 MiB por turno, 64 MiB por sesión y 128 MiB en total. Puede descartar copias sin procesar y turnos anteriores ya completados, omitir una respuesta o saltarse una captura nueva si los turnos activos agotan el presupuesto. Estos límites solo se aplican al inspector. El cliente sigue recibiendo la respuesta. Si una sesión guardada es demasiado grande para cargarla, **Borrar todo** aún puede eliminarla del disco.
 
+Al retirar una sesión de la memoria puede quedar una copia en disco. Para eliminar solo esa copia, usa el ID de la sesión si el inspector puede verificar el archivo. La reducción de los límites de sesiones o turnos también se aplica a las copias guardadas dentro del presupuesto de lectura. Revisa los archivos guardados si el inspector no puede leerlos.
+
 Elimina una sesión para borrar su captura. **Borrar todo** también elimina las capturas guardadas que el panel no pudo cargar. Conserva la configuración y los archivos cuyos nombres no siguen el formato de las capturas, como `session.backup.json.gz`. Un archivo llamado `backup.json.gz` sí se considera una captura. Si no se puede eliminar un archivo, el panel continúa con los demás e informa del error. Las capturas en memoria se borran aunque no se pueda acceder a la carpeta. El aviso de error sigue visible al actualizar la vista. Cuando vuelvas a tener acceso al almacenamiento, vuelve a pulsar **Borrar todo**.
 Hazlo antes de reiniciar el proxy, ya que al arrancar puede volver a cargar los archivos que queden en el disco.
 

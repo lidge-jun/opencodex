@@ -282,6 +282,10 @@ per turn, 64 MiB per session and 128 MiB across sessions. It can discard raw cop
 older completed turns, omit a response or skip a new capture when active turns fill the
 budget. These limits apply only to the inspector. The client still receives its response.
 If a saved session is too large to load, **Clear all** can still remove it from disk.
+Losing a session from memory can leave a saved copy on disk. To remove one
+such copy, use its session ID if the inspector can verify the file. Reducing
+the session or turn limits also applies to saved copies within the read
+budget. Check the saved files if the inspector cannot read them.
 
 Delete a single session to remove its capture. **Clear all** also removes saved captures
 that the dashboard could not load. It keeps your settings and leaves files outside the
