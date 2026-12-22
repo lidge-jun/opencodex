@@ -103,15 +103,12 @@ export function compressUpstreamRequestBody(
   mode: UpstreamRequestCompression = currentUpstreamRequestCompression(),
 ): CompressedUpstreamBody | null {
   if (typeof body !== "string") return null;
-  if (headers.has("content-encoding")) return null;
-  const size = Buffer.byteLength(body, "utf8");
-  if (size < MIN_COMPRESSIBLE_BODY_BYTES || size > maxBodyBytes) return null;
-  const canonical = isCanonicalCodexResponsesUrl(target);
+  // Settle eligibility first: measuring the body is linear, and most destinations never compress.
   const nanoGpt = isNanoGptChatResponsesUrl(target);
-  const encoding = canonical
-    ? mode === "off" ? null : mode
-    : nanoGpt && size >= NANOGPT_AUTO_COMPRESSION_MIN_BYTES ? "gzip" : null;
-  if (encoding === null) return null;
+  const encoding = nanoGpt ? "gzip" : isCanonicalCodexResponsesUrl(target) ? mode : "off";
+  if (encoding === "off" || headers.has("content-encoding")) return null;
+  const size = Buffer.byteLength(body, "utf8");
+  if (size < (nanoGpt ? NANOGPT_AUTO_COMPRESSION_MIN_BYTES : MIN_COMPRESSIBLE_BODY_BYTES) || size > maxBodyBytes) return null;
   try {
     return { body: compressor(encoding, body), encoding };
   } catch {
