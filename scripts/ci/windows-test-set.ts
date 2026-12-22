@@ -28,13 +28,18 @@ const MARKERS = [
   /IcaclsRunner|windows-secret-acl|AclHarden|settle\w*Persistence|removeTreeAfterBackgroundWork/i, // permissions
   /realpath/i, // Windows spells one path in several ways
 ];
-/** A condition that only says where a test does not run is not a reason to run it on Windows. */
-const SKIP_CONDITION = /\b(?:skipIf|todoIf|runIf)\((?:[^()\n]|\([^()\n]*\))*\)/g;
+const CONDITION = /\b(skipIf|todoIf|runIf)\((?:[^()\n]|\([^()\n]*\))*\)/g;
+
+/** Without the conditions that keep a test off Windows. One that selects Windows stays, as a reason to run there. */
+function withoutExclusions(code: string): string {
+  return code.replace(CONDITION, (condition: string, kind: string) =>
+    (kind === "runIf" ? /!==? ?"win32"/ : /(?<!!)={2,3} ?"win32"/).test(condition) ? "" : condition);
+}
 
 export function isWindowsSensitive(path: string, source: string): boolean {
   if (!TEST.test(path)) return false;
   if (DIRECTORY.test(path) || CORE_NAME.test(path)) return true;
-  const code = withoutComments(path, source).replace(SKIP_CONDITION, "");
+  const code = withoutExclusions(withoutComments(path, source));
   return MARKERS.some(marker => marker.test(code));
 }
 

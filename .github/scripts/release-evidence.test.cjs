@@ -101,7 +101,7 @@ test('selector authenticates policy and chooses the descendant, independent of r
     throw new Error(`unexpected API request ${url}`);
   };
   // The run reports the current job set, so the approved entry records its Windows leg count.
-  const approved = [{kind:'ci',version:1,windowsShards:14,files:{'.github/workflows/ci.yml':blob}}];
+  const approved = [{kind:'ci',version:1,windowsShards:CI_JOBS.filter(name => name.startsWith('windows ')).length,files:{'.github/workflows/ci.yml':blob}}];
   assert.deepEqual(await createEvidence(api, approved).select('ci'), {sourceSha:newer,ciRunId:1});
   assert.deepEqual(await createEvidence(api, approved).select('ci', older), {sourceSha:older,ciRunId:2});
   const historical = {kind:'ci',version:1,files:{'.github/workflows/absent.yml':blob,'.github/workflows/ci.yml':blob}};

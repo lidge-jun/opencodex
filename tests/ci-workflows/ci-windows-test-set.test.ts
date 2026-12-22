@@ -44,6 +44,13 @@ describe("the rules", () => {
     for (const source of ["// win32 and icacls\n" + plain, "/* realpath */ " + plain, skipped, nested]) {
       expect(isWindowsSensitive("tests/server/plain.test.ts", source)).toBe(false);
     }
+    const runsElsewhere = 'test.runIf(process.platform !== "win32")("x", () => {});';
+    expect(isWindowsSensitive("tests/server/plain.test.ts", runsElsewhere)).toBe(false);
+    // The opposite conditions select Windows, so nothing but this lane would run the test.
+    for (const source of ['test.runIf(process.platform === "win32")("x", () => {});',
+      'describe.skipIf(process.platform !== "win32")("x", () => {});', "test.skipIf(process.platform != 'win32')('x', () => {});"]) {
+      expect(isWindowsSensitive("tests/server/plain.test.ts", source)).toBe(true);
+    }
     expect(isWindowsSensitive("tests/server/plain.test.ts", skipped + "\nrealpathSync(home);")).toBe(true);
     expect(isWindowsSensitive("tests/config/plain.test.ts", skipped)).toBe(true);
   });
@@ -53,7 +60,7 @@ describe("the set of this repository", () => {
   const set = new Set(allTests().filter(path => isWindowsSensitive(path, readFileSync(repoPath(path), "utf8"))));
 
   test("keeps its size and the tests that found real Windows failures", () => {
-    // 1,194 of 3,726 files on 2026-12-22. A large drop means that a rule stopped matching.
+    // 1,197 of 3,726 files on 2026-12-22. A large drop means that a rule stopped matching.
     expect(set.size).toBeGreaterThan(1_100);
     for (const path of [
       "tests/codex-integration/codex-catalog-restore.test.ts", "tests/codex-integration/main-account-hard-lock-auth.test.ts",

@@ -6,7 +6,7 @@
 
 This lowers what blocks a release. The owner approved it on 2026-12-22 after being told that a Windows-only defect outside the set may be found after a release.
 
-A test belongs to the Windows set when any of these is true. Comments do not count. The condition inside `skipIf`, `todoIf` or `runIf` does not count either, but such a file still belongs to the set when another rule matches.
+A test belongs to the Windows set when any of these is true. Comments do not count. A `skipIf`, `todoIf` or `runIf` condition that keeps a test off Windows does not count either. One that selects Windows does, and such a file still belongs to the set when another rule matches.
 
 - It is under `tests/windows`, `tests/update`, `tests/service`, `tests/tray` or `tests/clients`.
 - It names `win32`, `icacls`, `powershell`, `pwsh`, `schtasks`, `taskkill`, `cmd.exe` or `LOCALAPPDATA`.
@@ -14,7 +14,7 @@ A test belongs to the Windows set when any of these is true. Comments do not cou
 - It names `realpath` in any spelling, because Windows spells one path in several ways.
 - Core paths: it is under `tests/config` or `tests/e2e-style`, or its file name contains `e2e`, `endpoint`, `inbound`, `startup`, `shutdown`, `restart` or `lifecycle`. These start the real server and send whole requests through each API, or write the user's settings.
 
-That is about 1,170 of 3,725 files and 122 of 280 recorded minutes. Of the 58 files that failed on Windows in 90 older runs, the set holds 47. The first version of this plan had no core paths and held 43. Three of the 11 others also failed on Linux or macOS in the same run. The remaining eight failed only on Windows; most took 15 seconds or longer, which is the pattern of a slow runner or a blocked cleanup. Whether one of them was a product defect was not checked.
+That is about 1,200 of 3,726 files and 130 of 280 recorded minutes. Of the 58 files that failed on Windows in 90 older runs, the set holds 50. The first version of this plan had no core paths and held 43. Three of the eight others also failed on Linux or macOS in the same run. The remaining five failed only on Windows; most took 15 seconds or longer, which is the pattern of a slow runner or a blocked cleanup. Whether one of them was a product defect was not checked.
 
 ## Why the set is derived and not a committed list
 
