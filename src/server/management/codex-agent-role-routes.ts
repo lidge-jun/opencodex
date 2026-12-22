@@ -7,7 +7,7 @@
  * dashboard request that never opens the omo tab loads neither writer.
  */
 import { jsonResponse } from "../auth-cors";
-import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
+import { readManagementJsonBody, rethrowManagementBodyTooLarge, isJsonObject } from "./body";
 import type { ManagementContext } from "./context";
 
 const ROLE_PATH_PREFIX = "/api/codex-agent-roles/";
@@ -61,13 +61,14 @@ export async function handleCodexAgentRoleRoutes(ctx: ManagementContext): Promis
   if (url.pathname === AUTO_ASSIGN_PATH && req.method === "POST") {
     const codexHome = getCodexHome();
     if (!detectLazyCodex(codexHome).detected) return lazycodexNotDetected(ctx);
-    let body: { model?: unknown };
+    let body: { model?: unknown } | null;
     try {
       body = await readManagementJsonBody(req);
     } catch (error) {
       rethrowManagementBodyTooLarge(error);
       return jsonResponse({ error: "invalid JSON body" }, 400, req, config);
     }
+    if (body !== null && !isJsonObject(body)) return jsonResponse({ error: "body must be an object" }, 400, req, config);
     if (body?.model !== undefined && typeof body.model !== "string") {
       return jsonResponse({ error: "model must be a string", code: "invalid_model" }, 400, req, config);
     }

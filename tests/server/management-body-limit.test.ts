@@ -33,6 +33,33 @@ const routes: Array<[method: string, path: string]> = [
   ["POST", "/api/telemetry/profile"],
 ];
 
+/** Other routes whose body has to be an object. */
+const objectRoutes: Array<[method: string, path: string]> = [
+  ["POST", "/api/oauth/login"],
+  ["POST", "/api/oauth/login/cancel"],
+  ["POST", "/api/oauth/login/code"],
+  ["PUT", "/api/oauth/accounts/active"],
+  ["POST", "/api/oauth/accounts/clear-cooldown"],
+  ["PUT", "/api/oauth/accounts/alias"],
+  ["POST", "/api/providers/keys"],
+  ["PUT", "/api/providers/keys/active"],
+  ["PUT", "/api/providers/keys/alias"],
+  ["POST", "/api/providers"],
+  ["PUT", "/api/v2"],
+  ["PUT", "/api/debug"],
+  ["PUT", "/api/disabled-models"],
+  ["PUT", "/api/selected-models"],
+  ["PUT", "/api/model-presets"],
+  ["PUT", "/api/model-discovery"],
+  ["POST", "/api/model-discovery/acknowledge"],
+  ["PUT", "/api/grok/selection"],
+  ["PUT", "/api/claude-desktop"],
+  ["PUT", "/api/native-integrations/codex"],
+  ["PUT", "/api/native-integrations/grok"],
+  ["PUT", "/api/native-integrations/claude-desktop"],
+  ["POST", "/api/update/run"],
+];
+
 describe("management routes that read a body", () => {
   let home: TempHome;
   let codexHome: IsolatedCodexHome;
@@ -45,12 +72,12 @@ describe("management routes that read a body", () => {
     await home.removeAfterBackgroundWork();
   });
 
-  const send = (method: string, path: string, body: BodyInit) => {
+  const send = (method: string, path: string, body: BodyInit, deps: Parameters<typeof handleManagementAPI>[3] = {}) => {
     const req = new Request("http://localhost" + path, {
       method, body, duplex: "half", headers: { "content-type": "application/json", host: "localhost" },
     } as RequestInit);
     const config = { defaultProvider: "mock", providers: { mock: { adapter: "openai-chat", baseUrl: "https://example.test/v1" } } } as OcxConfig;
-    return handleManagementAPI(req, new URL(req.url), config, {}, "gui-session");
+    return handleManagementAPI(req, new URL(req.url), config, deps, "gui-session");
   };
 
   test.each(routes)("%s %s refuses a body that is too large or too complex", async (method, path) => {
@@ -67,6 +94,39 @@ describe("management routes that read a body", () => {
       expect(await response!.json()).toEqual({ error: "request body too large" });
     }
     expect(sent).toBeLessThan(MANAGEMENT_JSON_BODY_MAX_BYTES + 4 * chunk.length);
+  });
+
+  test.each([...routes, ...objectRoutes])("%s %s refuses a body that is not an object, and starts nothing", async (method, path) => {
+    const login = spyOn(oauth, "startLoginFlow").mockRejectedValue(new Error("fixture login"));
+    let updates = 0;
+    const checkPackageUpdate = async () => { updates++; throw new Error("fixture update"); };
+    try {
+      for (const body of ["null", "[]", "5"]) {
+        const response = await send(method, path, body, { checkPackageUpdate });
+        expect({ body, refused: [400, 404].includes(response!.status) }).toEqual({ body, refused: true });
+      }
+      expect({ logins: login.mock.calls.length, updates }).toEqual({ logins: 0, updates: 0 });
+    } finally {
+      login.mockRestore();
+    }
+  });
+
+  test("applying Claude Desktop accepts null as no options, but no array or number", async () => {
+    // null is not sent here, because it applies the default mode.
+    for (const body of ["[]", "5"]) {
+      const response = await send("POST", "/api/claude-desktop/apply", body);
+      expect(response?.status).toBe(400);
+      expect(await response!.json()).toEqual({ error: "body must be an object" });
+    }
+  });
+
+  test("a refused body leaves the disabled models alone", async () => {
+    const config = { defaultProvider: "mock", providers: {}, disabledModels: ["mock/a"] } as unknown as OcxConfig;
+    const req = new Request("http://localhost/api/disabled-models", {
+      method: "PUT", body: "[]", headers: { "content-type": "application/json", host: "localhost" },
+    });
+    expect((await handleManagementAPI(req, new URL(req.url), config, {}, "gui-session"))?.status).toBe(400);
+    expect(config.disabledModels).toEqual(["mock/a"]);
   });
 
   test("a body is decoded by its Content-Encoding, like on the other management routes", async () => {
