@@ -1270,7 +1270,8 @@ export function mountAdvisorMcpForClient(
     );
     if (!result.ok && !result.changed) return result;
     const status = inspectAdvisorMcpClientStatus(clientId, {}, options);
-    if (!result.ok && status.registrationOwner !== "opencodex") return { ...result, status };
+    // A failed verification or status read does not undo the confirmed rename.
+    if (!result.ok && !record) return { ...result, status };
     try {
       // Only hand off a previous home after the new destination accepted the registration.
       // An equivalent operator entry is usable but must never acquire an ownership record.
@@ -1390,23 +1391,28 @@ export function unmountAdvisorMcpForClient(
   const configDir = resolveOpencodeConfigDir(options);
   const paths = spec.resolvePaths(home, env, options?.homeDir !== undefined);
 
-  // Older installations have only the ownership marker in the current file.
-  if (clientId === "codex" && !readOwnedAdvisorEntries(configDir).codex
-    && !readPendingCleanup(configDir).some(item => item.clientId === clientId)
-    && !protectedPaths?.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath))) {
-    const registration = inspectCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir);
-    if (registration.unreadable) {
-      return { ok: false, changed: false, error: "Could not verify Advisor cleanup in Codex config.toml. Check the file and retry MCP sync." };
-    }
-    if (registration.record) {
-      queuePendingCleanup(configDir, [{ kind: "mcp", clientId, container: spec.mcpContainer, ...registration.record }]);
+  queueRecordedArtifacts(spec, paths, configDir, false);
+  let unreadable = false;
+  if (clientId === "codex") {
+    // A crash after publication can leave only the previous home in the ledger.
+    // An existing receipt for this path must keep its original digest, however.
+    const target = canonicalClientPath(paths.mcpConfigPath);
+    const queued = readPendingCleanup(configDir).some(item =>
+      item.clientId === clientId && item.kind === "mcp" && canonicalClientPath(item.configPath) === target);
+    if (!queued && !protectedPaths?.mcpPaths.has(target)) {
+      const registration = inspectCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir);
+      unreadable = registration.unreadable;
+      if (registration.record) {
+        queuePendingCleanup(configDir, [{ kind: "mcp", clientId, container: spec.mcpContainer, ...registration.record }]);
+      }
     }
   }
 
-  // Everything this client recorded, wherever it was recorded, goes through the cleanup queue; nothing unrecorded does.
-  queueRecordedArtifacts(spec, paths, configDir, false);
   const cleanup = reconcilePendingCleanup(configDir, protectedPaths, clientId);
   if (cleanup.errors.length > 0) return { ok: false, changed: cleanup.changed, error: cleanup.errors[0]!.message };
+  if (unreadable) {
+    return { ok: false, changed: cleanup.changed, error: "Could not verify Advisor cleanup in Codex config.toml. Check the file and retry MCP sync." };
+  }
   return { ok: true, changed: cleanup.changed };
 }
 

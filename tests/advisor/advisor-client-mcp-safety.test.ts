@@ -15,7 +15,7 @@ import {
   unmountAdvisorMcpForClient,
 } from "../../src/advisor/client-mcp";
 import { consultAdvisor } from "../../src/advisor/consult";
-import { codexAdvisorPaths } from "../../src/advisor/codex-mcp-config";
+import { codexAdvisorPaths, syncCodexAdvisorRegistration } from "../../src/advisor/codex-mcp-config";
 import { createAdvisorTaskBudget } from "../../src/advisor/budget";
 import { callAdvisorConsultApi } from "../../src/advisor/mcp-server";
 import { loadWorkBuddySessionMessages, runExternalAdvisorConsult } from "../../src/advisor/external-consult";
@@ -326,6 +326,29 @@ describe("Advisor client MCP safety", () => {
     }
   });
 
+  test("Codex retains the rename receipt when verification and status reads both fail", () => {
+    const homeDir = tempHome("ocx-advisor-codex-receipt-");
+    const oldHome = join(homeDir, "old");
+    mkdirSync(oldHome);
+    const path = join(oldHome, "config.toml");
+    const read = codexConfigReader.readBoundedCodexConfig;
+    const reader = spyOn(codexConfigReader, "readBoundedCodexConfig").mockImplementation((target, options) => {
+      const content = read(target, options);
+      if (content?.includes("# ocx-managed:advisor-codex-mcp:v1")) throw new Error("fixture readback unavailable");
+      return content;
+    });
+    try {
+      expect(mountAdvisorMcpForClient("codex", { homeDir, env: { CODEX_HOME: oldHome } })).toMatchObject({
+        ok: false, changed: true, error: expect.stringContaining("fixture readback unavailable"),
+        status: { mounted: false, trustStatus: "action_required" },
+      });
+    } finally {
+      reader.mockRestore();
+    }
+    expect(syncAdvisorMcpClients({}, { homeDir })).toMatchObject({ errors: [], unmounted: ["codex"] });
+    expect(readFileSync(path, "utf8")).toBe("");
+  });
+
   test("Codex registration is explicit, preserves unrelated TOML, and reports action required", () => {
     const home = tempHome("ocx-advisor-codex-");
     const codexHome = join(home, "custom Codex 한글");
@@ -507,6 +530,54 @@ describe("Advisor client MCP safety", () => {
     expect(syncAdvisorMcpClients({}, { homeDir })).toMatchObject({ errors: [], unmounted: ["codex"] });
     expect(readFileSync(path, "utf8")).toBe("");
     expect(queue()).toEqual([]);
+  });
+
+  test("Codex deselection recovers the current home alongside recorded and pending homes in one sync", () => {
+    const homeDir = tempHome("ocx-advisor-codex-interrupted-");
+    const configDir = join(homeDir, ".opencodex");
+    const setup = (name: string) => {
+      const CODEX_HOME = join(homeDir, name);
+      mkdirSync(CODEX_HOME);
+      return { path: join(CODEX_HOME, "config.toml"), options: { homeDir, configDir, env: { CODEX_HOME } } };
+    };
+    const pending = setup("pending"), recorded = setup("recorded"), current = setup(".codex");
+    expect(mountAdvisorMcpForClient("codex", pending.options).ok).toBe(true);
+    const managed = readFileSync(pending.path, "utf8");
+    writeFileSync(pending.path, managed + "invalid = [");
+    expect(unmountAdvisorMcpForClient("codex", pending.options).ok).toBe(false);
+    expect(mountAdvisorMcpForClient("codex", recorded.options)).toMatchObject({ ok: false, changed: true });
+    writeFileSync(pending.path, managed);
+    // Publish directly to simulate a stop before the new receipt could replace the old one.
+    expect(syncCodexAdvisorRegistration(current.path, ADVISOR_MCP_SERVER_NAME, configDir, {
+      command: "fixture", args: ["advisor", "mcp"], env: { OPENCODEX_HOME: configDir },
+    })).toEqual({ ok: true, changed: true });
+    expect(syncAdvisorMcpClients({}, { homeDir, configDir })).toMatchObject({ errors: [], unmounted: ["codex"] });
+    for (const { path } of [pending, recorded, current]) expect(readFileSync(path, "utf8")).toBe("");
+    expect(JSON.parse(readFileSync(join(configDir, "advisor-pending-cleanup.json"), "utf8"))).toEqual([]);
+  });
+
+  test("Codex cleanup never substitutes a newer same-path digest for a recorded or queued digest", () => {
+    const homeDir = tempHome("ocx-advisor-codex-replaced-");
+    const configDir = join(homeDir, ".opencodex");
+    const dir = join(homeDir, ".codex");
+    mkdirSync(dir);
+    const path = join(dir, "config.toml");
+    const options = { homeDir, configDir };
+    for (const queued of [false, true]) {
+      expect(mountAdvisorMcpForClient("codex", options).ok).toBe(true);
+      if (queued) {
+        const managed = readFileSync(path, "utf8");
+        writeFileSync(path, managed + "invalid = [");
+        expect(unmountAdvisorMcpForClient("codex", options).ok).toBe(false);
+        writeFileSync(path, managed);
+      }
+      expect(syncCodexAdvisorRegistration(path, ADVISOR_MCP_SERVER_NAME, configDir, {
+        command: "newer", args: ["advisor", "mcp"], env: { OPENCODEX_HOME: configDir },
+      })).toEqual({ ok: true, changed: true });
+      const newer = readFileSync(path, "utf8");
+      expect(unmountAdvisorMcpForClient("codex", options)).toEqual({ ok: true, changed: false });
+      expect(readFileSync(path, "utf8")).toBe(newer);
+    }
   });
 
   test("Codex refuses invalid TOML and respects the shared config writer lock", () => {

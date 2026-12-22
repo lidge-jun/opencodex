@@ -32,6 +32,10 @@ To register the tool, enable Advisor, choose an expert model, and grant current 
 
 The managed Advisor helper starts in the active Codex home for every project, even when `config.toml` links to a file elsewhere. To refresh an older OpenCodex-managed entry, wait for current consultations to finish. Clear **Codex** and save to remove the managed entry. Select **Codex** again and save to recreate it. **Save** stays disabled until you change a setting.
 
+**Before downgrading OpenCodex**, wait for consultations to finish, clear **Codex** and save while still running a version that supports Codex registration. Resolve any MCP sync errors. Check `config.toml` in every Codex home you used, including previous `CODEX_HOME` locations, and confirm that the managed `opencodex-advisor` block is gone. Older versions without this support cannot verify or remove the TOML block.
+
+If you already downgraded, return to a supported version and repeat the cleanup. For manual recovery, remove only a complete, unchanged block you can verify OpenCodex created, including its opening and closing `# ocx-managed:advisor-codex-mcp:v1` markers. Leave operator entries, edited blocks and anything you cannot verify in place.
+
 To check the connection, ask Codex for an independent opinion on a specific decision. With the adaptive policy, each new consultation must include a stable `taskId` or `sessionId`. Without either, the API returns `advisor_budget_identity_required` before contacting the expert. Polls use `consultationId`. A completed consultation appears in Advisor activity.
 
 MCP uses `taskId` and `sessionId` for budgeting only. Neither ID loads a local transcript. Share only information the expert is allowed to receive.

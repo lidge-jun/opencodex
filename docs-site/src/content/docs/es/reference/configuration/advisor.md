@@ -29,6 +29,10 @@ Para registrar la herramienta, habilita el asesor, elige un modelo experto y con
 
 El proceso auxiliar gestionado por OpenCodex se inicia en el directorio activo de Codex para todos los proyectos, incluso cuando `config.toml` es un enlace a un archivo en otro lugar. Para actualizar una entrada anterior gestionada por OpenCodex, espera a que terminen las consultas en curso. Desmarca **Codex** y guarda los cambios para quitar la entrada gestionada. Vuelve a marcar **Codex** y guarda los cambios para crearla de nuevo. El botón de guardar solo se activa cuando cambias algún ajuste.
 
+**Antes de volver a una versión anterior de OpenCodex**, espera a que terminen las consultas, desmarca **Codex** y guarda los cambios mientras aún usas una versión compatible con el registro de Codex. Resuelve los errores de sincronización MCP. Revisa `config.toml` en todos los directorios de Codex que hayas usado, incluidas las ubicaciones anteriores de `CODEX_HOME`, y confirma que ya no esté el bloque gestionado de `opencodex-advisor`. Las versiones anteriores sin esta función no pueden verificar ni eliminar el bloque TOML.
+
+Si ya volviste a una versión anterior, instala de nuevo una versión compatible y repite la limpieza. Para la recuperación manual, elimina únicamente un bloque completo y sin cambios que puedas confirmar que creó OpenCodex, incluidos los marcadores de apertura y cierre `# ocx-managed:advisor-codex-mcp:v1`. Conserva las entradas del operador, los bloques modificados y todo lo que no puedas verificar.
+
 Para comprobar la conexión, pide a Codex una segunda opinión sobre una decisión concreta. Con la política adaptativa, cada nueva consulta debe incluir un `taskId` o `sessionId` estable. Si faltan ambos, la API devuelve `advisor_budget_identity_required` antes de contactar con el experto. Para consultar el estado, se usa `consultationId`. Las consultas completadas aparecen en la actividad del asesor.
 
 MCP usa `taskId` y `sessionId` solo para contabilizar las consultas. Ninguno de los dos identificadores carga una transcripción local. Comparte solo la información que el experto esté autorizado a recibir.
