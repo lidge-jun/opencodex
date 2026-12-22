@@ -164,19 +164,48 @@ export function savedRecord(payload: unknown): { id: string; turns: CapturedTurn
   return { id: record.id, turns: record.turns };
 }
 
-// A disk slot can contain two independent encodings. A live entry cannot
-// vouch for a second, unloaded copy. Keep one read budget for the whole trim.
+/** Only a fully covered source can lend its own disk slot to the new destination. */
+export function hasSnapshotSlot(
+  dir: string, names: string[], limit: number, destination: MovingSession, source: string | undefined,
+  live: ReadonlyMap<string, MovingSession>, divergent: ReadonlyMap<string, unknown>, admitted: ReadonlySet<string>,
+  read: (name: string) => unknown, hydrate: (payload: unknown) => MovingSession | null,
+): boolean {
+  if (names.length < limit) return true;
+  const files = groupSlots(names, snapshotStem, name => regularSnapshot(join(dir, name))?.mtimeMs);
+  if (files.size < limit) return true;
+  const sources = new Set(source ? [source] : []);
+  for (const turn of destination.turns) {
+    for (const move of turn[movedFrom] ?? []) sources.add(move.source);
+  }
+  const policy = automaticCountPolicy(live.values(), divergent.keys(), read);
+  for (const stem of admitted) policy.protect.add(stem);
+  for (const id of sources) {
+    const stem = safeSessionStem(id);
+    policy.protect.add(stem);
+    if (live.has(id) || divergent.get(id) === null) continue;
+    const group = files.get(stem);
+    if (group && group.names.every(name => {
+      const record = hydrate(read(name));
+      return record?.id === id && record.turns.length > 0 && splitCovered(id, record.turns, destination.turns);
+    })) return true;
+  }
+  // Match cleanup's read order, including files which exhaust the budget.
+  return selectSlots(files, limit - 1, policy.protect, policy.active, policy.eligible).length === files.size - limit + 1;
+}
+
+type MovingSession = { id: string; turns: MovingTurn[] };
+
+// Inspect persisted completion metadata even for hydrated sessions.
+// Hydration clears inFlight so a loaded turn cannot vouch for the file.
 export function automaticCountPolicy(
-  sessions: Iterable<{ id: string; turns: MovingTurn[] }>, divergent: Iterable<string>,
+  sessions: Iterable<MovingSession>, divergent: Iterable<string>,
   read: (name: string) => unknown,
 ) {
   const protect = new Set(Array.from(divergent, safeSessionStem));
   const active = new Set<string>();
-  const loaded = new Set<string>();
   const receipts = new Set<string>();
   for (const session of sessions) {
     const stem = safeSessionStem(session.id);
-    loaded.add(stem);
     for (const turn of session.turns) {
       if (turn.inFlight) active.add(stem);
       for (const move of turn[movedFrom] ?? []) protect.add(safeSessionStem(move.source));
@@ -184,7 +213,6 @@ export function automaticCountPolicy(
     }
   }
   const eligible = (stem: string, files: string[]): boolean => {
-    if (loaded.has(stem) && files.length === 1) return true;
     try {
       return files.every(name => {
         const record = savedRecord(read(name));
@@ -204,6 +232,12 @@ export function savedFilesPastLimit(
   active: ReadonlySet<string> = new Set(),
   eligible?: (stem: string, files: string[]) => boolean,
 ): string[] {
+  return selectSlots(groupSlots(names, stemOf, modified), limit, protect, active, eligible).flat();
+}
+
+function groupSlots(
+  names: Iterable<string>, stemOf: (name: string) => string | undefined, modified: (name: string) => number | undefined,
+) {
   const files = new Map<string, { time: number; names: string[] }>();
   for (const name of names) {
     const stem = stemOf(name);
@@ -215,14 +249,21 @@ export function savedFilesPastLimit(
     entry.names.push(name);
     files.set(stem, entry);
   }
+  return files;
+}
+
+function selectSlots(
+  files: ReturnType<typeof groupSlots>, limit: number, protect: ReadonlySet<string>, active: ReadonlySet<string>,
+  eligible?: (stem: string, files: string[]) => boolean,
+): string[][] {
   let excess = files.size - limit;
-  const result: string[] = [];
+  const result: string[][] = [];
   if (excess <= 0) return result;
   const ordered = [...files].filter(([stem]) => !protect.has(stem)).sort(([a, x], [b, y]) =>
     Number(active.has(a)) - Number(active.has(b)) || x.time - y.time || a.localeCompare(b));
   for (const [stem, entry] of ordered) {
     if (eligible && !eligible(stem, entry.names)) continue;
-    result.push(...entry.names);
+    result.push(entry.names);
     if (--excess === 0) break;
   }
   return result;
@@ -267,20 +308,35 @@ export function savedTurnsCovered(saved: CapturedTurn[], live: CapturedTurn[], s
   });
 }
 
+/** Keep disk-only originals when an abandoned move outlives its live owner.
+ * Rotate only completed siblings, following their order in the live window. */
+export function fitGuardedTurns(turns: CapturedTurn[], live: CapturedTurn[], limit: number): CapturedTurn[] | null {
+  if (turns.length <= limit) return turns;
+  const records = new Map(turns.map(t => [t.id, t]));
+  const evict = new Set<string>();
+  for (const current of live) {
+    const saved = records.get(current.id);
+    if (saved && sameRecord(saved, current) && !current.inFlight && Number.isFinite(current.completedAt)
+      && saved.completedAt === current.completedAt) evict.add(current.id);
+    if (turns.length - evict.size <= limit) return turns.filter(t => !evict.has(t.id));
+  }
+  return null;
+}
+
 /** Reconcile against the actual file on every attempt, including a partial prior cleanup. */
-export function retireSavedTurn(saved: CapturedTurn[], live: CapturedTurn[], move: Origin & { source: string }) {
+export function retireSavedTurn(saved: CapturedTurn[], live: CapturedTurn[], source: string, move?: Origin) {
   const available = new Map(live.map(turn => [turn.id, turn]));
   const turns: CapturedTurn[] = [];
   let complete = true;
   let changed = false;
   for (const previous of saved) {
-    if (sameRecord(previous, move)) {
+    if (move && sameRecord(previous, move)) {
       changed = true;
       continue;
     }
     const current = available.get(previous.id);
     available.delete(previous.id);
-    if (!current || (!covers(previous, current) && !returned(previous, current, move.source))) {
+    if (!current || (!covers(previous, current) && !returned(previous, current, source))) {
       // Another pending move, an independently evicted turn or an incomplete retry.
       turns.push(previous);
       complete = false;
@@ -290,7 +346,7 @@ export function retireSavedTurn(saved: CapturedTurn[], live: CapturedTurn[], mov
     }
   }
   for (const current of available.values()) {
-    if (current.id === move.id || current.timestamp < move.timestamp) continue;
+    if (move && (current.id === move.id || current.timestamp < move.timestamp)) continue;
     turns.push({ ...current });
     changed = true;
   }

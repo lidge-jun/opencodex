@@ -142,14 +142,14 @@ test.each(["response-turn", "response-total", "completion-turn"])("saved raw inp
   expect(getCapturedSessionTurn("A", "full")?.rawBodyJson).toBe(original);
 });
 
-test("a delayed response sheds only duplicate raw input from a repaired completed child", () => {
+test.each([true, false])("delayed response repair sheds duplicate raw input (active child %s)", active => {
   capture("thread", "parent", "start");
   const input = "continue".repeat(1_200);
   captureSessionTurn({
     conversationId: "thread", requestId: "child", provider: "provider", model: "model",
     body: { previous_response_id: "response-parent", input }, payloadSource: "outbound",
   });
-  finish("child");
+  if (!active) finish("child");
   const before = getCapturedSessionTurn("thread", "child")!;
   expect(before.continuation?.incomplete).toBe(true);
   const raw = before.rawBodyJson;
@@ -159,7 +159,8 @@ test("a delayed response sheds only duplicate raw input from a repaired complete
   output("parent");
   const child = getCapturedSessionTurn("thread", "child");
   expect(child?.blocks.map(b => b.text)).toEqual(["start", "answer", input]);
-  expect(child?.status).toBe(200);
+  expect(child?.inFlight).toBe(active);
+  if (!active) expect(child?.status).toBe(200);
   expect(child?.rawBodyJson).toBeUndefined();
   expect(expandedRetainedBytes(child!)).toBeLessThanOrEqual(maxTurnBytes);
   expect(saved("thread").session.turns.find(t => t.id === "child")?.rawBodyJson).toBe(raw);
@@ -287,6 +288,75 @@ test.each(["session", "total"] as const)("admit structured input before duplicat
   const kept = getCapturedSessionTurn("fitting", "fitting");
   expect(kept?.blocks[0]?.text).toBe(text);
   expect(kept?.rawBodyJson).toBeUndefined();
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("the destination gets a disk slot before a sibling source gives up its saved turn", () => {
+  reduceCount();
+  const old = populate(4);
+  setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: 64 });
+  updateSessionInspectorSettings({ enabled: true });
+  setSessionInspectorMemoryLimitsForTests(null);
+  capture("A", "sibling");
+  capture("A", "moving", "initial", true);
+  persist(false);
+  capture("B", "moving", "wire");
+  persist(true);
+  finish("moving");
+  expect(saved("A").session.turns.map(t => t.id)).toEqual(["sibling", "moving"]);
+  expect(existsSync(file("B"))).toBe(false);
+  expect(old.filter(existsSync)).toHaveLength(4);
+  expect(getCapturedSessionTurn("B", "moving")?.status).toBe(200);
+  updateSessionInspectorSettings({ maxSessions: 6 });
+  capture("B", "next");
+  expect(saved("B").session.turns.map(t => t.id)).toContain("moving");
+  expect(saved("A").session.turns.map(t => t.id)).toEqual(["sibling"]);
+});
+
+test("a reduced destination never retires the source's saved raw input", () => {
+  updateSessionInspectorSettings({ maxDiskMb: 4 });
+  capture("A", "moving", "initial", true);
+  const before = readFileSync(file("A"));
+  persist(false);
+  capture("B", "moving", "wire");
+  persist(true);
+  const gzip = spyOn(Bun, "gzipSync").mockReturnValueOnce(new Uint8Array(4 * 1024 * 1024 + 1));
+  try { finish("moving"); } finally { gzip.mockRestore(); }
+  expect(saved("B").session.turns[0]?.rawBodyJson).toBeUndefined();
+  expect(readFileSync(file("A"))).toEqual(before);
+  capture("B", "next");
+  expect(readFileSync(file("A"))).toEqual(before);
+});
+
+test("an abandoned move does not block a sibling completion and later source writes", () => {
+  updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
+  capture("A", "sibling");
+  capture("A", "moving", "initial", true);
+  const original = saved("A").session.turns[1]!;
+  persist(false);
+  capture("B", "moving", "wire");
+  finish("moving");
+  for (let n = 0; n < 10; n++) capture("B", "later-" + n);
+  expect(getCapturedSessionTurn("B", "moving")).toBeNull();
+  persist(true);
+  finish("sibling");
+  capture("A", "next");
+  const turns = saved("A").session.turns;
+  expect(turns.map(t => t.id)).toEqual(["sibling", "moving", "next"]);
+  expect(turns[0]?.status).toBe(200);
+  expect(turns[1]?.rawBodyJson).toBe(original.rawBodyJson);
+  expect(turns[1]?.inFlight).toBe(original.inFlight);
+  finish("next");
+  for (let i = 0; i < 13; i++) {
+    capture("A", "rotate-" + i);
+    finish("rotate-" + i);
+  }
+  const rotated = saved("A").session.turns;
+  expect(rotated).toHaveLength(10);
+  expect(rotated.find(t => t.id === "moving")?.rawBodyJson).toBe(original.rawBodyJson);
+  expect(rotated.map(t => t.id)).not.toContain("sibling");
+  expect(rotated.find(t => t.id === "rotate-12")?.status).toBe(200);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "rotate-12")?.status).toBe(200);
 });
 
 test.skipIf(!removal.supportsSnapshotRemoval())("moving a sole turn at the count limit replaces only the source", () => {
@@ -443,7 +513,45 @@ for (const kind of ["gzip", "legacy", "paired", "incomplete", "unreadable", "ove
     capture("fresh", "more");
     expect(files.filter(existsSync)).toEqual(files);
     expect(files.map(f => readFileSync(f))).toEqual(bytes);
-    expect(completed.filter(existsSync)).toEqual(completed.slice(1));
+    expect(completed.filter(existsSync)).toEqual(kind === "over-budget" ? completed : completed.slice(1));
+    expect(existsSync(file("fresh"))).toBe(kind !== "over-budget");
+  });
+}
+
+test.skipIf(!removal.supportsSnapshotRemoval())("slot admission and cleanup apply the read budget in the same order", () => {
+  reduceCount();
+  const completed = populate(4);
+  const big = saved("session-0");
+  Object.assign(big.session, { id: "z-old" });
+  Object.assign(big.session.turns[0]!, { inFlight: true, rawBodyJson: "X".repeat(32_000) });
+  writeFileSync(file("z-old"), gzipSync(JSON.stringify(big)));
+  utimesSync(file("z-old"), 1_400_000_000, 1_400_000_000);
+  const limit = gunzipSync(readFileSync(completed[0]!)).byteLength + 1_024;
+  setSessionInspectorLoadLimitsForTests({ maxTotalDecompressedBytes: limit });
+  capture("fresh", "more");
+  expect(getCapturedSessionTurn("fresh", "more")?.inFlight).toBe(true);
+  expect(existsSync(file("fresh"))).toBe(false);
+  expect(completed.filter(existsSync)).toEqual(completed);
+  expect(existsSync(file("z-old"))).toBe(true);
+});
+
+for (const evict of [false, true]) {
+  test.skipIf(!removal.supportsSnapshotRemoval())(`an interrupted capture remains protected after hydration (evict live ${evict})`, () => {
+    reduceCount();
+    capture("interrupted", "missing");
+    const before = readFileSync(file("interrupted"));
+    utimesSync(file("interrupted"), 1_400_000_000, 1_400_000_000);
+    const completed = populate(4);
+    resetSessionInspectorForTests();
+    expect(getCapturedSessionTurn("interrupted", "missing")?.inFlight).toBe(false);
+    if (evict) {
+      setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: getSessionInspectorMemoryUsageForTests().totalBytes - 1 });
+      updateSessionInspectorSettings({ enabled: true });
+      setSessionInspectorMemoryLimitsForTests(null);
+    }
+    capture("fresh", "more");
+    expect(readFileSync(file("interrupted"))).toEqual(before);
+    expect(completed.filter(existsSync)).toHaveLength(3);
     expect(existsSync(file("fresh"))).toBe(true);
   });
 }

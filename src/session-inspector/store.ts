@@ -36,7 +36,7 @@ import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, support
 import { parsePromptPayload } from "./parser";
 import { expandedRetainedBytes, memoryVictims, MEMORY_LIMIT_DEFAULTS } from "./retained-size";
 import {
-  automaticCountPolicy, deferSplit, fingerprint, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom,
+  automaticCountPolicy, deferSplit, fingerprint, fitGuardedTurns, hasSnapshotSlot, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom,
   newestSessionFiles, reconcileLoadedCopies, rememberLoadedMove, retireSavedTurn, safeSessionStem, savedFilesPastLimit,
   savedRecord, savedTurnsCovered, snapshotStem, splitCovered, splitLoadedTurns, type Move, type MovingTurn,
 } from "./snapshot-reconcile";
@@ -112,8 +112,8 @@ interface PersistedSessionV2 {
   blobs: Record<string, DeduplicatedBlockBlob>;
 }
 
-// Count only committed files after both sides of a move have settled.
-let addedSnapshot = false;
+// Keep newly admitted destinations through the cleanup pass that settles their moves.
+const newSnapshots = new Set<string>();
 interface StoredSession {
   id: string;
   conversationId?: string;
@@ -367,7 +367,7 @@ function hydratePersistedBlock(
   } as PromptBlock;
 }
 
-function deserializeSession(parsed: unknown): StoredSession | null {
+function deserializeSession(parsed: unknown, onLoad = true): StoredSession | null {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return null;
   const rec = parsed as Record<string, unknown>;
   if (rec.format === 2 && rec.session && typeof rec.session === "object" && rec.blobs && typeof rec.blobs === "object") {
@@ -377,7 +377,7 @@ function deserializeSession(parsed: unknown): StoredSession | null {
     const blobs = envelope.blobs;
     const turns: CapturedTurn[] = sess.turns.map(t => ({
       ...t,
-      inFlight: false,
+      inFlight: onLoad ? false : t.inFlight,
       blocks: Array.isArray(t.blocks) ? t.blocks.map(b => hydratePersistedBlock(b, blobs)) : [],
       ...(Array.isArray(t.responseBlocks)
         ? { responseBlocks: t.responseBlocks.map(b => hydratePersistedBlock(b, blobs)) }
@@ -388,7 +388,7 @@ function deserializeSession(parsed: unknown): StoredSession | null {
   const legacy = parsed as StoredSession;
   if (typeof legacy.id === "string" && Array.isArray(legacy.turns)) {
     for (const turn of legacy.turns) {
-      if (turn.inFlight) turn.inFlight = false;
+      if (onLoad && turn.inFlight) turn.inFlight = false;
     }
     return legacy;
   }
@@ -559,7 +559,7 @@ function splitMixedSubagentSessionsOnLoad(): void {
     let independent = memoryDivergedDiskSessions.has(source) || admission.memoryAdjusted.has(source);
     for (const [id, originals] of destinations) {
       const target = sessions.get(id);
-      const written = target && !admission.memoryAdjusted.has(id) && persistSession(target);
+      const written = target && !admission.memoryAdjusted.has(id) && persistSession(target, source);
       if (written && splitCovered(source, originals, target.turns)) continue;
       saved = false;
       const count = target && !memoryDivergedDiskSessions.has(source)
@@ -583,7 +583,7 @@ function loadSettingsIfNeeded(): void {
   pendingByRequestId.clear();
   turnSessionIndex.clear();
   memoryDivergedDiskSessions.clear();
-  addedSnapshot = false;
+  newSnapshots.clear();
   resetMemoryAccountingCaches();
   sessionsLoaded = false;
   cachedSettings = { ...DEFAULT_SESSION_INSPECTOR_SETTINGS };
@@ -802,6 +802,7 @@ function trimSavedSessionCount(onCreation = false): Set<string> | undefined {
       const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
       const policy = onCreation ? automaticCountPolicy(sessions.values(), memoryDivergedDiskSessions.keys(),
         name => readSnapshot(join(storage.dir, name), budget)) : undefined;
+      if (policy) for (const stem of newSnapshots) policy.protect.add(stem);
       const oldest = savedFilesPastLimit(names, cachedSettings.maxSessions, policy?.protect ?? new Set(), snapshotStem,
         name => regularSnapshot(join(storage.dir, name))?.mtimeMs, policy?.active, policy?.eligible);
       for (const name of oldest) {
@@ -857,22 +858,30 @@ function releaseMove(move: Move, complete: boolean): void {
   else memoryDivergedDiskSessions.set(move.source, null);
 }
 
-function editSavedTurns(id: string, budget: ReadBudget, move?: Move): boolean {
+type SavedEdit = "merge" | { move: Move; destination: CapturedTurn };
+function editSavedTurns(id: string, budget: ReadBudget, edit?: SavedEdit): boolean {
+  const move = typeof edit === "object" ? edit.move : undefined;
+  const live = sessions.get(id)?.turns ?? [];
   try {
     if (!snapshotDirectory(sessionsDir())) return false;
     let reconciled = true;
     for (const path of [sessionGzPath(id), legacySessionJsonPath(id)]) {
       if (!existsSync(path)) continue;
-      const saved = deserializeSession(readSavedPayload(path, id, budget));
+      const saved = deserializeSession(readSavedPayload(path, id, budget), false);
       if (!saved || saved.id !== id) return false;
-      // On recovery only the exact old incarnation qualifies. Preserve all disk siblings.
-      const result = move && !move.recovered && retireSavedTurn(saved.turns, sessions.get(id)?.turns ?? [], move);
+      if (typeof edit === "object" && saved.turns.some(t => t.id === edit.move.id && t.timestamp === edit.move.timestamp
+        && lostRawInput(t, edit.destination))) return false;
+      // A guarded source can save unrelated work without abandoning the disk-only original.
+      const result = (edit === "merge" || (move && !move.recovered)) && retireSavedTurn(saved.turns, live, id, move);
       const combined = move?.recovered
         ? saved.turns.filter(t => t.id !== move.id || fingerprint(id, t) !== move.recovered)
         : result ? result.turns : saved.turns;
-      const turns = move?.recovered ? combined : combined.slice(-cachedSettings.maxTurnsPerSession);
+      const limitTurns = cachedSettings.maxTurnsPerSession;
+      const turns = edit === "merge" ? fitGuardedTurns(combined, live, limitTurns)
+        : move?.recovered ? combined : combined.slice(-limitTurns);
+      if (!turns) return false;
       if (((result && !result.complete) || (move?.recovered && move.token))
-        && !savedTurnsCovered(turns, sessions.get(id)?.turns ?? [], id)) {
+        && !savedTurnsCovered(turns, live, id)) {
         reconciled = false;
       }
       if ((!result || !result.changed) && turns.length === saved.turns.length) continue;
@@ -932,8 +941,14 @@ function finishSnapshotMove(sourceId: string, saved: boolean, adjusted: Readonly
   else removeSessionDiskFile(sourceId);
 }
 
-function persistSession(session: StoredSession): boolean {
-  if (!cachedSettings.persistToDisk || memoryDivergedDiskSessions.has(session.id)) return false;
+function persistSession(session: StoredSession, source?: string): boolean {
+  if (!cachedSettings.persistToDisk) return false;
+  if (memoryDivergedDiskSessions.has(session.id)) {
+    if (memoryDivergedDiskSessions.get(session.id)) {
+      editSavedTurns(session.id, { remaining: loadLimits.maxTotalDecompressedBytes }, "merge");
+    }
+    return false;
+  }
   try {
     ensureDirs();
     const gzPath = sessionGzPath(session.id);
@@ -944,8 +959,14 @@ function persistSession(session: StoredSession): boolean {
     for (;;) {
       const compressed = Bun.gzipSync(Buffer.from(JSON.stringify(serializeSessionV2(session)), "utf8"));
       if (compressed.byteLength <= maxBytes) {
+        if (fresh && supportsSnapshotRemoval()) {
+          const dir = sessionsDir();
+          const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
+          if (!hasSnapshotSlot(dir, readdirSync(dir), cachedSettings.maxSessions, session, source, sessions,
+            memoryDivergedDiskSessions, newSnapshots, name => readSnapshot(join(dir, name), budget), deserializeSession)) return false;
+        }
         atomicWriteGzipJson(gzPath, compressed);
-        if (fresh) addedSnapshot = true;
+        if (fresh) newSnapshots.add(safeSessionStem(session.id));
         break;
       }
       if (trimSessionRawBodies(session, 0)) continue;
@@ -962,7 +983,7 @@ function persistSession(session: StoredSession): boolean {
     const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
     for (const turn of session.turns as MovingTurn[]) {
       if (!turn[movedFrom]) continue;
-      const pending = turn[movedFrom].filter(move => !editSavedTurns(move.source, budget, move));
+      const pending = turn[movedFrom].filter(move => !editSavedTurns(move.source, budget, { move, destination: turn }));
       if (pending.length) turn[movedFrom] = pending;
       else delete turn[movedFrom];
     }
@@ -1089,11 +1110,11 @@ function planMemoryAdmission(
     if (!session) return true;
     for (const turn of [...session.turns]) {
       if (retainedTurnSize(turn, memoryLimits.maxTurnBytes) <= memoryLimits.maxTurnBytes) continue;
-      if (turn.inFlight || protectedIds.has(turn.id)) return false;
       session = mutableDraft(id)!;
       const draftTurn = session.turns.find(candidate => candidate.id === turn.id);
       if (draftTurn && stripRaw(session, draftTurn)
         && retainedTurnSize(draftTurn, memoryLimits.maxTurnBytes) <= memoryLimits.maxTurnBytes) continue;
+      if (turn.inFlight || protectedIds.has(turn.id)) return false;
       if (draftTurn) removeTurn(session, draftTurn);
       if (!virtual.has(id)) return true;
     }
@@ -1211,11 +1232,9 @@ function enforceMemoryRetention(): void {
 }
 
 function settleSavedCount(): Set<string> | undefined {
-  if (!addedSnapshot) return;
-  addedSnapshot = false;
-  // Let ordinary live eviction choose inactive victims when the two views agree.
-  if (sessions.size > cachedSettings.maxSessions && !memoryDivergedDiskSessions.size) return;
-  return trimSavedSessionCount(true);
+  if (!newSnapshots.size) return;
+  try { return trimSavedSessionCount(true); }
+  finally { newSnapshots.clear(); }
 }
 
 function enforceRetention(removed?: ReadonlySet<string>): void {
@@ -1250,7 +1269,7 @@ function enforceRetention(removed?: ReadonlySet<string>): void {
     }
     const [evicted] = ordered.splice(evictIdx, 1);
     if (!evicted) break;
-    discardSession(evicted, !removed && !memoryDivergedDiskSessions.has(evicted.id));
+    discardSession(evicted, !supportsSnapshotRemoval() && !memoryDivergedDiskSessions.has(evicted.id));
   }
 
   // Tier 3: enforce maxDiskMb progressively — compact rawBodyJson and trim oversized sessions
@@ -1650,8 +1669,9 @@ export function captureSessionTurn(input: CaptureTurnInput): void {
       }
     }
     const destination = sessions.get(sessionId);
-    const saved = !!destination && !admission.memoryAdjusted.has(sessionId) && persistSession(destination)
-      && destination.turns.some(candidate => candidate.id === turn.id);
+    const saved = !!destination && !admission.memoryAdjusted.has(sessionId)
+      && persistSession(destination, replacing ? undefined : previous?.id)
+      && destination.turns.some(candidate => candidate.id === turn.id && (!old || !lostRawInput(old, candidate)));
     if (!replacing && old && previous) {
       const alreadyProtected = memoryDivergedDiskSessions.has(previous.id);
       finishSnapshotMove(previous.id, saved, admission.memoryAdjusted);
@@ -1665,7 +1685,7 @@ export function captureSessionTurn(input: CaptureTurnInput): void {
           if (guard) guard.count++;
           const move: Move = { source: previous.id, id: old.id, timestamp: old.timestamp,
             payloadSource: old.payloadSource, token: guard?.token };
-          if (!saved || !editSavedTurns(previous.id, { remaining: loadLimits.maxTotalDecompressedBytes }, move)) {
+          if (!saved || !editSavedTurns(previous.id, { remaining: loadLimits.maxTotalDecompressedBytes }, { move, destination: moved })) {
             moved[movedFrom] = [...(moved[movedFrom] ?? []), move];
           }
         }
@@ -1911,7 +1931,7 @@ export function deleteCapturedSession(sessionId: string): boolean {
   const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
   for (const turn of session.turns as MovingTurn[]) {
     for (const move of turn[movedFrom] ?? []) {
-      if (move.recovered && !editSavedTurns(move.source, budget, move)) return false;
+      if (move.recovered && !editSavedTurns(move.source, budget, { move, destination: turn })) return false;
     }
   }
   discardSession(session);
@@ -1954,7 +1974,7 @@ export function clearCapturedSessions(beforeRemove?: (path: string) => void): nu
   pendingByRequestId.clear();
   turnSessionIndex.clear();
   memoryDivergedDiskSessions.clear();
-  addedSnapshot = false;
+  newSnapshots.clear();
   resetMemoryAccountingCaches();
   if (!clearStoredSnapshots(stems, beforeRemove)) throw new Error("Could not clear all snapshots");
   return stems.size;
@@ -1967,7 +1987,7 @@ export function resetSessionInspectorForTests(): void {
   pendingByRequestId.clear();
   turnSessionIndex.clear();
   memoryDivergedDiskSessions.clear();
-  addedSnapshot = false;
+  newSnapshots.clear();
   sessionsLoaded = false;
   cachedSettings = { ...DEFAULT_SESSION_INSPECTOR_SETTINGS };
   memoryLimits = { ...MEMORY_LIMIT_DEFAULTS };
