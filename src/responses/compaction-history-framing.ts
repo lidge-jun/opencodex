@@ -92,11 +92,10 @@ function isCheckpoint(item: unknown): boolean {
  * Native OpenAI forwarding does not call this projection.
  */
 export function frameCompactionHistory<T extends { input?: unknown; instructions?: unknown }>(
-  body: T, options?: { externalTasksOnly: boolean },
+  body: T,
 ): T {
   const input = body.input;
   if (!Array.isArray(input)) return body;
-  if (options?.externalTasksOnly && !input.some(item => taskOutput(item) !== undefined)) return body;
   // A remote compaction_trigger summary gets the same historical framing as the ordinary request
   // it extends, so its history keeps that request's prompt-cache prefix (#7307). It gets no
   // continuation note here; only a prefix-preserving route adds it (response-effects.ts).
@@ -131,7 +130,6 @@ export function frameCompactionHistory<T extends { input?: unknown; instructions
       changed = true;
       return { ...item, output: framedOutput };
     }
-    if (options?.externalTasksOnly) return item;
     const text = retainedRequestText(item);
     if (text === null && !(isRecord(item) && item.role === "user" && hasFrame(item.content, ...FRAMES[0]))) return item;
     const message = item as InputRecord;
