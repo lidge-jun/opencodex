@@ -444,6 +444,9 @@ function missingAttributions(entry: PersistedUsageEntry): UsageAttribution[] {
 
 export function usageAttributions(entry: PersistedUsageEntry): UsageAttribution[] {
   if (!entry.attempts?.length) {
+    // Only a filtered row can name nothing but missing attempts.
+    const missing = missingAttributions(entry);
+    if (missing.length > 0) return missing;
     return [{
       requestId: entry.requestId,
       provider: entry.provider,
@@ -1044,7 +1047,7 @@ function projectedEntryForFilter(
       // The spend record counts the whole logical request. A projection that dropped a combo
       // child no longer describes it, so the record is dropped with the child rather than
       // reporting a full-request send count against a partial row.
-      ...(parentSpend && attempts.length === entry.attempts.length ? { spend: parentSpend } : {}),
+      ...(parentSpend && attempts.length === entry.attempts.length && droppedAttempts?.length === entry.droppedAttempts?.length ? { spend: parentSpend } : {}),
       // Without an attempt of its own, the row itself has to name the target.
       ...(attempts.length > 0 ? { attempts } : { attempts: undefined, provider: missing!.provider, model: missing!.model, resolvedModel: undefined }),
       ...(droppedAttempts?.length ? { droppedAttempts } : {}),

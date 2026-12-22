@@ -7,6 +7,7 @@ import { closeRequestHistoryIndex, queryRequestHistory } from "../../src/routing
 import { computeEntryCost } from "../../src/usage/entry-cost";
 import { USAGE_LEDGER_MAX_ROW_BYTES } from "../../src/usage/ledger-layout";
 import { appendUsageEntry, readUsageEntries, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageAttempt, type PersistedUsageEntry } from "../../src/usage/log";
+import { normalizeUsageEntryForTest } from "../../src/usage/log-normalize";
 import { createUsageSummaryAccumulator, summarizeUsage } from "../../src/usage/summary";
 import { requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
 import { costResult, requestLogDto } from "../../src/server/management/shared";
@@ -202,6 +203,31 @@ test("a total that cannot be complete is marked for every filter", () => {
   const whole = row.attempts!.at(-1)!;
   expect(summary({ provider: whole.provider, model: whole.model })).toMatchObject({ requests: 1, measuredRequests: 1, totalTokens: 1_200 });
   expect(totals(row)).toMatchObject({ requests: 1, measuredRequests: 1, totalTokens: 1_200 * 6_000, attemptCount: 6_000 });
+});
+
+test("a filter by a target without any stored attempt counts every one of them, and no sends of others", () => {
+  const row = normalizeUsageEntryForTest({
+    ...request([paid(9), paid(10)]), spend: { sends: 14, settled: 14, unresolved: 0 },
+    droppedAttempts: [
+      { provider: "p0", model: "model-a", count: 2, sends: 2, costUnknown: true, missing: 2 },
+      { provider: "p0", model: "model-b", count: 3, sends: 3, costUnknown: true, missing: 3 },
+    ],
+  });
+  expect(row.spend).toBeDefined();
+  for (const mode of ["exact", "row-unique"] as const) {
+    const report = (filter?: { provider: string }) => {
+      const accumulator = createUsageSummaryAccumulator({ mode, ...(filter ? { filter } : {}) });
+      accumulator.add(row);
+      return accumulator.summarize("all", NOW);
+    };
+    const models = (filter?: { provider: string }) => report(filter).models.map(model => [model.model, model.attemptCount, model.totalTokens]).toSorted();
+    expect(models({ provider: "p0" })).toEqual([["model-a", 2, 0], ["model-b", 3, 0]]);
+    expect(report({ provider: "p0" }).summary).toMatchObject({ requests: 1, attemptCount: 5, measuredRequests: 0, unreportedRequests: 1 });
+    expect(models()).toEqual([["gpt-5.5", 2, 2_400], ["model-a", 2, 0], ["model-b", 3, 0]]);
+    // The spend record is about the whole request, so only the whole request may show it.
+    expect(report().summary.sends).toBe(14);
+    expect(report({ provider: "openai" }).summary.sends ?? 0).toBe(0);
+  }
 });
 
 test("a stored count that makes no sense is ignored", () => {
