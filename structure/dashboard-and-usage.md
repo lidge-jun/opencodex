@@ -435,7 +435,7 @@ order without preset provenance remains Custom rather than becoming a policy by 
 
 PUT accepts `models` and/or `pickerOrder`; `pickerOrderMode` requires `pickerOrder` and accepts
 `alphabetical`, `provider`, `most-used`, or null. Roster arrays keep their existing exact string
-values and five-slot cap. Picker arrays reject blank, duplicate or ineligible ids. Null/empty
+values and the `MAX_SUBAGENT_MODELS` slot cap (16). Picker arrays reject blank, duplicate or ineligible ids. Null/empty
 order clears order and mode; a nonempty order without a mode clears only the mode. Validation
 finishes before a synchronous live mutation/save. An unsupported future deletion-provenance format
 returns 409 for picker writes instead of losing clear intent. Deletion intent is staged separately and

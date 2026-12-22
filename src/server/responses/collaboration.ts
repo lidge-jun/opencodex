@@ -512,7 +512,7 @@ export async function multiAgentGuidanceText(
     const effective = await resolveRoster(configuredForGuidance, "v2");
     // Resolve the roster and preferred roles independently so a bare native can project onto its
     // generated account rows without making an unrelated provider/gpt-* row look equivalent.
-    // The intersection keeps both projections inside Codex's one global five-model window.
+    // The intersection keeps both projections inside Codex's one global override window.
     const candidateModels = new Set(effective.candidates.map(candidate => candidate.model));
     const withinCandidateWindow = (candidate: EffectiveSubagentModel): boolean =>
       candidateModels.has(candidate.model);
@@ -576,11 +576,8 @@ export async function multiAgentGuidanceText(
         + ".";
     }
     text += fallbackGuidance;
-    text += roster;
-    if (text.length > V2_GUIDANCE_CHAR_BUDGET) {
-      // Roster is the only unbounded part — drop it before breaking the budget.
-      text = text.slice(0, text.length - roster.length);
-    }
+    // Roster is the only unbounded part: its lowest-priority rows go before the budget breaks.
+    text += subagentRosterTextWithin(rosterModels, V2_GUIDANCE_CHAR_BUDGET - text.length);
     return `${OPENCODEX_SUBAGENT_GUIDANCE_OPEN_TAG}${text}${OPENCODEX_SUBAGENT_GUIDANCE_CLOSE_TAG}`;
   }
 
@@ -605,18 +602,29 @@ export function applyInjectionPlaceholders(prompt: string, model?: string, effor
 
 
 
-export function subagentRosterText(models: Array<{ model: string; efforts: string[] }>): string {
+export function subagentRosterText(models: Array<{ model: string; efforts: string[] }>, omitted = 0): string {
   if (models.length === 0) return "";
+  // A shortened list must not read as the complete one, or the agent rules out a usable model.
+  const more = omitted > 0 ? `, and ${omitted} more that spawn_agent lists` : "";
   const ladders = new Set(models.map(model => model.efforts.join("/")));
   if (!ladders.has("") && ladders.size === 1) {
     return ` Available models (reasoning_effort ${[...ladders][0]}): ${models
       .map(model => `"${model.model}"`)
-      .join(", ")}.`;
+      .join(", ")}${more}.`;
   }
   const entries = models.map(model => model.efforts.length > 0
     ? `"${model.model}" (${model.efforts.join("/")})`
     : `"${model.model}"`);
-  return ` Available models (valid reasoning_effort): ${entries.join(", ")}.`;
+  return ` Available models (valid reasoning_effort): ${entries.join(", ")}${more}.`;
+}
+
+/** Roster text for the longest leading run of models that fits in `budget` characters. */
+function subagentRosterTextWithin(models: Array<{ model: string; efforts: string[] }>, budget: number): string {
+  for (let count = models.length; count > 0; count--) {
+    const text = subagentRosterText(models.slice(0, count), models.length - count);
+    if (text.length <= budget) return text;
+  }
+  return "";
 }
 
 

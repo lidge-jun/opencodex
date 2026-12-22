@@ -1826,7 +1826,7 @@ Go catalog rows preserve their configured reasoning efforts exactly, including d
 
 For a native-first picker, include native ids in `modelPickerOrder` followed by the
 routed ids. This orders the complete picker while preserving OpenCodex's separate natural-priority
-guidance calculation. Native Codex's advertised five follow picker priority and may change;
+guidance calculation. Native Codex's advertised rows follow picker priority and may change;
 exact-name override eligibility is not limited to that advertisement. Routed-only orders keep
 their previous behavior. See the
 [ordering migration note](/guides/model-ordering/#migration-note-native-ids-in-existing-orders).

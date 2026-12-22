@@ -544,10 +544,11 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
     legacyProfileId?: number | null;
   };
   /**
-   * Up to 5 Codex-facing catalog ids to feature first. Values may be bare catalog ids,
+   * Up to 16 (MAX_SUBAGENT_MODELS) Codex-facing catalog ids to feature first. Values may be bare catalog ids,
    * exact account-qualified "<selector>/<native-openai-model>" ids, or routed
    * "<provider>/<model>" ids. With account selectors, one bare native choice can expand
-   * into a selector-qualified group; Codex still advertises only the first 5 visible rows.
+   * into a selector-qualified group; Codex advertises only the first 16
+   * visible rows (the first 5 before Codex 0.171).
    */
   subagentModels?: string[];
   /** One-time featured-roster upgrade marker; later user ordering is preserved. */
@@ -560,7 +561,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * picker: listed ids appear first in array order, followed by unlisted rows in their
    * natural priority order. Exact catalog ids take precedence over equivalent raw/encoded
    * routed ids; empty entries are ignored. The separate natural priority used by
-   * OpenCodex guidance is preserved. Native Codex's advertised five follow display
+   * OpenCodex guidance is preserved. Native Codex's advertised rows follow display
    * priority and may change; exact-name override eligibility is not restricted by that list.
    * Unset or empty leaves catalog priorities unchanged.
    */

@@ -542,9 +542,9 @@ Ultra Fast increases usage/cost, and Codex's own feature requirements still appl
 
 ## Subagent selection
 
-Codex sorts picker-visible catalog entries by ascending `priority` and advertises the first five as
-`spawn_agent` model overrides. The dashboard Subagents page can select and save up to five bare
-native ids or routed `provider/model` ids. Manually configured `subagentModels` also accepts
+Codex sorts picker-visible catalog entries by ascending `priority` and advertises the first 16 as
+`spawn_agent` model overrides (the first five before Codex 0.171). The dashboard Subagents page can
+select and save up to 16 bare native ids or routed `provider/model` ids. Manually configured `subagentModels` also accepts
 account-qualified `<selector>/<native-openai-model>` ids. The dashboard retains these exact saved
 ids, including models missing from the current catalog, when saving the roster. opencodex assigns low
 catalog priorities in the selected order; when account-qualified picker rows are enabled, bare native selections

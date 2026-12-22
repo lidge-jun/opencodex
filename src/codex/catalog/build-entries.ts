@@ -49,7 +49,7 @@ import { accountBoundNativeDisplayName, CODEX_ACCOUNT_BOUND_CATALOG_KIND, truste
 import { NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection, type ReserveCatalogProjection } from "./reserve";
 import { deriveEntry, finishUpstreamNativeEntry, isExactComboCatalogEntry } from "./derive-entry";
-import { PICKER_ORDER_PRIORITY_BASE, SPAWN_PRIORITY_FIELD } from "./subagent-roster";
+import { PICKER_ORDER_PRIORITY_BASE, routedNaturalPriority, SPAWN_PRIORITY_FIELD } from "./subagent-roster";
 import { resolveModelPickerPreset, type ModelPickerPreset } from "./picker-order-policy";
 import { applyConfiguredUltraFast, clearComboServiceTiers, configuredUltraFastSlugs } from "./configured-tiers";
 import { applyNativeUltraFastTier, nativeUltraFastTierEnabled } from "./native-ultrafast";
@@ -165,14 +165,15 @@ export function buildCatalogEntriesFromObservedState({
   nativeSource,
   routedCatalogDefaults,
 }: ObservedCatalogEntryBuildInput): RawEntry[] {
-  // Codex's models-manager sorts by `priority` ASC and advertises the first 5 picker-visible
-  // models to spawn_agent (sort_by_key(priority) + MAX_MODEL_OVERRIDES_IN_SPAWN_AGENT=5). Catalog
+  // Codex's models-manager sorts by `priority` ASC and advertises the first 16 picker-visible
+  // models to spawn_agent (sort_by_key(priority) + MAX_SPAWN_AGENT_MODEL_OVERRIDES). Catalog
   // ARRAY order is discarded — so "featuring" a model = giving it the LOWEST priority (0..N-1) so
   // it sorts to the front. This works for native gpt slugs AND routed slugs alike.
   const rank = new Map((featured ?? []).map((slug, i) => [slug, i] as const));
   const priorityStride = Math.max(accountSelectors.length, 1);
-  // Optional full picker order (#1649). Independent of the 5-slot spawn_agent cap: it only
-  // rewrites the Codex-visible display `priority` of listed non-featured routed rows so a >5
+  const routedPriority = routedNaturalPriority(featured?.length ?? 0);
+  // Optional full picker order (#1649). Independent of the spawn_agent window: it only
+  // rewrites the Codex-visible display `priority` of listed non-featured routed rows so a long
   // catalog stays put across rebuilds. Featured rows keep their existing 0..N-1 band; when
   // modelPickerOrder is unset the helper is a no-op and every priority below is byte-identical to
   // before. The spawn_agent candidate window is derived separately from SPAWN_PRIORITY_FIELD, so
@@ -189,7 +190,7 @@ export function buildCatalogEntriesFromObservedState({
    * (>= PICKER_ORDER_PRIORITY_BASE). This sets the Codex-visible `priority` only; the caller records
    * the row's natural priority in SPAWN_PRIORITY_FIELD for OpenCodex's unchanged guidance window.
    * Returns undefined when the feature is off or the row is not listed, so those rows
-   * keep their original assignment (default 5 / account 1_000+) untouched.
+   * keep their original assignment (routedNaturalPriority / account 1_000+) untouched.
    *
    * Scope: only the generic routed `<provider>/<model>` rows call this (see the goModels loop
    * below). Native passthrough rows and account-qualified native rows keep their own priority
@@ -241,7 +242,7 @@ export function buildCatalogEntriesFromObservedState({
       template,
       slug,
       `${ROUTED_DESCRIPTION_PREFIX}${nativeAlias.provider} (${nativeAlias.owned_by ?? nativeAlias.provider}).`,
-      5,
+      routedPriority,
       nativeAlias,
       exactComboSlugs,
       undefined,
@@ -250,7 +251,7 @@ export function buildCatalogEntriesFromObservedState({
     routed.opencodex_catalog_kind = CODEX_NATIVE_ALIAS_CATALOG_KIND;
     const rankHit = rank.get(slug) ?? rank.get(`${nativeAlias.provider}/${nativeAlias.id}`);
     if (rankHit !== undefined) routed.priority = rankHit * priorityStride;
-    else if (accountSelectors.length > 0) routed.priority = 1_000 + (typeof routed.priority === "number" ? routed.priority : 5);
+    else if (accountSelectors.length > 0) routed.priority = 1_000 + (typeof routed.priority === "number" ? routed.priority : routedPriority);
     out.push(routed);
     emittedNativeAliases.add(nativeAlias);
     emittedNativeAliasSlugs.add(slug);
@@ -300,7 +301,7 @@ export function buildCatalogEntriesFromObservedState({
       template,
       slug,
       `${ROUTED_DESCRIPTION_PREFIX}${m.provider} (${m.owned_by ?? m.provider}).`,
-      5,
+      routedPriority,
       m,
       exactComboSlugs,
       undefined,
@@ -317,7 +318,7 @@ export function buildCatalogEntriesFromObservedState({
     if (rankHit !== undefined) e.priority = rankHit * priorityStride;
     else if (accountSelectors.length > 0) {
       // Keep the generated account rows together in Codex's priority-sorted flat picker.
-      e.priority = 1_000 + (typeof e.priority === "number" ? e.priority : 5);
+      e.priority = 1_000 + (typeof e.priority === "number" ? e.priority : routedPriority);
     }
     // The legacy routed-only builder pass keeps featured ranks and records natural priority
     // before changing non-featured display priority. The final complete-order pass may move
@@ -325,7 +326,7 @@ export function buildCatalogEntriesFromObservedState({
     if (rankHit === undefined) {
       const pickerPriority = pickerOrderPriority(slug, `${m.provider}/${m.id}`);
       if (pickerPriority !== undefined) {
-        e[SPAWN_PRIORITY_FIELD] = typeof e.priority === "number" ? e.priority : 5;
+        e[SPAWN_PRIORITY_FIELD] = typeof e.priority === "number" ? e.priority : routedPriority;
         e.priority = pickerPriority;
       }
     }
@@ -394,7 +395,7 @@ export function orderForModelPicker(
   const rank = (model: CatalogModel): number => {
     const slug = catalogModelSlug(model);
     const featuredIndex = featuredRank(slug) ?? featuredRank(`${model.provider}/${model.id}`);
-    const natural = featuredIndex ?? 5;
+    const natural = featuredIndex ?? routedNaturalPriority(featured.length);
     const index = pickerRank(slug) ?? pickerRank(`${model.provider}/${model.id}`);
     if (preset !== null) return index === undefined ? natural : PICKER_ORDER_PRIORITY_BASE + index;
     if (complete) return index ?? pickerOrder.length + natural;
@@ -898,7 +899,7 @@ export function mergeCatalogEntriesFromObservedState({
     const featuredRank = featuredRankOf(slug);
     entry.priority = featuredRank !== undefined
       ? featuredRank * priorityStride
-      : (accountSelectors.length > 0 ? 1_000 : 0) + 5;
+      : (accountSelectors.length > 0 ? 1_000 : 0) + routedNaturalPriority(featured.length);
     if (featuredRank !== undefined || fullPickerOrder) continue;
     const pickerIndex = rankOf(slug);
     if (pickerIndex !== undefined) {

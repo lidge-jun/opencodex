@@ -75,7 +75,7 @@ résultats propres à chaque route, sans répéter ce tableau.
 | `GET, PUT /api/v2` | Lire ou modifier le mode multi-agent v2 natif et les paramètres de tâche | 400 paramètres invalides ; 502 échec de transition ou de persistance |
 | `GET, PUT /api/injection-model` | Lire ou définir les paramètres du modèle de sous-agent injecté, de l'effort, de l'invite et du guidage | 400 modèle, effort ou corps invalide |
 | `GET, PUT /api/effort-caps` | Lire ou définir les plafonds d'effort de raisonnement globaux et sous-agents | 400 valeur d'échelle invalide |
-| `GET, PUT /api/subagent-models` | Lire ou ordonner les modèles annoncés aux sous-agents | 400 liste invalide ou plus de cinq modèles |
+| `GET, PUT /api/subagent-models` | Lire ou ordonner les modèles annoncés aux sous-agents | 400 liste invalide |
 | `GET, PUT /api/subagent-model-fallback` | Lire ou définir la chaîne de secours ordonnée et l'intervalle d'interrogation | 400 liste ou intervalle d'interrogation invalide |
 | `GET /api/grok` | Lire l'état de la configuration Grok gérée et les modèles candidats | 400 échec de lecture de l'état |
 | `PUT /api/grok/selection` | Persister les modèles Grok exclus | 400 sélection invalide ou surdimensionnée |

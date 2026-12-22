@@ -4,7 +4,7 @@
  * The Agent tool's `model` argument is a hard 4-alias enum (2.1.207 binary), but an
  * agent DEFINITION's frontmatter `model:` is a free string ("Model alias this agent
  * uses. If omitted, inherits the parent's model"). So we sync the featured
- * subagent roster (config.subagentModels, <=5) plus the main model (when not
+ * subagent roster (config.subagentModels, up to MAX_SUBAGENT_MODELS) plus the main model (when not
  * already covered) into ~/.claude/agents/ocx-*.md — one dispatchable
  * `subagent_type` per routed model, loaded at the next session start.
  *
@@ -20,6 +20,7 @@ import { accountsAt200k, entryParts, SAFE_AGENT_MODEL_ID, withSubagentContextMar
 import { stripOneMillionMarker } from "./context-windows";
 import { claudeConfigDir } from "./gateway-cache";
 import { DEFAULT_SUBAGENT_MODELS } from "../config";
+import { MAX_SUBAGENT_MODELS } from "../config/subagent-models";
 import { effectiveBlockedSkillNames, resolveInboundModel } from "./inbound";
 import { AnthropicRequestError } from "./inbound-records";
 import { siblingOfLivePort } from "../codex/sibling-start";
@@ -67,7 +68,7 @@ export function buildClaudeAgentDefs(
    * The roster to generate defs from, overriding local `config.subagentModels` (#4236).
    *
    * A connected client's local roster is whatever it had before it joined the hub — on a fresh
-   * client, the five native defaults — while the hub's featured roster is the list that
+   * client, the native defaults — while the hub's featured roster is the list that
    * actually routes. Passing it in keeps this function pure and keeps the override visible at
    * the call site instead of hidden behind a config read.
    *
@@ -119,10 +120,10 @@ export function buildClaudeAgentDefs(
   };
 
   // Default roster applies only when the field is UNSET — an explicit [] is
-  // respected (audit 071 #6: an upgraded config must not lose the default five).
+  // respected (audit 071 #6: an upgraded config must not lose the defaults).
   const roster = rosterOverride
     ?? (config.subagentModels === undefined ? DEFAULT_SUBAGENT_MODELS : config.subagentModels);
-  for (const entry of roster.slice(0, 5)) {
+  for (const entry of roster.slice(0, MAX_SUBAGENT_MODELS)) {
     if (typeof entry !== "string" || !SAFE_AGENT_MODEL_ID.test(entry.trim())) continue;
     const { alias, id, provider } = entryParts(entry.trim(), config);
     push(sanitizeName(id), alias, `Delegate work to ${id} (${provider}) via opencodex routing. General-purpose worker/explorer on that model. ${NO_MODEL_ARG}`);

@@ -14,6 +14,7 @@ import {
   takeOption,
   type RuntimeApiDeps,
 } from "./runtime-api";
+import { MAX_SUBAGENT_MODELS } from "../config/subagent-models";
 
 interface WebSearchModelOption {
   value: string;
@@ -191,7 +192,9 @@ async function subagents(argv: string[], deps: RuntimeApiDeps): Promise<void> {
     models = csv(raw) ?? [];
   } else throw new CliUsageError(`unknown subagents action ${action}`, USAGE);
   rejectArgs(args, USAGE);
-  if (models.length > 5) throw new CliUsageError("at most 5 subagent models are allowed", USAGE);
+  if (models.length > MAX_SUBAGENT_MODELS) {
+    throw new CliUsageError(`at most ${MAX_SUBAGENT_MODELS} subagent models are allowed`, USAGE);
+  }
   const result = await runtimeRequest("/api/subagent-models", { method: "PUT", body: JSON.stringify({ models }) }, deps);
   printData(result, wantsJson, [`Subagent roster: ${models.join(", ") || "cleared"}`]);
 }
