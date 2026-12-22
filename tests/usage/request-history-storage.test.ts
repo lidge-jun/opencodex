@@ -484,9 +484,11 @@ describe("indexing does not block the proxy", () => {
     }));
     const config: OcxConfig = { port: 10100, defaultProvider: "a", providers: {} };
     // A request that can never succeed does not wait, and does not start a build.
-    const invalid = new ManagementRequest("http://localhost/api/request-history?cursor=not-a-cursor", { method: "GET" });
-    const refused = (await handleManagementAPI(invalid, new URL(invalid.url), config, { refreshCodexCatalog: async () => {} }))!;
-    expect([refused.status, (await refused.json()).error.code]).toEqual([400, "invalid_cursor"]);
+    for (const cursor of ["not-a-cursor", ""]) {
+      const invalid = new ManagementRequest("http://localhost/api/request-history?cursor=" + cursor, { method: "GET" });
+      const refused = (await handleManagementAPI(invalid, new URL(invalid.url), config, { refreshCodexCatalog: async () => {} }))!;
+      expect([cursor, refused.status, (await refused.json()).error.code]).toEqual([cursor, 400, "invalid_cursor"]);
+    }
     for (const path of ["/api/request-history", "/api/request-history/req-1", "/api/routing-analytics"]) {
       const req = new ManagementRequest(`http://localhost${path}`, { method: "GET" });
       const response = (await handleManagementAPI(req, new URL(req.url), config, { refreshCodexCatalog: async () => {} }))!;

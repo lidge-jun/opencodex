@@ -94,7 +94,7 @@ async function readRequestHistory(ctx: ManagementContext, ready: () => Promise<v
     }
     const cursor = url.searchParams.get("cursor");
     try {
-      if (cursor && decodeHistoryCursor(cursor) === null) throw new InvalidCursorError();
+      if (cursor !== null && decodeHistoryCursor(cursor) === null) throw new InvalidCursorError();
       await ready();
       const page = await queryRequestHistory({
         provider: url.searchParams.get("provider")?.trim() || undefined,
