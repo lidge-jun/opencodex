@@ -1200,6 +1200,7 @@
   "update-standalone.test.ts": "update",
   "update-stop-classification.test.ts": "update",
   "update-stop-first.test.ts": "update",
+  "update-timed-mutations.test.ts": "update",
   "update-supervised-recovery.test.ts": "update",
   "update-sync-mutex.test.ts": "update",
   "update-teardown-handover.test.ts": "update",

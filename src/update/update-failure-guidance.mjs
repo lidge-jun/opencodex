@@ -202,16 +202,4 @@ export function dashboardStopFailureMessage(reason, proxyDown = null, proxyResto
   return down ? `${verified} ${down}` : verified;
 }
 
-/**
- * The job error when the dashboard worker had to end the update at its own limit (#9273). A killed
- * update runs none of its recovery. An update that stops the proxy first may already have done so
- * with Codex still routed to it; one that never stops it (a Bun or package-only update) has not, so
- * the restarts are named only for a proxy that is not answering, the same ones as a proven proxy-down.
- */
-export function dashboardTimeoutFailureMessage(timeoutMs) {
-  return `The update did not finish within the dashboard's ${Math.round(timeoutMs / 1000)} s limit and was stopped before it could finish or recover. `
-    + "If it had already stopped the proxy, it did not start it again, and Codex may still be routed to it. "
-    + "Run 'ocx status'; if the proxy is not answering, run 'ocx service restart' (or 'ocx start' without a background service) to serve again, "
-    + "or 'ocx stop' to return Codex to its native setup. Then run 'ocx update' in a terminal to see each step.";
-}
 
