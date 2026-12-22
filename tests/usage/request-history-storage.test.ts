@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
-  appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, statSync, truncateSync, writeFileSync, writeSync,
+  appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
 import { appendToIndexFile, retiredFilePath } from "../../src/routing/history/build-file";
-import { recordSourceMeta, RequestHistoryIndexStaleError, resetAndCreateSchema } from "../../src/routing/history/ingest";
+import { recordSourceMeta, REQUEST_HISTORY_INSERT_BATCH, RequestHistoryIndexStaleError, resetAndCreateSchema } from "../../src/routing/history/ingest";
 import { flushHistoryFileDeletionsForTests, setHistoryFreeBytesForTests, withSoleAccess } from "../../src/routing/history/index-files";
 import {
   closeRequestHistoryIndex,
@@ -24,6 +24,7 @@ import {
   openRequestHistoryIndex,
   openRequestHistoryIndexSync,
   queryRequestHistory,
+  rebuildRequestHistoryIndex,
   requestHistoryDb,
   RequestHistoryIndexBusyError,
   requestHistoryRowById,
@@ -205,6 +206,27 @@ describe("an index in the old format", () => {
     expect(requestHistoryDb().query("SELECT name FROM sqlite_master WHERE name = 'requests'").get()).toBeNull();
   });
 
+  for (const [name, minBytes] of [["inline", undefined], ["on the worker", 0]] as const) {
+    test(`a manual rebuild ${name} treats an old index like the upgrade does`, async () => {
+      setRequestHistoryWorkerRebuildMinBytesForTests(minBytes);
+      seed(4);
+      writeFormat3Index(indexPath());
+      await rebuildRequestHistoryIndex();
+      expect(requestHistoryDb().query("SELECT name FROM sqlite_master WHERE name = 'requests'").get()).toBeNull();
+      expect(existsSync(keptPath())).toBe(false);
+      closeRequestHistoryIndex();
+      await flushHistoryFileDeletionsForTests();
+
+      rmSync(indexPath(), { force: true });
+      writeFormat3Index(indexPath());
+      truncateSync(usageLogPath(), Math.floor(statSync(usageLogPath()).size / 2));
+      await rebuildRequestHistoryIndex();
+      const old = new Database(keptPath(), { readonly: true });
+      try { expect(old.query("SELECT count(*) AS n FROM requests").get()).toEqual({ n: 4 }); } finally { old.close(); }
+      expect((await queryRequestHistory({}, undefined, 10)).rows.length).toBeLessThan(4);
+    });
+  }
+
   for (const [name, lose] of [
     ["a shorter ledger", () => truncateSync(usageLogPath(), Math.floor(statSync(usageLogPath()).size / 2))],
     ["another ledger", () => { writeFileSync(`${usageLogPath()}.next`, readFileSync(usageLogPath())); renameSync(`${usageLogPath()}.next`, usageLogPath()); }],
@@ -344,6 +366,38 @@ describe("an index nobody reads", () => {
   });
 });
 
+test("the row count stays right when an append ends between two batches", async () => {
+  seed(3);
+  await openRequestHistoryIndex();
+  seed(REQUEST_HISTORY_INSERT_BATCH + 5, 3);
+  const ledger = await import("../../src/usage/ledger-file");
+  const open = ledger.openUsageLedger;
+  // The second read fails, after the first batch was committed.
+  const spy = spyOn(ledger, "openUsageLedger").mockImplementation((...args) => {
+    const file = open(...args);
+    let reads = 0;
+    return { ...file, read: (target, offset, length, position) => {
+      if (reads++ > 0) throw new Error("stopped");
+      return file.read(target, offset, Math.min(length, Number(file.stat().size) - position - 10), position);
+    } };
+  });
+  try { await expect(queryRequestHistory({}, undefined, 1)).rejects.toThrow("stopped"); } finally { spy.mockRestore(); }
+  const { meta } = await queryRequestHistory({}, undefined, 1);
+  const stored = requestHistoryDb().query<{ n: number }, []>("SELECT count(*) AS n FROM history_rows").get()!.n;
+  expect([meta.indexedRows, stored]).toEqual([REQUEST_HISTORY_INSERT_BATCH + 8, REQUEST_HISTORY_INSERT_BATCH + 8]);
+});
+
+test("upkeep that is still loading when the proxy stops leaves the index alone", async () => {
+  seed(3);
+  writeFormat3Index(indexPath());
+  let stopped = false;
+  const tick = createRequestHistoryMaintenance()(() => stopped);
+  stopped = true;
+  await tick;
+  expect(existsSync(indexPath())).toBe(true);
+  expect(logged).toEqual([]);
+});
+
 describe("indexing does not block the proxy", () => {
   test("a large lag is indexed on the worker while the published index stays in place", async () => {
     seed(5);
@@ -429,6 +483,12 @@ describe("indexing does not block the proxy", () => {
       afterExit: async (cleanup: () => void) => { cleanup(); },
     }));
     const config: OcxConfig = { port: 10100, defaultProvider: "a", providers: {} };
+    // A request that can never succeed does not wait, and does not start a build.
+    for (const cursor of ["not-a-cursor", ""]) {
+      const invalid = new ManagementRequest("http://localhost/api/request-history?cursor=" + cursor, { method: "GET" });
+      const refused = (await handleManagementAPI(invalid, new URL(invalid.url), config, { refreshCodexCatalog: async () => {} }))!;
+      expect([cursor, refused.status, (await refused.json()).error.code]).toEqual([cursor, 400, "invalid_cursor"]);
+    }
     for (const path of ["/api/request-history", "/api/request-history/req-1", "/api/routing-analytics"]) {
       const req = new ManagementRequest(`http://localhost${path}`, { method: "GET" });
       const response = (await handleManagementAPI(req, new URL(req.url), config, { refreshCodexCatalog: async () => {} }))!;
