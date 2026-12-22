@@ -475,11 +475,11 @@ Los manifiestos de recuperación de limpieza se publican atómicamente, conserva
 | `GET /api/catalog` | Devuelve el documento de catálogo Codex instalado. Los clientes remotos deberían preferir el plano de datos `GET /v1/catalog`, que aún requiere una credencial de plano de datos ordinaria pero no un token de administración. | 404, catálogo no encontrado |
 | `GET /api/models` | Devolver el tablero de instrumentos/ filas del modelo CLI | `catalog_busy` cuando la recolección está saturada |
 | `GET /api/client-config?client=...` | Cree una configuración de cliente de solo lectura para cualquier integración de archivos compatible | 400 clientes no admitidos; 503 catálogo no disponible |
-| `PUT /api/disabled-models` | Reemplazar la lista de modelos compartidos deshabilitados | 400 inválido JSON |
+| `PUT /api/disabled-models` | Reemplazar la lista de modelos compartidos deshabilitados. Un array `models` vacío la borra | 400 JSON inválido, o `models` no es un array de identificadores de modelo |
 | `PUT /api/model-visibility` | Cambiar atómicamente la visibilidad a nivel de proveedor o modelo | 400 proveedor, alcance, objetivo o entidad no válidos; 409 `initial_model_selection_pending` (refresque la lista de modelos y vuelva a intentarlo) |
 | `GET, POST /api/custom-models` | Listar modelos personalizados o agregar uno | 400 campos no válidos; Falta el proveedor 404; 409 modelo duplicado |
 | `PUT, DELETE /api/custom-models/{id}` | Editar o eliminar un modelo personalizado | 400 identificación/campos no válidos; Error: 404 Artículo no encontrado 409 modelo duplicado |
-| `GET, PUT /api/selected-models` | Leer listas de proveedores y disponibilidad, o reemplazar una lista de proveedores | 400 proveedores/cuerpo ausentes; 404 proveedor desconocido; PUNTO 409 `initial_model_selection_pending` |
+| `GET, PUT /api/selected-models` | Leer listas de proveedores y disponibilidad, o reemplazar una lista de proveedores. Un array `models` vacío la borra | 400 proveedores/cuerpo ausentes, o `models` no es un array de identificadores de modelo; 404 proveedor desconocido; PUNTO 409 `initial_model_selection_pending` |
 | `GET, PUT /api/model-presets` | Leer resúmenes preestablecidos o elegir el modo preestablecido/todo/personalizado | 400 modo no válido o preajuste no compatible; 404 proveedor desconocido; PUNTO 409 `initial_model_selection_pending` |
 | `PUT /api/model-settings` | Editar los ejes de capacidad de un modelo enrutado en su lugar | 400 proveedores que faltan / modelId, proveedores desconocidos o nativos / combo, campo mal formado, campo desconocido, ID de modelo no exacto o un esfuerzo predeterminado no válido para la escalera resultante; 500 cuando no se pudo guardar la configuración (la configuración en vivo no se modificó) |
 

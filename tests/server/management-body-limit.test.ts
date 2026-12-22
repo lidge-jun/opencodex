@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { codexAuthLoginState } from "../../src/codex/auth-api/login-state";
+import { handleMachineApi } from "../../src/client/machine-api";
 import { MAX_JSON_BODY_CONTAINERS } from "../../src/lib/json-container-count";
 import * as oauth from "../../src/oauth";
 import { MANAGEMENT_JSON_BODY_MAX_BYTES } from "../../src/server/management/body";
@@ -33,6 +34,33 @@ const routes: Array<[method: string, path: string]> = [
   ["POST", "/api/telemetry/profile"],
 ];
 
+/** Other routes whose body has to be an object. */
+const objectRoutes: Array<[method: string, path: string]> = [
+  ["POST", "/api/oauth/login"],
+  ["POST", "/api/oauth/login/cancel"],
+  ["POST", "/api/oauth/login/code"],
+  ["PUT", "/api/oauth/accounts/active"],
+  ["POST", "/api/oauth/accounts/clear-cooldown"],
+  ["PUT", "/api/oauth/accounts/alias"],
+  ["POST", "/api/providers/keys"],
+  ["PUT", "/api/providers/keys/active"],
+  ["PUT", "/api/providers/keys/alias"],
+  ["POST", "/api/providers"],
+  ["PUT", "/api/v2"],
+  ["PUT", "/api/debug"],
+  ["PUT", "/api/disabled-models"],
+  ["PUT", "/api/selected-models"],
+  ["PUT", "/api/model-presets"],
+  ["PUT", "/api/model-discovery"],
+  ["POST", "/api/model-discovery/acknowledge"],
+  ["PUT", "/api/grok/selection"],
+  ["PUT", "/api/claude-desktop"],
+  ["PUT", "/api/native-integrations/codex"],
+  ["PUT", "/api/native-integrations/grok"],
+  ["PUT", "/api/native-integrations/claude-desktop"],
+  ["POST", "/api/update/run"],
+];
+
 describe("management routes that read a body", () => {
   let home: TempHome;
   let codexHome: IsolatedCodexHome;
@@ -45,12 +73,12 @@ describe("management routes that read a body", () => {
     await home.removeAfterBackgroundWork();
   });
 
-  const send = (method: string, path: string, body: BodyInit) => {
+  const send = (method: string, path: string, body: BodyInit, deps: Parameters<typeof handleManagementAPI>[3] = {}) => {
     const req = new Request("http://localhost" + path, {
       method, body, duplex: "half", headers: { "content-type": "application/json", host: "localhost" },
     } as RequestInit);
     const config = { defaultProvider: "mock", providers: { mock: { adapter: "openai-chat", baseUrl: "https://example.test/v1" } } } as OcxConfig;
-    return handleManagementAPI(req, new URL(req.url), config, {}, "gui-session");
+    return handleManagementAPI(req, new URL(req.url), config, deps, "gui-session");
   };
 
   test.each(routes)("%s %s refuses a body that is too large or too complex", async (method, path) => {
@@ -67,6 +95,55 @@ describe("management routes that read a body", () => {
       expect(await response!.json()).toEqual({ error: "request body too large" });
     }
     expect(sent).toBeLessThan(MANAGEMENT_JSON_BODY_MAX_BYTES + 4 * chunk.length);
+  });
+
+  test.each([...routes, ...objectRoutes])("%s %s refuses a body that is not an object, and starts nothing", async (method, path) => {
+    const login = spyOn(oauth, "startLoginFlow").mockRejectedValue(new Error("fixture login"));
+    let updates = 0;
+    const checkPackageUpdate = async () => { updates++; throw new Error("fixture update"); };
+    try {
+      for (const body of ["null", "[]", "5"]) {
+        const response = await send(method, path, body, { checkPackageUpdate });
+        expect({ body, refused: [400, 404].includes(response!.status) }).toEqual({ body, refused: true });
+      }
+      expect({ logins: login.mock.calls.length, updates }).toEqual({ logins: 0, updates: 0 });
+    } finally {
+      login.mockRestore();
+    }
+  });
+
+  test("applying Claude Desktop accepts null as no options, but no array or number", async () => {
+    // null is not sent here, because it applies the default mode.
+    for (const body of ["[]", "5"]) {
+      const response = await send("POST", "/api/claude-desktop/apply", body);
+      expect(response?.status).toBe(400);
+      expect(await response!.json()).toEqual({ error: "body must be an object" });
+    }
+  });
+
+  test.each(["disabled-models", "selected-models"])("%s is only replaced by a list, and an empty list clears it", async route => {
+    const config = {
+      defaultProvider: "mock", disabledModels: ["mock/a"],
+      providers: { mock: { adapter: "openai-chat", baseUrl: "https://example.test/v1", selectedModels: ["a"] } },
+    } as unknown as OcxConfig;
+    const put = async (body: string) => {
+      const req = new Request("http://localhost/api/" + route, {
+        method: "PUT", body, headers: { "content-type": "application/json", host: "localhost" },
+      });
+      const response = await handleManagementAPI(req, new URL(req.url), config, {}, "gui-session");
+      return { status: response?.status, disabled: config.disabledModels, selected: config.providers.mock!.selectedModels };
+    };
+    const kept = { status: 400, disabled: ["mock/a"], selected: ["a"] };
+    for (const fields of ["", ',"model":["b"]', ',"models":"b"', ',"models":null', ',"models":{"0":"b"}', ',"models":[{"id":"b"}]', ',"models":[1,null]']) {
+      expect({ fields, ...await put('{"provider":"mock"' + fields + "}") }).toEqual({ fields, ...kept });
+    }
+    for (const body of ["{}", "[]"]) expect({ body, ...await put(body) }).toEqual({ body, ...kept });
+    const mixed = await put('{"provider":"mock","models":["b",1]}');
+    expect(mixed.status).toBe(200);
+    expect(route === "disabled-models" ? mixed.disabled : mixed.selected).toEqual(["b"]);
+    const cleared = await put('{"provider":"mock","models":[]}');
+    expect(cleared.status).toBe(200);
+    expect(route === "disabled-models" ? cleared.disabled : cleared.selected ?? []).toEqual([]);
   });
 
   test("a body is decoded by its Content-Encoding, like on the other management routes", async () => {
@@ -124,6 +201,16 @@ describe("management routes that read a body", () => {
     expect(response?.status).toBe(400);
     expect(sent).toBeLessThan(4 * chunk.length);
   });
+});
+
+test.each(["sync", "shim", "disconnect"])("the machine route %s refuses a body that is too large or not an object", async action => {
+  const url = new URL("http://127.0.0.1/api/machine/" + action);
+  const unused = async (): Promise<never> => { throw new Error("must not run"); };
+  const deps = { sync: unused, disconnect: unused, scheduleStandaloneRecycle: () => {} } as unknown as Parameters<typeof handleMachineApi>[3];
+  const status = async (body: string) =>
+    (await handleMachineApi(new Request(url, { method: "POST", body }), url, {} as Parameters<typeof handleMachineApi>[2], deps))?.status;
+  expect(await status(" ".repeat(MANAGEMENT_JSON_BODY_MAX_BYTES + 1))).toBe(413);
+  for (const body of ["null", "[]", "5"]) expect(await status(body)).toBe(400);
 });
 
 test("no handler reads its request with req.json() or another reader that has no limit", async () => {

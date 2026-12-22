@@ -361,6 +361,9 @@ export function createWebsocketHandler(
           turnAdmissionLease.release();
           restoreTurnState();
           if (ws.data.cancel === cancelTurn) ws.data.cancel = undefined;
+          try {
+            sendJsonFrame(ws, buildWsErrorFrame(502, { type: "proxy_error", message: "The proxy could not start this request." }));
+          } catch { /* the socket is gone; the error below is the one to report */ }
           throw error;
         }
         const payload: Record<string, unknown> = { ...frame };
