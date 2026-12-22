@@ -7,11 +7,21 @@ These commands configure upstream providers, authenticate accounts, manage crede
 
 ## Deferred text work with OpenAI Batch
 
-`ocx batch submit` sends independent text requests to OpenAI's asynchronous Batch API with the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Batch is off by default. To turn it on, add this to `config.json`:
+Batch is off by default. For a machine that only needs to retrieve existing jobs, use this setting in `config.json`.
+
+```json
+{ "openaiBatchAccess": "read-only" }
+```
+
+This allows `list`, `status` and `results` through the local Batch CLI. Review and dry runs still work offline. Both paid commands stop before key lookup or upload. Use a [project key with only the required read permissions](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform). The local setting cannot restrict other software that has the key.
+
+For the operator's separate environment, choose the following setting instead. Use only one form. Combining `openaiBatchAccess` with `openaiBatch` is invalid, even with `enabled` set to `false`. Older CLIs preserve `openaiBatchAccess` on export without enabling reads. Before switching modes, update and restart any older proxy sharing this file. Otherwise, saving an unrelated setting in that proxy can overwrite the change.
 
 ```json
 { "openaiBatch": { "enabled": true } }
 ```
+
+The operator's `ocx batch submit` command uses the active key of the official `openai-apikey` provider. Independent text requests run asynchronously and spend API project credit separately from a ChatGPT subscription.
 
 Choose a native model that [supports Batch](https://platform.openai.com/docs/guides/batch). Preview first. The preview needs no configuration, key or network access:
 
@@ -19,7 +29,13 @@ Choose a native model that [supports Batch](https://platform.openai.com/docs/gui
 ocx batch submit --model gpt-4.1-mini --prompt "Summarize in three lines" --file one.txt --file two.txt --dry-run
 ```
 
-The preview reports names and count without uploading. Submitting is a paid action you run yourself: remove `--dry-run` in your own terminal and the CLI submits once and returns a `batch_…` ID. It refuses a submission started by a coding agent or a CI runner, so Codex can prepare the preview and read results but cannot spend the credit. With no files it submits one prompt. Each named UTF-8 text file becomes a separate request: its contents, a shortened basename and the shared instruction go to OpenAI. No chat history or folder is included. OpenAI handles jobs within the 24-hour processing window; jobs can expire with partial results. You can close Codex or turn off the PC after submission. Interactive tools and follow-up turns are not batched.
+To hand off the exact Batch input, add `--output FILE` to the preview command. `--output` is available only with `--dry-run`. The CLI writes the exact UTF-8 JSONL bytes to a new private file at the path you specify, refuses to overwrite an existing file, and reports the SHA-256 digest of those bytes. If you plan to use the exported file for a separate submission, review its contents, verify its digest, and confirm the intended API project independently. The `--json` preview also reports `creation` with `endpoint`, `completion_window`, and `metadata.source`. Use those values for the batch creation request so the batch can appear in `ocx batch list` for that project.
+
+Export requires hard-link support. Choose an existing output directory where only your account and system administrators can write. OpenCodex checks the directory and its ancestors before staging and verifies the same destination again before saving. If the check fails, inspect permissions up to the volume root or choose a trusted directory on another volume.
+
+For temporary files, OpenCodex tries the destination directory first, then your home directory, then the current working directory. It uses the first trusted, writable location on the destination filesystem. This fallback applies only to temporary files. To preview without saving, keep `--dry-run` and omit `--output FILE`.
+
+The preview reports names and count without uploading. For a paid submission from the original inputs, run the command in your own terminal without `--dry-run` or `--output FILE`. The CLI submits once and returns a `batch_…` ID. It refuses a submission started by a coding agent or a CI runner, so Codex can prepare the preview and read results but cannot spend the credit. With no files it submits one prompt. Each named UTF-8 text file becomes a separate request: its contents, a shortened basename and the shared instruction go to OpenAI. No chat history or folder is included. OpenAI handles jobs within the 24-hour processing window; jobs can expire with partial results. You can close Codex or turn off the PC after submission. Interactive tools and follow-up turns are not batched.
 
 For prompt text that literally starts with `--`, use the inline `--prompt=TEXT` form:
 
@@ -31,7 +47,7 @@ Without `--dry-run`, check the model, request count, byte count and SHA-256 dige
 
 Save the submission output. It names the batch ID, its status and the input file ID. Add `--json > batch-receipt.json` to keep a JSON receipt containing `job.id` and `job.input_file_id`.
 
-Each submitted item appears in the OpenCodex usage log as an `ocx-batch` request on `openai-apikey` with unreported usage. OpenAI reports token counts only when the job completes, so check the final cost on the API project's usage page.
+Only the OpenCodex installation that submits the batch writes an `ocx-batch` usage entry on `openai-apikey` for each item. Usage is initially recorded as unreported. For a batch submitted elsewhere with the preview's metadata, `ocx batch list`, `status` and `results` read the project data without adding local usage entries. Check the final cost on the API project's usage page.
 
 Batch commands that contact OpenAI connect directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, those commands refuse before reading the key. To allow the direct connection, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
 
@@ -209,8 +225,11 @@ This test may incur provider charges. An interactive terminal asks for confirmat
 sends no request and exits 1. The command uses the running proxy's management API.
 
 The completion test sends the fixed prompt `Reply exactly OK.`, requests a 32-token output cap, stops after 20 seconds or 64 KiB, and never retries or fails over.
-It supports key-auth or local OpenAI Chat and Responses providers, including
-per-model wire overrides. Disabled, OAuth, forwarded-auth and unsupported adapter
+It supports key-auth providers on the OpenAI Chat, Responses and Anthropic wires, and
+local or key-optional rows on the OpenAI wires, including per-model wire overrides.
+Anthropic probes require a non-empty key and post to `/v1/messages` with the default
+`anthropic-version: 2023-06-01`; a configured `anthropic-version` header replaces it. They
+send the key as `x-api-key` or as a `Bearer` token according to `apiKeyTransport`. Disabled, OAuth, forwarded-auth and unsupported adapter
 or transport configurations return an applicability reason without sending a completion.
 TLS profiles, HTTP version pins, enabled request pacing and custom executors with
 a provider proxy override are currently unsupported.

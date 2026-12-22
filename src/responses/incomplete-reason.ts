@@ -1,5 +1,8 @@
 import { truncationReasonFor } from "./truncated-stop-reason";
 
+/** A completed provider turn whose final structured output failed JSON/schema validation. */
+export const STRUCTURED_OUTPUT_NOT_CONFORMING_REASON = "structured_output_not_conforming";
+
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }

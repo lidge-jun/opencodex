@@ -70,6 +70,12 @@ export interface PayloadApplier {
   /** "restart": replace an old runtime through its owner; "report": leave it and say how. */
   runtimeHandoff: "restart" | "report";
   capability(): Promise<Capability>;
+  /**
+   * Why the installation cannot be replaced now, or null when it may proceed. `denied` marks missing
+   * rights; any other failed probe is an ordinary failure. Asked once before an install downloads
+   * anything, never by `--check`; it may probe with a real write.
+   */
+  installBlocked?(): { denied: boolean; message: string } | null;
   /** Read only: what earlier interrupted runs left behind. */
   pendingRecovery(): PendingRecovery[] | null;
   /**

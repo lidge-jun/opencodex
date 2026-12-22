@@ -45,6 +45,8 @@ import { isRealBunBinary } from "../src/lib/bun-binary-validator.mjs";
 import { scopeTranspilerCacheToRuntime } from "../src/lib/bun-transpiler-cache-scope.mjs";
 import { findDesktopCli, findPathBun } from "../src/lib/bun-path-runtime.mjs";
 import { npmInvocation } from "../src/update/npm-invocation.mjs";
+import { probeInstallDirectoryWritable } from "../src/update/install-dir-access.mjs";
+import { detectWindowsPathShadowing } from "../src/update/windows-path-shadow.mjs";
 import { appendOwnPackageManagerPath, ownPackageManagerDirs } from "../src/update/own-tool-path.mjs";
 import { runNpmInstall, runWindowsInstallerSync } from "../src/update/npm-install.mjs";
 import { runPosixInstallerSync } from "../src/update/posix-install-supervisor.mjs";
@@ -191,7 +193,7 @@ function repairCodexShimIfNeeded(launcherPath, authorizeMutation) {
   if (!shouldRepairCodexShim()) return;
   if (!authorizeMutation("shim")) return false;
   const res = guardedSpawnSync(authorizeMutation, "shim", process.execPath, [launcherPath, "codex-shim", "install"], {
-    stdio: "inherit",
+    stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
     windowsHide: true,
   });
   if (res.status !== 0) {
@@ -359,6 +361,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
   const latest = child?.version ?? (latestResult.status === 0 && typeof latestResult.stdout === "string" ? latestResult.stdout.trim() : "");
 
   console.log(`opencodex v${current} (installed via ${manager}, tag ${tag})`);
+  if (process.platform === "win32") {
+    const shadow = detectWindowsPathShadowing({ env: process.env, currentPath: process.argv[1] });
+    if (shadow.shadowed && shadow.warning) console.warn(`opencodex: WARNING — ${shadow.warning}`);
+  }
   if (latest && latest === current) {
     console.log(`Already on the latest ${tag} version (v${latest}).`);
     process.exit(0);
@@ -394,6 +400,12 @@ async function runPackageManagerSelfUpdate(manager, child) {
       process.exit(1);
     }
     npmCachePath = npmCache.path;
+    const installAccess = probeInstallDirectoryWritable(dirname(resolve(here, "..")));
+    if (!installAccess.ok) {
+      console.error(`opencodex: ${installAccess.message}`);
+      session?.refuse("install-dir-not-writable");
+      process.exit(1);
+    }
   }
 
   // Remember whether a background service manages the proxy BEFORE stopping — `ocx stop`
@@ -698,10 +710,13 @@ async function runPackageManagerSelfUpdate(manager, child) {
     }
     const prevBake = process.env.OCX_BAKE_PORT;
     process.env.OCX_BAKE_PORT = String(bakePort);
+    const refreshStdio = process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"];
+    const refreshBaseEnv = mutationChildEnvironment();
+    const refreshEnv = refreshBaseEnv;
     try {
       if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
       let svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
-        stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+        stdio: refreshStdio, windowsHide: true, env: refreshEnv,
       });
       if (!homePolicy.authorizeMutation("runtime")) return "refused";
       if (!homePolicy.serviceAllowed) return [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
@@ -723,9 +738,12 @@ async function runPackageManagerSelfUpdate(manager, child) {
         const serviceInstallArgsForSpawn = serviceInstallArgs();
         if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
         svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceInstallArgsForSpawn, {
-          stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+          stdio: refreshStdio, windowsHide: true, env: refreshEnv,
         });
         if (!homePolicy.authorizeMutation("runtime")) return "refused";
+      }
+      if (svc.status !== 0 && process.platform === "win32" && (process.env.OCX_UPDATE_NO_UAC === "1" || process.env.CI || process.env.SSH_CONNECTION !== undefined || process.env.SSH_CLIENT !== undefined || process.env.SSH_TTY !== undefined)) {
+        console.warn("Service refresh failed without UAC. Run 'ocx service repair' from an elevated terminal (Run as administrator).");
       }
       let fallbackReason = "service refresh failed";
       if (svc.status === 0) {
@@ -948,7 +966,9 @@ async function runPackageManagerSelfUpdate(manager, child) {
         process.env.OCX_BAKE_PORT = String(bakePort);
         try {
           const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
-            stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+            stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
+            windowsHide: true,
+            env: mutationChildEnvironment(),
           });
           if (service.status !== 0) return fail("service-restore-failed");
           if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return fail("runtime-authority-refused");
@@ -1301,7 +1321,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         process.exit(1);
       }
       const tray = guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayBeforeUpdate.installArgs], {
-        stdio: "inherit",
+        stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
         windowsHide: true,
       });
       if (tray.status !== 0) {

@@ -43,6 +43,8 @@ export async function renderAnthropicModelListing(options: {
   if (config.claudeCode?.enabled === false) return jsonResponse({ data: [] }, 200, req, policy);
   const { buildAnthropicModelInfos, configuredRoutedDisplayName } = await import("../../claude/model-info");
   const { resolveAutoContext } = await import("../../claude/context-windows");
+  const { decodeClaudePersistentSelector } = await import("../../claude/persistent-mode");
+  const { claudeCodeNativeAlias } = await import("../../claude/alias");
   if (canInstallAliases()) {
     buildDesktop3pRegistry(
       desktopInputs.nativeSlugs, desktopInputs.routedModels,
@@ -70,6 +72,7 @@ export async function renderAnthropicModelListing(options: {
     // Explicit opt-out omits the Fast predicate.
     config.fastRows !== false ? fastEligible : undefined,
     { modelPickerOrder: config.modelPickerOrder, modelPickerOrderMode: config.modelPickerOrderMode, featured: config.subagentModels }, configuredRoutedDisplayName(config),
+    slug => decodeClaudePersistentSelector(`${claudeCodeNativeAlias(slug)}--persistent`, config) !== null,
   );
   return jsonResponse({ data }, 200, req, policy);
 }

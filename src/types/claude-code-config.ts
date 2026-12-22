@@ -200,9 +200,11 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
   injectAgents?: boolean;
   /**
    * Optional Claude Code effort pinned in every generated ocx-* subagent
-   * definition. Unset inherits the parent session effort.
+   * definition. Unset inherits the parent session effort. `persistent` selects Codex Persistent
+   * on routes that support it and the top standard rung elsewhere; Claude Code has no such
+   * level, so it is written only to the proxy directive, never to the frontmatter.
    */
-  subagentEffort?: "low" | "medium" | "high" | "xhigh" | "max";
+  subagentEffort?: "low" | "medium" | "high" | "xhigh" | "max" | "persistent";
   /** Optional roster-style model forced on subagents at the next routed Claude Code launch. */
   subagentModelForce?: string;
   /** Claude-originated web-search override. Unset fields inherit the global sidecar settings. */
