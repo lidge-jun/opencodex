@@ -1,6 +1,6 @@
 /** The moment a restore or a deletion hands over to another file: nothing that arrives then is overwritten, skipped or hidden. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactUsageLedger, restoreUsageLedger, waitingRowBytes, type CompactionOptions, type CompactionStep } from "../../src/usage/ledger-compaction";
@@ -112,7 +112,8 @@ describe("the switch at the end of a restore", () => {
       writeFileSync(join(home, "other"), rows(0, 1000).replace('"r900"', '"q900"'));
       renameSync(join(home, "other"), ledger);
     };
-    await expect(restore({ pause })).rejects.toThrow("is not the restored file any more");
+    // Windows does not even let the other program replace a file that is being read.
+    await expect(restore({ pause })).rejects.toThrow(process.platform === "win32" ? "EPERM" : "is not the restored file any more");
     expect(oldFiles()).toEqual(left);
   });
 });
@@ -135,10 +136,12 @@ test("rows that a cut-off run left in an old file are reported, and print refuse
   writeFileSync(ledger, rows(0, 500));
   await compact();
   writeFileSync(ledger, rows(500, 510));
-  const open = openSync(ledger, "a");
-  const cut = at("restore-committed", () => { writeSync(open, row(510)); throw new Error("stopped"); });
+  // The replaced file has only its second name by then, which is how the late row gets there.
+  const cut = at("restore-committed", () => {
+    appendFileSync(join(usageSegmentsDir(ledger), oldFiles().find(name => name.startsWith("replaced"))!), row(510));
+    throw new Error("stopped");
+  });
   await expect(restore({ onStep: cut })).rejects.toThrow("stopped");
-  closeSync(open);
   expect(waitingRowBytes(ledger)).toBe(row(510).length);
   expect(JSON.parse(cli("--json").out)).toMatchObject({ waitingRowBytes: row(510).length });
   const refused = cli("print");
@@ -148,6 +151,14 @@ test("rows that a cut-off run left in an old file are reported, and print refuse
   expect(waitingRowBytes(ledger)).toBe(0);
   expect(cli("print").out).toBe(rows(0, 511));
 }, 60_000);
+
+test("a restore of a plain ledger removes the empty folder that a refused pass left", async () => {
+  writeFileSync(ledger, rows(0, 5));
+  mkdirSync(usageSegmentsDir(ledger));
+  expect(await restore()).toEqual({ kind: "plain" });
+  expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
+  expect(ids()).toEqual(range(5));
+});
 
 test("print keeps a row that starts with blanks and leaves only the filler out", async () => {
   writeFileSync(ledger, rows(0, 499) + "  " + row(499));

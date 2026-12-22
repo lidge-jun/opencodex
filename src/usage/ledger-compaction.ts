@@ -592,7 +592,10 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     await finish(() => run.deleteOutgoing());
   }
   const layout = readLedgerLayout(ledgerPath, { allowOverflow: true });
-  if (!layout) return { kind: "plain" };
+  if (!layout) {
+    try { rmdirSync(run.dir); } catch { /* there is none, or it holds something */ }
+    return { kind: "plain" };
+  }
   const temporary = join(run.dir, RESTORE_NAME);
   removeIfPresent(temporary);
   assertSpace(run.dir, layout.pieces.reduce((sum, piece) => sum + rowBytes(piece, layout.original), statSync(ledgerPath, { throwIfNoEntry: false })?.size ?? 0));

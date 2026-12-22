@@ -41,7 +41,11 @@ function guarded<T extends unknown[], R>(operation: string, work: (...args: T) =
       throw ERROR(operation);
     }
     const result = work(...args);
-    if (late) throw ERROR(operation);
+    if (late) {
+      // Nobody gets this handle, and on Windows an open file blocks the next run.
+      if (operation === "openSync") real.closeSync(result as number);
+      throw ERROR(operation);
+    }
     return result;
   };
 }
@@ -110,7 +114,9 @@ class World {
   appendHeld(): void {
     if (this.held === null) return;
     // Already deleted, and the last look at it is over: see the limit at the top of this file.
-    if (process.platform !== "win32" && real.fstatSync(this.held).nlink === 0) return;
+    const folder = layouts.usageSegmentsDir(this.ledger);
+    const names = real.existsSync(folder) ? real.readdirSync(folder).map(name => join(folder, name)) : [];
+    if (![this.ledger, ...names].some(path => this.holds(path))) return;
     const row = this.row();
     real.writeSync(this.held, row);
     this.written.push(row.trim());
@@ -260,7 +266,8 @@ describe.each(Object.keys(scenarios))("%s", name => {
       reached = position < outcome.operations.length;
     }
     expect(problems.slice(0, 12)).toEqual([]);
-    expect(position).toBeGreaterThan(50);
+    // Windows has no flushes of folders, so there are fewer.
+    expect(position).toBeGreaterThan(40);
   }, 600_000);
 });
 
@@ -305,7 +312,7 @@ describe.each(Object.keys(scenarios).filter(name => name.startsWith("restoring")
       }
     }
     expect(problems).toEqual([]);
-    expect(position).toBeGreaterThan(50);
+    expect(position).toBeGreaterThan(40);
     // Some states cannot be told apart without the manifest, but most of them can.
     expect(refused).toBeLessThan(position);
   }, 600_000);
@@ -323,7 +330,9 @@ test("a disk that gives no file a second name stops a restore with an explanatio
       };
       let failure: unknown;
       try { await world.restore(); } catch (error) { failure = error; } finally { before = null; }
-      expect(String(failure)).toContain("cannot give a file a second name");
+      // Windows only needs the second name when there is a file to replace.
+      if (WINDOWS && name.endsWith("no usage.jsonl exists")) expect(failure).toBeUndefined();
+      else expect(String(failure)).toContain("cannot give a file a second name");
       expect(world.seen().sort()).toEqual([...world.written].sort());
     } finally { world.remove(); }
   }
