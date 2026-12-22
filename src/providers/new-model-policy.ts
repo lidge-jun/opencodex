@@ -54,6 +54,8 @@ export interface NewModelPolicyResult {
  */
 function baselineDiffers(prior: KnownModelBaseline | undefined, next: KnownModelBaseline): boolean {
   if (!prior) return true;
+  // Settle an oversized older baseline now: left unmarked, it would absorb the next real arrival too.
+  if (next.separateLimits === true && frozenByCombinedLimit(prior, next.ids)) return true;
   const sameList = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((value, index) => value === b[index]);
   if (!sameList(prior.ids, next.ids) || !sameList(prior.removed, next.removed)) return true;

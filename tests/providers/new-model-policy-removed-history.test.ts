@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { antigravityFamilyDisabled } from "../../src/providers/antigravity-effort-families";
 import { applyNewModelPolicy, reconcileSuccessfulModelDiscoveries } from "../../src/providers/new-model-policy";
 import { validateConfigCandidate } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
@@ -80,6 +81,25 @@ describe("removed model history", () => {
     expect(config.providers.vendor!.selectedModels).toEqual(["keep"]);
     reconcile(config, [...known, "arrived", "next"]);
     expect(config.providers.vendor!.selectedModels).toEqual(["keep", "next"]);
+  });
+  test("an oversized older baseline is marked even when its roster is unchanged, so the next arrival is hidden", () => {
+    const known = list("live", 1200); const config = makeConfig(known, list("old", 801), "off", false);
+    expect(reconcile(config, known)).toBe(true);
+    expect(config.modelDiscovery!.knownModels!.vendor!.separateLimits).toBe(true);
+    expect(reconcile(config, known)).toBe(false);
+    reconcile(config, [...known, "next"]);
+    expect(config.disabledModels).toEqual(["vendor/next"]);
+  });
+  test("a family the user disabled tier by tier stays disabled when a frozen baseline is refreshed", () => {
+    const tiers = ["family-low", "family-medium", "family-high"];
+    const config = makeConfig(tiers, list("old", 2000), "off", false);
+    config.disabledModels = tiers.map(tier => `vendor/${tier}`);
+    const row = { provider: "vendor", id: "family", antigravityEffortWireModelIds: { low: tiers[0]!, medium: tiers[1]!, high: tiers[2]! } };
+    // Hidden while frozen, before anything is saved.
+    expect(antigravityFamilyDisabled(config, row, [row])).toBe(true);
+    reconcileSuccessfulModelDiscoveries({ config, models: [row], authoritativeProviders: ["vendor"], now });
+    expect(antigravityFamilyDisabled(config, row, [row])).toBe(true);
+    expect(config.modelDiscovery!.recentArrivals).toBeUndefined();
   });
   test("an older baseline under the combined limit was never frozen and follows the policy at once", () => {
     const config = makeConfig(["a"], ["b"], "off", false);
