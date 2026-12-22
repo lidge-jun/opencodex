@@ -113,7 +113,11 @@ function sameHistory(id: string, owner?: string): boolean {
 /** A reused slot cannot inherit a failed write or a schedule derived from that receipt. */
 function liveCompletion(id: string) {
   const entry = completedByAccount.get(id);
-  if (!entry || sameHistory(id, entry.historyOwner)) return entry;
+  if (!entry || id === MAIN_CODEX_ACCOUNT_ID) return entry;
+  // A failed read cannot prove a change of owner. Use the same observation
+  // for both decisions. Marker writes still require a current history match.
+  const record = readCodexAccountRecord(id);
+  if (!record || poolQuotaHistoryIdentityOf(record) === entry.historyOwner) return entry;
   completedByAccount.delete(id);
   scheduledByAccount.delete(id);
   return undefined;

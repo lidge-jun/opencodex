@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -8,6 +8,7 @@ import {
   runCodexQuotaAutoRefresh,
 } from "../../src/codex/quota-auto-refresh";
 import { clearAccountQuota, type StoredAccountQuota } from "../../src/codex/quota";
+import * as accounts from "../../src/codex/account-store";
 import { readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { loadConfig, setPersistedConfigMutationBeforeCommitForTests } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
@@ -100,6 +101,28 @@ describe("quota auto-refresh retry evidence follows the credential", () => {
       expect(saved?.lastWeeklyResetAt).toBe(same ? NOW : undefined);
     },
   );
+
+  test.each([false, true])("a transient account read after a failed completion save (replaced: %p)", async replaced => {
+    const cfg = config();
+    let sends = 0;
+    const deps = { getQuota: quota, warmAccount: async () => { sends++; } };
+    await runCodexQuotaAutoRefresh(cfg, NOW, { ...deps, persistCompleted: () => false });
+    expect(sends).toBe(1);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.lastWeeklyResetAt).toBeUndefined();
+    if (replaced) writePoolCredential("replacement");
+    const read = spyOn(accounts, "readCodexAccountRecord").mockReturnValueOnce(null);
+    try {
+      await runCodexQuotaAutoRefresh(cfg, NOW + 60_000, deps);
+      expect(read.mock.calls[0]?.[0]).toBe("pool-a");
+      expect(read.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      read.mockRestore();
+    }
+    expect(sends).toBe(replaced ? 2 : 1);
+    const saved = loadConfig().codexQuotaAutoRefresh?.["pool-a"];
+    expect(saved?.lastFiveHourResetAt).toBe(NOW);
+    expect(saved?.lastWeeklyResetAt).toBe(NOW);
+  });
 
   test("a replaced credential does not wait out its predecessor's backoff", async () => {
     const cfg = config();
