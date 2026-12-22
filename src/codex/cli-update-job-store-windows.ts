@@ -55,7 +55,7 @@
  * empirical cross-user proof.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, existsSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve, toNamespacedPath } from "node:path";
 import type { Library, Symbols } from "bun:ffi";
 import * as recoveryFfi from "bun:ffi";
@@ -918,7 +918,8 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
       async removeStaging(): Promise<void> {
         if (closed || !held || !stage) throw unsafe();
         if (stage.handle === null) {
-          if (!existsSync(stage.path)) { stage = undefined; return; }
+          try { lstatSync(stage.path); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; stage = undefined; return; }
           stage.handle = relOpen(ctx, held.dir, "stage", true, ACCESS_READ, SHARE_DIR);
         }
         await verify();

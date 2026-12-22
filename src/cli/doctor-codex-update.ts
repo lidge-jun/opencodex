@@ -1,9 +1,11 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { codexCliUpdateRecoveryBlocksAdmission } from "../codex/cli-update-recovery";
 import { windowsCodexCliChildGone } from "../codex/windows-cli-recovery";
+import { windowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 
 const LOCK = ".ocx-codex-cli-apply.lock", RECORDS = "codex-cli-update-recovery";
-const MAX_RECORDS = 256;
+const MAX_FILES = 1024;
 
 export interface CodexUpdateLeftovers {
   readonly lines: string[];
@@ -19,9 +21,15 @@ interface Probes {
   readonly platform: NodeJS.Platform;
   readonly processAlive: (pid: number) => boolean;
   readonly childGone: (pid: number, creationTime: string | null, jobName: string | null) => boolean;
+  /** Whether the records refuse an update or a setting. Null when Windows took too long to check their permissions. */
+  readonly blocks: (configDir: string) => boolean | null;
 }
 const defaults: Probes = {
   platform: process.platform,
+  blocks(configDir) {
+    const timeouts = windowsOwnerAclTimeouts(), blocks = codexCliUpdateRecoveryBlocksAdmission(configDir, true);
+    return blocks && windowsOwnerAclTimeouts() > timeouts ? null : blocks;
+  },
   processAlive(pid) {
     try { process.kill(pid, 0); return true; }
     catch (error) { return (error as NodeJS.ErrnoException).code !== "ESRCH"; }
@@ -35,48 +43,29 @@ const defaults: Probes = {
 
 const isFolder = (path: string): boolean => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
 
-/** Reads only. What an update or a setting would not accept as finished counts as open, also a write that was interrupted. */
-function openRecords(folder: string, probes: Probes): { records: OpenRecord[]; unreadable: boolean } {
+/** Reads only, and only describes: whether a record is open is decided by the check that an update and a setting use. */
+function describeRecords(folder: string, probes: Probes): { records: OpenRecord[]; unclear: boolean } {
   let names: string[];
-  try { names = readdirSync(folder); }
-  catch (error) { return { records: [], unreadable: (error as NodeJS.ErrnoException).code !== "ENOENT" }; }
-  const records: OpenRecord[] = [], active = new Set<string>();
-  const closed = new Set(names.filter(name => name.endsWith(".terminal")).map(name => name.slice(0, -9)));
-  let unreadable = names.length > 4 * MAX_RECORDS;
-  names = names.slice(0, 4 * MAX_RECORDS);
-  const read = (name: string): StoredRecord => {
-    const path = join(folder, name), stat = lstatSync(path);
-    if (!stat.isFile() || stat.size > 1024) throw new Error("record");
-    const record = JSON.parse(readFileSync(path, "utf8"));
-    if (!Number.isSafeInteger(record?.parentPid) || record.parentPid <= 0) throw new Error("record");
-    return record;
-  };
-  const add = (record: StoredRecord) => {
-    const pid = record.pgid ?? 0;
-    // Only Windows names a child before it is created. Elsewhere a child may run although the record does not say so.
-    records.push({ parentPid: record.parentPid, child: record.phase === "armed" && record.windows?.jobName === null ? "none"
-      : Number.isSafeInteger(pid) && pid > 0 && probes.childGone(pid, record.windows?.creationTime ?? null, record.windows?.jobName ?? null) ? "gone" : "unknown" });
-  };
+  try { names = readdirSync(folder).slice(0, MAX_FILES); } catch { return { records: [], unclear: true }; }
+  const records: OpenRecord[] = [], closed = new Set(names.filter(name => name.endsWith(".terminal")).map(name => name.slice(0, -9)));
+  let unclear = names.length === MAX_FILES;
   for (const name of names.filter(name => name.endsWith(".json"))) {
     const token = name.slice(0, -5);
     if (closed.has(token)) continue;
     try {
-      const record = read(name);
-      if (record.phase === "terminal") closed.add(token); else { active.add(token); add(record); }
-    } catch { unreadable = true; }
+      const path = join(folder, name), stat = lstatSync(path);
+      if (!stat.isFile() || stat.size > 1024) throw new Error("record");
+      const record = JSON.parse(readFileSync(path, "utf8")) as StoredRecord | null, pid = record?.pgid ?? 0;
+      if (!record || !Number.isSafeInteger(record.parentPid) || record.parentPid <= 0) throw new Error("record");
+      if (record.phase === "terminal") { closed.add(token); continue; }
+      // Only Windows names a child before it is created. Elsewhere a child may run although the record does not say so.
+      records.push({ parentPid: record.parentPid, child: record.phase === "armed" && record.windows?.jobName === null ? "none"
+        : Number.isSafeInteger(pid) && pid > 0 && probes.childGone(pid, record.windows?.creationTime ?? null, record.windows?.jobName ?? null) ? "gone" : "unknown" });
+    } catch { unclear = true; }
   }
-  for (const name of names.filter(name => !name.endsWith(".json") && !name.endsWith(".terminal"))) {
-    const token = name.slice(0, 36), suffix = name.slice(36);
-    if (closed.has(token) || (suffix === ".proof" && active.has(token))) continue;
-    try {
-      if (suffix !== ".pending" && suffix !== ".terminal.pending") throw new Error("record");
-      const record = read(name);
-      // The finished state was written, only not published, and its writer has ended: that is accepted as finished.
-      if (record.phase === "terminal" && !probes.processAlive(record.parentPid)) continue;
-      add(record);
-    } catch { unreadable = true; }
-  }
-  return { records, unreadable };
+  // A write that was interrupted, or a file that no update writes.
+  if (names.some(name => !/\.(?:json|terminal|proof)$/.test(name) && !closed.has(name.slice(0, 36)))) unclear = true;
+  return { records, unclear };
 }
 
 /** The npm folders a selected Codex command can belong to: next to it on Windows, one level up elsewhere. */
@@ -112,14 +101,15 @@ function removal(path: string, platform: NodeJS.Platform): string {
  */
 export function checkCodexUpdateLeftovers(configDir: string, commands: readonly (string | null | undefined)[], probes: Probes = defaults): CodexUpdateLeftovers | null {
   const folder = join(configDir, RECORDS), locks = lockFolders([...commands, storedCommand(configDir)], probes.platform);
-  const { records, unreadable } = openRecords(folder, probes);
-  const open = records.length > 0 || unreadable;
+  const blocks = probes.blocks(configDir);
+  const { records, unclear } = blocks === false ? { records: [], unclear: false } : describeRecords(folder, probes);
+  const open = blocks ?? (records.length > 0 || unclear);
   if (locks.length === 0 && !open) return null;
   const lines: string[] = [];
   for (const lock of locks) lines.push("  !!  A Codex update left its lock, so the next update is refused: " + lock);
   if (open) lines.push("  !!  A Codex update has an open record, so Codex settings and updates can be refused: " + folder);
   const parents = [...new Set(records.map(record => record.parentPid))].filter(pid => probes.processAlive(pid));
-  const child = records.some(record => record.child === "unknown") || unreadable;
+  const child = open && (records.length === 0 || unclear || records.some(record => record.child === "unknown"));
   lines.push(child ? "      A process of that update may still be running."
     : records.length > 0 ? "      No process of that update is running."
       : "      It is not recorded whether that update is still running.");
