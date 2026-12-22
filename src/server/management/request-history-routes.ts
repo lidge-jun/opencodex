@@ -19,6 +19,7 @@ import {
 import { InvalidCursorError } from "../../routing/history/cursor";
 import { requestLogEntryFromPersistedUsage } from "../request-log";
 import { publicLogUsage, requestLogDto } from "./shared";
+import { historyResponse } from "./history-response";
 import { jsonResponse } from "../auth-cors";
 import type { ManagementContext } from "./context";
 import type { PersistedUsageEntry } from "../../usage/log";
@@ -43,8 +44,12 @@ function finalAttemptTarget(entry: PersistedUsageEntry): { provider: string; mod
 }
 
 export async function handleRequestHistoryRoutes(ctx: ManagementContext): Promise<Response | null> {
+  if (!ctx.url.pathname.startsWith("/api/request-history")) return null;
+  return historyResponse(ready => readRequestHistory(ctx, ready), ctx.req, ctx.config);
+}
+
+async function readRequestHistory(ctx: ManagementContext, ready: () => Promise<void>): Promise<Response | null> {
   const { url, req, config } = ctx;
-  if (!url.pathname.startsWith("/api/request-history")) return null;
 
   if (url.pathname === "/api/request-history" && req.method === "GET") {
     const statusRaw = parseQueryInt(url.searchParams.get("status"));
@@ -89,6 +94,7 @@ export async function handleRequestHistoryRoutes(ctx: ManagementContext): Promis
     }
     const cursor = url.searchParams.get("cursor");
     try {
+      await ready();
       const page = await queryRequestHistory({
         provider: url.searchParams.get("provider")?.trim() || undefined,
         model: url.searchParams.get("model")?.trim() || undefined,
@@ -143,6 +149,7 @@ export async function handleRequestHistoryRoutes(ctx: ManagementContext): Promis
       if (!requestId || requestId.includes("/")) {
         return jsonResponse({ error: { code: "not_found", message: "unknown request" } }, 404, req, config);
       }
+      await ready();
       const entry = await requestHistoryRowById(requestId);
       if (!entry) {
         return jsonResponse({ error: { code: "not_found", message: "unknown request" } }, 404, req, config);
@@ -188,6 +195,7 @@ export async function handleRequestHistoryRoutes(ctx: ManagementContext): Promis
     if (!requestId || requestId.includes("/")) {
       return jsonResponse({ error: { code: "not_found", message: "unknown request" } }, 404, req, config);
     }
+    await ready();
     const entry = await requestHistoryRowById(requestId);
     if (!entry) {
       return jsonResponse({ error: { code: "not_found", message: "unknown request" } }, 404, req, config);

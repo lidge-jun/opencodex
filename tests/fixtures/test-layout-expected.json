@@ -920,6 +920,7 @@
   "request-evidence.test.ts": "usage",
   "request-history-index.test.ts": "usage",
   "request-history-integrity.test.ts": "usage",
+  "request-history-storage.test.ts": "usage",
   "request-log-anthropic-account-tag.test.ts": "usage",
   "request-log-attempt-identity.test.ts": "usage",
   "request-log-conversation.test.ts": "usage",

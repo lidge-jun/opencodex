@@ -13,22 +13,25 @@
  * this thread swaps it in once complete. Async readers wait for it; the
  * routing-time sync entry never waits and throws `RequestHistoryIndexBusyError`.
  * Full integrity scans run on that worker at open and periodically while in
- * use, never synchronously on the serving thread (#7966).
+ * use, never synchronously on the serving thread (#7966). An index far behind
+ * its ledger catches up on the same worker.
+ *
+ * The index holds no ledger lines, only where they are: list, detail and
+ * analytics reads fetch their rows from the ledger (`withRequestHistoryEntries`).
  */
 
 import { Database } from "bun:sqlite";
-import { logConversationLookupKeys } from "../../usage/log-conversation-id";
-import { existsSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { getConfigDir } from "../../config";
 import { recordOwnedConfigPath } from "../../lib/config-ownership";
 import {
   currentUsageLogRevision,
-  encodePersistedRequestedModel,
   normalizeUsageEntryForTest,
   usageLogPath,
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "../../usage/log";
+import { readUsageLedgerLines, usageLedgerLineHash, UsageLedgerSpanError } from "../../usage/ledger-lines";
 import {
   HISTORY_DDL,
   HISTORY_META_KEYS,
@@ -49,10 +52,23 @@ import {
   resetAndCreateSchema,
   setMeta,
 } from "./ingest";
-import { buildFilePath, removeBuildFiles } from "./build-file";
+import { buildFilePath, removeAbandonedBuilds, removeBuildFiles } from "./build-file";
 import { RebuildWorkerJob } from "./rebuild-job";
 import { RequestHistoryIntegrityMonitor, type RequestHistoryIntegrityOptions } from "./integrity";
 import { isHistoryIndexCorruption } from "./sqlite-errors";
+import {
+  buildSpaceShortage,
+  formatBytes,
+  HISTORY_INDEX_UNUSED_DAYS,
+  inspectHistoryFile,
+  keptHistoryFilePath,
+  ledgerCoversIndex,
+  readHistoryFileState,
+  removeHistoryFile,
+  setHistoryFileAside,
+  utcDay,
+} from "./index-files";
+import { ROW_LOCATION_COLUMNS, selectHistoryPage, type HistoryRowLocation, type RequestHistoryFilters } from "./query-sql";
 
 export {
   REQUEST_HISTORY_INSERT_BATCH,
@@ -71,20 +87,7 @@ export interface RequestHistoryIndexMeta {
   lastError: string | null;
 }
 
-export interface RequestHistoryFilters {
-  provider?: string;
-  model?: string;
-  requestedModel?: string;
-  status?: number;
-  conversationId?: string;
-  surface?: string;
-  inboundProtocol?: string;
-  apiKeyId?: string;
-  profileId?: string;
-  fallback?: boolean;
-  from?: number;
-  to?: number;
-}
+export type { RequestHistoryFilters } from "./query-sql";
 
 export interface RequestHistoryPage {
   rows: PersistedUsageEntry[];
@@ -98,6 +101,10 @@ export const REQUEST_HISTORY_DEFAULT_PAGE_SIZE = 50;
 // Ledgers at least this large rebuild on the worker; smaller ones rebuild
 // inline, where a worker spawn would cost more than the ingest.
 export const REQUEST_HISTORY_WORKER_REBUILD_MIN_BYTES = 1024 * 1024;
+// Blocking the event loop is only acceptable for this much ledger. A larger rebuild that cannot
+// run on the worker leaves history unavailable, and a larger lag catches up on the worker.
+const INLINE_REBUILD_MAX_BYTES = 64 * 1024 * 1024;
+export const REQUEST_HISTORY_INLINE_TAIL_MAX_BYTES = 8 * 1024 * 1024;
 // A worker build that failed for any reason but a replaced ledger is not
 // retried by routing-time reads for this long, so a persistent failure (disk
 // full, unreadable ledger) cannot spawn a worker on every routing decision.
@@ -124,13 +131,22 @@ export class RequestHistoryIndexClosedError extends Error {
   }
 }
 
+/** The ledger kept changing under recorded rows, so no trustworthy answer exists right now. */
+export class RequestHistoryRowsUnavailableError extends Error {
+  readonly code = "request_history_unavailable";
+  constructor() {
+    super("request history rows changed in the ledger while they were read");
+    this.name = "RequestHistoryRowsUnavailableError";
+  }
+}
+
 interface WorkerRebuild {
   readonly job: RebuildJob;
   readonly promise: Promise<void>;
 }
 
 /** The part of a rebuild worker job the indexer drives; tests substitute a failing one. */
-type RebuildJob = Pick<RebuildWorkerJob, "build" | "dispose" | "afterExit">;
+type RebuildJob = Pick<RebuildWorkerJob, "build" | "dispose" | "afterExit"> & Partial<Pick<RebuildWorkerJob, "append" | "progress">>;
 let createRebuildJob: () => RebuildJob = () => new RebuildWorkerJob();
 
 /** Test seam: replace the worker job factory; `undefined` restores the real worker. */
@@ -150,6 +166,8 @@ class IntegrityHandedOff {
 
 let db: Database | null = null;
 let dbPath = "";
+/** The file `db` opened. Another process, such as `ocx logs rebuild-index`, may put a new one in its place. */
+let dbFile: string | null = null;
 let openPromise: Promise<RequestHistoryIndexMeta> | null = null;
 let manualRebuild: Promise<RequestHistoryIndexMeta> | null = null;
 let workerRebuild: WorkerRebuild | null = null;
@@ -162,6 +180,14 @@ let indexLifetime = 0;
 let integrity = new RequestHistoryIntegrityMonitor();
 let integrityDrain: Promise<void> | null = null;
 let corruptHandle: Database | null = null;
+/** The handle whose recorded rows no longer match the ledger, and when that was last found. */
+let movedHandle: Database | null = null;
+let movedAt = Number.NEGATIVE_INFINITY;
+let inlineTailMaxBytes = REQUEST_HISTORY_INLINE_TAIL_MAX_BYTES;
+/** An append that ended at an unterminated line; repeating it for the same file would not advance. */
+let finishedAppend: { fromOffset: number; size: number } | null = null;
+let notedRead: { handle: Database; day: number } | null = null;
+const keptFilesLogged = new Set<string>();
 let validatedBuildPath: string | null = null;
 
 /** Test seam: replace integrity scheduling without leaving a scanner on an old file. */
@@ -192,6 +218,11 @@ export function setRequestHistoryWorkerRebuildMinBytesForTests(bytes: number | u
   workerRebuildMinBytes = bytes ?? REQUEST_HISTORY_WORKER_REBUILD_MIN_BYTES;
 }
 
+/** Test seam: the largest lag indexed on the serving thread; `undefined` restores the default. */
+export function setRequestHistoryInlineTailMaxBytesForTests(bytes: number | undefined): void {
+  inlineTailMaxBytes = bytes ?? REQUEST_HISTORY_INLINE_TAIL_MAX_BYTES;
+}
+
 /** Test seam: how many worker rebuilds one async refresh waits for; `undefined` restores the default. */
 export function setRequestHistoryAsyncRefreshBuildsForTests(builds: number | undefined): void {
   maxAsyncRefreshBuilds = builds ?? MAX_ASYNC_REFRESH_BUILDS;
@@ -200,7 +231,8 @@ export function setRequestHistoryAsyncRefreshBuildsForTests(builds: number | und
 function indexDbPath(): string {
   const dir = getConfigDir();
   const path = historyIndexPath(dir);
-  recordOwnedConfigPath(dir, path);
+  // macOS's SQLite keeps the WAL side files after the last close, so uninstall has to know them.
+  for (const suffix of ["", "-wal", "-shm"]) recordOwnedConfigPath(dir, path + suffix);
   return path;
 }
 
@@ -279,22 +311,63 @@ function destroyAndRecreate(path: string, reason: string): Database {
   resetAndCreateSchema(fresh);
   setMeta(fresh, HISTORY_META_KEYS.lastError, reason);
   db = fresh;
+  dbFile = fileIdentity(path);
   corruptHandle = null;
+  movedHandle = null;
   validatedBuildPath = null;
   return fresh;
+}
+
+function storedSchemaVersion(handle: Database): string | null {
+  const table = handle.query("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'schema_meta'").get();
+  return table ? metaValue(handle, HISTORY_META_KEYS.schemaVersion) : null;
+}
+
+/**
+ * Make room for the current format. The old file is removed when the ledger still holds all of its
+ * rows and is otherwise kept under another name. A file another process has open is not touched.
+ */
+function retireOldFormat(handle: Database, schemaVersion: string | null): void {
+  prepareIndexReplacement();
+  const state = readHistoryFileState(handle);
+  try { handle.close(); } catch { /* already closed */ }
+  if (db === handle) db = null;
+  const removable = ledgerCoversIndex(state, sourceIdentity());
+  const target = removable ? null : keptHistoryFilePath(dbPath, schemaVersion);
+  if (target) recordOwnedConfigPath(getConfigDir(), target);
+  const outcome = target ? setHistoryFileAside(dbPath, target) : removeHistoryFile(dbPath);
+  if (outcome.kind === "in-use") {
+    throw new RequestHistoryIndexBusyError("the request-history index of another OpenCodex version is still open in another process");
+  }
+  console.log(target
+    ? `[request-history] kept the old index (format ${schemaVersion ?? "unknown"}, ${formatBytes(outcome.bytes)}) as ${target}: usage.jsonl no longer holds everything it was built from`
+    : `[request-history] removed the old index (format ${schemaVersion ?? "unknown"}), freed ${formatBytes(outcome.bytes)}`);
+}
+
+function fileIdentity(path: string): string | null {
+  const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat ? `${stat.dev}:${stat.ino}` : null;
 }
 
 function openIndexDb(): Database {
   if (integrityDrain) throw new IntegrityHandedOff(integrityDrain);
   const path = indexDbPath();
+  if (db && dbFile !== fileIdentity(dbPath)) {
+    // SQLite answers every further read of a replaced file with an I/O error.
+    prepareIndexReplacement();
+    try { db.close(); } catch { /* already unusable */ }
+    db = null;
+  }
   if (db) return db;
   let handle: Database | undefined;
   try {
     handle = new Database(path, { create: true });
     handle.exec("PRAGMA journal_mode = WAL");
     handle.exec("PRAGMA busy_timeout = 5000");
-    handle.exec(HISTORY_DDL);
-    if (metaValue(handle, HISTORY_META_KEYS.schemaVersion) === null) {
+    // A file of another format is replaced below. Running this format's DDL on it first could
+    // build an index over all of its rows on the serving thread.
+    if (storedSchemaVersion(handle) === null) {
+      handle.exec(HISTORY_DDL);
       // Fresh database: record the schema version so the next refresh treats
       // it as current instead of destroying the file we just created.
       setMeta(handle, HISTORY_META_KEYS.schemaVersion, HISTORY_SCHEMA_VERSION);
@@ -314,6 +387,7 @@ function openIndexDb(): Database {
   }
   dbPath = path;
   db = handle;
+  dbFile = fileIdentity(path);
   if (validatedBuildPath === path) {
     integrity.acceptRebuilt(handle, path);
     validatedBuildPath = null;
@@ -329,12 +403,17 @@ function ensureSchemaAndIdentity(dbHandle: Database): "ready" | "rebuilt" {
     }
     const storedVersion = metaValue(dbHandle, HISTORY_META_KEYS.schemaVersion);
     if (storedVersion !== String(HISTORY_SCHEMA_VERSION)) {
+      retireOldFormat(dbHandle, storedVersion);
       destroyAndRecreate(dbPath, `schema version ${storedVersion ?? "missing"} -> ${HISTORY_SCHEMA_VERSION}`);
       return "rebuilt";
     }
     const revision = sourceIdentity();
     if (!sourceIdentityMatches(dbHandle, revision)) {
       destroyAndRecreate(dbPath, "source identity changed; index rebuilt");
+      return "rebuilt";
+    }
+    if (movedHandle === dbHandle) {
+      destroyAndRecreate(dbPath, "ledger rows moved; index rebuilt");
       return "rebuilt";
     }
     const check = integrity.inspect(dbHandle, dbPath);
@@ -384,15 +463,16 @@ function fullRebuild(dbHandle: Database, reason: string): void {
   corruptHandle = null;
 }
 
-/**
- * Start a worker rebuild of `revision`, or return null when no worker can be
- * spawned (the caller then rebuilds inline, as before #6990).
- */
 function workerCoolingDown(): boolean {
   return workerFailure !== null && Date.now() - workerFailure.at < WORKER_FAILURE_COOLDOWN_MS;
 }
 
-function startWorkerRebuild(reason: string, revision: UsageLogRevision): WorkerRebuild | null {
+/** Run one job on a new worker and publish its outcome through `workerRebuild`. */
+function startWorkerJob(
+  run: (job: RebuildJob) => Promise<unknown>,
+  publish: () => void,
+  cleanup: () => void,
+): WorkerRebuild | null {
   let job: RebuildJob;
   try {
     job = createRebuildJob();
@@ -400,13 +480,11 @@ function startWorkerRebuild(reason: string, revision: UsageLogRevision): WorkerR
     return null;
   }
   const lifetime = indexLifetime;
-  const indexPath = dbPath || indexDbPath();
-  const buildPath = buildFilePath(indexPath, process.pid, ++buildSequence);
   const rebuild: { job: RebuildJob; promise: Promise<void> } = { job, promise: Promise.resolve() };
-  rebuild.promise = job.build(indexPath, buildPath, reason, revision)
+  rebuild.promise = run(job)
     .then(() => {
       if (lifetime !== indexLifetime) throw new RequestHistoryIndexClosedError();
-      installBuild(buildPath, indexPath);
+      publish();
       workerFailure = null;
     })
     .catch((error: unknown) => {
@@ -418,12 +496,45 @@ function startWorkerRebuild(reason: string, revision: UsageLogRevision): WorkerR
     })
     .finally(() => {
       if (workerRebuild === rebuild) workerRebuild = null;
-      void job.afterExit(() => removeBuildFiles(buildPath));
+      void job.afterExit(cleanup);
     });
   // A rebuild started by the routing-time entry has no awaiting reader.
   rebuild.promise.catch(() => undefined);
   workerRebuild = rebuild;
   return rebuild;
+}
+
+function startWorkerRebuild(reason: string, revision: UsageLogRevision): WorkerRebuild | null {
+  const indexPath = dbPath || indexDbPath();
+  const buildPath = buildFilePath(indexPath, process.pid, ++buildSequence);
+  return startWorkerJob(
+    job => job.build(indexPath, buildPath, reason, revision),
+    () => installBuild(buildPath, indexPath),
+    () => removeBuildFiles(buildPath),
+  );
+}
+
+/** Index the rows after `fromOffset` into the published file without blocking its readers. */
+function startWorkerAppend(fromOffset: number, revision: UsageLogRevision): WorkerRebuild | null {
+  const indexPath = dbPath;
+  return startWorkerJob(
+    job => job.append ? job.append(indexPath, fromOffset, revision) : Promise.reject(new Error("worker cannot append")),
+    () => { finishedAppend = { fromOffset, size: Number(revision.size) }; },
+    () => undefined,
+  );
+}
+
+function recentWorkerFailure(): RequestHistoryIndexBusyError {
+  if (!workerFailure) return new RequestHistoryIndexBusyError("request-history index worker is unavailable");
+  const { error } = workerFailure;
+  const cause = error instanceof Error ? error.message : String(error);
+  return new RequestHistoryIndexBusyError(`request-history index rebuild failed recently: ${cause}`);
+}
+
+/** How far the running background build has read, or null when none runs or none reported yet. */
+export function requestHistoryBuildProgress(): { bytesRead: number; bytesTotal: number } | null {
+  if (!workerRebuild) return null;
+  return workerRebuild.job.progress ?? { bytesRead: 0, bytesTotal: Number(sourceIdentity()?.size ?? 0) };
 }
 
 /** Swap a complete worker build in for the current index file. */
@@ -441,8 +552,7 @@ function installBuild(buildPath: string, indexPath: string): void {
 
 /**
  * Who is refreshing. Routing-time reads never rebuild a large ledger inline;
- * async readers do once the worker has just failed, which is the pre-#6990
- * behaviour and better than leaving history unavailable.
+ * async readers do once the worker has just failed, up to `INLINE_REBUILD_MAX_BYTES`.
  */
 type RefreshCaller = "routing" | "reader";
 
@@ -451,18 +561,45 @@ function rebuildFromLedger(handle: Database, reason: string, caller: RefreshCall
   prepareIndexReplacement();
   const revision = sourceIdentity();
   if (revision !== null && Number(revision.size) >= workerRebuildMinBytes) {
+    const shortage = buildSpaceShortage(dbPath, Number(revision.size));
+    if (shortage) throw new RequestHistoryIndexBusyError(shortage);
     if (workerCoolingDown()) {
-      if (caller === "routing") {
-        const error = workerFailure!.error;
-        const cause = error instanceof Error ? error.message : String(error);
-        throw new RequestHistoryIndexBusyError(`request-history index rebuild failed recently: ${cause}`);
-      }
+      if (caller === "routing") throw recentWorkerFailure();
     } else {
       const rebuild = startWorkerRebuild(reason, revision);
       if (rebuild) throw new RebuildHandedOff(rebuild);
     }
+    if (Number(revision.size) > INLINE_REBUILD_MAX_BYTES) throw recentWorkerFailure();
   }
   fullRebuild(handle, reason);
+}
+
+/** Hand a large lag to the worker. Returns when the caller should index it inline instead. */
+function catchUpOnWorker(revision: UsageLogRevision, fromOffset: number, caller: RefreshCaller): void {
+  const size = Number(revision.size);
+  if (size - fromOffset <= inlineTailMaxBytes) return;
+  // What the last append left behind is one unterminated line; the inline path remembers it.
+  if (finishedAppend?.fromOffset === fromOffset && finishedAppend.size === size) return;
+  if (workerCoolingDown()) {
+    if (caller === "routing") throw recentWorkerFailure();
+  } else {
+    const append = startWorkerAppend(fromOffset, revision);
+    if (append) throw new RebuildHandedOff(append);
+  }
+  if (size - fromOffset > INLINE_REBUILD_MAX_BYTES) throw recentWorkerFailure();
+}
+
+/** Record the day of a read, once a day, so an index nobody uses can be recognized. */
+function noteRead(handle: Database): void {
+  const day = utcDay(Date.now());
+  if (notedRead?.handle === handle && notedRead.day === day) return;
+  try {
+    if (metaValue(handle, HISTORY_META_KEYS.lastReadDay) !== String(day)) setMeta(handle, HISTORY_META_KEYS.lastReadDay, day);
+    notedRead = { handle, day };
+  } catch (error) {
+    // A busy file only postpones the note; damage belongs to the caller's repair path.
+    if (isHistoryIndexCorruption(error)) throw error;
+  }
 }
 
 function refreshOnceLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
@@ -488,6 +625,7 @@ function refreshOnceLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
     return metaFor(handle);
   }
   if (tailNextOffset < Number(revision.size)) {
+    catchUpOnWorker(revision, tailNextOffset, caller);
     const inserted = ingestSourceTail(handle, revision.path, tailNextOffset);
     // A clean tail ingest proves the index is healthy: clear any earlier
     // rebuild marker so status readers can distinguish rebuilds from tails.
@@ -498,7 +636,9 @@ function refreshOnceLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
 
 function refreshLockedSync(caller: RefreshCaller): RequestHistoryIndexMeta {
   try {
-    return refreshOnceLockedSync(caller);
+    const meta = refreshOnceLockedSync(caller);
+    if (db) noteRead(db);
+    return meta;
   } catch (error) {
     // Metadata reads and incremental writes can encounter damage even between
     // scheduled checks. Operational failures (busy, locked, I/O, full) propagate.
@@ -580,6 +720,10 @@ export function closeRequestHistoryIndex(): void {
   indexLifetime += 1;
   stopIntegrityScan();
   corruptHandle = null;
+  movedHandle = null;
+  movedAt = Number.NEGATIVE_INFINITY;
+  finishedAppend = null;
+  notedRead = null;
   validatedBuildPath = null;
   const rebuild = workerRebuild;
   workerRebuild = null;
@@ -592,6 +736,42 @@ export function closeRequestHistoryIndex(): void {
   }
   openPromise = null;
   manualRebuild = null;
+}
+
+export type RequestHistoryMaintenanceOutcome = "absent" | "kept" | "removed" | "busy";
+
+/**
+ * The Home's own upkeep of the index file: remove one in an old format, or one nobody has read for
+ * `HISTORY_INDEX_UNUSED_DAYS`, while the ledger still holds everything in it. Never called for a
+ * request. "busy" means it is worth trying again soon.
+ */
+export function maintainRequestHistoryIndex(nowMs = Date.now()): RequestHistoryMaintenanceOutcome {
+  const path = historyIndexPath(getConfigDir());
+  if (workerRebuild || manualRebuild || openPromise || integrityDrain) return "busy";
+  removeAbandonedBuilds(path);
+  if (!existsSync(path)) return "absent";
+  const state = inspectHistoryFile(path);
+  if (!state) return "kept";
+  const oldFormat = state.schemaVersion !== String(HISTORY_SCHEMA_VERSION);
+  const unusedDays = utcDay(nowMs) - state.lastUsedDay;
+  // An empty current file has nothing to free.
+  if (!oldFormat && (unusedDays < HISTORY_INDEX_UNUSED_DAYS || state.indexedOffset === 0)) return "kept";
+  const what = oldFormat ? `old index (format ${state.schemaVersion ?? "unknown"})` : `index, unused for ${unusedDays} days`;
+  if (!ledgerCoversIndex(state, sourceIdentity())) {
+    if (!keptFilesLogged.has(path)) {
+      keptFilesLogged.add(path);
+      console.log(`[request-history] kept the ${what}: usage.jsonl no longer holds everything it was built from`);
+    }
+    return "kept";
+  }
+  if (db && dbPath === path) {
+    if (stopIntegrityScan()) return "busy";
+    closeRequestHistoryIndex();
+  }
+  const outcome = removeHistoryFile(path);
+  if (outcome.kind === "in-use") return "busy";
+  console.log(`[request-history] removed the ${what}, freed ${formatBytes(outcome.bytes)}; it is rebuilt when request history is next used`);
+  return "removed";
 }
 
 /** Force a full rebuild from the canonical ledger (CLI / tests). */
@@ -633,58 +813,6 @@ async function rebuildManually(lifetime: number): Promise<RequestHistoryIndexMet
   return metaFor(handle);
 }
 
-type HistoryQueryRow = {
-  row_json: string;
-  timestamp?: number;
-  request_id?: string;
-};
-
-function queryRows(
-  handle: Database,
-  filters: RequestHistoryFilters,
-  cursor: HistoryCursor | null,
-  limit: number,
-): { rows: Array<HistoryQueryRow>; fetched: number } {
-  const where: string[] = [];
-  const values: Array<string | number> = [];
-  const add = (clause: string, value: string | number) => {
-    where.push(clause);
-    values.push(value);
-  };
-  if (filters.provider !== undefined) add("provider = ?", filters.provider);
-  if (filters.model !== undefined) add("model = ?", filters.model);
-  // Rows store the bounded encoded form, so the lookup value must be encoded the
-  // same way — short selectors encode to themselves and still match verbatim.
-  if (filters.requestedModel !== undefined) add("requested_model = ?", encodePersistedRequestedModel(filters.requestedModel));
-  if (filters.status !== undefined) add("status = ?", filters.status);
-  if (filters.surface !== undefined) add("surface = ?", filters.surface);
-  if (filters.inboundProtocol !== undefined) add("inbound_protocol = ?", filters.inboundProtocol);
-  if (filters.apiKeyId !== undefined) add("api_key_id = ?", filters.apiKeyId);
-  if (filters.profileId !== undefined) add("profile_id = ?", filters.profileId);
-  if (filters.fallback !== undefined) add("fallback = ?", filters.fallback ? 1 : 0);
-  if (filters.from !== undefined) add("timestamp >= ?", filters.from);
-  if (filters.to !== undefined) add("timestamp <= ?", filters.to);
-  if (cursor) {
-    where.push("(timestamp < ? OR (timestamp = ? AND request_id < ?))");
-    values.push(cursor.t, cursor.t, cursor.i);
-  }
-  const whereSql = where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "";
-  let select = `SELECT row_json, timestamp, request_id FROM requests${whereSql}`;
-  let parameters = values;
-  if (filters.conversationId !== undefined) {
-    const keys = [...new Set(logConversationLookupKeys(filters.conversationId))];
-    if (keys.length === 0) return { rows: [], fetched: 0 };
-    // Each equality branch can walk the conversation/time index in page order. SQLite merges
-    // the disjoint streams under one cursor and limit instead of sorting a large IN selection.
-    const branch = select + (where.length ? " AND" : " WHERE") + " conversation_id = ?";
-    select = keys.map(() => branch).join(" UNION ALL ");
-    parameters = keys.flatMap(key => [...values, key]);
-  }
-  const rows = handle.query(`${select} ORDER BY timestamp DESC, request_id DESC LIMIT ?`)
-    .all(...parameters, limit + 1) as Array<HistoryQueryRow>;
-  return { rows, fetched: rows.length };
-}
-
 function requireDb(): Database {
   const handle = db;
   if (!handle) throw new Error("request-history index is not open");
@@ -714,17 +842,56 @@ export async function withRequestHistoryRead<T>(read: (handle: Database, meta: R
   }
 }
 
-function hydrateRow(row: HistoryQueryRow | undefined): PersistedUsageEntry | null {
-  if (!row) return null;
-  try {
-    const parsed = JSON.parse(row.row_json) as PersistedUsageEntry;
-    if (parsed && typeof parsed === "object" && typeof parsed.requestId === "string") {
-      return normalizeUsageEntryForTest(parsed);
+/** What one read selected, and how it folds the ledger rows it asked for. */
+export interface HistoryEntrySelection<T> {
+  rows: readonly HistoryRowLocation[];
+  /** Receives each row as written, in ledger order, with its position in `rows`. */
+  onEntry(entry: PersistedUsageEntry, index: number): void;
+  finish(): T;
+}
+
+/**
+ * Select rows in the index, then read them from the ledger. A row is accepted only when its line
+ * is still the one that was indexed. If the ledger moved under the index, the index is rebuilt
+ * once; a second mismatch reports the history as unavailable instead of guessing.
+ */
+export async function withRequestHistoryEntries<T>(
+  select: (handle: Database, meta: RequestHistoryIndexMeta) => HistoryEntrySelection<T>,
+): Promise<T> {
+  for (let attempt = 0; ; attempt++) {
+    const { selection, source, handle } = await withRequestHistoryRead((handle, meta) => ({
+      selection: select(handle, meta), source: readHistoryFileState(handle).source, handle,
+    }));
+    try {
+      await readUsageLedgerLines(
+        source,
+        selection.rows.map(row => ({ offset: row.byte_offset, length: row.byte_length })),
+        (line, index) => {
+          const row = selection.rows[index]!;
+          if (usageLedgerLineHash(line) !== row.line_hash) {
+            throw new UsageLedgerSpanError("a recorded row was rewritten");
+          }
+          let entry: PersistedUsageEntry | null = null;
+          try { entry = JSON.parse(line.toString("utf-8")) as PersistedUsageEntry; } catch { /* reported below */ }
+          if (entry?.requestId !== row.request_id) {
+            throw new UsageLedgerSpanError("a recorded row holds another request");
+          }
+          selection.onEntry(entry, index);
+        },
+      );
+      return selection.finish();
+    } catch (error) {
+      if (!(error instanceof UsageLedgerSpanError)) throw error;
+      if (attempt > 0 || Date.now() - movedAt < WORKER_FAILURE_COOLDOWN_MS) {
+        throw new RequestHistoryRowsUnavailableError();
+      }
+      // A replaced ledger is noticed by the next refresh anyway; this covers an in-place rewrite.
+      if (db === handle && sourceIdentityMatches(handle, sourceIdentity())) {
+        movedHandle = handle;
+        movedAt = Date.now();
+      }
     }
-  } catch {
-    /* defensive: a damaged row is skipped, canonical ledger unaffected */
   }
-  return null;
 }
 
 export async function queryRequestHistory(
@@ -740,29 +907,37 @@ export async function queryRequestHistory(
     Math.max(1, Math.trunc(pageSize ?? REQUEST_HISTORY_DEFAULT_PAGE_SIZE)),
     REQUEST_HISTORY_MAX_PAGE_SIZE,
   );
-  const { rows, fetched, meta } = await withRequestHistoryRead((handle, meta) => ({
-    ...queryRows(handle, filters, cursor, limit), meta,
-  }));
-  const hasMore = fetched > limit;
-  const pageRows = rows.slice(0, limit);
-  const entries: PersistedUsageEntry[] = [];
-  for (const row of pageRows) {
-    const entry = hydrateRow(row);
-    if (entry) entries.push(entry);
-  }
-  let nextCursor: string | undefined;
-  if (hasMore && pageRows.length > 0) {
-    const last = pageRows[pageRows.length - 1]!;
-    nextCursor = encodeHistoryCursor({ t: last.timestamp!, i: last.request_id! });
-  }
-  return { rows: entries, ...(nextCursor ? { nextCursor } : {}), hasMore, meta };
+  return withRequestHistoryEntries((handle, meta) => {
+    const selected = selectHistoryPage(handle, filters, cursor, limit + 1);
+    const hasMore = selected.length > limit;
+    const rows = selected.slice(0, limit);
+    const entries: PersistedUsageEntry[] = [];
+    const last = rows.at(-1);
+    return {
+      rows,
+      onEntry: (entry, index) => { entries[index] = normalizeUsageEntryForTest(entry); },
+      finish: () => ({
+        rows: entries,
+        ...(hasMore && last ? { nextCursor: encodeHistoryCursor({ t: last.timestamp, i: last.request_id }) } : {}),
+        hasMore,
+        meta,
+      }),
+    };
+  });
 }
 
 export async function requestHistoryRowById(requestId: string): Promise<PersistedUsageEntry | null> {
-  const row = await withRequestHistoryRead(handle => handle.query("SELECT row_json FROM requests WHERE request_id = ?").get(requestId) as
-    | { row_json: string }
-    | undefined);
-  return hydrateRow(row);
+  return withRequestHistoryEntries(handle => {
+    const row = handle.query<HistoryRowLocation, [string]>(
+      `SELECT ${ROW_LOCATION_COLUMNS} FROM history_rows WHERE request_id = ?`,
+    ).get(requestId);
+    let found: PersistedUsageEntry | null = null;
+    return {
+      rows: row ? [row] : [],
+      onEntry: entry => { found = normalizeUsageEntryForTest(entry); },
+      finish: () => found,
+    };
+  });
 }
 
 export async function requestHistoryIndexStatus(): Promise<RequestHistoryIndexMeta> {
