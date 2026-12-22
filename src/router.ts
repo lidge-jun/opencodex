@@ -261,7 +261,8 @@ function decodeColdRosterFallback(provName: string, prov: OcxProviderConfig, dec
   }
   const displayNames = Object.keys(prov.modelDisplayNames ?? {});
   const named = decodeRoutedModelId(decoded, displayNames);
-  if (named !== decoded || displayNames.includes(decoded)) return named;
+  // As above, a claim by several names is not guessed and ends the fallback.
+  if (displayNames.some(id => id === decoded || encodeRoutedModelId(id) === decoded)) return named;
   const remembered = coldRosterIds(provName, prov);
   // The whole selector can be the native id (orcarouter/auto), as in the live lookup above.
   return remembered.includes(selector) ? selector : decodeRoutedModelId(decoded, remembered);

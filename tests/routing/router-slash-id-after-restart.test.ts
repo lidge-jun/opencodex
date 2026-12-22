@@ -206,6 +206,13 @@ describe("remembered ids are only a last resort for decoding", () => {
     expect(routeModel(cfg, "gpt-5.5")).toMatchObject({ providerName: PROVIDER, modelId: ENCODED });
   });
 
+  test("two display names with one display form end the lookup, also when the last list has just one of them", () => {
+    save(PROVIDER, URL_A, ["a/b-c"]);
+    restart();
+    expect(routed(config(), "a-b-c")).toBe("a/b-c");
+    expect(routed(config({ modelDisplayNames: { "a/b-c": "One", "a-b/c": "Two" } }), "a-b-c")).toBe("a-b-c");
+  });
+
   test("two real ids with one display form are not guessed, and the request still goes out", () => {
     save(PROVIDER, URL_A, [NEW_ID, ENCODED]);
     expect(routed(config(), ENCODED)).toBe(ENCODED);
