@@ -1431,8 +1431,7 @@ export async function executeComboResponses(
         let currentPaidSource: RouteResult | undefined;
         if (!subscriptionAllowed(admittedTarget, actualRoute, source => { currentPaidSource = source; })) return comboUnavailable(comboId);
         if (currentPaidSource) {
-          const hop = paidFallbackHop({ config: liveConfig, comboId, requestedModel, admission: options.admission,
-            paidSource: currentPaidSource, targetRoute: actualRoute });
+          const hop = paidFallbackHop({ config: liveConfig, comboId, requestedModel, admission: options.admission, paidSource: currentPaidSource, targetRoute: actualRoute });
           if (!hop.ok) return hop.response;
         }
         if (pinnedSend && pinnedRouteChanged()) return toolLoopTargetUnavailableResponse();
