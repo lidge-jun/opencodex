@@ -1023,6 +1023,7 @@ jobs:
           BUN_TEST_BATCH_SIZE: '12'
           BUN_TEST_PARALLEL: '1'
           BUN_TEST_BATCH_TIMEOUT_SECONDS: '300'
+          BUN_TEST_SHARD_LIMIT_SECONDS: '4080'
           OCX_TEST_NO_QUEUE: '1'
           OCX_TEST_FULL_SUITE: '1'
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"

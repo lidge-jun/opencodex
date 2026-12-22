@@ -158,8 +158,15 @@ is_general_test_file() {
 
 LAST_FAILURE_KIND=""
 LAST_FAILED_FILES=()
-# Set while a batch is repeated: the seconds left before the job limit. 0 means no extra limit.
+# Set for every run after the first pass: the seconds left before the job limit. 0 means no extra limit.
 REMAINING_SECONDS=0
+
+# False when no time is left before the job limit. Without a limit there is always time.
+take_remaining_time() {
+  (( SHARD_LIMIT_SECONDS > 0 )) || return 0
+  REMAINING_SECONDS=$(( SHARD_LIMIT_SECONDS - SECONDS ))
+  (( REMAINING_SECONDS > 0 ))
+}
 
 # Name the files that failed in the batch that just ran, or leave LAST_FAILED_FILES empty when
 # Bun's report does not account for the whole batch. Only status 1 is an ordinary failure.
@@ -285,6 +292,10 @@ attribute_batch_file_by_file() {
   echo "::warning::Shard ${SHARD_SPEC} batch ${batch_number} hit a ${batch_failure_kind} and has already failed this shard; rerunning its ${#files[@]} files one at a time for attribution only."
 
   for file in "${files[@]}"; do
+    if ! take_remaining_time; then
+      echo "::error::Shard ${SHARD_SPEC} batch ${batch_number}: no time is left to run its files alone (${file_index} of ${#files[@]} done)${reproduced:+; reproduced: ${reproduced% }}."
+      return 0
+    fi
     ((file_index += 1))
     if run_test_once "$batch_number" "attribution ${file_index}/${#files[@]}" "$file"; then
       continue
@@ -503,6 +514,9 @@ fail_on_crash_or_timeout() {
   shift 2
   local failure_kind="$LAST_FAILURE_KIND"
 
+  # Written before the sweep, so a job that is cancelled during it still names its failures.
+  (( REPEATING == 1 )) || summarize_failed_batches
+  summarize "- batch ${batch_number} stopped the shard: ${failure_kind} (exit ${status})"
   echo "::error::Shard ${SHARD_SPEC} batch ${batch_number} ${failure_kind} failure (exit ${status}). This shard has failed; the sweep below only attributes it."
   attribute_batch_file_by_file "$batch_number" "$failure_kind" "$@"
   exit "$status"
@@ -513,6 +527,15 @@ summarize() {
   if [[ -n "${GITHUB_STEP_SUMMARY:-}" ]]; then
     printf '%s\n' "$1" >> "$GITHUB_STEP_SUMMARY"
   fi
+}
+
+REPEATING=0
+summarize_failed_batches() {
+  local index
+  summarize "**Shard ${SHARD_SPEC}: ${#FAILED_BATCHES[@]} of ${TOTAL_BATCHES} batches failed**"
+  for ((index = 0; index < ${#FAILED_BATCHES[@]}; index += 1)); do
+    summarize "- batch $(( FAILED_BATCHES[index] + 1 )): ${FAILED_FILES[$index]:-files not named completely}"
+  done
 }
 
 for ((batch_index = 0; batch_index < TOTAL_BATCHES; batch_index += 1)); do
@@ -542,10 +565,8 @@ if (( ${#FAILED_BATCHES[@]} == 0 )); then
 fi
 
 # Written before anything is repeated, so a job that is cancelled later still names its failures.
-summarize "**Shard ${SHARD_SPEC}: ${#FAILED_BATCHES[@]} of ${TOTAL_BATCHES} batches failed**"
-for ((index = 0; index < ${#FAILED_BATCHES[@]}; index += 1)); do
-  summarize "- batch $(( FAILED_BATCHES[index] + 1 )): ${FAILED_FILES[$index]:-files not named completely}"
-done
+summarize_failed_batches
+REPEATING=1
 
 if (( ${#FAILED_BATCHES[@]} > MAX_REPEATED_BATCHES )); then
   echo "::error::Shard ${SHARD_SPEC}: more than ${MAX_REPEATED_BATCHES} batches failed, so none is repeated."
@@ -566,13 +587,10 @@ for ((index = 0; index < ${#FAILED_BATCHES[@]}; index += 1)); do
     (( final_status != 0 )) || final_status="$first_status"
     continue
   fi
-  if (( SHARD_LIMIT_SECONDS > 0 )); then
-    if (( SECONDS + 3 * FAILED_SECONDS[index] >= SHARD_LIMIT_SECONDS )); then
-      echo "::error::Shard ${SHARD_SPEC} batch ${batch_number}: ${SECONDS}s of ${SHARD_LIMIT_SECONDS}s are used, so there is no time to repeat it."
-      (( final_status != 0 )) || final_status="$first_status"
-      continue
-    fi
-    REMAINING_SECONDS=$(( SHARD_LIMIT_SECONDS - SECONDS ))
+  if ! take_remaining_time || (( REMAINING_SECONDS > 0 && 3 * FAILED_SECONDS[index] >= REMAINING_SECONDS )); then
+    echo "::error::Shard ${SHARD_SPEC} batch ${batch_number}: ${SECONDS}s of ${SHARD_LIMIT_SECONDS}s are used, so there is no time to repeat it."
+    (( final_status != 0 )) || final_status="$first_status"
+    continue
   fi
 
   if run_test_once "$batch_number" "repeat" "${batch[@]}"; then
@@ -591,10 +609,7 @@ for ((index = 0; index < ${#FAILED_BATCHES[@]}; index += 1)); do
   echo "::error::Shard ${SHARD_SPEC} batch ${batch_number} failed again when it was repeated."
   # Tell the reader whether the failure needs its neighbours. This cannot change the exit status.
   for file in ${LAST_FAILED_FILES[@]+"${LAST_FAILED_FILES[@]}"}; do
-    if (( SHARD_LIMIT_SECONDS > 0 )); then
-      REMAINING_SECONDS=$(( SHARD_LIMIT_SECONDS - SECONDS ))
-      (( REMAINING_SECONDS > 0 )) || break
-    fi
+    take_remaining_time || break
     if run_test_once "$batch_number" "diagnosis" "$file"; then
       summarize "- \`${file}\` fails only together with other files of batch ${batch_number}"
     else

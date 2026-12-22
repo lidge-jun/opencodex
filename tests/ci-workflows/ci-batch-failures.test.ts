@@ -40,10 +40,15 @@ describe("failing files in a report", () => {
     ["a report cut off in the middle", report(suite(A, true) + suite(B, false), 2, 1).slice(0, -20), "truncated or empty"],
     ["a file the batch did not run", report(suite(A, true) + suite("tests/c.test.ts", false), 2, 1), "not in the batch"],
     ["a file that is missing", report(suite(A, true), 1, 1), `does not mention ${B}`],
-    ["fewer tests than the total", report(suite(A, true) + suite(B, false), 3, 1), "fewer tests"],
-    ["fewer failures than the total", report(suite(A, true) + suite(B, false), 2, 2), "fewer failures"],
+    ["fewer tests than the total", report(suite(A, true) + suite(B, false), 3, 1), "lists 2 tests but counts 3"],
+    ["fewer failures than the total", report(suite(A, true) + suite(B, false), 2, 2), "lists 1 failures but counts 2"],
     ["no failing file", report(suite(A, false) + suite(B, false), 2, 0), "no failing file"],
-    ["a suite without a file", report(suite(A, true) + '<testsuite name="x" failures="0"></testsuite>', 1, 1), "names no file"],
+    ["a suite without a file", report(suite(A, true) + '<testsuite name="x" tests="0" failures="0"></testsuite>', 1, 1), "names no file"],
+    ["a tag closed by another", report(suite(A, true) + suite(B, false), 2, 1).replace("</testsuite></testsuites>", "</wrong></testsuites>"), "not well formed"],
+    ["a tag that is never closed", report(suite(A, true) + suite(B, false).replace("</testcase>", ""), 2, 1), "not well formed"],
+    ["text after the last tag was cut", report(suite(A, true) + suite(B, false) + "<testcase name=", 2, 1), "not well formed"],
+    ["a suite that counts a failure it does not show", report(suite(A, true) + suite(B, false).replace('failures="0"', 'failures="1"'), 2, 1), "a suite lists"],
+    ["a suite that shows a failure it does not count", report(suite(A, true).replace('failures="1"', 'failures="0"') + suite(B, false), 2, 1), "a suite lists"],
     ["a count that is not a number", report(suite(A, true) + suite(B, false), 2, 1).replace('tests="2"', 'tests="?"'), "no valid tests count"],
   ])("refuses %s", (_name, xml, reason) => {
     expect(() => failingFiles(xml, [A, B])).toThrow(reason);

@@ -27,21 +27,52 @@ function count(tag: string, name: string): number {
 
 const normalized = (path: string): string => path.replaceAll("\\", "/").replace(/^\.\//, "");
 
+interface Open { name: string; tag: string; tests: number; failures: number }
+
+/** Every suite tag, after checking the nesting and that each one counts what it contains. */
+function checkedSuites(xml: string): string[] {
+  const open: Open[] = [];
+  const suites: string[] = [];
+  let root = "";
+  let end = 0;
+  const malformed = (): never => { throw new Error("the report is not well formed"); };
+  // Bun escapes "<" and ">" inside attributes and text, so every "<" starts a tag.
+  for (const match of xml.matchAll(/<(\/?)([A-Za-z]+)(?:\s[^<>]*?)?(\/?)>|<\?xml[^<>]*\?>/g)) {
+    if (xml.slice(end, match.index).includes("<")) malformed();
+    end = match.index + match[0].length;
+    const [tag, closing, name, selfClosing] = match;
+    if (name === undefined) continue;
+    if (!closing) {
+      if (open.length === 0 && (root || name !== "testsuites")) malformed();
+      if (name === "testsuites") root = tag;
+      if (name === "testsuite") suites.push(tag);
+      for (const parent of open) {
+        if (name === "testcase") parent.tests += 1;
+        if (name === "failure") parent.failures += 1;
+      }
+      if (!selfClosing) open.push({ name, tag, tests: 0, failures: 0 });
+      continue;
+    }
+    const element = open.pop();
+    if (element?.name !== name) malformed();
+    if (name !== "testsuites" && name !== "testsuite") continue;
+    const label = name === "testsuites" ? "the report" : "a suite";
+    if (count(element!.tag, "tests") !== element!.tests) throw new Error(`${label} lists ${element!.tests} tests but counts ${count(element!.tag, "tests")}`);
+    if (count(element!.tag, "failures") !== element!.failures) throw new Error(`${label} lists ${element!.failures} failures but counts ${count(element!.tag, "failures")}`);
+  }
+  if (open.length > 0 || xml.slice(end).trim() !== "") malformed();
+  return suites;
+}
+
 /** The batch files with a failure, in batch order. Throws when the report is incomplete. */
 export function failingFiles(xml: string, files: readonly string[]): string[] {
-  const root = /<testsuites\s[^>]*>/.exec(xml)?.[0];
-  if (!root || !xml.trimEnd().endsWith("</testsuites>")) throw new Error("the report is truncated or empty");
-
-  // Bun escapes "<" and ">" inside attributes and text, so these matches cannot start in a message.
-  const cases = xml.match(/<testcase\s/g)?.length ?? 0;
-  const failures = xml.match(/<failure[\s>]/g)?.length ?? 0;
-  if (count(root, "tests") !== cases) throw new Error("the report lists fewer tests than it counts");
-  if (count(root, "failures") !== failures) throw new Error("the report lists fewer failures than it counts");
+  if (!/<testsuites\s/.test(xml) || !xml.trimEnd().endsWith("</testsuites>")) throw new Error("the report is truncated or empty");
+  const suites = checkedSuites(xml);
 
   const batch = new Set(files.map(normalized));
   const reported = new Set<string>();
   const failing = new Set<string>();
-  for (const [tag] of xml.matchAll(/<testsuite\s[^>]*>/g)) {
+  for (const tag of suites) {
     const file = attribute(tag, "file");
     if (file === undefined) throw new Error("a suite names no file");
     const path = normalized(file);

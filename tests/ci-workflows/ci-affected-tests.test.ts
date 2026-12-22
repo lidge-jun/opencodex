@@ -114,6 +114,14 @@ describe("files that no module imports", () => {
     expect(names(plan.selected)).toEqual(["tests/a/path.test.ts"]);
   });
 
+  test("text inside a template string counts, a comment does not", () => {
+    const plan = planAffectedTests(sources({
+      "tests/a/literal.test.ts": "const lines = `\n// src/target.ts\n * src/target.ts\n`;",
+      "tests/a/comment.test.ts": "/* src/target.ts */ const a = 1; // src/target.ts\n",
+    }), ["src/target.ts"], new Map());
+    expect(names(plan.selected)).toEqual(["tests/a/literal.test.ts"]);
+  });
+
   test("a comment is not a dependency, and the layout maps reach only their guards", () => {
     const plan = planAffectedTests(sources({
       "tests/helpers/root.ts": '/**\n * See scripts/ci/tool.sh\n */\n// scripts/ci/tool.sh\nexport const fixtures = join(root, "tests", "fixtures");',
@@ -147,6 +155,20 @@ describe("files that no module imports", () => {
 });
 
 describe("imports", () => {
+  test("a module outside src and tests, and the @/ alias of the dashboard, have edges", () => {
+    const files = {
+      "desktop/scripts/verify.ts": "export const ok = 1;", ".github/scripts/tool.cjs": "module.exports = 1;",
+      "gui/src/leaf.ts": "export const leaf = 1;", "gui/src/page.tsx": 'import { leaf } from "@/leaf"; export const page = leaf;',
+      "tests/a/verify.test.ts": 'import { ok } from "../../desktop/scripts/verify";',
+      "tests/a/tool.test.ts": 'const tool = require("../../.github/scripts/tool.cjs");',
+      "tests/a/page.test.ts": 'import { page } from "../../gui/src/page";',
+    };
+    const run = (path: string): string[] => names(planAffectedTests(sources(files), [path], new Map()).selected);
+    expect(run("desktop/scripts/verify.ts")).toEqual(["tests/a/verify.test.ts"]);
+    expect(run(".github/scripts/tool.cjs")).toEqual(["tests/a/tool.test.ts"]);
+    expect(run("gui/src/leaf.ts")).toEqual(["tests/a/page.test.ts"]);
+  });
+
   test("a file with a #! line and a file that does not parse still have edges", () => {
     const graph = buildReverseGraph(sources({
       "src/a.ts": "export const a = 1;",
@@ -170,6 +192,23 @@ describe("imports", () => {
     expect(missed).toEqual([]);
   }, SPAWN_BUDGET_MS);
 });
+
+test("every test that loads the layout map or the size baseline always runs", () => {
+  const all = repositorySources();
+  const always = new Set(names(planAffectedTests(all, [], new Map()).selected));
+  for (const reader of ["scripts/test-layout/schema.ts", "scripts/file-size-ratchet.ts"]) {
+    const plan = planAffectedTests(all, [reader], new Map());
+    // This file names both paths without reading what they load.
+    const readers = names([...plan.selected, ...plan.deferred].filter(candidate => candidate.reason !== "names"));
+    expect(readers.filter(path => !always.has(path))).toEqual([]);
+  }
+  expect([...always]).toContain("tests/ci-workflows/fixture-dir-uniqueness.test.ts");
+}, SPAWN_BUDGET_MS);
+
+test("modules that tests import from outside src are in the real graph", () => {
+  const plan = planAffectedTests(repositorySources(), ["desktop/scripts/verify-release-assets.ts"], new Map());
+  expect([...names(plan.selected), ...names(plan.deferred)]).toContain("tests/ci-workflows/release-desktop-scripts.test.ts");
+}, SPAWN_BUDGET_MS);
 
 test("the desktop files of #10012 select the tests that read them as text", () => {
   const plan = planAffectedTests(

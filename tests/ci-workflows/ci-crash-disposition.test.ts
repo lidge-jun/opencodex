@@ -184,6 +184,11 @@ const FAKE_BUN = [
   '    echo "oh no: Bun has crashed."',
   "    exit 139",
   "    ;;",
+  // The second batch dies instead of failing.
+  "  assert-then-crash)",
+  '    case "$*" in *tests/delta.test.ts*) echo "oh no: Bun has crashed."; exit 139 ;; esac',
+  '    echo "(fail) fixture > expected true, received false"; report "$@"; exit 1',
+  "    ;;",
   "  assert)",
   '    echo "(fail) fixture > expected true, received false"',
   '    report "$@"',
@@ -239,7 +244,7 @@ type RunnerOptions = {
 
 function runBatches(
   mode: "green" | "crash" | "timeout" | "assert" | "isolated-assert" | "hang" | "hang-ignore-term"
-    | "flaky" | "repeat-crash" | "repeat-hang",
+    | "flaky" | "repeat-crash" | "repeat-hang" | "assert-then-crash",
   fileScope: "general" | "all" = "general",
   options: RunnerOptions = {},
 ): RunnerResult {
@@ -529,7 +534,32 @@ describe.skipIf(process.platform === "win32")("the hosted batch runner, executed
     const run = runBatches("repeat-hang", "general", { timeoutTool: "non-gnu", killGraceSeconds: "1", shardLimitSeconds: "8" });
     expect(`status:${run.status}`, run.output).toBe("status:124");
     expect(run.output).toMatch(/timed out after [1-8]s/);
+    // The sweep that names a cause has no time left either, and it must not claim a result.
+    expect(singletonCalls(run)).toEqual([]);
+    expect(run.output).toContain("no time is left to run its files alone");
+    expect(run.output).not.toContain("every file passed alone");
+    expect(run.summary).toContain("- batch 1 stopped the shard: timeout (exit 124)");
   }, SPAWN_BUDGET_MS);
+
+  test("a crash is in the summary, together with the batches that failed before it", () => {
+    const first = runBatches("crash");
+    expect(first.summary).toContain("- batch 1 stopped the shard: runtime (exit 139)");
+    const run = runBatches("assert-then-crash");
+    expect(`status:${run.status}`, run.output).toBe("status:139");
+    expect(run.summary).toContain("- batch 1: tests/alpha.test.ts");
+    expect(run.summary).toContain("- batch 2 stopped the shard: runtime (exit 139)");
+  }, SPAWN_BUDGET_MS);
+
+  test("every job that runs the batches sets a limit below its own", () => {
+    const workflow = Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", "ci.yml"), "utf8")) as {
+      jobs: Record<string, { "timeout-minutes": number; steps?: { run?: string; env?: Record<string, string> }[] }>;
+    };
+    const limits = Object.entries(workflow.jobs).flatMap(([name, job]) => (job.steps ?? [])
+      .filter(step => step.run?.includes("run-bun-test-batches.sh"))
+      .map(step => [name, job["timeout-minutes"] * 60 - Number(step.env?.BUN_TEST_SHARD_LIMIT_SECONDS)] as const));
+    expect(limits.map(([name]) => name)).toEqual(["test", "platform-macos", "macos-control", "platform-windows"]);
+    for (const [name, margin] of limits) expect(`${name}:${margin >= 180}`).toBe(`${name}:true`);
+  });
 
   test("a shard without time for a repeat stays red and says so", () => {
     const run = runBatches("flaky", "general", { firstSeconds: "1", shardLimitSeconds: "2" });

@@ -26,7 +26,7 @@ MODIFY `scripts/ci/run-bun-test-batches.sh`
 
 - `run_test_once` adds `--reporter=junit --reporter-outfile=<temp>`. On an ordinary failure it sets `LAST_FAILED_FILES` from `batch-failures.ts`, or leaves it empty.
 - The main loop replaces `exit "$status"` for an ordinary failure with a record of the batch, its failing files and its status, and continues.
-- After the loop, `repeat_failed_batches` applies the table above. `BUN_TEST_SHARD_LIMIT_SECONDS` is the job limit minus three minutes, set by each job in `ci.yml`. A repeat starts only if the time used so far plus three times the first duration of that batch stays below it. A repeat and the diagnostic single-file runs also get the remaining time as their process deadline, and the summary is written before the first repeat starts. Without the variable there is no limit, as in local use.
+- After the loop, `repeat_failed_batches` applies the table above. `BUN_TEST_SHARD_LIMIT_SECONDS` is the job limit minus three minutes, set by each job in `ci.yml`. A repeat starts only if the time used so far plus three times the first duration of that batch stays below it. A repeat, the diagnostic single-file runs and the sweep after a crash also get the remaining time as their process deadline, and the summary is written before the first repeat starts. Without the variable there is no limit, as in local use.
 - Every flaky file prints `::warning title=Flaky test::<file> failed once and passed when shard <n> batch <m> was repeated` and a row in the job summary.
 - The two lines that say nothing is retried are replaced.
 

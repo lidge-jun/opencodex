@@ -28,9 +28,10 @@ export const BUDGET_MS = 600_000;
 const MODULE = /\.(?:[cm]?[jt]s|[jt]sx)$/;
 /** Bun does not parse a declaration such as `export const LIMIT: number;`. */
 export const DECLARATION = /\.d\.[cm]?ts$/;
+/** The tests of gui/ run in `gates` on every pull request, so they are not candidates here. */
 const TEST = /^tests\/.+\.test\.tsx?$/;
 /** Guards over files that are read as data. They are cheap and break most often after a clean merge. */
-const ALWAYS = /^tests\/(?:test-layout[^/]*|ci-workflows\/[^/]*ratchet[^/]*)\.test\.ts$/;
+const ALWAYS = /^tests\/(?:test-layout[^/]*|ci-workflows\/(?:[^/]*ratchet[^/]*|fixture-dir-uniqueness))\.test\.ts$/;
 /** What those guards read. Almost every new test file changes one, and nothing else depends on them. */
 const GUARD_DATA = /^(?:scripts\/test-layout\/|tests\/fixtures\/(?:test-layout-expected[^/]*|file-size-baseline)\.json$)/;
 /** These need a process of their own and run in the storage-policy and api-usage jobs. */
@@ -48,15 +49,30 @@ const transpilers = {
   js: new Bun.Transpiler({ loader: "jsx" }),
 };
 
-/** Every quoted relative path after from, import or require. Finds at least what the parser finds. */
+/** Relative paths, and the `@/` alias that gui/tsconfig.json maps to gui/src. */
+const LOCAL = /^(?:\.{1,2}|@)\//;
+
+/** Every quoted local path after from, import or require. Finds at least what the parser finds. */
 export function textImports(source: string): string[] {
-  const pattern = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["'](\.{1,2}\/[^"'\n]+)["']/g;
+  const pattern = /(?:\bfrom\s*|\bimport\s*\(?\s*|\brequire\s*\(\s*)["']((?:\.{1,2}|@)\/[^"'\n]+)["']/g;
   return [...source.matchAll(pattern)].map(match => match[1]!);
 }
 
+function transpilerFor(path: string): Bun.Transpiler {
+  return transpilers[/\.[cm]?js$|\.jsx$/.test(path) ? "js" : path.endsWith("x") ? "tsx" : "ts"];
+}
+
 export function parsedImports(path: string, source: string): string[] {
-  const loader = /\.[cm]?js$|\.jsx$/.test(path) ? "js" : path.endsWith("x") ? "tsx" : "ts";
-  return transpilers[loader].scanImports(source.replace(/^#!.*/, "")).map(entry => entry.path).filter(entry => entry.startsWith("."));
+  return transpilerFor(path).scanImports(source.replace(/^#!.*/, "")).map(entry => entry.path).filter(entry => LOCAL.test(entry));
+}
+
+/** The source without comments, or unchanged when Bun cannot parse it. Strings keep their text. */
+function withoutComments(path: string, source: string): string {
+  try {
+    return transpilerFor(path).transformSync(source.replace(/^#!.*/, ""));
+  } catch {
+    return source;
+  }
 }
 
 function importsOf(path: string, source: string): string[] {
@@ -74,7 +90,9 @@ export function buildReverseGraph({ paths, read }: Sources): Map<string, Set<str
   for (const path of paths) {
     if (!MODULE.test(path)) continue;
     for (const specifier of importsOf(path, read(path))) {
-      const target = normalize(join(dirname(path), specifier)).replaceAll("\\", "/");
+      if (specifier.startsWith("@/") && !path.startsWith("gui/")) continue;
+      const from = specifier.startsWith("@/") ? join("gui/src", specifier.slice(2)) : join(dirname(path), specifier);
+      const target = normalize(from).replaceAll("\\", "/");
       const found = RESOLVE.map(suffix => target + suffix).find(candidate => paths.has(candidate))
         ?? [".ts", ".tsx"].map(suffix => target.replace(/\.jsx?$/, suffix)).find(candidate => paths.has(candidate));
       if (!found) continue;
@@ -106,12 +124,12 @@ function modulesNaming(file: string, imported: boolean, texts: ReadonlyMap<strin
 }
 
 /**
- * Test modules without comment lines, which often mention a file they do not read, and with path
+ * Test modules without comments, which often mention a file they do not read, and with path
  * arguments joined: repoPath("scripts", "ci") reads as repoPath("scripts/ci").
  */
 function testTexts({ paths, read }: Sources): Map<string, string> {
   return new Map([...paths].filter(path => path.startsWith("tests/") && MODULE.test(path))
-    .map(path => [path, read(path).replace(/^\s*(?:\/\/|\/?\*).*$/gm, "").replace(/["'`],\s*["'`]/g, "/")]));
+    .map(path => [path, withoutComments(path, read(path)).replace(/["'`],\s*["'`]/g, "/")]));
 }
 
 /** Import distance from the change for every file it reaches. */
@@ -208,8 +226,7 @@ function git(args: string[]): string {
 
 /** Tracked files of the current checkout, read once each. */
 export function repositorySources(): Sources {
-  const paths = new Set(git(["ls-files", "-z"]).split("\0").filter(path =>
-    /^(?:src|tests|scripts|bin|gui\/src|gui\/tests)\//.test(path)));
+  const paths = new Set(git(["ls-files", "-z"]).split("\0").filter(path => path && !path.startsWith("devlog/")));
   const contents = new Map<string, string>();
   const read = (path: string): string => {
     let text = contents.get(path);
