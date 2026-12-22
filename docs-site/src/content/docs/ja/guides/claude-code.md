@@ -97,6 +97,8 @@ ocx claude
 Claude Code が存在しない場合、またはシステム環境連携が無効な場合、起動処理と `ocx ensure` は OpenCodex が追加した
 hook を削除します。Claude Desktop は独立した profile を使用し、shell hook のインストールを引き起こしません。
 
+Opus と Sonnet のスロットが未設定の場合、共有の値はプロキシが検出した Claude Code のバージョンに従います。新しいシェルの `claude` が 2.1.354 より古い場合、`claude-env.sh` はそのシェルの値を `claude-opus-5-5[1m]` と `claude-sonnet-5-5[1m]` に切り替えます。バージョンは、ファイルを読み込む時点の `PATH` に基づき、Claude Code を起動せずにインストール済みのファイルから読み取ります。バージョンを判別できない場合は、共有の値がそのまま残ります。環境変数を `launchctl` からのみ受け取るアプリは、常に共有の値を使います。そのようなアプリが古い Claude Code を実行する場合は、OpenCodex で両方のスロットを設定してください。その選択はすべての環境に適用されます。
+
 設定で `claudeCode.systemEnv: false` に指定するか GUI トグルでオフにできます。この機能は macOS
 専用で、他のプラットフォームでは `ocx claude` を使ってください。
 
