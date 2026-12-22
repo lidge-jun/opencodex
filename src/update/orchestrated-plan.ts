@@ -40,7 +40,9 @@ export function buildOrchestratedPlan(input: PlanInputs) {
   else if (input.installer === "unknown") reason = "installer-unknown";
   else if (input.identity.kind === "unknown") reason = "serving-install-unknown";
   else if (input.identity.kind === "mismatch") reason = "cli-not-serving-install";
-  else if (live && servingRoot !== input.cliRoot) reason = "cli-not-serving-install";
+  else if (live && (process.platform === "win32"
+    ? servingRoot?.toLowerCase() !== input.cliRoot.toLowerCase()
+    : servingRoot !== input.cliRoot)) reason = "cli-not-serving-install";
   else if (!input.ownershipPermits || input.runtimeOwner === "unknown") reason = "runtime-ownership-refused";
   else if (!current || !target) reason = "target-unresolved";
   else if (compareStrictSemver(target, current) < 0 && (input.allowDowngrade !== true

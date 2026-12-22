@@ -10,7 +10,7 @@ import { repoPath } from "../helpers/repo-root";
 
 const injectSource = readFileSync(repoPath("src/codex/inject.ts"), "utf8")
   + readFileSync(repoPath("src/codex/inject/restore.ts"), "utf8");
-const doctorSource = readFileSync(repoPath("src/cli/doctor.ts"), "utf8");
+const doctorSource = readFileSync(repoPath("src/cli/doctor-command.ts"), "utf8");
 const cliSource = readFileSync(repoPath("src/cli/index.ts"), "utf8");
 const integrationGuide = readFileSync(
   repoPath("docs-site/src/content/docs/guides/codex-integration.md"),
