@@ -2458,11 +2458,11 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
                     {reasoningLevelChoices(
                       models.find(m => m.provider === customModalProvider && m.id === customFormModelId)?.reasoningEfforts,
                       customFormReasoningEfforts,
-                    ).map(effort => (
+                    ).map(({ level: effort, checked }) => (
                       <label key={effort} className="row models-modality-option">
                         <input
                           type="checkbox"
-                          checked={customFormReasoningEfforts.includes(effort)}
+                          checked={checked}
                           onChange={e => {
                             setCustomFormReasoningEfforts(prev => (
                               e.target.checked ? [...prev, effort] : prev.filter(level => level !== effort)

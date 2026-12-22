@@ -399,11 +399,11 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
             </div>
             {reasoning && (
               <div className="row models-field-row" style={{ flexWrap: "wrap" }}>
-                {reasoningLevelChoices(row.reasoningEfforts, [...baseline.ladder, ...ladder]).map(level => (
+                {reasoningLevelChoices(row.reasoningEfforts, [...baseline.ladder, ...ladder], ladder).map(({ level, checked }) => (
                   <label key={level} className="row models-modality-option">
                     <input
                       type="checkbox"
-                      checked={ladder.includes(level)}
+                      checked={checked}
                       onChange={event => toggleLevel(level, event.target.checked)}
                       disabled={busy}
                     />

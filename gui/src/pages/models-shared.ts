@@ -160,9 +160,12 @@ export function modelDisplayNameValidationKey(value: string): TKey | null {
 export const REASONING_EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
 /** The levels a form offers: the known ones, then any other level the model lists or the user stored. */
-export function reasoningLevelChoices(advertised: readonly string[] | undefined, stored: readonly string[]): string[] {
+export function reasoningLevelChoices(
+  advertised: readonly string[] | undefined, stored: readonly string[], ticked: readonly string[] = stored,
+): { level: string; checked: boolean }[] {
   const listed = (advertised ?? []).filter(level => level !== "ultra");
-  return [...new Set([...REASONING_EFFORT_LEVELS, ...listed, ...stored])];
+  const selected = new Set(ticked);
+  return [...new Set([...REASONING_EFFORT_LEVELS, ...listed, ...stored])].map(level => ({ level, checked: selected.has(level) }));
 }
 
 /** A level without a translation is shown by the name the provider gave it. */
