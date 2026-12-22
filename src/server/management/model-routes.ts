@@ -282,7 +282,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
         const known = config.modelDiscovery.knownModels ??= {};
         const at = new Date().toISOString();
         for (const name of Object.keys(config.providers)) {
-          known[name] ??= { ids: [...new Set(models.filter(m => m.provider === name).map(m => m.id))].sort(), removed: [], updatedAt: at };
+          known[name] ??= { ids: [...new Set(models.filter(m => m.provider === name).map(m => m.id))].sort(), removed: [], updatedAt: at, separateLimits: true };
         }
         baselineBootstrapped = true;
       }

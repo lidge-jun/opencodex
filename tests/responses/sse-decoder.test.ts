@@ -143,3 +143,7 @@ describe("text/event-stream decoder", () => {
     }
   }, 60_000);
 });
+
+test("named frames without data are ignored by the SSE decoder", async () => {
+  expect(await collect(["event: response.created\n\n", "data: hello\n\n"])).toEqual([{ data: "hello" }]);
+});

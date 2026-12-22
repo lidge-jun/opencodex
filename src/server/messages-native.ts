@@ -4,7 +4,7 @@ import { recordSessionInspectorPayload, wrapSessionInspectorResponse } from "../
 import { MessagesSseFrameContext, messagesSseEchoRenamedError, messagesSseFrameHooks } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import type { MessagesFailureVerdictSink } from "../claude/failure-verdict";
-import { upstreamErrorIsLocal } from "./request-log-failure-detail";
+import { recordSyntheticReplayRefusal, upstreamErrorIsLocal } from "./request-log-failure-detail";
 import { boundedMessagesDisplayCount, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
 import { attachComboFailureEvidence, carryProxyError, isProxyError, markProxyError, markProxyQuotaExhaustion } from "../lib/client-error-body";
 import { captureAccountAutoPauseAttempt, wasAccountAutoPaused } from "../oauth/account-auto-pause";
@@ -1217,6 +1217,7 @@ async function runNativeMessagesAttempt(options: NativeMessagesExecution, attemp
       upstream.abort();
       return fail(499, "Client cancelled request", "api_error");
     }
+    recordSyntheticReplayRefusal(logCtx, response);
     return retainUpstreamMessagesRequestId(nativeMessagesErrorResponse(response, bodyText, finishLog, route.providerName, activeProvider), response.headers);
   }
 

@@ -12,6 +12,7 @@ import * as desktopProfiles from "../../src/claude/desktop-profile";
 import { buildClaudeDesktopState } from "../../src/server/management/shared";
 import * as systemEnv from "../../src/server/system-env";
 import { claudeLaunchPlan, fetchClaudeCodeState } from "../../src/cli/claude";
+import * as claudeVersion from "../../src/claude/subagent-force-status";
 import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { MANAGEMENT_JSON_BODY_MAX_BYTES } from "../../src/server/management/body";
@@ -738,6 +739,8 @@ test("a rejected PUT does not apply fastMode in memory", async () => {
 });
 
 test("PUT round-trips three-state authMode (devlog 260720 + 260726_claude_auth_auto)", async () => {
+  // The automatic tier follows the installed CLI, so pin its version.
+  const versionProbe = spyOn(claudeVersion, "probeInstalledClaudeCodeVersion").mockResolvedValue("2.1.354");
   const server = startServer(0);
   try {
     // An absent config key is AUTO, not subscription: the old coercion turned every
@@ -771,7 +774,7 @@ test("PUT round-trips three-state authMode (devlog 260720 + 260726_claude_auth_a
     get = await fetch(new URL("/api/claude-code", server.url)).then(r => r.json()) as Record<string, unknown>;
     expect(get.authMode).toBe("subscription");
     // Under Claude Code's own login it passes through natively and keeps its 1M window.
-    expect(sonnetTier(get)).toBe("claude-sonnet-5-5[1m]");
+    expect(sonnetTier(get)).toBe("claude-sonnet-5-6[1m]");
 
     // "auto" is the return path: it deletes the key so detection drives the mode again.
     const auto = await fetch(new URL("/api/claude-code", server.url), {
@@ -784,6 +787,7 @@ test("PUT round-trips three-state authMode (devlog 260720 + 260726_claude_auth_a
     get = await fetch(new URL("/api/claude-code", server.url)).then(r => r.json()) as Record<string, unknown>;
     expect(get.authMode).toBe("auto");
   } finally {
+    versionProbe.mockRestore();
     await server.stop(true);
   }
 });

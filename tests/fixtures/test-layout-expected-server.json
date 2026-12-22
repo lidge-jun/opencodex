@@ -345,6 +345,7 @@
   "server-opencode-go-goal-streaming.test.ts": "server",
   "server-rate-limit-retry-e2e.test.ts": "server",
   "server-request-body-size.test.ts": "server",
+  "server-search-admission.test.ts": "server",
   "server-search.test.ts": "server",
   "server-startup-codex-off.test.ts": "server",
   "server-startup-reconcile-resilience.test.ts": "server",
