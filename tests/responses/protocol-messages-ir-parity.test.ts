@@ -293,11 +293,30 @@ const CORPUS: Record<string, { body: Body; cc?: OcxClaudeCodeConfig }> = {
           content: [{
             type: "text",
             text: "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nYour summary should include the following sections:\n\n"
-              + "1. Primary Request and Intent: a\n8. Current Work: b\n9. Optional Next Step: c\n\n"
+              + "1. Primary Request and Intent: a\n2. Key Technical Concepts: b\n3. Files and Code Sections: c\n"
+              + "4. Errors and fixes: d\n5. Problem Solving: e\n6. All user messages: f\n7. Pending Tasks: g\n"
+              + "8. Current Work: h\n9. Optional Next Step: i\n\n"
               + "Additional Instructions:\nkeep it short\n\nREMINDER: Do NOT call any tools. Respond with plain text only.",
           }],
         },
       ],
+    },
+    cc: { compactGuidance: true } as OcxClaudeCodeConfig,
+  },
+  "compactGuidance leaves an abridged compact prompt unchanged": {
+    body: {
+      model: MODEL,
+      messages: [{
+        role: "user",
+        content: [{
+          type: "text",
+          text: "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.\n\nYour summary should include the following sections:\n\n"
+            + "1. Primary Request and Intent: a\n3. Files and Code Sections: c\n4. Errors and fixes: d\n"
+            + "5. Problem Solving: e\n6. All user messages: f\n7. Pending Tasks: g\n"
+            + "8. Current Work: h\n9. Optional Next Step: i\n\n"
+            + "REMINDER: Do NOT call any tools. Respond with plain text only.",
+        }],
+      }],
     },
     cc: { compactGuidance: true } as OcxClaudeCodeConfig,
   },
@@ -325,6 +344,10 @@ describe("Messages -> IR direct decode parity with the Responses bridge", () => 
     const stabilized = viaDirect(CORPUS["stabilizePromptCache relocates the footer and appends the notice"]!.body, { stabilizePromptCache: true } as OcxClaudeCodeConfig);
     expect(stabilized.parsed.context.systemPrompt).toEqual(["Base prompt"]);
     expect(stabilized.parsed.context.messages.at(-1)).toMatchObject({ role: "user", content: NUDGE });
+    const compact = viaDirect(CORPUS["compactGuidance adds the same paragraph to a Claude Code compact prompt with user instructions"]!.body, { compactGuidance: true } as OcxClaudeCodeConfig);
+    expect(JSON.stringify(compact.parsed.context)).toContain("Summary length:");
+    const abridged = viaDirect(CORPUS["compactGuidance leaves an abridged compact prompt unchanged"]!.body, { compactGuidance: true } as OcxClaudeCodeConfig);
+    expect(JSON.stringify(abridged.parsed.context)).not.toContain("Summary length:");
   });
 
   test("the settings-only body is the bridge body without its conversation", () => {

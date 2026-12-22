@@ -8,6 +8,8 @@ describe("log polling protocol", () => {
     expect(parseLogPollResponse({ logs: rows, generatedAt: 123, timeZone: "UTC", total: 5 }))
       .toEqual({ rows, cursor: null, reset: false, generatedAt: 123, timeZone: "UTC", total: 5 });
     expect(parseLogPollResponse({ logs: rows, generatedAt: "bad" }).generatedAt).toBe("bad");
+    expect(parseLogPollResponse({ logs: [], active: [{ requestId: "live" }] }).active)
+      .toEqual([{ requestId: "live" }]);
   });
 
   test("empty deltas and resets retain clock and window metadata", () => {

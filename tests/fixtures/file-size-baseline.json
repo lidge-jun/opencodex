@@ -42,7 +42,7 @@
     "src/codex/catalog/provider-fetch.ts": 54,
     "src/codex/catalog/sync.ts": 52,
     "src/codex/inject.ts": 987,
-    "src/codex/routing.ts": 1626,
+    "src/codex/routing.ts": 1262,
     "src/codex/shim.ts": 1246,
     "src/config.ts": 460,
     "src/providers/quota.ts": 558,
