@@ -17,7 +17,7 @@
  * Every other incompatible catalog is refused.
  */
 import { loadBundledCatalogObservation, type ConfirmCatalogSelection } from "../codex/catalog/bundled";
-import { adjustCatalogForCodex } from "./catalog-adjustment";
+import { adjustCatalogForCodex, type CatalogAdjustment } from "./catalog-adjustment";
 import { catalogEffortCompatibility, codexSupportedReasoningEfforts } from "../codex/catalog/effort";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import type { RestoreRuntimeSelection } from "../codex/runtime";
@@ -122,7 +122,7 @@ export class ClientCatalogIncompatibleError extends Error {
   readonly affectedModels: readonly string[];
 
   constructor(unsupportedEfforts: readonly string[], affectedModels: readonly string[]) {
-    const efforts = unsupportedEfforts.join(", ");
+    const efforts = unsupportedEfforts.map(effort => effort || "(without a name)").join(", ");
     const models = affectedModels.length > 3
       ? `${affectedModels.slice(0, 3).join(", ")} and ${affectedModels.length - 3} more`
       : affectedModels.join(", ");
@@ -147,7 +147,7 @@ export class ClientCatalogIncompatibleError extends Error {
 export function assertClientCatalogCompatible(
   body: string,
   deps: CatalogCompatibilityDeps = {},
-  onAdjusted?: (body: string) => void,
+  onAdjusted?: (body: string, adjustment: CatalogAdjustment) => void,
 ): RestoreRuntimeSelection | undefined {
   // Keep the version paired with the rejected ladder. The probe must not replace a pin
   // before recovery snapshots it, and recovery cannot safely re-probe PATH or a shim.
@@ -183,8 +183,8 @@ export function assertClientCatalogCompatible(
   if (models && recover?.((supported, version) => catalogEffortCompatibility(models, supported, version).compatible, onConfirmed)) return restore;
   const adjusted = onAdjusted && judged ? adjustCatalogForCodex(body, judged, incumbentVersion) : undefined;
   if (adjusted !== undefined) {
-    onAdjusted!(adjusted);
-    return confirmFor(adjusted);
+    onAdjusted!(adjusted.body, adjusted.adjustment);
+    return confirmFor(adjusted.body);
   }
   throw new ClientCatalogIncompatibleError(assessment.unsupportedEfforts, assessment.affectedModels);
 }

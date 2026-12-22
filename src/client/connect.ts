@@ -108,7 +108,7 @@ import {
   markClientConnectPending, clearClientConnectPending, pendingClientConnectMayOwnToken,
   assertNoClientDisconnectPending, assertClientConnectionUnchanged, sameClientConnectionOwner,
 } from "./state";
-import { catalogAdjustment, catalogAdjustmentNotice, type CatalogAdjustment } from "./catalog-adjustment";
+import { catalogAdjustmentNotice, type CatalogAdjustment } from "./catalog-adjustment";
 import { assertClientCatalogCompatible, type CatalogCompatibilityDeps } from "./catalog-compatibility";
 import {
   assertClientSyncExpectation, assertDisconnectLinkExpectation, ClientSyncExpectationError, isClientSyncLockBusy, type ClientSyncExpectation,
@@ -763,11 +763,13 @@ async function connectClientUnlocked(
     // reports success. Refusing here leaves the previous catalog in place untouched, rather
     // than writing one and restoring it afterwards. Reasoning levels it cannot use are removed from
     // the bytes written here, and the user is told (#10018).
-    restoreSelection = assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility, adjusted => { catalog.body = adjusted; });
+    let adjustment: CatalogAdjustment | undefined;
+    restoreSelection = assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility,
+      (body, change) => { catalog.body = body; adjustment = change; });
     writtenCatalogFingerprint = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
       assertActiveConnectingState(persisted.fingerprint);
       mkdirSync(dirname(DEFAULT_CATALOG_PATH), { recursive: true });
-      const notice = catalogAdjustmentNotice(catalog.body);
+      const notice = catalogAdjustmentNotice(adjustment);
       atomicWriteFile(DEFAULT_CATALOG_PATH, catalog.body);
       if (notice) console.warn(notice);
       return sha256(catalog.body);
@@ -1082,8 +1084,9 @@ async function syncConnectedClientUnlocked(
   // Same gate as connect (#4207): a sync must never replace a catalog the local CLI can parse
   // with one it cannot. Refusing leaves the connection and the existing catalog exactly as
   // they were, which is the known-good state.
-  let restoreSelection = downloaded && assertClientCatalogCompatible(downloaded.body, deps.catalogCompatibility, adjusted => { downloaded!.body = adjusted; });
-  const adjustment = downloaded && catalogAdjustment(downloaded.body);
+  let adjustment: CatalogAdjustment | undefined;
+  let restoreSelection = downloaded && assertClientCatalogCompatible(downloaded.body, deps.catalogCompatibility,
+    (body, change) => { downloaded!.body = body; adjustment = change; });
   let prior: ReturnType<typeof catalogAfterState> | undefined;
   if (restoreSelection) {
     try { prior = catalogAfterState(); } catch { /* unverified prior catalog cannot authorize undo */ }
@@ -1101,7 +1104,7 @@ async function syncConnectedClientUnlocked(
       if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
       if (!downloaded) validLocalCatalog();
       else {
-        const notice = catalogAdjustmentNotice(downloaded.body);
+        const notice = catalogAdjustmentNotice(adjustment);
         atomicWriteFile(DEFAULT_CATALOG_PATH, downloaded.body);
         if (notice) console.warn(notice);
         // Sync retains these bytes even if committing the connection later fails.

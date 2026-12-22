@@ -18,7 +18,7 @@ levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime rec
 - The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores. The
   user is told when that record differs from the one in the installed catalog.
 - The Hub's catalog is not changed. Each sync downloads it in full, so an upgraded Codex gets it back.
-- An empty level name, or a catalog without a usable model, is still refused.
+- An empty or malformed level, or a catalog without a usable model, is still refused on every Codex.
 See `tests/clients/client-catalog-adjustment.test.ts`.
 
 Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate

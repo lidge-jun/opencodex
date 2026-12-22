@@ -566,10 +566,12 @@ export function catalogEffortCompatibility(
     const accepts = (effort: string): boolean => effort.length > 0 && (supported.has(effort)
       || CODEX_PARSER_SENTINEL_EFFORTS.has(effort)
       || (effort !== "persistent" && codexVersionSupportsCustomEfforts(version)));
-    const rejected = catalogEntryEfforts(entry).filter(effort => !accepts(effort));
-    const fallback = typeof entry.default_reasoning_level === "string"
-      && !accepts(entry.default_reasoning_level)
-      ? [entry.default_reasoning_level]
+    // Codex cannot read a level without a name either, so it counts as an empty one.
+    const nameOf = (value: unknown): string => typeof value === "string" ? value : "";
+    const listed = Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels as unknown[] : [];
+    const rejected = listed.map(level => nameOf((level as { effort?: unknown } | null)?.effort)).filter(effort => !accepts(effort));
+    const fallback = entry.default_reasoning_level != null && !accepts(nameOf(entry.default_reasoning_level))
+      ? [nameOf(entry.default_reasoning_level)]
       : [];
     if (rejected.length === 0 && fallback.length === 0) continue;
     for (const effort of [...rejected, ...fallback]) unsupported.add(effort);

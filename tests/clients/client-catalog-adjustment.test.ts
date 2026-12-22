@@ -4,7 +4,7 @@ import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { adjustCatalogForCodex, catalogAdjustment, catalogAdjustmentNotice } from "../../src/client/catalog-adjustment";
+import { adjustCatalogForCodex, catalogAdjustmentNotice } from "../../src/client/catalog-adjustment";
 import { assertClientCatalogCompatible, ClientCatalogIncompatibleError } from "../../src/client/catalog-compatibility";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot } from "../helpers/repo-root";
@@ -21,7 +21,7 @@ type Row = ReturnType<typeof row>;
 const levels = (model: Row) => model.supported_reasoning_levels.map(level => level.effort);
 const adjusted = (body: string, supported = OLD, version: string | null = "0.137.0") => {
   const result = adjustCatalogForCodex(body, supported, version);
-  return result === undefined ? undefined : JSON.parse(result) as { models: Row[] };
+  return result && { ...JSON.parse(result.body) as { models: Row[] }, adjustment: result.adjustment };
 };
 
 describe("a catalog with a level this Codex cannot use (#10018)", () => {
@@ -29,7 +29,7 @@ describe("a catalog with a level this Codex cannot use (#10018)", () => {
     const [a, b] = [row("vendor/a", ["low", "high"], "high"), row("vendor/b", ["medium"])];
     const result = adjusted(catalog(a, row("vendor/new", ["low", "high", "future"], "low"), b))!;
     expect(result.models).toEqual([a, row("vendor/new", ["low", "high"], "low"), b]);
-    expect(catalogAdjustment(JSON.stringify(result))).toEqual({
+    expect(result.adjustment).toEqual({
       removedLevels: ["future"], changedModels: [{ model: "vendor/new" }], omittedModels: [],
     });
   });
@@ -51,20 +51,20 @@ describe("a catalog with a level this Codex cannot use (#10018)", () => {
   ])("a removed default %s in %p becomes %s", (removed, all, expected) => {
     const result = adjusted(catalog(row("vendor/new", all, removed)))!;
     expect(result.models[0]!.default_reasoning_level).toBe(expected);
-    expect(catalogAdjustment(JSON.stringify(result))!.changedModels).toEqual([{ model: "vendor/new", defaultLevel: expected }]);
+    expect(result.adjustment.changedModels).toEqual([{ model: "vendor/new", defaultLevel: expected }]);
   });
 
   test("a model without a usable level is left out, and never given levels it does not have", () => {
     const result = adjusted(catalog(row("vendor/a", ["low"]), row("vendor/only", ["future"], "future")))!;
     expect(result.models.map(model => model.slug)).toEqual(["vendor/a"]);
-    expect(catalogAdjustment(JSON.stringify(result))!.omittedModels).toEqual(["vendor/only"]);
+    expect(result.adjustment.omittedModels).toEqual(["vendor/only"]);
     expect(adjusted(catalog(row("vendor/only", ["future"])))).toBeUndefined();
   });
 
   test("a reviewer row does not stay without an ordinary native model", () => {
     const result = adjusted(catalog(row("gpt-5.5", ["future"]), row("codex-auto-review", ["low"]), row("vendor/a", ["low"])))!;
     expect(result.models.map(model => model.slug)).toEqual(["vendor/a"]);
-    expect(catalogAdjustment(JSON.stringify(result))!.omittedModels).toEqual(["gpt-5.5", "codex-auto-review"]);
+    expect(result.adjustment.omittedModels).toEqual(["gpt-5.5", "codex-auto-review"]);
   });
 
   test("an empty level name is not an unknown level", () => {
@@ -72,13 +72,19 @@ describe("a catalog with a level this Codex cannot use (#10018)", () => {
   });
 
   test("the message names at most three models", () => {
-    const body = adjustCatalogForCodex(catalog(...["a", "b", "c", "d", "e"].map(name => row(name, ["low", "future"]))), OLD, null)!;
-    expect(catalogAdjustmentNotice(body, join(tmpdir(), "ocx-no-such-catalog.json"))).toContain("Removed from a, b, c and 2 more.");
+    const { adjustment } = adjustCatalogForCodex(catalog(...["a", "b", "c", "d", "e"].map(name => row(name, ["low", "future"]))), OLD, null)!;
+    expect(catalogAdjustmentNotice(adjustment, join(tmpdir(), "ocx-no-such-catalog.json"))).toContain("Removed from a, b, c and 2 more.");
+  });
+
+  test("a long list of levels stays a short message", () => {
+    const many = Array.from({ length: 5_000 }, (_, i) => `new-${i}`);
+    const { adjustment } = adjustCatalogForCodex(catalog(row("vendor/a", ["low", ...many])), OLD, null)!;
+    expect(catalogAdjustmentNotice(adjustment, join(tmpdir(), "ocx-no-such-catalog.json"))!.length).toBeLessThan(300);
   });
 
   test("a name from the Hub cannot control the terminal", () => {
-    const body = adjustCatalogForCodex(catalog(row("vendor/\u001b[2Jnew", ["low", "future"])), OLD, null)!;
-    const notice = catalogAdjustmentNotice(body, join(tmpdir(), "ocx-no-such-catalog.json"))!;
+    const { adjustment } = adjustCatalogForCodex(catalog(row("vendor/\u001b[2Jnew", ["low", "future"])), OLD, null)!;
+    const notice = catalogAdjustmentNotice(adjustment, join(tmpdir(), "ocx-no-such-catalog.json"))!;
     expect(notice).toContain("Removed from vendor/");
     expect(notice).not.toContain("\u001b");
   });
@@ -103,6 +109,18 @@ describe("the catalog gate", () => {
     expect(() => assertClientCatalogCompatible(partly, old)).toThrow(ClientCatalogIncompatibleError);
     expect(() => written(catalog(row("vendor/new", ["future"])), old)).toThrow(ClientCatalogIncompatibleError);
     expect(() => written(catalog(row("vendor/a", ["low"]), row("vendor/b", ["low", ""])), old)).toThrow(ClientCatalogIncompatibleError);
+  });
+
+  test.each([
+    ["a bare name", { ...row("vendor/b", []), supported_reasoning_levels: ["low"] }],
+    ["null", { ...row("vendor/b", []), supported_reasoning_levels: [null] }],
+    ["a number", { ...row("vendor/b", []), supported_reasoning_levels: [{ effort: 3 }] }],
+    ["a default that is not a name", { ...row("vendor/b", ["low"]), default_reasoning_level: 3 }],
+  ])("a level written as %s is refused on every Codex", (_name, bad) => {
+    const body = catalog(row("vendor/a", ["low"]), bad);
+    for (const version of ["0.137.0", "0.179.0"]) {
+      expect(() => written(body, { ...old, observedVersion: () => version })).toThrow(ClientCatalogIncompatibleError);
+    }
   });
 
   test("the selection is confirmed against the bytes that are written", () => {
@@ -179,8 +197,15 @@ test("a connected client is told once per change and gets the full catalog after
     expect(upgraded.result.catalogAdjustment).toBeUndefined();
     expect(readFileSync(file, "utf8")).toBe(two);
     expect(run("sync", two).told).toHaveLength(1);
+    // A field with the name of the record means nothing when the Hub sent it.
+    for (const field of [{ removedLevels: ["future"], changedModels: [null], omittedModels: [] }, { removedLevels: ["future"], changedModels: [{ model: "vendor/a" }], omittedModels: [] }]) {
+      const sent = run("sync", JSON.stringify({ models: [row("vendor/a", ["low"])], opencodex_adjusted: field }));
+      expect(sent.told).toEqual([]);
+      expect(sent.result.error).toBeUndefined();
+      expect(sent.result.catalogAdjustment).toBeUndefined();
+    }
     const disconnected = run("disconnect").result;
     expect(disconnected.error).toBeUndefined();
     expect(existsSync(file)).toBe(false);
   } finally { for (const path of [home, codexHome]) removeTreeWithRetry(path); }
-}, SPAWN_BUDGET_MS * 3);
+}, SPAWN_BUDGET_MS * 4);

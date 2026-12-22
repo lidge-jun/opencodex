@@ -46,7 +46,7 @@ export function adjustCatalogForCodex(
   body: string,
   supported: ReadonlySet<string>,
   version: string | null,
-): string | undefined {
+): { body: string; adjustment: CatalogAdjustment } | undefined {
   const catalog = JSON.parse(body) as { models: RawEntry[] };
   const { unsupportedEfforts } = catalogEffortCompatibility(catalog.models, supported, version);
   if (unsupportedEfforts.includes("")) return undefined;
@@ -81,33 +81,25 @@ export function adjustCatalogForCodex(
     });
   }
   if (models.length === 0 || !catalogEffortCompatibility(models, supported, version).compatible) return undefined;
-  return JSON.stringify({ ...catalog, models, [RECORD_FIELD]: record });
+  return { body: JSON.stringify({ ...catalog, models, [RECORD_FIELD]: record }), adjustment: record };
 }
 
-/** The record a catalog carries, or undefined for the full catalog of the Hub. */
-export function catalogAdjustment(body: string): CatalogAdjustment | undefined {
-  try {
-    const record = (JSON.parse(body) as Record<string, unknown> | null)?.[RECORD_FIELD] as CatalogAdjustment | undefined;
-    return record && [record.removedLevels, record.changedModels, record.omittedModels].every(Array.isArray) ? record : undefined;
-  } catch { return undefined; }
+function names(items: readonly string[]): string {
+  return items.length > 3 ? `${items.slice(0, 3).join(", ")} and ${items.length - 3} more` : items.join(", ");
 }
 
-function names(models: readonly string[]): string {
-  return models.length > 3 ? `${models.slice(0, 3).join(", ")} and ${models.length - 3} more` : models.join(", ");
-}
-
-/** What to tell the user about a catalog about to be written, or null when the installed one already says it. */
-export function catalogAdjustmentNotice(nextBody: string, path = DEFAULT_CATALOG_PATH): string | null {
-  const next = catalogAdjustment(nextBody);
+/** What to tell the user about the copy about to be written, or null when the installed one already says it. */
+export function catalogAdjustmentNotice(next: CatalogAdjustment | undefined, path = DEFAULT_CATALOG_PATH): string | null {
   if (!next) return null;
   try {
-    if (JSON.stringify(catalogAdjustment(readFileSync(path, "utf8"))) === JSON.stringify(next)) return null;
+    const installed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
+    if (JSON.stringify(installed?.[RECORD_FIELD]) === JSON.stringify(next)) return null;
   } catch { /* No readable catalog, so nothing was shown yet. */ }
   const { removedLevels, changedModels, omittedModels } = next;
   const defaults = changedModels.flatMap(row => row.defaultLevel ? [`${row.model} (${row.defaultLevel})`] : []);
   // Names come from another machine.
   return terminalSafeText([
-    `This Codex cannot use the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${removedLevels.join(", ")}.`,
+    `This Codex cannot use the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${names(removedLevels)}.`,
     ...(changedModels.length ? [`Removed from ${names(changedModels.map(row => row.model))}.`] : []),
     ...(defaults.length ? [`New default level: ${names(defaults)}.`] : []),
     ...(omittedModels.length ? [`Left out, because no usable level remains: ${names(omittedModels)}.`] : []),
