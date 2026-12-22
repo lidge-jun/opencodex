@@ -1257,6 +1257,7 @@
   "usage-ledger-file.test.ts": "usage",
   "usage-ledger-layout.test.ts": "usage",
   "usage-ledger-part.test.ts": "usage",
+  "usage-ledger-row.test.ts": "usage",
   "usage-ledger-scanner.test.ts": "usage",
   "usage-log-ws-stage.test.ts": "usage",
   "usage-log.test.ts": "usage",

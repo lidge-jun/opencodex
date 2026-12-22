@@ -11,6 +11,7 @@ import {
   type CacheTelemetryProvenance,
   type PersistedUsageEntry,
   type UsageStatus,
+  usageAttemptCount,
 } from "./log";
 import {
   addEstimatedCost,
@@ -1022,7 +1023,8 @@ function projectedEntryForFilter(
   });
   if (attempts.length === 0) return null;
   const projectedStatus = attempts.length !== entry.attempts.length;
-  const { usage: _parentUsage, totalTokens: _parentTotalTokens, spend: parentSpend, ...withoutParentUsage } = entry;
+  const droppedAttempts = entry.droppedAttempts?.filter(group => filterMatchesAttribution(filter, group.provider, usageModelIdentity(group.provider, group.model).model));
+  const { usage: _parentUsage, droppedAttempts: _parentDropped, totalTokens: _parentTotalTokens, spend: parentSpend, ...withoutParentUsage } = entry;
   return {
     entry: {
       ...withoutParentUsage,
@@ -1031,6 +1033,7 @@ function projectedEntryForFilter(
       // reporting a full-request send count against a partial row.
       ...(parentSpend && attempts.length === entry.attempts.length ? { spend: parentSpend } : {}),
       attempts,
+      ...(droppedAttempts?.length ? { droppedAttempts } : {}),
       ...(projectedStatus ? { usageStatus: statusFromRequestFacts(attempts.reduce((facts, attempt) => facts | attemptStatusFact(attempt), 0)) } : {}),
       ...projectedComboUsage(attempts),
     },
@@ -1573,7 +1576,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     const displayTotal = usageDisplayTotalTokens(entry.usage, entry.totalTokens);
     bumpStatus(partition.totals, entry.usageStatus);
     if (isMeasuredStatus(entry.usageStatus) && displayTotal === undefined) partition.totals.measuredRequests -= 1;
-    partition.totals.attemptCount += entry.attempts?.length ?? 1;
+    partition.totals.attemptCount += usageAttemptCount(entry) ?? 1;
     addTokens(partition.totals, entry, displayTotal);
     addSpendTotals(partition.totals, entry);
     addCacheProvenanceTotals(partition.totals, entry);

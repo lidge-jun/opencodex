@@ -23,7 +23,7 @@ import {
   type UsageLogRevision,
 } from "./ledger-file";
 export { currentUsageLogRevision, type UsageLogRevision } from "./ledger-file";
-import { USAGE_LEDGER_MAX_ROW_BYTES } from "./ledger-layout";
+import { usageLedgerLine } from "./ledger-row";
 import {
   usageLogPath,
   normalizeUsageEntry,
@@ -56,6 +56,7 @@ export {
   isKnownCacheAffinity,
   isKnownCacheAffinityReason,
   usageLogPath,
+  usageAttemptCount,
   usageTotalTokens,
   usageForFinalLog,
   usageStatusForFinalLog,
@@ -77,6 +78,7 @@ export type {
   RequestSpendTotals,
   CacheTelemetryProvenance,
   PersistedClaudeCompatibilityLog,
+  DroppedUsageAttempts,
   UsageStatus,
   UsageAccountLogLabel,
   CodexUsageAccountLogLabel,
@@ -130,30 +132,10 @@ export function setUsageLedgerAppendHook(hook: (() => void) | null): void {
   afterUsageLedgerAppend = hook;
 }
 
-/**
- * One row with its LF, never longer than readers accept. Only the attempt list can grow without
- * bound, so an oversized row keeps the newest attempts that fit and says that some were dropped.
- * Without this every reader would skip the whole request.
- */
-function ledgerLine(row: PersistedUsageEntry): string {
-  const fits = (text: string): boolean => Buffer.byteLength(text, "utf-8") <= USAGE_LEDGER_MAX_ROW_BYTES;
-  const text = JSON.stringify(row);
-  if (fits(text)) return `${text}
-`;
-  let kept = row.attempts ?? [];
-  while (kept.length > 0) {
-    kept = kept.slice(Math.ceil(kept.length / 2));
-    const shorter = JSON.stringify({ ...row, attempts: kept, attemptNormalizationDropped: true });
-    if (fits(shorter)) return `${shorter}
-`;
-  }
-  throw new Error("a usage row is too long for the ledger even without its attempts");
-}
-
 export function appendUsageEntry(entry: PersistedUsageEntry): void {
   const normalized = normalizeUsageEntry(entry);
   // Once invalid attempts are removed, persist their loss so future reads can still report it.
-  const line = ledgerLine(normalized.attemptNormalizationDropped === true
+  const line = usageLedgerLine(normalized.attemptNormalizationDropped === true
     ? { ...normalized, attemptNormalizationDropped: true }
     : normalized);
   const path = usageLogPath();

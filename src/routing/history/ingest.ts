@@ -9,6 +9,7 @@
 import type { Database } from "bun:sqlite";
 import {
   encodePersistedRequestedModel,
+  usageAttemptCount,
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "../../usage/log";
@@ -194,7 +195,7 @@ export function ingestSourceTail(
       entry.status, ref(entry.surface), ref(entry.inboundProtocol), ref(entry.apiKeyId), ref(entry.conversationId),
       ref(profile?.id), ref(profile?.revision), entry.durationMs, numberOrNull(entry.firstOutputMs),
       ref(entry.usageStatus), ref(entry.terminalStatus), ref(entry.closeReason),
-      Array.isArray(entry.attempts) ? entry.attempts.length : 1, facts.sentUpstream ? 1 : 0,
+      usageAttemptCount(entry) ?? 1, facts.sentUpstream ? 1 : 0,
     );
     if (changes === 0) return;
     inserted += 1;

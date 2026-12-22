@@ -402,11 +402,17 @@ class StreamingJevStatsAccumulator implements JevStatsAccumulator {
     if (entry.status >= 200 && entry.status < 400) {
       this.successfulRequests = saturatingAdd(this.successfulRequests, 1);
     }
-    if (attempts.some(({ provider, model }) => provider !== decision.selected.provider
+    const dropped = (entry.droppedAttempts ?? []).filter(group => group.sends > 0);
+    if ([...attempts, ...dropped].some(({ provider, model }) => provider !== decision.selected.provider
       || model !== decision.selected.model)) {
       this.requestsWithModelFallback = saturatingAdd(this.requestsWithModelFallback, 1);
     }
     this.addAttempts(attempts);
+    for (const { provider, model, sends } of dropped) {
+      const row = this.rowFor(provider, model);
+      row.attempts = saturatingAdd(row.attempts, sends);
+      this.modelAttempts = saturatingAdd(this.modelAttempts, sends);
+    }
     if (decision.pinned) {
       // Pure pin reuse contributes only to the pinned count. Effort decisions also contribute below.
       this.pinnedRequests = saturatingAdd(this.pinnedRequests, 1);

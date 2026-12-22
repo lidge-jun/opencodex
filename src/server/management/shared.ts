@@ -120,7 +120,7 @@ export type CostResult =
   | { kind: "partial"; subtotalUsd: number; unpricedAttempts: number }
   | { kind: "unavailable"; reason: MetricUnavailableReason };
 
-export type MetricSource = Pick<RequestLogEntry, "provider" | "model" | "durationMs" | "firstOutputMs" | "genStartMs" | "lastOutputMs" | "protocolTrace" | "usageStatus" | "usage" | "totalTokens" | "requestedServiceTier" | "configuredServiceTier" | "responseServiceTier" | "tierOutcome" | "routeDecision" | "cacheProvenance"> & {
+export type MetricSource = Pick<RequestLogEntry, "provider" | "model" | "durationMs" | "firstOutputMs" | "genStartMs" | "lastOutputMs" | "protocolTrace" | "usageStatus" | "usage" | "totalTokens" | "requestedServiceTier" | "configuredServiceTier" | "responseServiceTier" | "tierOutcome" | "routeDecision" | "cacheProvenance" | "droppedAttempts"> & {
   /** Request time; selects dated tier prices such as the Ultrafast schedule. */
   timestamp?: number;
   attempts?: readonly PersistedUsageAttempt[];
@@ -254,7 +254,8 @@ export function costResult(entry: MetricSource): CostResult {
     ...usageModelPriceOptions(entry, attempt),
     cacheProvenance: attempt.cacheProvenance ?? entry.cacheProvenance,
   }));
-  const estimate = attempts?.length
+  // Dropped attempts have no price of their own, and one such attempt makes the whole list unpriced.
+  const estimate = entry.droppedAttempts?.length ? null : attempts?.length
     ? estimateComboCost(attempts, undefined, tier)
     : estimateRequestCost({ provider: entry.provider, model: entry.model, usage: entry.usage, usageStatus: entry.usageStatus, serviceTier: tier, ...usageModelPriceOptions(entry, entry) });
   if (!estimate) {

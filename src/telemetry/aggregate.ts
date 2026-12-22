@@ -272,6 +272,9 @@ export function createDailyTelemetryAccumulator(day: string): DailyTelemetryAccu
       for (const attempt of attempts) {
         if (isCombo || attempt.usage) addModelAttribution(attempt.provider, attempt.model, attempt.usage);
       }
+      for (const { provider, model, count } of isCombo ? entry.droppedAttempts ?? [] : []) {
+        for (let index = 0; index < count; index += 1) addModelAttribution(provider, model, undefined);
+      }
     } else {
       addModelAttribution(entry.provider, entry.model, entry.usage);
     }
