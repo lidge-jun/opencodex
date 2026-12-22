@@ -99,6 +99,82 @@ test("an unsupported scoped backend still enforces the cap on loaded sessions", 
   }
 });
 
+test.skipIf(!removal.supportsSnapshotRemoval())("finishing an active turn cannot undo the disk count reduction", () => {
+  capture("active", "running");
+  utimesSync(file("active"), 1_500_000_000, 1_500_000_000);
+  const files = [...populate(5), file("active")];
+  reduceCount();
+  expect(existsSync(file("active"))).toBe(false);
+  expect(getCapturedSessionTurn("active", "running")?.inFlight).toBe(true);
+  finish("running");
+  expect(getCapturedSessionTurn("active", "running")?.status).toBe(200);
+  expect(files.filter(existsSync)).toHaveLength(5);
+});
+
+test.each(["response-turn", "response-total", "completion-turn"])("saved raw input survives %s pressure", stage => {
+  capture("A", "full", "prompt".repeat(2_000));
+  const original = saved("A").session.turns[0]!.rawBodyJson;
+  expect(original).toBeDefined();
+  const usage = getSessionInspectorMemoryUsageForTests();
+  setSessionInspectorMemoryLimitsForTests(stage === "response-total"
+    ? { maxTotalBytes: usage.totalBytes }
+    : { maxTurnBytes: usage.sessionBytes.A! - 4_000 });
+  if (stage === "completion-turn") finish("full");
+  else output("full");
+  const live = getCapturedSessionTurn("A", "full")!;
+  expect(live.rawBodyJson).toBeUndefined();
+  if (stage === "completion-turn") expect(live.status).toBe(200);
+  else expect(live.responseBlocks?.[0]?.text).toBe("answer");
+  expect(saved("A").session.turns[0]?.rawBodyJson).toBe(original);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "full")?.rawBodyJson).toBe(original);
+});
+
+test("reload resolves a move interrupted after destination persistence without hiding siblings", () => {
+  capture("A", "stay-A");
+  finish("stay-A");
+  capture("B", "stay-B");
+  finish("stay-B");
+  capture("A", "moving", "fallback", true);
+  const before = readFileSync(file("A"));
+  capture("B", "moving", "wire");
+  expect(saved("B").session.turns.map(t => t.id)).toContain("moving");
+  // Restore the earlier image to model a stop between the two durable writes.
+  writeFileSync(file("A"), before);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+  expect(getCapturedSessionTurn("B", "moving")?.blocks[0]?.text).toBe("wire");
+  expect(getCapturedSessionTurn("A", "stay-A")?.status).toBe(200);
+  expect(getCapturedSessionTurn("B", "stay-B")?.status).toBe(200);
+});
+
+test("a second deferred move retires the intermediate copy despite unresolved first-source cleanup", () => {
+  capture("A", "stay-A");
+  capture("B", "stay-B");
+  capture("A", "moving", "fallback", true);
+  persist(false);
+  capture("B", "moving", "intermediate");
+  persist(true);
+  setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1 });
+  output("moving");
+  for (const id of ["A", "B"]) expect(saved(id).session.turns.map(t => t.id)).toContain("moving");
+  persist(false);
+  capture("C", "moving", "final");
+  setSessionInspectorLoadLimitsForTests(null);
+  persist(true);
+  finish("moving");
+  expect(saved("C").session.turns[0]?.status).toBe(200);
+  expect(saved("B").session.turns.map(t => t.id)).toEqual(["stay-B"]);
+  capture("B", "later");
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+  expect(getCapturedSessionTurn("A", "stay-A")?.id).toBe("stay-A");
+  expect(getCapturedSessionTurn("B", "moving")).toBeNull();
+  expect(getCapturedSessionTurn("B", "stay-B")?.id).toBe("stay-B");
+  expect(getCapturedSessionTurn("B", "later")?.id).toBe("later");
+  expect(getCapturedSessionTurn("C", "moving")?.blocks[0]?.text).toBe("final");
+});
+
 test("two deferred moves preserve sibling completion and release source persistence after both saves", () => {
   capture("A", "sibling");
   capture("A", "first", "initial B", true);

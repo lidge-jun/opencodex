@@ -35,7 +35,7 @@ import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString } from "../l
 import { computeCacheCutoff, placeTurnInTree } from "./analyzer";
 import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, supportsSnapshotRemoval } from "./snapshot-removal";
 import { parsePromptPayload } from "./parser";
-import { retireSavedTurn } from "./snapshot-reconcile";
+import { lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, reconcileLoadedCopies, retireSavedTurn } from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
 import {
@@ -162,7 +162,9 @@ interface PersistedSessionV2 {
   blobs: Record<string, DeduplicatedBlockBlob>;
 }
 
+const recheckCount = Symbol("recheckSavedCount");
 interface StoredSession {
+  [recheckCount]?: boolean;
   id: string;
   conversationId?: string;
   parentSessionId?: string;
@@ -742,6 +744,7 @@ function loadFromDiskIfNeeded(): void {
         }
       }
 
+      reconcileLoadedCopies(sessions, repairMemoryDraft);
       splitMixedSubagentSessionsOnLoad();
     }
   } catch {
@@ -894,7 +897,7 @@ function readSavedPayload(path: string, id: string, budget: ReadBudget): unknown
 // JSON serialization does not. Never retire a different incarnation of the same request.
 const movedFrom = Symbol("movedFrom");
 type Move = Pick<CapturedTurn, "id" | "timestamp" | "payloadSource"> & { source: string; token: symbol };
-type MovingTurn = CapturedTurn & { [movedFrom]?: Move };
+type MovingTurn = CapturedTurn & { [movedFrom]?: Move[] };
 
 function editSavedTurns(id: string, budget: ReadBudget, move?: Move): boolean {
   try {
@@ -989,10 +992,20 @@ function persistSession(session: StoredSession): boolean {
     if (existsSync(legacyPath)) {
       try { unlinkSync(legacyPath); } catch { /* ignore */ }
     }
+    if (session[recheckCount]) {
+      const dropped = trimSavedSessionCount();
+      if (dropped?.has(safeSessionStem(session.id))) return false;
+      if (dropped) {
+        delete session[recheckCount];
+        markRemovedSnapshots(dropped);
+      }
+    }
     const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
     for (const turn of session.turns as MovingTurn[]) {
-      const move = turn[movedFrom];
-      if (move && editSavedTurns(move.source, budget, move)) delete turn[movedFrom];
+      if (!turn[movedFrom]) continue;
+      const pending = turn[movedFrom].filter(move => !editSavedTurns(move.source, budget, move));
+      if (pending.length) turn[movedFrom] = pending;
+      else delete turn[movedFrom];
     }
   } catch {
     /* persistence must never break request path */
@@ -1244,7 +1257,12 @@ function enforceMemoryRetention(): void {
   if (plan.admitted) applyMemoryPlan(plan);
 }
 
+function markRemovedSnapshots(removed: ReadonlySet<string>): void {
+  for (const session of sessions.values()) if (removed.has(safeSessionStem(session.id))) session[recheckCount] = true;
+}
+
 function enforceRetention(removed?: ReadonlySet<string>): void {
+  if (removed?.size) markRemovedSnapshots(removed);
   const skipped = (id: string) => removed?.has(safeSessionStem(id)) || memoryDivergedDiskSessions.has(id);
   const ordered = [...sessions.values()].sort((a, b) => b.lastActivityAt - a.lastActivityAt);
   // Tier 1: enforce maxTurnsPerSession and keep rawBodyJson only on the latest few turns.
@@ -1612,9 +1630,13 @@ export function captureSessionTurn(input: CaptureTurnInput): void {
       ...(rawSerialized.truncated ? { rawBodyTruncated: true } : {}),
     };
 
+    const pending = (old as MovingTurn | undefined)?.[movedFrom]?.filter(move => move.source !== sessionId);
+    if (pending?.length) {
+      if (!replacing && pending.length >= MAX_SNAPSHOT_SOURCES) return;
+      (turn as MovingTurn)[movedFrom] = pending;
+    }
+    if (old && previous) markRelocation(turn, old, previous.id, replacing);
     if (!fitCapturedTurn(turn)) return;
-    const pendingMove = (old as MovingTurn | undefined)?.[movedFrom];
-    if (pendingMove && pendingMove.source !== sessionId) (turn as MovingTurn)[movedFrom] = pendingMove;
     const logicalDrafts = new Map<string, StoredSession>();
     const targetDraft: StoredSession = sessions.has(sessionId)
       ? cloneSessionForMutation(session) : { ...session, turns: [] };
@@ -1651,6 +1673,7 @@ export function captureSessionTurn(input: CaptureTurnInput): void {
 
     const admission = planMemoryAdmission(logicalDrafts, new Set([turn.id]));
     if (!admission.admitted) return;
+    if (replacing && old && lostRawInput(old, turn)) admission.memoryAdjusted.add(sessionId);
     applyMemoryPlan(admission);
     const destination = sessions.get(sessionId);
     const saved = !!destination && !admission.memoryAdjusted.has(sessionId) && persistSession(destination)
@@ -1660,12 +1683,12 @@ export function captureSessionTurn(input: CaptureTurnInput): void {
       finishSnapshotMove(previous.id, saved, admission.memoryAdjusted);
       if (memoryDivergedDiskSessions.has(previous.id)) {
         const moved = destination?.turns.find(t => t.id === turn.id) as MovingTurn | undefined;
-        if (moved && !moved[movedFrom]) {
+        if (moved) {
           const token = memoryDivergedDiskSessions.get(previous.id) ?? Symbol();
           const move = { source: previous.id, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource, token };
           if (!alreadyProtected) memoryDivergedDiskSessions.set(previous.id, move.token);
           if (!saved || !editSavedTurns(previous.id, { remaining: loadLimits.maxTotalDecompressedBytes }, move)) {
-            moved[movedFrom] = move;
+            moved[movedFrom] = [...(moved[movedFrom] ?? []), move];
           }
         }
       }
@@ -1739,6 +1762,7 @@ export function finalizeSessionTurn(input: FinalizeTurnInput): void {
       persistSession(session);
       return;
     }
+    if (lostRawInput(session.turns[turnIdx]!, turn)) admission.memoryAdjusted.add(draft.id);
     applyMemoryPlan(admission);
     const committed = sessions.get(draft.id);
     if (committed && !admission.memoryAdjusted.has(draft.id)) persistSession(committed);
@@ -1809,6 +1833,7 @@ export function attachSessionTurnResponse(
       }
       const admission = planMemoryAdmission(new Map([[draft.id, draft]]), new Set([candidate.id]));
       if (!admission.admitted) continue;
+      if (lostRawInput(turn, candidate)) admission.memoryAdjusted.add(draft.id);
       applyMemoryPlan(admission);
       const committed = sessions.get(draft.id);
       if (committed && !admission.memoryAdjusted.has(draft.id)) persistSession(committed);
