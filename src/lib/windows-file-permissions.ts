@@ -113,9 +113,9 @@ const BROAD_GROUP_SID = /^S-1-(?:1-0|5-11|5-32-545)$/;
  * Opening the file cannot answer that for an elevated process: it may pass because of its
  * privileges or an Administrators entry. Entries count in their order, as in Windows. An account
  * whose members are unknown here may include the user: what it allows may be his, and what it denies
- * proves nothing by itself.
+ * proves nothing by itself. An Administrators entry only counts if the user always has those rights.
  */
-export function windowsListRefusesUser(read: WindowsSecurityDescriptor, userSid: string): { read: boolean; write: boolean } {
+export function windowsListRefusesUser(read: WindowsSecurityDescriptor, userSid: string, alwaysElevated: boolean): { read: boolean; write: boolean } {
   if (read.list === "missing") return { read: false, write: false };
   const user = userSid.replace(/^\*/, "").toUpperCase();
   const refuses = (bit: number, generic: number): boolean => {
@@ -124,9 +124,8 @@ export function windowsListRefusesUser(read: WindowsSecurityDescriptor, userSid:
       const sid = entry.sid.toUpperCase(), allows = entry.type === 0;
       if (sid === user || BROAD_GROUP_SID.test(sid)) return !allows;
       // SYSTEM is somebody else, a session ends, and Administrators only helps an elevated process.
-      // The built-in Administrator account is always elevated.
       if (sid === "S-1-5-18" || (allows && /^S-1-5-5-/.test(sid))) continue;
-      if (allows && sid === "S-1-5-32-544" && !/^S-1-5-21-.*-500$/.test(user)) continue;
+      if (allows && sid === "S-1-5-32-544" && !alwaysElevated) continue;
       if (allows) return false;
     }
     return true;
