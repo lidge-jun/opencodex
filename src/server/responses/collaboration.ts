@@ -310,6 +310,9 @@ export const PROACTIVE_MULTI_AGENT_MODE_TEXT = MULTI_AGENT_MODE_HINT_RECOMMENDAT
 
 const OPENCODEX_SUBAGENT_GUIDANCE_OPEN_TAG = "<opencodex_subagent_guidance>";
 const OPENCODEX_SUBAGENT_GUIDANCE_CLOSE_TAG = "</opencodex_subagent_guidance>";
+// Its own tag, because replay deduplication compares the latest text within one family.
+export const OPENCODEX_ANY_MODEL_OPEN_TAG = "<opencodex_any_model>";
+export const OPENCODEX_ANY_MODEL_CLOSE_TAG = "</opencodex_any_model>";
 
 export function isV1CollabSurface(parsed: OcxParsedRequest): boolean {
   return collabSurface(parsed) === "v1";
@@ -646,13 +649,18 @@ function isGeneratedDeveloperItem(item: unknown, text: string): boolean {
   return generatedDeveloperText(item) === text;
 }
 
-function generatedGuidanceFamily(text: string): "multi_agent_mode" | "opencodex_subagent_guidance" | undefined {
+function generatedGuidanceFamily(
+  text: string,
+): "multi_agent_mode" | "opencodex_subagent_guidance" | "opencodex_any_model" | undefined {
   if (text.startsWith("<multi_agent_mode>") && text.endsWith("</multi_agent_mode>")) {
     return "multi_agent_mode";
   }
   if (text.startsWith(OPENCODEX_SUBAGENT_GUIDANCE_OPEN_TAG)
       && text.endsWith(OPENCODEX_SUBAGENT_GUIDANCE_CLOSE_TAG)) {
     return "opencodex_subagent_guidance";
+  }
+  if (text.startsWith(OPENCODEX_ANY_MODEL_OPEN_TAG) && text.endsWith(OPENCODEX_ANY_MODEL_CLOSE_TAG)) {
+    return "opencodex_any_model";
   }
   return undefined;
 }

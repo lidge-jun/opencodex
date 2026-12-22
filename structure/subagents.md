@@ -420,6 +420,11 @@ at `max` or `ultra`. Only the separate explicit delegation-request trigger chang
 authority, task-scope and collaboration-tool rules remain applicable. This is guidance,
 not an enforcement mechanism or a change to native settings or tool access. While the main-account hard lock blocks, a routed request's guidance omits native rows ([hard-lock side requests](codex-account-controls.md#native-side-requests-of-routed-sessions)).
 
+`subagentAnyModel` (default off) adds a separate `<opencodex_any_model>` developer message on V1 and V2: every visible, eligible
+catalog id in natural priority order, bounded by `ANY_MODEL_IDS_CHAR_BUDGET`, with rules for matching a model the user names.
+`src/server/responses/any-model-guidance.ts` owns it. It ignores `multiAgentGuidanceEnabled` and is sent under a stale catalog, since it
+only answers an explicit request and tells the agent what a refused id means. Its own tag keeps replay deduplication per family. Covered by `tests/codex-integration/codex-any-model-guidance.test.ts`.
+
 Both guidance paths start from `collabSurface()`, which reads only what the request declares. A
 directly declared `spawn_agent` and its companions decide the surface as before. Codex
 code-mode-only turns declare no collaboration tool on the wire, so

@@ -368,6 +368,17 @@ export async function applyFinalRouteRequestNormalization(args: {
     }
   }
 
+  if (config.subagentAnyModel === true) {
+    const { anyModelGuidance } = await import("./any-model-guidance");
+    const guidance = await anyModelGuidance(parsed, logCtx.requestedModel ?? parsed.modelId);
+    if (guidance) {
+      injectDeveloperMessage(parsed, guidance);
+      if (isInjectionDebugEnabled()) {
+        injectionDebugLog(`[opencodex] ${route.modelId}: any-model guidance injected (surface=${collabSurface(parsed)}, ${guidance.length} chars)`);
+      }
+    }
+  }
+
   {
     const { applyPinnedEffort } = await import("../effort-policy");
     const pinned = applyPinnedEffort(parsed, route, config, effortSelector);

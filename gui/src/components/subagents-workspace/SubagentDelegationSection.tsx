@@ -30,6 +30,8 @@ export interface SubagentDelegationSectionProps {
   available: DelegationModelOption[];
   guidanceEnabled: boolean;
   syncCodexDefaults: boolean;
+  /** Undefined on a proxy that does not know the setting; the row is hidden then. */
+  anyModel?: boolean;
   saving: boolean;
   onSave: (patch: DelegationPatch) => void;
   ultraMode: UltraModeState;
@@ -55,6 +57,7 @@ export default function SubagentDelegationSection({
   available,
   guidanceEnabled,
   syncCodexDefaults,
+  anyModel,
   saving,
   onSave,
   ultraMode,
@@ -137,6 +140,68 @@ export default function SubagentDelegationSection({
   };
   const pollLabel = t("sub.fallbackPoll");
 
+  // With Any model on, one menu decides what runs when nobody names a model, so its pick is always
+  // saved as the Codex default. An unsaved pick is only a v2 preference and reads as the parent's model.
+  const defaultModel = anyModel && !syncCodexDefaults ? "" : model;
+  const saveModel = (patch: DelegationPatch) => onSave(anyModel ? { ...patch, syncCodexSubagentDefaults: Boolean(patch.model) } : patch);
+  const modelLabel = anyModel ? t("subagentsV2.anyModelDefault") : t("dash.injectionLabel");
+  const modelControls = (
+    <>
+      <Select
+        value={defaultModel}
+        options={[
+          { value: "", label: t("subagentsV2.sameAsParent") },
+          ...available.map(m => ({ value: m.namespaced, label: formatNamespacedModelId(`${m.provider}/${m.model}`, t) })),
+        ]}
+        onChange={v => saveModel({ model: v || null, effort: effort || null })}
+        disabled={saving}
+        label={modelLabel}
+        align="right"
+      />
+      {defaultModel && efforts.length > 0 && (
+        <Select
+          value={effort}
+          options={[
+            { value: "", label: t("dash.injectionEffortNone") },
+            ...efforts.map(e => ({ value: e, label: e })),
+          ]}
+          onChange={v => saveModel({ model: defaultModel || null, effort: v || null })}
+          disabled={saving}
+          label={t("dash.injectionEffortLabel")}
+          align="right"
+        />
+      )}
+      <Button
+        size="sm"
+        variant={suggestOpen ? "outline" : "ghost"}
+        aria-expanded={suggestOpen}
+        onClick={() => setSuggestOpen(open => !open)}
+      >
+        {t("sub.suggest.button")}
+      </Button>
+    </>
+  );
+  const suggestPanel = suggestOpen && (
+    <DelegationSuggest
+      apiBase={apiBase}
+      model={defaultModel}
+      effort={effort}
+      available={available}
+      saving={saving}
+      onAccept={saveModel}
+    />
+  );
+  const v2Note = showV2Compatibility && (
+    <div className="swi-delegation-row swi-v2-compatibility px-4 py-3" role="note">
+      <div className="flex flex-col gap-1 rounded-[8px] bg-warning-soft px-3 py-2.5 text-[13px] leading-5">
+        <div className="font-semibold text-warning">{t("sub.v2Compatibility.title")}</div>
+        <p className="m-0 text-fg-muted">{t("sub.v2Compatibility.risk")}</p>
+        <p className="m-0 text-fg-muted">{t("sub.v2Compatibility.recoveryUnknown")}</p>
+        <a className="w-fit text-highlight hover:underline" href="https://github.com/lidge-jun/opencodex/issues/92" target="_blank" rel="noreferrer">{t("sub.v2Compatibility.details")}</a>
+      </div>
+    </div>
+  );
+
   // A settings form after React Bits settings-form-3: one row per decision, the plain label
   // and a one-line hint on the left, the control on the right; the long hints moved behind "?".
   return (
@@ -150,70 +215,20 @@ export default function SubagentDelegationSection({
             control={<Button size="sm" variant="outline" onClick={onUltraModeRetry}>{t("common.retry")}</Button>}
           />
         )}
-        <SettingRow
-          className="swi-delegation-row swi-delegation-model-row"
-          label={t("sub.delegation.model")}
-          hint={needsCodexDefault
-            ? <span className="text-warning">{t("subagentsV2.v1NeedsSync", { setting: t("dash.syncCodexSubagentDefaults") })}</span>
-            : t("subagentsV2.delegationShort")}
-          help={<HelpTip label={t("sub.delegation.model")}>{t("sub.delegation.modelHint")}</HelpTip>}
-          control={<>
-            <Select
-              value={model}
-              options={[
-                { value: "", label: t("subagentsV2.sameAsParent") },
-                ...available.map(m => ({ value: m.namespaced, label: formatNamespacedModelId(`${m.provider}/${m.model}`, t) })),
-              ]}
-              onChange={v => onSave({ model: v || null, effort: effort || null })}
-              disabled={saving}
-              label={t("dash.injectionLabel")}
-              align="right"
-            />
-            {model && efforts.length > 0 && (
-              <Select
-                value={effort}
-                options={[
-                  { value: "", label: t("dash.injectionEffortNone") },
-                  ...efforts.map(e => ({ value: e, label: e })),
-                ]}
-                onChange={v => onSave({ model: model || null, effort: v || null })}
-                disabled={saving}
-                label={t("dash.injectionEffortLabel")}
-                align="right"
-              />
-            )}
-            <Button
-              size="sm"
-              variant={suggestOpen ? "outline" : "ghost"}
-              aria-expanded={suggestOpen}
-              onClick={() => setSuggestOpen(open => !open)}
-            >
-              {t("sub.suggest.button")}
-            </Button>
-          </>}
-        >
-          {suggestOpen && (
-            <DelegationSuggest
-              apiBase={apiBase}
-              model={model}
-              effort={effort}
-              available={available}
-              saving={saving}
-              onAccept={onSave}
-            />
-          )}
-        </SettingRow>
-
-        {showV2Compatibility && (
-          <div className="swi-delegation-row swi-v2-compatibility px-4 py-3" role="note">
-            <div className="flex flex-col gap-1 rounded-[8px] bg-warning-soft px-3 py-2.5 text-[13px] leading-5">
-              <div className="font-semibold text-warning">{t("sub.v2Compatibility.title")}</div>
-              <p className="m-0 text-fg-muted">{t("sub.v2Compatibility.risk")}</p>
-              <p className="m-0 text-fg-muted">{t("sub.v2Compatibility.recoveryUnknown")}</p>
-              <a className="w-fit text-highlight hover:underline" href="https://github.com/lidge-jun/opencodex/issues/92" target="_blank" rel="noreferrer">{t("sub.v2Compatibility.details")}</a>
-            </div>
-          </div>
+        {!anyModel && (
+          <SettingRow
+            className="swi-delegation-row swi-delegation-model-row"
+            label={t("sub.delegation.model")}
+            hint={needsCodexDefault
+              ? <span className="text-warning">{t("subagentsV2.v1NeedsSync", { setting: t("dash.syncCodexSubagentDefaults") })}</span>
+              : t("subagentsV2.delegationShort")}
+            help={<HelpTip label={t("sub.delegation.model")}>{t("sub.delegation.modelHint")}</HelpTip>}
+            control={modelControls}
+          >
+            {suggestPanel}
+          </SettingRow>
         )}
+        {!anyModel && v2Note}
 
         <SettingRow
           className="swi-delegation-row swi-fallback-editor"
@@ -273,24 +288,26 @@ export default function SubagentDelegationSection({
           </div>
         </SettingRow>
 
-        <SettingRow
-          className="swi-delegation-row"
-          label={t("dash.syncCodexSubagentDefaults")}
-          hint={t("subagentsV2.syncShort")}
-          help={<HelpTip label={t("dash.syncCodexSubagentDefaults")}>{t("dash.syncCodexSubagentDefaultsHint")}</HelpTip>}
-          control={
-            <button
-              type="button"
-              className={`switch ${syncCodexDefaults ? "on" : ""}`}
-              onClick={() => onSave({ syncCodexSubagentDefaults: !syncCodexDefaults })}
-              disabled={saving || !model}
-              aria-label={t("dash.syncCodexSubagentDefaults")}
-              aria-pressed={syncCodexDefaults}
-            >
-              <span className="knob" />
-            </button>
-          }
-        />
+        {!anyModel && (
+          <SettingRow
+            className="swi-delegation-row"
+            label={t("dash.syncCodexSubagentDefaults")}
+            hint={t("subagentsV2.syncShort")}
+            help={<HelpTip label={t("dash.syncCodexSubagentDefaults")}>{t("dash.syncCodexSubagentDefaultsHint")}</HelpTip>}
+            control={
+              <button
+                type="button"
+                className={`switch ${syncCodexDefaults ? "on" : ""}`}
+                onClick={() => onSave({ syncCodexSubagentDefaults: !syncCodexDefaults })}
+                disabled={saving || !model}
+                aria-label={t("dash.syncCodexSubagentDefaults")}
+                aria-pressed={syncCodexDefaults}
+              >
+                <span className="knob" />
+              </button>
+            }
+          />
+        )}
 
         {/*
           Prompt-injection guidance, ultra mode and its editor are policy tuning, not daily
@@ -404,6 +421,40 @@ export default function SubagentDelegationSection({
           )}
           </div>
         </details>
+
+        {anyModel !== undefined && (
+          <SettingRow
+            className="swi-delegation-row swi-any-model"
+            label={t("subagentsV2.anyModel")}
+            hint={t("subagentsV2.anyModelShort")}
+            help={<HelpTip label={t("subagentsV2.anyModel")}>{t("subagentsV2.anyModelHelp")}</HelpTip>}
+            control={
+              <button
+                type="button"
+                className={`switch ${anyModel ? "on" : ""}`}
+                // A pick made before is kept: turning this on makes it the Codex default.
+                onClick={() => onSave({ subagentAnyModel: !anyModel, ...(!anyModel && model ? { syncCodexSubagentDefaults: true } : {}) })}
+                // Disabling it during the save would drop keyboard focus; the hook ignores a second write.
+                aria-busy={saving}
+                aria-label={t("subagentsV2.anyModel")}
+                aria-pressed={anyModel}
+              >
+                <span className="knob" />
+              </button>
+            }
+          />
+        )}
+        {anyModel && (
+          <SettingRow
+            className="swi-delegation-row swi-delegation-model-row"
+            label={t("subagentsV2.anyModelDefault")}
+            hint={t("subagentsV2.anyModelDefaultHint")}
+            control={modelControls}
+          >
+            {suggestPanel}
+          </SettingRow>
+        )}
+        {anyModel && v2Note}
       </FrameBody>
     </Frame>
   );

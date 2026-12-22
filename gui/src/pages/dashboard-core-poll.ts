@@ -32,6 +32,7 @@ export type InjectionPoll = {
 export type InjectionSelectionResponse = {
   multiAgentGuidanceEnabled?: boolean;
   syncCodexSubagentDefaults?: boolean;
+  subagentAnyModel?: boolean;
   model?: string | null;
   effort?: string | null;
 };

@@ -38,6 +38,7 @@ El marcador interno `subagentModelsVersion` (actualmente `5`) hace que cada migr
 | `injectionModel?` | `string` | — | Modelo de subagente nativo o enrutado preferido que se menciona en la guía de delegación v2 redactada por el proxy. |
 | `injectionEffort?` | `string` | — | Esfuerzo preferido (de `low` a `ultra`); solo tiene efecto junto con `injectionModel`. |
 | `injectionPrompt?` | `string` | — | Sustituye el cuerpo de la guía v2 integrada. Admite `{{model}}`, `{{effort}}`, `{{roster}}` y `{{fallback}}`. Basta con configurar `injectionModel` para generar el prompt personalizado. |
+| `subagentAnyModel?` | `boolean` | — (desactivado) | Envía a cada sesión que puede iniciar subagentes el identificador de todos los modelos activados del catálogo, con reglas para reconocer un nombre como "Astra 6.3". Es independiente de `multiAgentGuidanceEnabled`. Véase [Cualquier modelo](/es/guides/sub-agent-surface/#any-model). |
 | `multiAgentGuidanceEnabled?` | `boolean` | `true` | Solo controla la guía de desarrollador v1/v2 redactada por opencodex; no cambia los valores nativos de agentes, las herramientas, el enrutamiento, las listas ni los límites de esfuerzo. |
 | `syncCodexSubagentDefaults?` | `boolean` | `false` | Permite escribir `injectionModel` y el `injectionEffort` opcional como valores nativos de Codex al sincronizar o reiniciar. Requiere `injectionModel`. |
 | `subagentModelFallback?` | `string[]` | `[]` | Modelos globales de respaldo, en orden de prioridad, para los turnos de subagentes creados. |

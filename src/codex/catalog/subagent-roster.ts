@@ -117,18 +117,9 @@ function configuredSubagentModelMatchesEntry(configured: string, entry: RawEntry
     && slugsEquivalent(configured, nativeSlug);
 }
 
-export function effectiveSubagentRoster(
-  configuredModels: readonly string[],
-  surface: SpawnAgentSurface,
-  catalogEntries?: readonly RawEntry[],
-): EffectiveSubagentRoster {
-  const configured = configuredModels
-    .filter(model => model.trim().length > 0)
-    .filter((model, index, all) =>
-      !all.slice(0, index).some(previous => slugsEquivalent(previous, model))
-    );
-  const entries = catalogEntries ?? readCatalog(readCodexCatalogPath())?.models ?? [];
-  const ordered = entries
+/** Visible rows a sub-agent can be spawned on for this surface, by natural priority. */
+export function spawnableCatalogEntries(entries: readonly RawEntry[], surface: SpawnAgentSurface): RawEntry[] {
+  return entries
     .map((entry, index) => ({ entry, index }))
     .filter(({ entry }) => typeof entry.slug === "string")
     .filter(({ entry }) => entry.visibility === "list")
@@ -147,16 +138,30 @@ export function effectiveSubagentRoster(
       const rightPriority = spawnPriorityOf(right.entry);
       return leftPriority - rightPriority || left.index - right.index;
     })
-    .slice(0, MAX_SPAWN_AGENT_MODEL_OVERRIDES);
-  const orderedEntries = new Set(ordered.map(({ entry }) => entry));
+    .map(({ entry }) => entry);
+}
 
-  const candidates = ordered.map(({ entry }) => ({
+export function effectiveSubagentRoster(
+  configuredModels: readonly string[],
+  surface: SpawnAgentSurface,
+  catalogEntries?: readonly RawEntry[],
+): EffectiveSubagentRoster {
+  const configured = configuredModels
+    .filter(model => model.trim().length > 0)
+    .filter((model, index, all) =>
+      !all.slice(0, index).some(previous => slugsEquivalent(previous, model))
+    );
+  const entries = catalogEntries ?? readCatalog(readCodexCatalogPath())?.models ?? [];
+  const ordered = spawnableCatalogEntries(entries, surface).slice(0, MAX_SPAWN_AGENT_MODEL_OVERRIDES);
+  const orderedEntries = new Set(ordered);
+
+  const candidates = ordered.map(entry => ({
     model: entry.slug as string,
     efforts: catalogEntryEfforts(entry),
   }));
   const advertised = ordered
-    .filter(({ entry }) => configured.some(model => configuredSubagentModelMatchesEntry(model, entry)))
-    .map(({ entry }) => ({
+    .filter(entry => configured.some(model => configuredSubagentModelMatchesEntry(model, entry)))
+    .map(entry => ({
       model: entry.slug as string,
       efforts: catalogEntryEfforts(entry),
     }));
