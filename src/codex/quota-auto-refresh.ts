@@ -1,4 +1,5 @@
 import { mutatePersistedConfig } from "../config";
+import { idleQuotaStartReserved, matchesIdleQuotaStart } from "../config/mutation-lock";
 import { captureConfigGeneration, registerStateSweepAfterTick } from "../lib/state-store-sweeper";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import { normalizeResetAt } from "../providers/quota-wire";
@@ -56,6 +57,7 @@ export interface CodexQuotaAutoRefreshRunDeps {
     completed: CodexQuotaAutoRefreshWindows,
     rearmed?: CodexQuotaAutoRefreshWindows,
     historyOwner?: string,
+    now?: number,
   ) => boolean;
 }
 
@@ -196,7 +198,7 @@ export function dueCodexQuotaAutoRefreshWindows(
 /** Retain the earliest uncompleted observation, including across process restarts. */
 function rememberWindows(
   config: OcxConfig, accountId: string, quota: StoredAccountQuota | null,
-  rearmed: CodexQuotaAutoRefreshWindows = {}, expectedOwner?: string,
+  rearmed: CodexQuotaAutoRefreshWindows = {}, expectedOwner?: string, now = Date.now(),
 ): void {
   const saved = config.codexQuotaAutoRefresh?.[accountId];
   if (!saved) return;
@@ -237,6 +239,14 @@ function rememberWindows(
         const lastKey = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
         if (current[dueKey] !== saved[dueKey] || current[lastKey] !== saved[lastKey]
           || current[key] !== saved[key]) continue;
+        // A legacy writer can keep the advanced deadline but drop the hold.
+        // Do not shorten that exact, still-live reservation with older cached data.
+        const deadline = current[dueKey];
+        if (deadline && deadline > now && (next[key] ?? 0) < deadline && !persisted.codexQuotaActivationHolds?.[accountId]?.[key]
+          && accountId !== MAIN_CODEX_ACCOUNT_ID) {
+          const owner = poolQuotaHistoryIdentityOf(readCodexAccountRecord(accountId));
+          if (owner && idleQuotaStartReserved(owner, key, now) && matchesIdleQuotaStart(owner, key, deadline, now)) continue;
+        }
         if (current[key] && next[key] !== undefined) setting[dueKey] = next[key];
         else delete setting[dueKey];
       }
@@ -344,19 +354,39 @@ function persistCompleted(
   completed: CodexQuotaAutoRefreshWindows,
   rearmed: CodexQuotaAutoRefreshWindows = {},
   historyOwner?: string,
+  now = Date.now(),
 ): boolean {
   try {
     const outcome = mutatePersistedConfig(persisted => {
       const saved = persisted.codexQuotaAutoRefresh?.[accountId];
       if (!saved || !sameHistory(accountId, historyOwner)) return { changed: false, value: null };
       const next = { ...saved };
-      const holds = persisted.codexQuotaActivationHolds?.[accountId];
+      let holds = persisted.codexQuotaActivationHolds?.[accountId];
+      const receipt = completedByAccount.get(accountId);
+      let complete = true;
+      let changed = false;
       for (const key of activationWindows) {
         const done = completed[key];
         const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
         const due = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
-        if (done === undefined || (normalizeResetAt(saved[last]) ?? -1) >= done
-          || holds?.[key] !== config.codexQuotaActivationHolds?.[accountId]?.[key]) continue;
+        if (done === undefined || (normalizeResetAt(saved[last]) ?? -1) >= done) continue;
+        const claim = receipt?.windows === completed ? receipt.claims?.[key] : undefined;
+        if (claim && (!saved[key] || saved[due] !== claim.until || saved[last] !== claim.last)) {
+          complete = false;
+          continue;
+        }
+        if (claim && holds?.[key] === undefined) {
+          if (!historyOwner || !matchesIdleQuotaStart(historyOwner, key, claim.until, now)) {
+            complete = false;
+            continue;
+          }
+          holds = { ...holds, [key]: claim.until };
+          persisted.codexQuotaActivationHolds = { ...persisted.codexQuotaActivationHolds, [accountId]: holds };
+        } else if (holds?.[key] !== (claim?.until ?? config.codexQuotaActivationHolds?.[accountId]?.[key])) {
+          complete = false;
+          continue;
+        }
+        changed = true;
         next[last] = done;
         if (saved[key] && rearmed[key] !== undefined && saved[due] === config.codexQuotaAutoRefresh?.[accountId]?.[due]) {
           next[due] = rearmed[key];
@@ -364,11 +394,11 @@ function persistCompleted(
         }
       }
       persisted.codexQuotaAutoRefresh = { ...persisted.codexQuotaAutoRefresh, [accountId]: next };
-      return { changed: true, value: { next, holds } };
+      return { changed, value: { next, holds, complete } };
     });
     if (outcome.status === "unavailable" || !outcome.value) return false;
     adoptActivationSchedule(config, accountId, outcome.value.next, outcome.value.holds);
-    return true;
+    return outcome.value.complete;
   } catch {
     return false;
   }
@@ -378,6 +408,7 @@ function persistCompleted(
 function retryPendingMarkers(
   config: OcxConfig,
   persist: NonNullable<CodexQuotaAutoRefreshRunDeps["persistCompleted"]>,
+  now: number,
 ): void {
   for (const accountId of completedByAccount.keys()) {
     const receipt = liveCompletion(accountId);
@@ -389,7 +420,7 @@ function retryPendingMarkers(
       || normalizeResetAt(saved.lastFiveHourResetAt) === normalizeResetAt(completed.fiveHour))
       && (completed.weekly === undefined
         || normalizeResetAt(saved.lastWeeklyResetAt) === normalizeResetAt(completed.weekly))) continue;
-    persist(config, accountId, completed, receipt.rearmed, receipt.historyOwner);
+    persist(config, accountId, completed, receipt.rearmed, receipt.historyOwner, now);
   }
 }
 
@@ -409,7 +440,7 @@ export async function runCodexQuotaAutoRefresh(
   const persist = deps.persistCompleted ?? persistCompleted;
   const refresh = deps.refreshQuota ?? refreshQuota;
   inFlight = (async () => {
-    retryPendingMarkers(config, persist);
+    retryPendingMarkers(config, persist, now);
     const accountIds = [
       MAIN_CODEX_ACCOUNT_ID,
       ...(config.codexAccounts ?? []).filter(isSelectableCodexPoolAccount).map(account => account.id),
@@ -431,7 +462,7 @@ export async function runCodexQuotaAutoRefresh(
       await Promise.all(accountIds.slice(index, index + CONCURRENCY).map(async accountId => {
         if (!eligible(accountId)) return;
         // Capture before WHAM can move an idle window's reset into the future.
-        rememberWindows(config, accountId, quotaFor(accountId));
+        rememberWindows(config, accountId, quotaFor(accountId), {}, undefined, now);
         const quota = quotaFor(accountId);
         // A known deadline remains actionable even when its usage snapshot is old.
         // Only discover missing windows; never poll merely to keep percentages fresh.
@@ -451,7 +482,7 @@ export async function runCodexQuotaAutoRefresh(
         const decisionAt = clock();
         const { start, anchored } = observedActivation(evidence, record?.generation ?? -1, current,
           setting, scheduledByAccount.get(accountId) ?? {}, decisionAt, config.codexQuotaActivationHolds?.[accountId]);
-        rememberWindows(config, accountId, current, anchored);
+        rememberWindows(config, accountId, current, anchored, undefined, decisionAt);
         // Backoff from a replaced credential is dropped here, so reauthenticating or rotating an
         // account never waits out the failures of the credential it replaced.
         let generation = credentialGeneration(accountId);
@@ -479,15 +510,18 @@ export async function runCodexQuotaAutoRefresh(
           const pair = recentPoolActivationSamples(accountId, live);
           const check = observedActivation(pair, live.generation, observed, config.codexQuotaAutoRefresh![accountId]!,
             scheduledByAccount.get(accountId) ?? {}, at, config.codexQuotaActivationHolds?.[accountId]);
-          rememberWindows(config, accountId, observed, check.anchored);
-          due = dueCodexQuotaAutoRefreshWindows(config, accountId, observed, at);
-          // A single fresh header spanning the rotation cannot anchor a pair yet.
-          // Defer only the window it reports as already running.
+          // A single header from the new generation cannot anchor a pair.
+          // Retain its running reset so the next sweep cannot revive the old deadline.
           const latest = pair.at(-1);
-          if (rotated && due && latest?.source === "response-header" && latest !== evidence.at(-1)) {
-            for (const key of activationWindows) if ((activationReading(latest, key)?.reset ?? 0) > at) delete due[key];
-            if (!due.weekly && !due.fiveHour) due = null;
+          if (rotated && latest?.source === "response-header" && latest !== evidence.at(-1)
+            && latest.credentialGeneration === live.generation && latest.observedAt <= at) {
+            for (const key of activationWindows) {
+              const reset = activationReading(latest, key)?.reset;
+              if (reset && reset > at) check.anchored[key] = reset;
+            }
           }
+          rememberWindows(config, accountId, observed, check.anchored, undefined, at);
+          due = dueCodexQuotaAutoRefreshWindows(config, accountId, observed, at);
           const unchanged = (policy: OcxConfig) => eligible(accountId, policy)
             && credentialGeneration(accountId) === generation
             && sameHistory(accountId, owner) && recentPoolActivationSamples(accountId, live).at(-1) === latest
@@ -525,17 +559,24 @@ export async function runCodexQuotaAutoRefresh(
           } else if (await warmAccount(config, accountId, verify) === false) return;
           if (!sameHistory(accountId, historyOwner)) return;
           retryAfterByAccount.delete(accountId);
-          const completed = { ...liveCompletion(accountId)?.windows, ...windows };
+          const priorReceipt = liveCompletion(accountId);
+          const completed = { ...priorReceipt?.windows, ...windows };
+          const claims = { ...priorReceipt?.claims };
           const after = quotaFor(accountId);
           const rearmed: CodexQuotaAutoRefreshWindows = {};
           for (const key of activationWindows) {
             const reset = normalizeResetAt(key === "weekly" ? after?.weeklyResetAt : after?.shortResetAt);
-            if (early[key]) rearmed[key] = reset && reset > now ? reset : early[key];
+            if (windows[key] !== undefined) delete claims[key];
+            if (early[key]) {
+              claims[key] = { until: early[key], last: key === "weekly" ? previous.lastWeeklyResetAt : previous.lastFiveHourResetAt };
+              rearmed[key] = reset && reset > now ? reset : early[key];
+            }
           }
           if (!sameHistory(accountId, historyOwner)) return;
-          completedByAccount.set(accountId, { windows: completed, historyOwner, rearmed });
-          const saved = persist(config, accountId, completed, rearmed, historyOwner);
-          if (saved || !historyOwner) rememberWindows(config, accountId, after, rearmed, historyOwner);
+          completedByAccount.set(accountId, { windows: completed, historyOwner, rearmed, claims });
+          const finishedAt = clock();
+          const saved = persist(config, accountId, completed, rearmed, historyOwner, finishedAt);
+          if (saved || !historyOwner) rememberWindows(config, accountId, after, rearmed, historyOwner, finishedAt);
         } catch (error) {
           // The reservation belongs to a quota history. A token refresh can keep that
           // history even though backoff and authentication failures belong to the old token.

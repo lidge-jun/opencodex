@@ -107,13 +107,13 @@ function undoUncommittedStart(
 ) {
   mutatePersistedConfig(disk => {
     const row = disk.codexQuotaAutoRefresh?.[id];
-    const holds = disk.codexQuotaActivationHolds?.[id];
-    if (!row || !holds || poolQuotaHistoryIdentity(id) !== scope) return { changed: false, value: null };
+    const holds = { ...disk.codexQuotaActivationHolds?.[id] };
+    if (!row || poolQuotaHistoryIdentity(id) !== scope) return { changed: false, value: null };
     let changed = false;
     for (const key of activationWindows) {
       const saved = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
       const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
-      if (!early[key] || row[saved] !== early[key] || holds[key] !== early[key]
+      if (!early[key] || row[saved] !== early[key] || (holds[key] !== undefined && holds[key] !== early[key])
         || row[last] !== previous[last] || row[key] !== previous[key]
         || idleQuotaStartReserved(scope, key, now)) continue;
       if (previous[saved] === undefined) delete row[saved];
@@ -122,9 +122,11 @@ function undoUncommittedStart(
       else holds[key] = previousHolds[key];
       changed = true;
     }
-    if (changed && !holds.weekly && !holds.fiveHour) {
-      delete disk.codexQuotaActivationHolds![id];
-      if (!Object.keys(disk.codexQuotaActivationHolds!).length) delete disk.codexQuotaActivationHolds;
+    if (changed && (holds.weekly || holds.fiveHour)) {
+      disk.codexQuotaActivationHolds = { ...disk.codexQuotaActivationHolds, [id]: holds };
+    } else if (changed && disk.codexQuotaActivationHolds) {
+      delete disk.codexQuotaActivationHolds[id];
+      if (!Object.keys(disk.codexQuotaActivationHolds).length) delete disk.codexQuotaActivationHolds;
     }
     return { changed, value: null };
   });
@@ -166,7 +168,7 @@ export function preparePoolStart(
         // survives token refreshes without carrying a reservation to another owner.
         if (!scope || idleQuotaStartReserved(scope, key, now)) continue;
         // Advance the old deadline in the same durable claim. A crash may leave delivery
-        // unknown, never completed. An older binary also sees the safe next deadline.
+        // unknown, never completed. Older schedulers may still prefer a cached reset.
         prior[key] = normalizeResetAt(current[saved]);
         holds[key] = next[saved] = early[key] = boundary;
       }

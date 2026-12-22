@@ -543,7 +543,8 @@ describe("Codex quota window auto refresh", () => {
     }
   });
 
-  test.each([false, true])("rollback respects a concurrent edit and SQLite's durable result (committed: %p)", committed => {
+  test.each([[false, false], [false, true], [true, false], [true, true]] as const)(
+    "rollback respects an edit and SQLite result (committed: %p, legacy save: %p)", (committed, legacy) => {
     const { cfg, now, week, retained } = idleFixture({ weekly: true, fiveHour: true });
     const owner = readCodexAccountRecord("pool-a")!.quotaHistoryIdentity!;
     const path = join(testHome, "config.json");
@@ -559,6 +560,7 @@ describe("Codex quota window auto refresh", () => {
           disk.showCodexCredits = true;
           disk.codexQuotaAutoRefresh!["pool-a"]!.nextFiveHourResetAt = edited;
           disk.codexQuotaActivationHolds["pool-a"].fiveHour = edited;
+          if (legacy) delete disk.codexQuotaActivationHolds;
           writeFileSync(path, JSON.stringify(disk));
           if (committed) exec.apply(this, args); // Losing the acknowledgement cannot reopen the claim.
           throw new Error("fixture commit failure");
@@ -577,7 +579,7 @@ describe("Codex quota window auto refresh", () => {
     expect(after.codexQuotaAutoRefresh?.["pool-a"]).toMatchObject({
       nextWeeklyResetAt: committed ? early.weekly : retained, nextFiveHourResetAt: edited,
     });
-    expect(after.codexQuotaActivationHolds).toEqual({
+    expect(after.codexQuotaActivationHolds).toEqual(legacy ? undefined : {
       "pool-a": { fiveHour: edited, ...(committed ? { weekly: early.weekly } : {}) },
     });
   });
@@ -812,6 +814,64 @@ describe("Codex quota window auto refresh", () => {
     });
   });
 
+  test.each(["exact", "retry", "edited", "missing", "different", "expired", "marker"])(
+    "success after a legacy writer drops the JSON hold (%s)", async mode => {
+      const { cfg, first, now, week, publish, zero, deps, calls } = idleFixture();
+      const reset = now + week - 60_000;
+      for (const at of [first, now]) publish(at, zero(at));
+      let sent = false;
+      const last = cfg.codexQuotaAutoRefresh!["pool-a"]!.lastWeeklyResetAt!;
+      await runCodexQuotaAutoRefresh(cfg, now, { ...deps,
+        clock: () => sent && mode === "expired" ? now + week : now,
+        ...(mode === "retry" ? { persistCompleted: () => false } : {}),
+        warmAccount: async () => {
+          sent = true;
+          const disk = loadConfig();
+          delete disk.codexQuotaActivationHolds;
+          disk.showCodexCredits = true;
+          if (mode === "edited") disk.codexQuotaAutoRefresh!["pool-a"]!.nextWeeklyResetAt = now + week + 1;
+          if (mode === "marker") disk.codexQuotaAutoRefresh!["pool-a"]!.lastWeeklyResetAt = last + 1;
+          writeFileSync(join(testHome, "config.json"), JSON.stringify(disk));
+          if (mode === "missing" || mode === "different") {
+            const db = new Database(join(testHome, "config-mutation.sqlite"));
+            try {
+              db.exec(mode === "missing" ? "DELETE FROM codex_idle_quota_claims"
+                : "UPDATE codex_idle_quota_claims SET expires_at = expires_at + 1");
+            } finally { db.close(); }
+          }
+          publish(now + 1, { weeklyPercent: 1, weeklyResetAt: reset }, "response-header");
+        },
+      });
+      expect(sent).toBe(true);
+      if (mode === "retry") await runCodexQuotaAutoRefresh(cfg, now + 60_000, deps);
+      resetCodexQuotaAutoRefreshForTests();
+      const after = loadConfig();
+      const confirmed = mode === "exact" || mode === "retry";
+      expect(after.showCodexCredits).toBe(true);
+      expect(after.codexQuotaAutoRefresh?.["pool-a"]).toMatchObject({
+        nextWeeklyResetAt: confirmed ? reset : now + week + Number(mode === "edited"),
+        lastWeeklyResetAt: confirmed ? now : last + Number(mode === "marker"),
+      });
+      expect(after.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBe(confirmed ? reset : undefined);
+      expect(calls.warm).toBe(0);
+    },
+  );
+
+  test("a restarted worker keeps an unconfirmed claim over an earlier cached deadline", async () => {
+    const { cfg, first, retained, now, week, publish, zero, deps, calls } = idleFixture();
+    for (const at of [first, now]) publish(at, zero(at));
+    await runCodexQuotaAutoRefresh(cfg, now, { ...deps, warmAccount: async () => { throw new Error("response lost"); } });
+    resetCodexQuotaAutoRefreshForTests();
+    const disk = loadConfig();
+    delete disk.codexQuotaActivationHolds;
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(disk));
+    await runCodexQuotaAutoRefresh(loadConfig(), retained, { ...deps, getQuota: () => ({
+      weeklyPercent: 0, weeklyResetAt: retained, updatedAt: retained,
+    }) });
+    expect(calls.warm).toBe(0);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(now + week);
+  });
+
   test.each(["exact", "missing", "different", "expired", "edited", "unknown"])(
     "a legacy save drops the JSON hold during dispatch (%s)", async mode => {
       const { cfg, first, now, retained, week, publish, zero, deps } = idleFixture();
@@ -1031,6 +1091,14 @@ describe("Codex quota window auto refresh", () => {
       const disk = loadConfig();
       expect(calls.warm).toBe(mode === "refresh" ? 1 : 0);
       expect(disk.codexQuotaAutoRefresh?.["pool-a"]?.lastFiveHourResetAt).toBe(mode === "refresh" ? now : undefined);
+      if (mode === "activity") {
+        expect(disk.codexQuotaAutoRefresh?.["pool-a"]?.nextFiveHourResetAt).toBe(now + 18_000_000);
+        await runCodexQuotaAutoRefresh(cfg, now + 60_000, deps);
+        expect(calls.warm).toBe(0);
+        resetCodexQuotaAutoRefreshForTests();
+        await runCodexQuotaAutoRefresh(loadConfig(), now + 120_000, deps);
+        expect(calls.warm).toBe(0);
+      }
       expect(disk.codexQuotaActivationHolds).toBeUndefined();
     },
   );

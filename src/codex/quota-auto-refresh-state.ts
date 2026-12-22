@@ -12,6 +12,8 @@ export const completedByAccount = new Map<string, {
   windows: CodexQuotaAutoRefreshWindows;
   historyOwner?: string;
   rearmed?: CodexQuotaAutoRefreshWindows;
+  /** The original reservation can differ from a successful response's reported reset. */
+  claims?: Partial<Record<keyof CodexQuotaAutoRefreshWindows, { until: number; last?: number }>>;
 }>();
 export const retryAfterByAccount = new Map<string, CodexQuotaRetry>();
 export const scheduledByAccount = new Map<string, CodexQuotaAutoRefreshWindows>();
