@@ -698,13 +698,13 @@ jobs:
           BUN_TEST_SHARD_LIMIT_SECONDS: '1020' # the job limit minus setup and three minutes
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
 
-  # Fast lane: import-graph tests for the diff; the batched dev dispatch is the backstop.
+  # Fast lane: the tests closest to the diff; the batched dev dispatch is the backstop.
   test-changed:
     name: test changed
     needs: changes
     if: github.event_name == 'pull_request' && needs.changes.outputs.fast == 'true'
     runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    timeout-minutes: 30
+    timeout-minutes: 20
     steps:
       - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
         with:

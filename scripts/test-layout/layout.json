@@ -381,6 +381,7 @@
     "chatgpt-token-expiry.test.ts": "oauth",
     "chatgpt-token-boundaries.test.ts": "oauth",
     "chutes-provider.test.ts": "providers",
+    "ci-affected-tests.test.ts": "ci-workflows",
     "ci-batch-failures.test.ts": "ci-workflows",
     "ci-bun-crash-classifier.test.ts": "ci-workflows",
     "ci-crash-disposition.test.ts": "ci-workflows",
