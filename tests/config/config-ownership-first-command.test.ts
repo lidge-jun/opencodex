@@ -149,6 +149,9 @@ test.skipIf(!node)("the npm launcher's Node process claims the home before the s
     `import { acquireSyncGuard } from ${JSON.stringify(moduleUrl)}; const l = acquireSyncGuard(${JSON.stringify(home)}, []); console.log(l.kind); l.release();`],
   { encoding: "utf8", env: { ...process.env, OPENCODEX_HOME: home } });
   expect(run.stdout.trim(), run.stderr).toBe("acquired");
+  // Checked before this process writes: releasing the lock leaves an unclaimed home empty, and the
+  // write below would then claim it and hide a launcher that did not.
+  expect(readdirSync(home).sort()).toEqual([CONFIG_OWNER_FILE, CONFIG_UNINSTALL_MANIFEST].sort());
   writeState("quota-pool-identity.json");
   expect(removeOwnedConfigState(home).status).toBe("removed");
 });
