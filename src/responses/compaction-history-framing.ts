@@ -41,15 +41,26 @@ function taskOutput(item: unknown) {
   return externalTaskInputOutput(item);
 }
 
-/** Content already framed in either form is returned as is, so a second pass never re-frames it. */
-function frameContent(content: string | unknown[], last: boolean): string | unknown[] {
-  const [start, end] = FRAMES[last ? 0 : 1];
-  if (typeof content === "string") {
-    return FRAMES.some(([s, e]) => content.startsWith(s + "\n") && content.endsWith("\n" + e))
-      ? content : start + "\n" + content + "\n" + end;
+function hasFrame(content: unknown, start: string, end: string): boolean {
+  if (typeof content === "string") return content.startsWith(start + "\n") && content.endsWith("\n" + end);
+  return Array.isArray(content) && ((boundaryBlock(content[0], start) && boundaryBlock(content.at(-1), end))
+    || (content.length === 1 && isRecord(content[0]) && typeof content[0].text === "string" && hasFrame(content[0].text, start, end)));
+}
+
+function replaceFrame(content: string | unknown[], from: readonly [string, string], to: readonly [string, string]): string | unknown[] {
+  if (typeof content === "string") return to[0] + content.slice(from[0].length, -from[1].length) + to[1];
+  if (content.length === 1 && isRecord(content[0]) && typeof content[0].text === "string") {
+    return [{ ...content[0], text: replaceFrame(content[0].text, from, to) }];
   }
-  if (FRAMES.some(([s, e]) => boundaryBlock(content[0], s) && boundaryBlock(content.at(-1), e))) return content;
-  return [{ type: "input_text", text: start }, ...content, { type: "input_text", text: end }];
+  return [{ type: "input_text", text: to[0] }, ...content.slice(1, -1), { type: "input_text", text: to[1] }];
+}
+
+function frameContent(content: string | unknown[], full: boolean): string | unknown[] {
+  if (hasFrame(content, ...FRAMES[0])) return full ? content : replaceFrame(content, FRAMES[0], FRAMES[1]);
+  if (hasFrame(content, ...FRAMES[1])) return full ? replaceFrame(content, FRAMES[1], FRAMES[0]) : content;
+  const [start, end] = FRAMES[full ? 0 : 1];
+  return typeof content === "string" ? start + "\n" + content + "\n" + end
+    : [{ type: "input_text", text: start }, ...content, { type: "input_text", text: end }];
 }
 
 export function isLocalCompactionCheckpoint(input: unknown): boolean {
@@ -101,30 +112,37 @@ export function frameCompactionHistory<T extends { input?: unknown; instructions
     }
   }
   if (checkpointIndex <= 0) return body;
-  // Requests and task deliveries both count in every pass, so the task-only pass that runs before
-  // orphan repair and the full pass after it give the full guidance to the same item.
+  // Preserve a full frame across repair, including a task converted to a multimodal user message.
   let lastIndex = checkpointIndex - 1;
   while (lastIndex >= 0 && taskOutput(input[lastIndex]) === undefined && retainedRequestText(input[lastIndex]) === null) lastIndex--;
+  const fullIndex = input.slice(0, checkpointIndex).findLastIndex(item => {
+    if (!isRecord(item)) return false;
+    const content = taskOutput(item) ?? (item.role === "user" ? item.content : undefined);
+    return hasFrame(content, ...FRAMES[0]);
+  });
+  const selectedIndex = fullIndex >= 0 ? fullIndex : lastIndex;
   let changed = false;
   const framed = input.map((item, index) => {
     if (index >= checkpointIndex) return item;
     const output = taskOutput(item);
     if (output !== undefined) {
-      const framedOutput = frameContent(output, index === lastIndex);
+      const framedOutput = frameContent(output, index === selectedIndex);
       if (framedOutput === output) return item;
       changed = true;
       return { ...item, output: framedOutput };
     }
     if (options?.externalTasksOnly) return item;
     const text = retainedRequestText(item);
-    if (text === null || FRAMES.some(([start]) => text.startsWith(start))) return item;
+    if (text === null && !(isRecord(item) && item.role === "user" && hasFrame(item.content, ...FRAMES[0]))) return item;
     const message = item as InputRecord;
+    const content = frameContent(message.content as string | unknown[], index === selectedIndex);
+    if (content === message.content) return item;
     changed = true;
-    return { ...message, content: frameContent(message.content as string | unknown[], index === lastIndex) };
+    return { ...message, content };
   });
-  if (!changed) return body;
   // Portable decoders already append the note; keep their existing instruction layout.
-  return !remoteSummary && plainUserText(input[checkpointIndex])?.startsWith(SUMMARY_PREFIX)
-    ? { ...body, input: framed, instructions: appendCheckpointContinuationNote(body.instructions) }
-    : { ...body, input: framed };
+  const instructions = lastIndex >= 0 && !remoteSummary && plainUserText(input[checkpointIndex])?.startsWith(SUMMARY_PREFIX)
+    ? appendCheckpointContinuationNote(body.instructions) : body.instructions;
+  if (!changed && instructions === body.instructions) return body;
+  return { ...body, ...(changed ? { input: framed } : {}), ...(instructions !== body.instructions ? { instructions } : {}) };
 }

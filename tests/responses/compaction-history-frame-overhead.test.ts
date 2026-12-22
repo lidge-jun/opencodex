@@ -72,26 +72,28 @@ describe("historical frame overhead", () => {
     expect(taskLast[1]!.output).toEqual(fullBlocks(...parts));
   });
 
-  test("content framed in the full form or the short form is never framed again", () => {
+  test("complete old and short frames are normalized once and remain stable", () => {
     const framedAs = (text: (value: string) => string, parts: (...content: unknown[]) => unknown[], id: string): Item[] => [
       { role: "user", content: text("String request.") },
       { type: "message", role: "user", content: parts(block("Block request.")) },
       delivery(`fco_${id}_string`, text(task)),
       delivery(`fco_${id}_blocks`, parts(block(task))),
     ];
-    // The full form on every item is what earlier versions sent; it stays a valid frame.
+    // Older histories may contain a full frame on every item.
     const legacy = framedAs(full, fullBlocks, "full");
     const current = framedAs(short, shortBlocks, "short");
     for (const retained of [legacy, current]) {
-      const body = { input: [...retained, checkpoint] };
-      expect(frameCompactionHistory(body)).toBe(body);
+      const body = { input: [...retained, portable] };
+      const result = frameCompactionHistory(body);
+      expect(frameCompactionHistory(result)).toBe(result);
+      expect(count(result.input, HISTORICAL_REQUEST_END)).toBe(1);
     }
     const input = [...legacy, ...current, user("Unframed request."), { role: "user", content: "Unframed last request." }, checkpoint];
     const mixed = frameCompactionHistory({ input });
-    [...legacy, ...current].forEach((item, index) => expect(mixed.input[index]).toBe(item));
+    current.forEach((item, index) => expect(mixed.input[index + legacy.length]).toBe(item));
     expect(mixed.input[8]!.content).toEqual(shortBlocks(block("Unframed request.")));
-    expect(mixed.input[9]!.content).toBe(full("Unframed last request."));
-    expect(count(mixed.input, HISTORICAL_REQUEST_END)).toBe(legacy.length + 1);
+    expect(mixed.input[9]!.content).toBe(short("Unframed last request."));
+    expect(count(mixed.input, HISTORICAL_REQUEST_END)).toBe(1);
     expect(frameCompactionHistory(mixed)).toBe(mixed);
   });
 
@@ -113,6 +115,37 @@ describe("historical frame overhead", () => {
         }
         expect(outbound[1]).toEqual(user(last === 1 ? full(task) : short(task)));
       }
+    });
+  }
+
+  for (const [label, prior] of [
+    ["incomplete marker", HISTORICAL_REQUEST_START_SHORT + "\nrequest"],
+    ["short-only history", short("request")],
+    ["marker text inside user content", "request " + HISTORICAL_REQUEST_START_SHORT + " more"],
+  ]) {
+    test(`${label} receives complete guidance`, () => {
+      const body: { input: Item[]; instructions?: unknown } = { input: [{ role: "user", content: prior }, checkpoint] };
+      const result = frameCompactionHistory(body);
+      expect(count(result.input, HISTORICAL_REQUEST_START)).toBe(1);
+      expect(count(result.input, HISTORICAL_REQUEST_END)).toBe(1);
+      expect(result.instructions).toBeDefined();
+      expect(frameCompactionHistory(result)).toEqual(result);
+    });
+  }
+
+  const multimodal = delivery("fco_x", [block(task), { type: "input_image", image_url: "https://example.invalid/item.png" }]);
+  const orphan = { type: "function_call_output", call_id: "orphan", output: "result" };
+  for (const [label, input, selected] of [
+    ["multimodal delivery", [user("first"), multimodal, portable], 1],
+    ["following orphan", [delivery("fco_x", task), orphan, portable], 0],
+  ] as const) {
+    test(`repair preserves selection for ${label}`, () => {
+      const adapter = withTestTranslatorBudget(createResponsesPassthroughAdapter(keyProviderConfig({ statelessResponses: true }).providers.gw!));
+      const body = { model: "some-model", input };
+      const outbound = JSON.parse(adapter.buildRequest(parseRequest(body)).body).input;
+      expect(count(outbound, HISTORICAL_REQUEST_START)).toBe(1);
+      expect(count(outbound, HISTORICAL_REQUEST_END)).toBe(1);
+      expect(count(outbound[selected], HISTORICAL_REQUEST_END)).toBe(1);
     });
   }
 
