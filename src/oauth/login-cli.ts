@@ -17,6 +17,12 @@ import { KEY_LOGIN_PROVIDERS, isKeyLoginProvider, validateApiKey, type KeyLoginP
 import type { OcxConfig, OcxProviderConfig } from "../types";
 import { configuredAdminToken } from "../lib/admin-secrets";
 import { codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
+import {
+  getProviderRegistryEntry,
+  normalizedProviderEndpoint,
+  providerMatchesRegistryTransport,
+  type ProviderRegistryEntry,
+} from "../providers/registry";
 import { assertAnthropicInstanceLoginConfig } from "./store-anthropic-instance";
 import { reportOAuthLoginError } from "./login-cli-errors";
 import { terminalSafeText } from "../lib/terminal-safe-text";
@@ -324,10 +330,51 @@ export function providerConfigFromKeyLoginProvider(def: KeyLoginProvider, key: s
 }
 
 /**
+ * Whether a saved row points at the same fixed destination as a registry entry,
+ * including a declared destination alias. The saved adapter must be the one the
+ * registry declares for that exact URL (the entry's own adapter, or the matching
+ * alias's adapter). Key rotation is allowed for these rows while their saved
+ * destination and adapter are kept; anything else is still a conflict.
+ */
+function savedKeyLoginMatchesRegistryDestination(
+  entry: ProviderRegistryEntry,
+  existing: Pick<OcxProviderConfig, "baseUrl" | "adapter"> & Partial<Pick<OcxProviderConfig, "authMode">>,
+): boolean {
+  if (entry.allowBaseUrlOverride || /\{[^}]*\}/.test(entry.baseUrl)) return false;
+  if (typeof existing.baseUrl !== "string" || !existing.baseUrl) return false;
+  if (existing.authMode !== undefined && existing.authMode !== "key") return false;
+  const endpoint = normalizedProviderEndpoint(existing.baseUrl);
+  if (normalizedProviderEndpoint(entry.baseUrl) === endpoint && existing.adapter === entry.adapter) return true;
+  return (entry.destinationAliases ?? []).some(alias =>
+    normalizedProviderEndpoint(alias.baseUrl) === endpoint && alias.adapter === existing.adapter);
+}
+
+/**
+ * Refuse to replace a saved provider row that owns a different destination under a
+ * newly promoted key-login id. `preserveCustomDestination` keeps routing bound to
+ * that custom row, but key login would otherwise overwrite the row itself with the
+ * built-in preset destination. A saved alias row at the same fixed destination may
+ * rotate its key without having its adapter rewritten.
+ */
+export function keyLoginDestinationConflict(
+  name: string,
+  existing: OcxProviderConfig | undefined,
+): string | undefined {
+  if (!existing) return undefined;
+  const entry = getProviderRegistryEntry(name);
+  if (entry?.preserveCustomDestination !== true) return undefined;
+  if (providerMatchesRegistryTransport(name, existing)) return undefined;
+  if (savedKeyLoginMatchesRegistryDestination(entry, existing)) return undefined;
+  return `provider "${name}" is already configured with a different destination; refusing to replace it. Remove or rename the existing provider before logging in`;
+}
+
+/**
  * Merge a freshly built key-login provider row with a previously saved row,
- * carrying operator-owned fields the key-provider preset cannot know about.
- * Currently that is the user-configured modelCosts overlay: rotating the API
- * key must not silently revert Logs/Usage estimates to catalog prices.
+ * carrying operator-owned fields the key-provider preset cannot know about:
+ * the modelCosts overlay, explicit per-model wire choices, and an operator's
+ * disabled state. Rotating the API key must not silently revert Logs/Usage
+ * estimates to catalog prices, discard a model's chosen adapter, or re-enable a
+ * provider the operator disabled.
  */
 export function mergeKeyLoginProviderRow(
   provider: OcxProviderConfig,
@@ -336,7 +383,41 @@ export function mergeKeyLoginProviderRow(
   return {
     ...provider,
     ...(existing?.modelCosts !== undefined ? { modelCosts: existing.modelCosts } : {}),
+    ...(existing?.modelAdapters !== undefined ? { modelAdapters: existing.modelAdapters } : {}),
+    ...(existing?.disabled !== undefined ? { disabled: existing.disabled } : {}),
   };
+}
+
+/**
+ * The row a key login saves: the merged preset row, except that a saved row on a
+ * declared destination alias keeps that alias's URL and adapter. Rotating a key must
+ * not silently move the row to the preset's canonical host.
+ */
+export function keyLoginRowForCommit(
+  name: string,
+  provider: OcxProviderConfig,
+  existing: OcxProviderConfig | undefined,
+): OcxProviderConfig {
+  const merged = mergeKeyLoginProviderRow(provider, existing);
+  const entry = getProviderRegistryEntry(name);
+  if (
+    existing
+    && entry?.preserveCustomDestination === true
+    && !providerMatchesRegistryTransport(name, existing)
+    && savedKeyLoginMatchesRegistryDestination(entry, existing)
+  ) {
+    merged.baseUrl = existing.baseUrl;
+    merged.adapter = existing.adapter;
+  }
+  // A saved row's endpoint paths go with its destination: a retained per-model Responses
+  // override still needs the saved `responsesPath`. Only when the saved row and the new row point
+  // at the same endpoint, so a custom path never follows a key login onto a different host.
+  if (existing && typeof existing.baseUrl === "string" && typeof merged.baseUrl === "string"
+    && normalizedProviderEndpoint(existing.baseUrl) === normalizedProviderEndpoint(merged.baseUrl)) {
+    if (existing.responsesPath !== undefined) merged.responsesPath = existing.responsesPath;
+    if (existing.chatCompletionsPath !== undefined) merged.chatCompletionsPath = existing.chatCompletionsPath;
+  }
+  return merged;
 }
 
 /**
@@ -352,8 +433,9 @@ export async function commitKeyLoginProvider(
   provider: OcxProviderConfig,
   onLiveReload?: (result: LocalProviderReloadResult | null) => void,
 ): Promise<OcxProviderConfig> {
-  const mergedProvider = mergeKeyLoginProviderRow(provider, config.providers[name]);
-  initializeProviderModelSelection(name, mergedProvider, config.providers[name], config);
+  const existing = config.providers[name];
+  const mergedProvider = keyLoginRowForCommit(name, provider, existing);
+  initializeProviderModelSelection(name, mergedProvider, existing, config);
   config.providers[name] = mergedProvider;
   saveConfig(config);
   // Evaluate the reload BEFORE the optional call: `onLiveReload?.(await ...)` short-circuits
@@ -379,6 +461,11 @@ export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Pro
   const namespaceCollision = codexAccountNamespaceProviderCollisionError(preflightConfig.codexAccountNamespaces, name);
   if (namespaceCollision) {
     console.error(`Error: ${namespaceCollision}.`);
+    process.exit(1);
+  }
+  const preflightDestinationConflict = keyLoginDestinationConflict(name, preflightConfig.providers[name]);
+  if (preflightDestinationConflict) {
+    console.error(`Error: ${preflightDestinationConflict}.`);
     process.exit(1);
   }
   console.log(`\n🔑 ${def.label} — opening ${def.dashboardUrl} so you can create/copy an API key...`);
@@ -417,6 +504,11 @@ export async function handleKeyLogin(name: string, deps: LoginCliDeps = {}): Pro
   const commitCollision = codexAccountNamespaceProviderCollisionError(config.codexAccountNamespaces, name);
   if (commitCollision) {
     console.error(`Error: ${commitCollision}.`);
+    process.exit(1);
+  }
+  const commitDestinationConflict = keyLoginDestinationConflict(name, config.providers[name]);
+  if (commitDestinationConflict) {
+    console.error(`Error: ${commitDestinationConflict}.`);
     process.exit(1);
   }
   let reload: LocalProviderReloadResult | null = null;

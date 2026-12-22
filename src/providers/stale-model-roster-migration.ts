@@ -31,10 +31,14 @@ import {
   KIMI_API_MODELS,
   KIMI_API_MODELS_BEFORE_K31,
   META_MODEL_API_MODELS,
+  META_MODEL_API_MODELS_BEFORE_EMBER,
   META_MUSE_CONTEXT_WINDOW,
-  META_MUSE_MODELS,
+  META_MUSE_EMBER_MAX_OUTPUT_TOKENS,
+  META_MUSE_EMBER_MODEL,
+  META_MUSE_MODELS_BEFORE_EMBER,
   META_MUSE_WONDER_MODEL,
   MINIMAX_MODELS,
+  MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH,
   MINIMAX_MODELS_BEFORE_M31,
   MINIMAX_MODELS_BEFORE_M4,
   MINIMAX_MODEL_DEFAULT_REASONING_EFFORTS,
@@ -95,6 +99,12 @@ const ALIBABA_INTL_TOKEN_PLAN_MODELS_BEFORE_1017 = [
   "MiniMax-M2.5",
 ];
 
+function googleModelsAfterArgonRename(models: readonly string[]): string[] {
+  const seen = new Set<string>();
+  const renamed = models.map(id => id === "gemini-4-argon" ? "gemini-4-carbon" : id);
+  return renamed.filter(id => !seen.has(id) && seen.add(id));
+}
+
 /**
  * MiniMax-M3.1-Flash (2026-10-21). MiniMax's /v1/models roster does not list the
  * Flash, so live discovery cannot add it; the catalog keeps it only when it is configured.
@@ -114,15 +124,24 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
     defaultReasoningEfforts: NEURALWATT_MODEL_HINTS.modelDefaultReasoningEfforts,
     destinationBaseUrls: ["https://api.neuralwatt.com/v1"],
   },
-  {
-    provider: "meta-model",
-    from: META_MUSE_MODELS,
+  // Both direct Meta providers shipped the two Spark tiers, then Spark plus Wonder, before Ember.
+  ...(["meta-model", "meta-muse"] as const).flatMap(provider => [
+    META_MUSE_MODELS_BEFORE_EMBER,
+    META_MODEL_API_MODELS_BEFORE_EMBER,
+  ].map(from => ({
+    provider,
+    from,
     to: META_MODEL_API_MODELS,
-    contextWindows: { [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW },
-    // A Custom row may keep this id pointed at another gateway
-    // (preserveCustomDestination); only api.meta.ai publishes the roster `to` describes.
+    contextWindows: {
+      [META_MUSE_EMBER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+      [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+    },
+    maxOutputTokens: { [META_MUSE_EMBER_MODEL]: META_MUSE_EMBER_MAX_OUTPUT_TOKENS },
+    defaultReasoningEfforts: { [META_MUSE_EMBER_MODEL]: "max" },
+    // A Custom row may keep this id pointed at another gateway; only api.meta.ai publishes
+    // the roster `to` describes.
     destinationBaseUrls: ["https://api.meta.ai/v1"],
-  },
+  }))),
   {
     provider: "deepseek",
     from: ["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"],
@@ -134,16 +153,34 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
     destinationBaseUrls: ["https://api.deepseek.com", "https://api.deepseek.com/v1"],
   },
   // 261126 Gemini API refresh: Gemini 4 Neon/Hydrogen/Carbon join; the redirected 3.5/3.7 Flash ids
-  // left the picker but stay on a saved row, whose defaultModel may name one.
-  {
+  // left the picker but stay on a saved row, whose defaultModel may name one. Subsequent seed
+  // updates (e.g. gemini-helium) migrate both fresh and retained 261126 rows as well.
+  ...[
+    // Pre-261126 seed (before Gemini 4 Neon/Hydrogen/Carbon joined and 3.5/3.7 Flash left the picker).
+    ["gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.7-flash"],
+    // 261126 fresh seed (immediately before gemini-helium joined).
+    ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"],
+    // 261126 migrated seed (retained redirected 3.5/3.7 Flash ids).
+    ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.5-flash", "gemini-3.7-flash"],
+  ].map(from => ({
     provider: "google",
-    from: ["gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview", "gemini-3.7-flash"],
+    from,
+    afterModelRenames: googleModelsAfterArgonRename(from),
     to: GOOGLE_GEMINI_API_MODELS,
     retain: ["gemini-3.5-flash", "gemini-3.7-flash"],
-    contextWindows: { "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-4-carbon": 1_048_576 },
-    defaultReasoningEfforts: { "gemini-4-neon": "high", "gemini-4-hydrogen": "high" },
+    contextWindows: {
+      "gemini-4-neon": 1_048_576,
+      "gemini-4-hydrogen": 1_048_576,
+      "gemini-helium": 1_048_576,
+      "gemini-4-carbon": 1_048_576,
+    },
+    defaultReasoningEfforts: {
+      "gemini-4-neon": "high",
+      "gemini-4-hydrogen": "high",
+      "gemini-helium": "high",
+    },
     destinationBaseUrls: ["https://generativelanguage.googleapis.com"],
-  },
+  })),
   // 261126 GLM-5.4 joined every Coding Plan tier; each static row's previous seed picks it up.
   ...([
     ["zai", ZAI_CODING_PLAN_MODELS, 1_048_576, ["https://api.z.ai"]],
@@ -161,7 +198,7 @@ export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
       destinationBaseUrls,
     };
   }),
-  ...["minimax", "minimax-cn"].flatMap(provider => [MINIMAX_MODELS_BEFORE_M4, MINIMAX_MODELS_BEFORE_M31].map(from => ({
+  ...["minimax", "minimax-cn"].flatMap(provider => [MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH, MINIMAX_MODELS_BEFORE_M4, MINIMAX_MODELS_BEFORE_M31].map(from => ({
     provider, from,
     to: MINIMAX_MODELS,
     contextWindows: MINIMAX_MODEL_CONTEXT_WINDOWS,

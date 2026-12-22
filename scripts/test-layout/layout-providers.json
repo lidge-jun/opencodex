@@ -101,6 +101,10 @@
   "abliteratedllm-provider.test.ts": "providers",
   "modapi-provider.test.ts": "providers",
   "nodecode-provider.test.ts": "providers",
+  "cometapi-provider.test.ts": "providers",
+  "nodehelix-provider.test.ts": "providers",
+  "atlara-provider.test.ts": "providers",
+  "notholy-provider.test.ts": "providers",
   "free-directory-llmtr.test.ts": "providers",
   "free-directory-runcrate.test.ts": "providers",
   "jembatanai-provider.test.ts": "providers",
@@ -127,5 +131,6 @@
   "volcengine-ark-plan-quota.test.ts": "providers",
   "opencode-go-deepseek-v4-pro.test.ts": "providers",
   "commandcode-provider-session.test.ts": "providers",
-  "provider-header-env-refs.test.ts": "providers"
+  "provider-header-env-refs.test.ts": "providers",
+  "subq-provider.test.ts": "providers"
 }

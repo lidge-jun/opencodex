@@ -4,7 +4,15 @@
 manifest (`.opencodex-uninstall.json`) that bound what `ocx uninstall` may remove from the
 OpenCodex state root. The removal rules themselves are in [Config Surface](config.md).
 
-Managing the Advisor table in the operator's Codex `config.toml` leaves this manifest unchanged, including when the Codex home sits inside the OpenCodex state root. Advisor records ownership of the table in the file itself.
+Ownership can be claimed only while the root is empty, so a writer calls
+`initializeConfigOwnership` before it creates anything there, its own lock files included. Saving
+the Codex runtime (`src/codex/runtime.ts`) does this before it takes the lock beside
+`codex-runtime.json`; otherwise a new home stays unowned and `ocx uninstall` refuses it
+(`tests/codex-integration/codex-catalog-writer.test.ts`).
+
+Managing the Advisor table in the operator's Codex `config.toml` leaves this manifest unchanged,
+including when the Codex home sits inside the OpenCodex state root. Advisor marks the table
+in the file and records its canonical path and block digest for cleanup.
 
 ## One lock for every manifest update
 
