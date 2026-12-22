@@ -75,6 +75,17 @@ describe("beforeSend request authority fingerprint", () => {
     }, () => sends++) })).toMatchObject({ error: { code: "credential_changed" } });
     expect(sends).toBe(0);
   });
+  test("anthropic env key revocation during DNS invalidates authority before send", async () => {
+    for (const key of proxyKeys) delete process.env[key];
+    process.env.OCX_COMPLETION_FIXTURE_KEY = "before-key";
+    const f = fixture({ adapter: "anthropic", apiKey: "$OCX_COMPLETION_FIXTURE_KEY" });
+    delete f.row.fetch;
+    let sends = 0;
+    expect(await f.run("test-model", { outboundDependencies: pinned(() => {
+      delete process.env.OCX_COMPLETION_FIXTURE_KEY;
+    }, () => sends++) })).toMatchObject({ wire: "anthropic", error: { code: "credential_changed" }, termination: "failed" });
+    expect(sends).toBe(0);
+  });
   test("unchanged keyless authority sends successfully", async () => {
     for (const key of proxyKeys) delete process.env[key];
     const f = fixture({ authMode: "local", keyOptional: true, apiKey: undefined });
@@ -90,6 +101,16 @@ describe("beforeSend request authority fingerprint", () => {
     expect(await f.run("friendly", { outboundDependencies: pinned(() => {
       f.row.modelAdapters!.native = "openai-chat";
     }, () => sends++) })).toMatchObject({ wire: "openai-responses", error: { code: "credential_changed" } });
+    expect(sends).toBe(0);
+  });
+  test("anthropic auth transport change during DNS invalidates authority before send", async () => {
+    for (const key of proxyKeys) delete process.env[key];
+    const f = fixture({ adapter: "anthropic" });
+    delete f.row.fetch;
+    let sends = 0;
+    expect(await f.run("test-model", { outboundDependencies: pinned(() => {
+      f.row.apiKeyTransport = "bearer";
+    }, () => sends++) })).toMatchObject({ wire: "anthropic", error: { code: "credential_changed" }, termination: "failed" });
     expect(sends).toBe(0);
   });
   test("provider direct and proxy egress use the existing outbound transport owner", async () => {

@@ -183,6 +183,8 @@ describe("Responses bridge: terminal upstream refusal", () => {
       { type: "incomplete", reason: "max_output_tokens", usage: USAGE },
       // A cap is a legitimate truncation the client may continue, whatever the verdict says.
       { type: "incomplete", reason: "max_output_tokens", retryable: false, usage: USAGE },
+      { type: "incomplete", reason: "structured_output_not_conforming", usage: USAGE },
+      { type: "incomplete", reason: "structured_output_not_conforming", retryable: true, usage: USAGE },
       { type: "incomplete", reason: "upstream_stall_timeout", retryable: false },
     ];
     for (const event of stillIncomplete) {
@@ -192,6 +194,28 @@ describe("Responses bridge: terminal upstream refusal", () => {
       expect(frame.data.response.incomplete_details.reason).toBe((event as { reason: string }).reason);
       expect(frame.data.response.error).toBeUndefined();
     }
+  });
+
+  test("a non-retryable structured-output mismatch becomes response.failed with the shared message", async () => {
+    const frame = await terminal([{
+      type: "incomplete",
+      reason: "structured_output_not_conforming",
+      retryable: false,
+      message: "The provider's final output did not conform to the requested structured output format.",
+      usage: USAGE,
+    }], { terminalRefusalAsFailed: true });
+
+    expect(frame.name).toBe("response.failed");
+    const response = frame.data.response;
+    expect(response.error).toEqual(response.last_error);
+    expect(response.error).toMatchObject({
+      type: "invalid_request_error",
+      code: "invalid_prompt",
+      message: "The provider's final output did not conform to the requested structured output format.",
+    });
+    expect(isTerminalRefusalCode(response.error.code)).toBe(true);
+    expect(response.retryable).toBe(false);
+    expect(response.incomplete_details).toBeUndefined();
   });
 
   test("a done carrying a filter stop reason is not promoted", async () => {
