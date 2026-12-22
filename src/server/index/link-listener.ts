@@ -15,6 +15,7 @@ import { dirname } from "node:path";
 import { createLinkTrafficBook, type LinkTrafficCounters } from "../../link/traffic";
 import { buildPeerFeatures } from "../../remote/features";
 import { decodeRequestBody } from "../request-decompress";
+import { exceedsJsonContainerLimit } from "../../lib/json-container-count";
 import {
   emptyLinkStore,
   readLinkStore,
@@ -290,7 +291,9 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
             // Never awaited: a tee's cancel waits for the other half, which a refusal may leave unread.
             if (!accepted) { void copy.body?.cancel().catch(() => {}); return; }
             const raw = new Uint8Array(await copy.arrayBuffer());
-            const body = JSON.parse(new TextDecoder().decode(decodeRequestBody(raw, encoding, inboundLimit))) as unknown;
+            const decoded = decodeRequestBody(raw, encoding, inboundLimit);
+            if (exceedsJsonContainerLimit(decoded)) return; // the handler's own read refuses it
+            const body = JSON.parse(new TextDecoder().decode(decoded)) as unknown;
             if (!body || typeof body !== "object") return;
             holds.observe(linkId, threadHashOf(body), resultKeysOf((body as Record<string, unknown>).input), beganAt);
           }).catch(() => {}).finally(() => { holdObservations.delete(observation); });

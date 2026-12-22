@@ -635,6 +635,7 @@
   "jev-session-pin.test.ts": "routing",
   "jev-stats.test.ts": "usage",
   "jev-typesafe-golden.test.ts": "routing",
+  "json-container-count.test.ts": "lib",
   "detached-json.test.ts": "lib",
   "json-byte-size.test.ts": "lib",
   "key-attribution.test.ts": "usage",

@@ -119,7 +119,7 @@ import { captureRouteStaticPolicy, NoEligiblePolicyCandidateError, previewRouteM
 import { evidenceFromBody } from "../routing/request-evidence";
 import { resolveWireProtocolOverride } from "./adapter-resolve";
 import type { OcxConfig } from "../types";
-import { readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
+import { readJsonRequestBody, resolveInboundBodyLimitBytes, TooManyJsonContainersError } from "./request-decompress";
 import { addFinalRequestLog, hasFinalRequestLogInterceptor, httpStatusForRequestLogTerminal, recordFirstOutput, type RequestLogContext } from "./request-log";
 import { createFinalRequestLog } from "./inference/final-log";
 import { deferFinalRequestLogUntilTranslated, markClientBufferedSseDelivery, markClientJsonDelivery, recordClientStreamPreference, startClientTextDelivery } from "./client-delivery";
@@ -262,7 +262,7 @@ async function readAnthropicBody(req: Request, budget: TranslatorBudget, maxByte
   try {
     return await readJsonRequestBody(req, budget, maxBytes);
   } catch (err) {
-    if (isTranslatorBudgetExceededError(err)) throw err;
+    if (isTranslatorBudgetExceededError(err) || err instanceof TooManyJsonContainersError) throw err;
     throw markProxyError(new AnthropicRequestError(err instanceof Error && messagesOverflowPresentation(err.message) ? CLAUDE_CONTEXT_OVERFLOW_MESSAGE : "Invalid JSON body"));
   }
 }
@@ -320,13 +320,18 @@ export async function handleClaudeMessages(
   }
 }
 
+function tooManyContainersResponse(error: TooManyJsonContainersError): Response {
+  return anthropicErrorResponse(413, error.message, "request_too_large", "inbound_body_too_large");
+}
+
 /** The client answer for a Messages body the translation (or the direct decode) refused. */
 function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { requestId: string; start: number } | undefined, budget: TranslatorBudget): Response {
   const overflow = isTranslatorBudgetExceededError(err);
   const unavailable = err instanceof DesktopModelMappingUnavailableError;
-  const status = overflow ? 413 : unavailable ? 503 : err instanceof AnthropicRequestError ? 400 : 500;
+  const status = overflow || err instanceof TooManyJsonContainersError ? 413 : unavailable ? 503 : err instanceof AnthropicRequestError ? 400 : 500;
   if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, status, { closeReason: "non_stream" });
   if (unavailable) return desktopMappingUnavailableResponse(err);
+  if (err instanceof TooManyJsonContainersError) return tooManyContainersResponse(err);
   const originalMessage = err instanceof Error ? err.message : String(err);
   const clientMessage = overflow ? translationBufferMessage(budget)
     : err instanceof Error && isProxyError(err) ? err.message : "The proxy could not translate the Messages request.";
@@ -1502,6 +1507,7 @@ async function handleClaudeCountTokensInner(
     body = await readAnthropicBody(req, translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
   } catch (err) {
     if (err instanceof DesktopModelMappingUnavailableError) return desktopMappingUnavailableResponse(err);
+    if (err instanceof TooManyJsonContainersError) return tooManyContainersResponse(err);
     if (err instanceof AnthropicRequestError) return anthropicErrorResponse(400, isProxyError(err) ? err.message : "Invalid JSON body");
     const originalMessage = err instanceof Error ? err.message : String(err);
     const legacy = anthropicErrorBody(500, originalMessage);

@@ -175,6 +175,19 @@ describe("modelCapabilityProbes management round trip", () => {
     expect(providerEditorConfigDTO(saved).providers.caps!.userReasoningEffortModels).toEqual(["m"]);
   });
 
+  test("batch editor rejects a malformed user mark and saves nothing", async () => {
+    const live = fixture();
+    saveConfig(live);
+    for (const mark of ["model", 42, { m: true }, ["m", 42]]) {
+      const baseline = providerEditorConfigDTO(loadConfig());
+      const next = structuredClone(baseline);
+      Object.assign(next.providers.caps!, { modelReasoningEfforts: { m: ["low"] }, userReasoningEffortModels: mark });
+      const response = await request(live, "PUT", "/api/providers", { baseline, next });
+      expect([mark, response.status]).toEqual([mark, 400]);
+      expect(loadConfig().providers.caps!.userReasoningEffortModels).toBeUndefined();
+    }
+  });
+
   test("model-settings edit of a probed ladder makes it manual and stays sparse", async () => {
     const live = fixture();
     live.providers.caps!.modelCapabilityProbes = { m: { probedAt: AT, reasoningEfforts: true } };

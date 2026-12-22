@@ -26,6 +26,8 @@ import { providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { startServer } from "../../src/server";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
+import { migrateStartupXaiResponses } from "../../src/server/xai-responses-startup";
+import { migrateStartupZaiResponses } from "../../src/server/zai-responses-startup";
 import { CURSOR_STATIC_MODELS, cursorModelIds } from "../../src/adapters/cursor/discovery";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -213,6 +215,35 @@ test.skipIf(SKIP_LISTENER)("the first start moves an old zai row and corrects it
   } finally {
     live.mockRestore(); warn.mockRestore();
     await server?.stop(true);
+  }
+});
+
+test.each([
+  ["zai", { adapter: "openai-chat", baseUrl: "https://api.z.ai/api/coding/paas/v4", apiKey: "fixture" }, migrateStartupZaiResponses],
+  ["xai", { adapter: "openai-chat", baseUrl: "https://api.x.ai/v1", authMode: "oauth" }, migrateStartupXaiResponses],
+] as const)("the %s startup save keeps the reasoning repair whose own save failed", (name, row, migrate) => {
+  const model = "deepseek-v4-pro";
+  saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "deepseek", providers: {
+    deepseek: {
+      adapter: "openai-chat", baseUrl: "https://api.deepseek.com", apiKey: "fixture",
+      modelReasoningEfforts: { [model]: ["high", "xhigh", "max"] },
+      modelReasoningEffortMap: { [model]: { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
+    },
+    [name]: { ...row },
+  } });
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  const mutation = spyOn(configStore, "mutatePersistedConfig").mockImplementationOnce(() => { throw new Error("injected write failure"); });
+  try {
+    const repaired = runModelRenameStartupMigration(loadConfig());
+    expect(repaired.providers.deepseek!.modelReasoningEfforts![model]).toEqual(["low", "high", "max"]);
+    expect(loadConfig().providers.deepseek!.modelReasoningEfforts![model]).toEqual(["high", "xhigh", "max"]);
+    const live = migrate(repaired);
+    expect(live).not.toBe(repaired);
+    for (const config of [live, loadConfig()]) {
+      expect(config.providers.deepseek!.modelReasoningEfforts![model]).toEqual(["low", "high", "max"]);
+    }
+  } finally {
+    mutation.mockRestore(); warn.mockRestore();
   }
 });
 

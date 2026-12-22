@@ -1,3 +1,4 @@
+import { readManagementJsonBodyOr, readOptionalManagementJsonBody, rethrowManagementBodyTooLarge } from "../../server/management/body";
 import { withCodexAccountLogLabel } from "../account-label";
 import { isCodexAccountPaused, setCodexAccountPaused } from "../account-pause";
 import { getCodexAccountCredential, markCodexAccountValidated, readCodexAccountRecord, saveCodexAccountCredential, CodexCredentialRefreshLockTimeoutError, CodexCredentialRefreshBusyError, CodexCredentialRefreshStaleError } from "../account-store";
@@ -184,12 +185,11 @@ export async function convergeAccountNamespaceCatalog(
 const publishingPoolLogins = new WeakSet<CodexLoginStateRow>();
 
 export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig, convergeCodexCatalog?: CodexAuthCatalogConvergence): Promise<Response> {
-  const body = (await req.json().catch(() => ({}))) as {
-    id?: string;
-    reauth?: boolean;
-    openBrowser?: unknown;
-    device?: unknown;
-  };
+  let body: { id?: string; reauth?: boolean; openBrowser?: unknown; device?: unknown };
+  try { body = await readOptionalManagementJsonBody(req); } catch (error) {
+    rethrowManagementBodyTooLarge(error);
+    return jsonResponse({ error: "Invalid JSON" }, 400);
+  }
   const requestedAccountId = body.id?.trim();
   const reauth = body.reauth === true;
   if (requestedAccountId && !isValidCodexAccountId(requestedAccountId)) {
@@ -582,7 +582,7 @@ export async function handleCodexAuthLoginStart(req: Request, config: OcxConfig,
 }
 
 export async function handleCodexAuthLoginCode(req: Request): Promise<Response> {
-  const body = (await req.json().catch(() => ({}))) as { flowId?: unknown; input?: unknown };
+  const body = (await readManagementJsonBodyOr(req, {})) as { flowId?: unknown; input?: unknown };
   const flowId = typeof body.flowId === "string" ? body.flowId.trim() : "";
   const input = typeof body.input === "string" ? body.input : "";
   if (!flowId) return jsonResponse({ error: "flowId required" }, 400);
@@ -600,7 +600,7 @@ export async function handleCodexAuthLoginCode(req: Request): Promise<Response> 
 }
 
 export async function handleCodexAuthLoginCancel(req: Request): Promise<Response> {
-  const body: unknown = await req.json().catch(() => null);
+  const body: unknown = await readManagementJsonBodyOr(req, null);
   const suppliedId = body && typeof body === "object" && !Array.isArray(body)
     ? (body as { flowId?: unknown }).flowId : undefined;
   const flowId = typeof suppliedId === "string" ? suppliedId.trim() : "";

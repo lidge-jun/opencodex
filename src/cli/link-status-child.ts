@@ -13,7 +13,7 @@ export interface LinkChildCodexView {
  * are dropped and an unknown enum value reads "unknown"; a known key with the wrong type is still rejected.
  */
 export type LinkChildOpsView = Omit<LinkChildOpsStatus, "update" | "codex" | "activeJob" | "lastOperation" | "holds"> & {
-  update: { route: UpdateRoute | "unknown" | null; reason: string | null; observedAt: string | null };
+  update: { route: UpdateRoute | "unknown" | null; reason: string | null; observedAt: string | null; mode?: "manual" | "unknown" };
   codex: LinkChildCodexView | null;
   activeJob: { jobId: string; op: ChildOp | string; state: "queued" | "running" | "unknown" } | null;
   lastOperation: (Omit<ChildOperationSummary, "op"> & { op: ChildOp | string }) | null;
@@ -56,6 +56,7 @@ export function validateChildOps(value: unknown, index: number): LinkChildOpsVie
       route: update.route === null ? null : member<UpdateRoute>(ROUTES, update.route, "update.route"),
       reason: nullableText(update.reason, "update.reason"),
       observedAt: nullableText(update.observedAt, "update.observedAt"),
+      ...(update.mode === undefined ? {} : { mode: text(update.mode, "update.mode") === "manual" ? "manual" as const : "unknown" as const }),
     },
     catalog: {
       state: member<LinkChildOpsStatus["catalog"]["state"]>(CATALOG_STATES, catalog.state, "catalog.state"),
