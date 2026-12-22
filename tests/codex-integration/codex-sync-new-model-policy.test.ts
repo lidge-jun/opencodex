@@ -2,7 +2,7 @@ import { Database } from "bun:sqlite";
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { armClaudeCodeBaseline, loadConfig, saveConfig } from "../../src/config";
+import { armClaudeCodeBaseline, loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import { setPersistedConfigMutationBeforeCommitForTests } from "../../src/config/persisted-mutation";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { readCodexCatalogPath } from "../../src/codex/catalog/parsing";
@@ -200,11 +200,11 @@ test("failure after config replacement reconciles the published picker and its b
     db.exec("DROP TRIGGER reject_bump");
     clearModelCache(provider);
     expect((await refresh()).catalogRefresh.status).toBe("committed");
-    // An ordinary later save must preserve a newer disk choice, not replay discovery as a pending edit.
+    // The server's guarded save must preserve the newer disk choice.
     const newer = loadConfig();
     newer.providers[provider]!.selectedModels = ["model-b"];
     saveConfig(newer);
-    saveConfig(live);
+    saveConfigPreservingClaudeCode(live);
     expect(loadConfig().providers[provider]?.selectedModels).toEqual(["model-b"]);
   } finally {
     db.close();
