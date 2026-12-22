@@ -526,6 +526,14 @@ describe.skipIf(process.platform === "win32")("the hosted batch runner, executed
     expect(run.summary).toContain("- flaky: `tests/delta.test.ts` passed when batch 2 was repeated");
   }, SPAWN_BUDGET_MS);
 
+  test("a flaky file with a space in its name is reported as one file", () => {
+    const run = runBatches("flaky", "general", { additionalFiles: ["a file.test.ts"] });
+    expect(run.status, run.output).toBe(0);
+    expect(run.summary).toContain("- batch 1: tests/a file.test.ts\n");
+    expect(run.summary).toContain("- flaky: `tests/a file.test.ts` passed when batch 1 was repeated");
+    expect(run.summary.match(/^- flaky: /gm)).toHaveLength(run.summary.match(/^- batch /gm)!.length);
+  }, SPAWN_BUDGET_MS);
+
   test("more than three failed batches are not repeated", () => {
     const additionalFiles = ["golf", "hotel", "india", "juliet"].map(name => `${name}.test.ts`);
     const run = runBatches("flaky", "general", { batchSize: "2", additionalFiles });

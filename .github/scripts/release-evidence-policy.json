@@ -1370,7 +1370,7 @@
       ".github/scripts/release-evidence.test.cjs": "8dd1c1662f57f45a7d231fdfab5ec9d4a40fba77",
       "scripts/ci/select-test-lane.sh": "891004f1268752fb7e5620e00aa0878a07f299c8",
       "scripts/ci/windows-sensitive-diff.sh": "92234696e2c75d0f2cd61c25e8962499b01efddf",
-      "scripts/ci/run-bun-test-batches.sh": "8126d0f673a443073c416db17e0f3120f9ccef54",
+      "scripts/ci/run-bun-test-batches.sh": "de6b41465e078b9f68830eef544a118e0ae5f782",
       "scripts/ci/bun-crash-signatures.sh": "d34662ddd07864d97bed909135095db33fe42c9e",
       "scripts/ci/bun-install-frozen.sh": "e6d7bc3aec044e12297c7c4c04015a33df0eb22b",
       "scripts/ci/docker-smoke.ts": "0ca6ff9cc1d77efaafbe04e39c30d645d4fbc2e3",

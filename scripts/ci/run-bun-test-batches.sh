@@ -510,6 +510,7 @@ echo "A process timeout and a Bun runtime crash each fail this shard on their fi
 FAILED_BATCHES=()
 FAILED_STATUSES=()
 FAILED_SECONDS=()
+# One entry per failed batch, its file names separated by newlines.
 FAILED_FILES=()
 
 # A process timeout is a batch that never finished, and a Bun panic is process death a user would
@@ -538,10 +539,11 @@ summarize() {
 
 REPEATING=0
 summarize_failed_batches() {
-  local index
+  local index names
   summarize "**Shard ${SHARD_SPEC}: ${#FAILED_BATCHES[@]} of ${TOTAL_BATCHES} batches failed**"
   for ((index = 0; index < ${#FAILED_BATCHES[@]}; index += 1)); do
-    summarize "- batch $(( FAILED_BATCHES[index] + 1 )): ${FAILED_FILES[$index]:-files not named completely}"
+    names="${FAILED_FILES[$index]//$'\n'/, }"
+    summarize "- batch $(( FAILED_BATCHES[index] + 1 )): ${names:-files not named completely}"
   done
 }
 
@@ -564,7 +566,7 @@ for ((batch_index = 0; batch_index < TOTAL_BATCHES; batch_index += 1)); do
   FAILED_BATCHES+=("$batch_index")
   FAILED_STATUSES+=("$status")
   FAILED_SECONDS+=("$(( SECONDS - batch_started ))")
-  FAILED_FILES+=("${LAST_FAILED_FILES[*]-}")
+  FAILED_FILES+=("$(IFS=$'\n'; printf '%s' "${LAST_FAILED_FILES[*]-}")")
 done
 
 if (( ${#FAILED_BATCHES[@]} == 0 )); then
@@ -601,10 +603,10 @@ for ((index = 0; index < ${#FAILED_BATCHES[@]}; index += 1)); do
   fi
 
   if run_test_once "$batch_number" "repeat" "${batch[@]}"; then
-    for file in ${FAILED_FILES[$index]}; do
+    while IFS= read -r file; do
       echo "::warning title=Flaky test::${file} failed once and passed when shard ${SHARD_SPEC} batch ${batch_number} was repeated."
       summarize "- flaky: \`${file}\` passed when batch ${batch_number} was repeated"
-    done
+    done <<< "${FAILED_FILES[$index]}"
     continue
   else
     status=$?
