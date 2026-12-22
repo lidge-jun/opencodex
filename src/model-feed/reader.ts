@@ -180,6 +180,10 @@ export function acceptModelFeedEnvelope(
       }
       if (newestFeed && result.feed.revision === newestFeed.revision) {
         if (compareBytes(state.payloadBytes, result.payloadBytes)) {
+          // The file can be missing, damaged or older than memory. Put the current copy back.
+          if (!stored?.ok || stored.feed.revision < newestFeed.revision) {
+            atomicWriteFileNoFollow(targetPath, Buffer.from(result.envelopeBytes).toString("utf8"));
+          }
           state.lastError = null;
           return { ok: true, changed: false, feed: newestFeed };
         }

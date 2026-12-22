@@ -137,6 +137,21 @@ describe("model feed storage and synchronous reader", () => {
     expect(saveModelFeedEnvelopeForTests(envelope(43, signed), dir, [signed.key]).changed).toBe(true);
   });
 
+  test.each([
+    ["missing", (file: string) => rmSync(file)],
+    ["damaged", (file: string) => writeFileSync(file, "damaged")],
+    ["older", (file: string, older: Uint8Array) => writeFileSync(file, older)],
+  ])("puts the stored copy back when the file is %s and the same revision arrives", (_name, damage) => {
+    const signed = signer();
+    const dir = tempDir();
+    const current = envelope(7, signed);
+    expect(saveModelFeedEnvelopeForTests(current, dir, [signed.key]).ok).toBe(true);
+    damage(modelFeedFilePath(dir), envelope(6, signed));
+    expect(saveModelFeedEnvelopeForTests(current, dir, [signed.key])).toMatchObject({ ok: true, changed: false });
+    resetModelFeedForTests();
+    expect(currentModelFeed(dir, [signed.key])?.revision).toBe(7);
+  });
+
   test("treats damaged and symlinked files as no copy, and isolates config directories", () => {
     const signed = signer();
     const first = tempDir();
