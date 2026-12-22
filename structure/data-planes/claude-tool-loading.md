@@ -122,7 +122,8 @@ translates a Messages body reads `withActiveMessagesTools` instead: the bridge, 
 decoder, the route evidence and the server-tool and Advisor carriers. The native lane forwards the caller's body.
 
 - A body without such changes is returned as the same object, so its catalog and cached prefix do not change.
-- A definition for one turn keeps the declaration it shadows; only the first of the two is sent.
+- A client definition for one turn keeps the declaration it shadows; only the first of the two is sent. Hosted
+  declarations and the caller's own duplicates are never merged, because one restricted declaration restricts all.
 - With every tool withdrawn the catalog stays and the choice becomes `none`, because some providers reject a history
   of tool calls without tools. A forced choice is never softened.
 - `auto` is omitted when no remaining tool has a Responses form.

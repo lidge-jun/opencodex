@@ -63,12 +63,16 @@ function changesTools(body: Readonly<Rec>): boolean {
  */
 export function withActiveMessagesTools<T extends Readonly<Rec>>(body: T): T {
   if (!changesTools(body)) return body;
-  const seen = new Set<string>();
-  // A definition for one turn keeps the one it shadows; send only the first of the two.
+  // A client definition for one turn is active beside the one it shadows; send only the first of the two.
+  // Hosted declarations and the caller's own duplicates all stay, because a restriction on any of them
+  // counts for the request.
+  const declared = new Set<unknown>(Array.isArray(body.tools) ? body.tools : []);
+  const names = new Set<unknown>();
   const active = activeMessagesTools(body).filter(tool => {
-    if (typeof tool.name !== "string") return true;
-    const key = JSON.stringify([tool.name, tool.type ?? "custom"]);
-    return !seen.has(key) && seen.add(key) !== undefined;
+    if (!isRec(tool.input_schema)) return true;
+    const shadows = names.has(tool.name) && !declared.has(tool);
+    names.add(tool.name);
+    return !shadows;
   });
   const choice = isRec(body.tool_choice) ? body.tool_choice.type : undefined;
   if (active.length === 0 && Array.isArray(body.tools) && body.tools.length > 0 && choice !== "any" && choice !== "tool") {

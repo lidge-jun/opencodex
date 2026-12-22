@@ -1,6 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { withActiveMessagesTools } from "../../src/claude/active-tools";
 import { anthropicSettingsTranslation, anthropicToResponsesTranslation } from "../../src/claude/inbound";
+import { declaredAnthropicServerTools } from "../../src/claude/inbound-content-options";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
 import { messagesConversationToIr } from "../../src/protocols/codecs/messages-ir";
 
@@ -41,6 +42,20 @@ describe("tool changes in system messages on the translated route", () => {
   });
   test("a definition for one turn never sends a name twice", () => {
     expect(names(request([tool("a")], [define(tool("a", "new"), "next_user_message")]))).toEqual(["a"]);
+  });
+  test("a restriction on any search declaration survives an unrelated tool change", () => {
+    const restricted = { ...search, allowed_domains: ["example.com"] };
+    // The translated search cannot carry the restriction, so no search is offered at all.
+    for (const tools of [[search, restricted], [restricted, search]]) expect(names(request(tools, [define(tool("lookup"))]))).toEqual(["lookup"]);
+    expect(names(request([search], [define(restricted), define(tool("lookup"))]))).toEqual(["lookup"]);
+    expect(names(request([search], [define(restricted, "next_user_message"), define(tool("lookup"))]))).toEqual(["lookup"]);
+    // The Anthropic lane receives every declaration, and each Advisor passes the model scope check.
+    const advisors = [{ type: "advisor_20260301", name: "advisor", model: "claude-opus-5-6" }, { type: "advisor_20260301", name: "advisor", model: "claude-opus-5-5" }];
+    expect(declaredAnthropicServerTools(withActiveMessagesTools(request([search, restricted, ...advisors], [define(tool("lookup"))])))).toEqual([search, restricted, ...advisors]);
+  });
+  test("the caller's own duplicate declarations stay as they are", () => {
+    const limited = { ...tool("a", "limited"), allowed_callers: ["direct"] };
+    expect(translated(request([tool("a"), limited], [define(tool("b"))])).tools!.map(entry => entry.description)).toEqual(["a", "limited", "b"]);
   });
   test("when every tool is withdrawn the catalog stays and no tool can be called", () => {
     const body = translated(request([tool("a")], [remove("a")], { tool_choice: { type: "auto" } }));
