@@ -1,5 +1,6 @@
 import { canonicalAutoReviewModelKey, carryModelCapabilityProbes, contextTierRecordConfigError, dropPatchedModelCapabilityProbes, mergeModelCapabilities, modelCapabilitiesConfigError } from "../../config/provider-validation";
 import { preserveOmittedLiveProviderFields } from "./provider-omitted-fields";
+import { carryUserReasoningLadders, markChangedEditorReasoningLadders } from "../../providers/user-reasoning-ladders";
 import { DECLARABLE_HOSTED_TOOL_TYPES } from "../../responses/hosted-tool-policy";
 import { randomUUID } from "node:crypto";
 import { cleanupRemovedGcpCredentials, providerGcpCredentialMarkers, snapshotProviderGcpCredentialMarkers } from "../../providers/gcp-credential-cleanup";
@@ -267,6 +268,7 @@ function providerEditorCandidate(
     const namespaceCollision = codexAccountNamespaceProviderCollisionError(candidate.codexAccountNamespaces, name);
     if (namespaceCollision) return { ok: false, status: 409, error: namespaceCollision, code: "provider_namespace_conflict" };
     const merged = mergeProviderEditorRow(persisted.providers[name], baseline.providers[name], publicProvider);
+    markChangedEditorReasoningLadders(merged, persisted.providers[name]);
     dropStaleEditorProbeProvenance(merged, persisted.providers[name]);
     const markerCollision = anthropicInstancePublicationError(name, merged, persisted.providers[name]);
     if (markerCollision) return { ok: false, status: 409, error: markerCollision, code: "anthropic_instance_collision" };
@@ -846,6 +848,10 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       else if (!submittedModelContextTiers && liveTiers) candidate.modelContextTiers = { ...liveTiers };
       else if (!submittedModelContextTiers) delete candidate.modelContextTiers;
       preserveOmittedLiveProviderFields(candidate, rawProvider, config.providers[name]);
+      const preset = getProviderRegistryEntry(name);
+      carryUserReasoningLadders(candidate, rawProvider,
+        providerOverwriteKeepsDestination(prov, config.providers[name], overwriteSample) ? config.providers[name] : undefined,
+        preset && providerConfigSeed(preset).modelReasoningEfforts);
       const draft = { ...(registrationDraft ?? config), providers: { ...config.providers, [name]: candidate }, ...(body.setDefault === true ? { defaultProvider: name } : {}) };
       const validation = validateConfigCandidate(draft); if (!validation.ok) { validationError = validation.error; return; }
       commitProviderPatch(config, () => {

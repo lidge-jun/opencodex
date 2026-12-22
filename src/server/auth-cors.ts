@@ -1264,6 +1264,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   projectResponsesLiteHostedSearchHistory: "editor",
   dropResponsesReasoningItems: "editor",
   modelReasoningEffortsAuthoritative: "editor",
+  userReasoningEffortModels: "editor",
   decodesNativeCompactionBlobs: "editor",
   supportsNativeCompactionTrigger: "editor",
   supportsNativeCompactEndpoint: "editor",

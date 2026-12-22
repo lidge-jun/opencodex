@@ -498,6 +498,7 @@ export function setAccountQuotaFromParsed(
     publishCodexDecisionQuota(accountId, historyEvidence.writer.credentialGeneration, historyEvidence.raw, historyEvidence.observedAt, "codex", historyEvidence.source === "response-header");
     quotaHistory.append(historyEvidence.writer, { observedAt: historyEvidence.observedAt, source: historyEvidence.source,
       credentialGeneration: historyEvidence.writer.credentialGeneration, windows: historyWindows(historyEvidence.raw),
+      ...(historyEvidence.source === "wham" && policyQuota?.shortWindowAbsent === true ? { shortWindowAbsent: true as const } : {}),
     }, updatedAt);
   }
   // Rotation shares validated main-window retirement, but never inherits policy-only
@@ -1699,7 +1700,7 @@ function readQuotaCacheBounded(path: string): string {
 export function getAccountQuotaHistory(accountId: string, limit: number = QUOTA_HISTORY_LIMITS.perAccount) {
   hydrateAccountQuotasFromDisk();
   const result = quotaHistory.read(accountId, poolQuotaHistoryIdentity(accountId), Date.now(), limit);
-  return { observations: result.samples.map(({ credentialGeneration: _generation, ...sample }) => sample),
+  return { observations: result.samples.map(({ credentialGeneration: _generation, shortWindowAbsent: _absent, ...sample }) => sample),
     truncated: result.truncated, retention: { maxObservations: QUOTA_HISTORY_LIMITS.perAccount, maxAgeDays: 30 } };
 }
 

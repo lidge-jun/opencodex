@@ -16,6 +16,7 @@ import {
   normalizeAutoReviewModelOverrides,
   modelCapabilitiesConfigError,
   modelCapabilityProbesConfigError,
+  userReasoningEffortModelsConfigError,
   providerInputModalitiesConfigError,
   contextTierRecordConfigError,
   mergeModelCapabilities,
@@ -443,6 +444,10 @@ export const providerConfigSchema = z.object({
   dropResponsesReasoningItems: z.boolean().optional(),
   arkKimiResponsesModels: z.array(z.string().min(1)).optional(),
   modelReasoningEffortsAuthoritative: z.boolean().optional(),
+  userReasoningEffortModels: z.unknown().superRefine((value, ctx) => {
+    const error = userReasoningEffortModelsConfigError(value);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  }).optional().transform(value => value as OcxProviderConfig["userReasoningEffortModels"]),
   decodesNativeCompactionBlobs: z.boolean().optional(),
   supportsNativeCompactionTrigger: z.boolean().optional(),
   supportsNativeCompactEndpoint: z.boolean().optional(),

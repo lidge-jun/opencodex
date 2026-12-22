@@ -323,7 +323,7 @@ export function captureUserReasoningLists(provider: OcxProviderConfig, configure
     const forModel = modelRecordValue(configured.modelReasoningEfforts, modelId);
     const own = forModel ?? configured.reasoningEfforts;
     if (own === undefined) return false;
-    if (configured.modelReasoningEffortsAuthoritative === true) return true;
+    if (configured.modelReasoningEffortsAuthoritative === true || configured.userReasoningEffortModels?.some(id => id.toLowerCase() === modelId.toLowerCase())) return true;
     const builtIn = forModel ? modelRecordValue(shipped, modelId) : shipped["*"];
     return !builtIn?.some(list => key(list.split(",")) === key(own));
   });

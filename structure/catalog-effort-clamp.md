@@ -18,8 +18,18 @@ none. A list the user wrote, an empty one and a level the provider refused stay 
 level is not added, because a shipped list can leave it out on purpose. Adding a
 provider from a preset saves a copy of its lists, so `src/providers/data/shipped-reasoning-lists.json`
 records every list a release had built in. A saved list on that record counts as OpenCodex's own, unless
-`modelReasoningEffortsAuthoritative` is set (`captureUserReasoningLists` in
+`modelReasoningEffortsAuthoritative` is set or the model appears in `userReasoningEffortModels` (`captureUserReasoningLists` in
 `src/codex/catalog/model-hints.ts`). After changing a built-in list, run `bun run reasoning:lists`.
+`src/providers/data/shipped-reasoning-sets.json` keeps each release's list, map and default together.
+At startup, `src/providers/stale-reasoning-list-migration.ts` replaces an old saved combination only
+for an API-key row on its unique original registry destination. Marked, authoritative, probed,
+empty and combinations that match no release stay unchanged. An absent map matches only a release
+whose seed or API-key login omitted it; an absent default can come from API-key login. The startup
+repair rechecks under the config lock.
+The one-time Z.AI move (`src/server/zai-responses-startup.ts`) applies the same repair to the row it
+moves, in the same save, because the general repair runs earlier and skips the old address.
+`src/providers/user-reasoning-ladders.ts` decides which writes count as a user choice: one model's
+explicit write always does, a whole row or field only for lists that differ from what they replace.
 The settings API and the command line save a new level and return a notice when no list confirms it.
 Before a request is built, `src/server/new-reasoning-level.ts` checks it against the target model:
 - A level the user configured for the model, or that the provider's live list has in the provider's

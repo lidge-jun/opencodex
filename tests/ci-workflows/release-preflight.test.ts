@@ -109,7 +109,7 @@ test.skipIf(process.platform === "win32")("the actual stamp step binds source SH
     });
     expect(checked.exitCode, checked.stderr.toString()).toBe(0);
   } finally { removeTreeWithRetry(root); }
-});
+}, SPAWN_BUDGET_MS);
 
 test.skipIf(process.platform === "win32")("source resolution refuses invalid dispatch and evidence before exporting identities", () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-release-source-"));
@@ -159,7 +159,7 @@ test.skipIf(process.platform === "win32")("source resolution refuses invalid dis
     expect(resume.code, resume.stderr).toBe(0);
     expect(resume.output).toBe(`source_sha=${source}\nworkflow_sha=${workflow}\n`);
   } finally { removeTreeWithRetry(root); }
-});
+}, SPAWN_BUDGET_MS);
 
 test.skipIf(process.platform === "win32")("the actual version step derives the version and rejects inconsistent inputs", () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-release-version-"));
@@ -209,7 +209,7 @@ test.skipIf(process.platform === "win32")("the actual version step derives the v
       expect(result.output).toBe("");
     }
   } finally { removeTreeWithRetry(root); }
-});
+}, SPAWN_BUDGET_MS);
 
 describe("the release preflight job", () => {
   const preflight = release.jobs?.preflight;

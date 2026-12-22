@@ -795,8 +795,8 @@ function isUnchangedHistoricalConfiguredFallback(entry: RawEntry): boolean {
   });
 }
 
-export function nativeOpenAiSlugs(): string[] {
-  const live = catalogNativeSlugs();
+export function nativeOpenAiSlugs(options: { allowCodexRuntimeProbe?: boolean } = {}): string[] {
+  const live = catalogNativeSlugs(options.allowCodexRuntimeProbe !== false);
   const availableGated = cachedAvailableAccountGatedNativeModels();
   const candidates = live.length > 0
     ? unique([...live, ...DOCUMENTED_NATIVE_OPENAI_ADDITIONS, ...configuredNativeOpenAiModels(), ...discoveredNativeOpenAiModels()])
@@ -959,8 +959,8 @@ export function observedAccountBoundNativeOpenAiSlugs(
   return all.filter(slug => !SUPPORTED_NATIVE_OPENAI_SLUGS.has(slug));
 }
 
-function catalogNativeSlugs(): string[] {
-  const cat = readCurrentCatalogOrCache();
+function catalogNativeSlugs(allowBundledRefresh = true): string[] {
+  const cat = readCurrentCatalogOrCache({ allowBundledRefresh });
   const models = (cat?.models ?? []).filter(isPlainObject);
   const live = models.flatMap(entry => {
     const slug = typeof entry.slug === "string" ? entry.slug : "";

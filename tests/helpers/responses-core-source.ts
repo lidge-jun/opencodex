@@ -90,6 +90,7 @@ export const RESPONSES_CORE_MODULES = [
   "shadow-target-availability.ts",
   "compaction-routing.ts",
   "main-hard-lock-routing.ts",
+  "mandatory-tool-choice.ts",
   "compaction-recovery.ts",
   // Reached from compaction-recovery.ts: pre-turn model-switch V2 compaction 429 Retry-After omission (#9543).
   "compaction-preturn-fallback.ts",

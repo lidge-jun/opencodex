@@ -1037,6 +1037,16 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     };
     writePerModel("modelContextWindows", contextWindow);
     writePerModel("modelReasoningEfforts", ladder);
+    if (ladder !== undefined) {
+      const marks = new Set(providerConfig.userReasoningEffortModels ?? []);
+      const had = marks.has(modelId);
+      if (ladder === null) marks.delete(modelId); else marks.add(modelId);
+      if (had !== marks.has(modelId)) {
+        changed = true;
+        if (marks.size) providerConfig.userReasoningEffortModels = [...marks];
+        else delete providerConfig.userReasoningEffortModels;
+      }
+    }
     if (body.defaultReasoningEffort !== undefined) {
       writePerModel("modelDefaultReasoningEfforts", defaultEffort.value === undefined ? null : defaultEffort.value);
     } else if (ladder !== undefined) {
