@@ -78,11 +78,15 @@ test("an unsupported subscription output limit fails before reservation, allowin
 });
 
 for (const override of [
-  { reasoning: { effort: "invented" } }, { reasoning: [] }, { reasoning: { injected: "no" } },
+  { reasoning: { effort: "Not a level" } }, { reasoning: [] }, { reasoning: { injected: "no" } },
   { text: { verbosity: "huge" } }, { text: { format: { type: "json_schema", name: "invalid name", schema: {} } } },
   { max_output_tokens: 0 }, { max_output_tokens: 1.5 }, { stream_options: { include_usage: "yes" } },
 ]) test(`malformed generation override is rejected: ${JSON.stringify(override)}`, () => {
   expect(validSteeringSettings(override)).toBe(false);
+});
+
+test("a level that is new to OpenCodex can be steered to, as on any other ChatGPT request", () => {
+  expect(validSteeringSettings({ reasoning: { effort: "future" } })).toBe(true);
 });
 
 for (const change of [{ model: "another-model" }, { tools: [] }, { service_tier: "priority" },

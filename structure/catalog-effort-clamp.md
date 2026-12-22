@@ -4,12 +4,61 @@
 efforts. This projection runs on each sync; its diagnostic is an observation, not a heartbeat.
 
 The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
+For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort names; earlier
+versions and unknown versions use the observed closed ladder. Empty names are never accepted.
+A prerelease of 0.138.0 is older than the release. Each recovery candidate uses its own version.
+The clamp for catalogs written locally follows the same version rule for new level names,
+also when the runtime reported no levels at all. Known levels stay unchanged in that case. The row of
+Codex's own reviewer keeps every known level and loses only a new one that this Codex cannot load.
+
+A level name without a known rank (`isNewReasoningLevel` in `src/reasoning-effort.ts`, #10031) stays in
+live lists, configured lists and catalog rows, after the known levels. It never takes part in ranking.
+A list that came from OpenCodex or a public catalog gains the new levels the live list reports and loses
+none. A list the user wrote, an empty one and a level the provider refused stay as they are. A known
+level is not added, because a shipped list can leave it out on purpose. Adding a
+provider from a preset saves a copy of its lists, so `src/providers/data/shipped-reasoning-lists.json`
+records every list a release had built in. A saved list on that record counts as OpenCodex's own, unless
+`modelReasoningEffortsAuthoritative` is set (`captureUserReasoningLists` in
+`src/codex/catalog/model-hints.ts`). After changing a built-in list, run `bun run reasoning:lists`.
+The settings API and the command line save a new level and return a notice when no list confirms it.
+Before a request is built, `src/server/new-reasoning-level.ts` checks it against the target model:
+- A level the user configured for the model, or that the provider's live list has in the provider's
+  own words, is sent.
+- With a loaded live list, or a provider without one, a level in neither list is left out. The request
+  log shows it as `<level>->none`.
+- A configured empty list says that the model has no levels, also against the live list. A `modelReasoningEffortMap` entry for the
+  level counts as listing it. An empty list from discovery carries no information.
+- An effort cap replaces a new level, because nothing shows that it is within the ceiling.
+- Without such evidence, and for ChatGPT passthrough, the request stays as it was. Before discovery
+  has run, the built-in list alone proves nothing.
+- A Claude model that takes a token budget gets the medium one for a new level. The request log keeps the
+  requested name and shows `medium` with the budget that was sent.
+- Ollama and Kiro send a listed new level as written. An unlisted one that still reaches them is refused.
+Requests translated from Claude or Chat Completions to another protocol still drop unknown names.
+See `tests/responses/responses-new-reasoning-level.test.ts`.
+
+When no installed Codex can read a downloaded catalog, connect and sync write a copy without the
+levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime recovery always comes first.
+- A row keeps its other levels and fields. A row without a usable level is left out.
+- A removed default becomes the highest remaining level at or below it, or at or below `medium` when
+  its order is unknown, and otherwise the lowest remaining level. It is never left out, because Codex
+  shows a missing default as `none` and its model picker sends that value.
+- The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores. The
+  user is told when that record differs from the one in the installed catalog.
+- The Hub's catalog is not changed. Each sync downloads it in full, so an upgraded Codex gets it back.
+- A row with a missing or malformed level list, or with an empty level name, makes every Codex reject
+  the whole file. Only that row is left out, the user is told which one, and no other Codex is searched
+  for it. A catalog without a usable model is still refused.
+- A Codex that could not be asked for its levels or version loses only level names that are new to
+  OpenCodex. The record then has `unknownCodex`, and no other Codex is searched.
+See `tests/clients/client-catalog-adjustment.test.ts`.
+
 Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
 GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `persistent` for
 both sync and client compatibility checks. Accepting `persistent` in the supported set does not
 add `persistent` to arbitrary models; for older or unknown versions, a nonempty ladder that omits
 `persistent` makes a downloaded catalog using it incompatible, while an absent bundle or one
-listing no efforts keeps client compatibility `unverified`.
+listing no efforts keeps client compatibility `unverified`. Known levels are then written unchanged.
 
 On macOS, both full and fast discovery add a probe for the native executable at
 `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` only when a saved non-app

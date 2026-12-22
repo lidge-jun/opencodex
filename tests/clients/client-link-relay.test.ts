@@ -907,6 +907,7 @@ describe("client link relay while the tunnel reconnects", () => {
     const pending = fetch(new URL("/v1/responses", machine.url), {
       method: "POST", headers: { "Content-Type": "application/json" }, body: "{}",
     }).then(response => { settled = true; return response; });
+    for (let i = 0; i < 1_000 && gate.waits.length === 0; i++) await Bun.sleep(10);
     await Bun.sleep(50);
     expect(settled).toBe(false);
     expect(gate.waits).toEqual([LINK_RELAY_HOLD_MS]);

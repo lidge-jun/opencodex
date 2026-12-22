@@ -5,6 +5,7 @@
   "aside-profile-sync-owner.test.ts": "clients",
   "aside-profiles-catalog-refresh.test.ts": "clients",
   "aside-profiles.test.ts": "clients",
+  "client-catalog-adjustment.test.ts": "clients",
   "client-catalog-compatibility.test.ts": "clients",
   "client-connect.test.ts": "clients",
   "client-disconnect-config-recovery.test.ts": "clients",

@@ -219,7 +219,7 @@ cannot supply a write-job PR number. If no unique local current-head candidate r
 
 | Workflow | Trigger | Purpose |
 | --- | --- | --- |
-| `.github/workflows/ci.yml` | Pull requests and manual dispatch | Scoped Ubuntu checks on PRs; full Linux, macOS and Windows evidence via manual `lane=all` on `dev`. The aggregate validates the requested job graph. |
+| `.github/workflows/ci.yml` | Pull requests and manual dispatch | Scoped Ubuntu checks on PRs, plus full Linux, Windows or macOS by label; release evidence via manual `lane=all` on `dev`. The aggregate validates the requested job graph. `windows-full.yml` runs the complete Windows suite by manual dispatch from `dev`, without blocking a release. |
 | `.github/workflows/dev-version-bump.yml` | Manual dispatch | Legacy pre-move and repair tool; it is not part of the new release path. |
 | `.github/workflows/release.yml` | Manual dispatch from `dev` | Resolves qualifying source evidence, stamps build checkouts and reconciles publication history; publication is held pending the remaining cutover gates, and an attested resume recovers a run that already published npm. |
 | `.github/workflows/deploy-docs.yml` | Manual dispatch from `dev` | Builds a published stable release at its resolved commit and deploys to Pages; the PR build gate is `docs-site-build`. |
@@ -249,7 +249,7 @@ Storage-policy and API-usage families run as singletons, as do manifest-declared
 This preserves full test membership but does not claim cross-batch shared-process coverage.
 Every primary assertion failure, timeout or crash fails the run; diagnostic singleton
 attribution never turns a failed primary green. Each control batch has a 300-second process
-bound plus 15 seconds for forced reap, inside unchanged 20-minute shard and 75-minute control job caps. Other batch
+bound plus 15 seconds for forced reap, inside the 30-minute shard and 75-minute control job caps. Other batch
 lanes keep their existing defaults; optional parallelism must be a positive integer.
 
 The Windows selector is an operational stability control, not a security boundary. A pull request

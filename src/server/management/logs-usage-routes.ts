@@ -414,7 +414,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
       }
       if (cached && !filterRequested) discardUsageSummaryCacheEntry(cacheKey);
       if (filterRequested) {
-        const filteredAggregate = await getFilteredUsageAggregate(filter, window);
+        const filteredAggregate = await getFilteredUsageAggregate(filter, window, req.signal);
         if (sessionGuard) {
           const denied = sessionGuard(ctx, "dashboard");
           if (denied) return expiredUsageSession();

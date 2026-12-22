@@ -1,4 +1,5 @@
 import type { OcxConfig } from "../types";
+import { extendPolicyChoices } from "./model-policy-choices";
 import { hasRoutedSlug, routedSlug, slugEquals } from "./slug-codec";
 import {
   antigravityEffortFamilyIds, antigravityFamilyDisabled,
@@ -252,18 +253,20 @@ export function reconcileSuccessfulModelDiscoveries(options: {
     // Keep the previous timestamp when nothing else moved, so a steady-state roster does not
     // make the baseline look dirty on the next comparison either.
     if (!baselineChanged && priorBaseline) known[provider] = priorBaseline;
-    const slugsToDisable = [...result.slugsToDisable, ...inheritedDisables];
-    if (slugsToDisable.length) {
-      const disabled = options.config.disabledModels ??= [];
-      for (const slug of slugsToDisable) {
-        if (disabled.includes(slug)) continue;
-        disabled.push(slug);
-        changed = true;
-      }
+    const choices = known[provider]!;
+    if (baselineChanged && priorBaseline?.automaticChoices) {
+      choices.automaticChoices = { ...priorBaseline.automaticChoices };
     }
-    if (result.idsToAdmit.length) {
-      const selected = configured.selectedModels ??= [];
-      for (const id of result.idsToAdmit) if (!selected.includes(id)) selected.push(id);
+    const disabled = extendPolicyChoices(provider, "disabled", options.config.disabledModels ?? [],
+      [...result.slugsToDisable, ...inheritedDisables], choices, byProvider.get(provider) ?? []);
+    if (disabled) {
+      options.config.disabledModels = disabled;
+      changed = true;
+    }
+    const selected = extendPolicyChoices(provider, "selected", configured.selectedModels ?? [],
+      result.idsToAdmit, choices, byProvider.get(provider) ?? []);
+    if (selected) {
+      configured.selectedModels = selected;
       changed = true;
     }
     if (result.arrivals.length) {

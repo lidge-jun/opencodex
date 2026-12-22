@@ -580,6 +580,15 @@ export function configPathOwnership(configDir: string, candidatePath: string): "
   return parts.some((_, index) => current.manifest.paths.includes(parts.slice(0, index + 1).join("/"))) ? "listed" : "unlisted";
 }
 
+/** Read-only: every path the manifest lists inside the home, absolute. Empty without readable ownership metadata. */
+export function listOwnedConfigPaths(configDir: string): string[] {
+  try {
+    return (loadOwnership(configDir)?.manifest.paths ?? []).map(rel => join(configDir, ...rel.split("/")))
+      .filter(path => manifestRelativePath(configDir, path) !== null);
+  }
+  catch { return []; }
+}
+
 function entryExists(path: string): boolean {
   try {
     lstatSync(path);
