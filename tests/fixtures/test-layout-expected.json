@@ -1208,6 +1208,7 @@
   "update-tree-ownership.test.ts": "update",
   "update-trust-root.test.ts": "update",
   "update-windows-installer-witness.test.ts": "update",
+  "update-windows-hardening.test.ts": "update",
   "update-windows-wrapper-authority.test.ts": "update",
   "update-worker-launch.test.ts": "update",
   "upstream-condition.test.ts": "lib",

@@ -475,3 +475,5 @@ sudo apt remove opencodex
 For an AppImage, delete the downloaded file.
 
 If saved menu-bar settings cannot be read, partial edits are refused to preserve the file. Restore the file or explicitly reset the companion settings before editing again.
+
+For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).

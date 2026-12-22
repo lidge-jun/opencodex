@@ -281,3 +281,5 @@ La comprobación de Arranque solo marca completo el inicio automático si verifi
 Antes de desinstalar, quita el comando de terminal. En macOS/Linux un registro Desktop habilitado con ejecutable ausente bloquea launchers npm/pnpm, sin fallback silencioso. `OCX_NO_DESKTOP_HANDOFF=1` permite una invocación explícita del paquete sin reparar registro, shim o PATH.
 
 Para un despliegue sin interfaz, `OCX_TELEMETRY_CHOICE=optout` registra la exclusión para todo el equipo. Consulta arriba cuándo una nueva instalación vuelve a aplicar esa decisión.
+
+Para los permisos de actualización en Windows, la reparación sin supervisión y las advertencias de PATH, consulta [solución de problemas de actualización](/es/troubleshooting/update-failed/).
