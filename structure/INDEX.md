@@ -99,6 +99,7 @@ Per-vendor contracts and the adapter authority that constructs them.
 | [`codex-reserve-capability.md`](codex-reserve-capability.md) | codexReserveEnabled, its one-time seed from codexDesktopAuthless, and the shared writer projection. |
 | [`config-ownership.md`](config-ownership.md) | Owner marker, uninstall manifest, its cross-process lock, and the uninstall tombstone. |
 | [`data-planes/forced-tool-choice.md`](data-planes/forced-tool-choice.md) | Refusal, the auto setting and the OpenCode 1.x exception for Claude models that reject a forced tool_choice. |
+| [`data-planes/policy-task-recovery.md`](data-planes/policy-task-recovery.md) | How a routing profile reads an encrypted agent task once per request and passes no ChatGPT login to its candidates. |
 | [`providers/anthropic-progress.md`](providers/anthropic-progress.md) | Opus 5.5 progress display, visible commentary, and exact signed-block replay. |
 | [`providers/anthropic-per-message-effort.md`](providers/anthropic-per-message-effort.md) | Experimental default-off effort history that keeps the Anthropic prompt cache across mid-conversation effort changes. |
 | [`providers/anthropic-account-thresholds.md`](providers/anthropic-account-thresholds.md) | Account-owned usage thresholds, inheritance, routing boundaries and durable policy changes. |
@@ -627,6 +628,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/responses/advisor-plan-slot.ts` | [`advisor.md`](advisor.md) |
 | `src/server/responses/advisor-question.ts` | [`advisor.md`](advisor.md) |
 | `src/server/responses/advisor-slot.ts` | [`advisor.md`](advisor.md) |
+| `src/server/responses/agent-task-recovery.ts` | [`data-planes/policy-task-recovery.md`](data-planes/policy-task-recovery.md) |
 | `src/server/responses/anthropic-image-context.ts` | [`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md) |
 | `src/server/responses/anthropic-thinking-recovery.ts` | [`transports/anthropic-thinking-recovery.md`](transports/anthropic-thinking-recovery.md) |
 | `src/server/responses/codex-ws-exchange.ts` | [`transports/upload-reduction.md`](transports/upload-reduction.md) |

@@ -1,3 +1,4 @@
+import type { RequestTaskRecovery } from "./agent-task-recovery";
 import type { ClientFacingModelLabel } from "../../lib/error-destination";
 import type { HostedAdvisorSelection } from "../../claude/inbound-content-options";
 import type { CodexAccountModelRefusal } from "../../combos/failover";
@@ -417,6 +418,8 @@ export interface HandleResponsesOptions {
   responsesInstructionImage?: boolean;
   /** File-backed Responses image retained before parsing and replay. */
   responsesFileImage?: boolean;
+  /** Set only by the policy fallback: the request's own encrypted-task recovery, opened on first use. */
+  requestTaskRecovery?: () => RequestTaskRecovery | undefined;
   /** Set only by the Chat or Messages ingress on an eligible Antigravity route; see {@link DirectRequestOption}. */
   directRequest?: DirectRequestOption;
 }
