@@ -500,6 +500,9 @@ describe("which choices count as forcing a client tool", () => {
     [{ tools: [{ type: "namespace", name: "advisor", tools: [] }], tool_choice: { type: "function", name: "advisor" } }, false],
     [{ tools: [{ type: "namespace", name: "advisor", tools: [{ type: "function", name: "advisor" }] }], tool_choice: { type: "function", name: "advisor" } }, true],
     [{ tools: [{ type: "namespace", name: "web_search", tools: [] }, search], tool_choice: { type: "function", name: "web_search" } }, false],
+    // The parser also takes the Chat shape of a function.
+    [{ tools: [{ type: "namespace", name: "advisor", tools: [] }, { type: "function", function: { name: "advisor" } }], tool_choice: { type: "function", name: "advisor" } }, true],
+    [{ tools: [{ type: "function", function: { name: "web_search" } }, search], tool_choice: { type: "function", name: "web_search" } }, true],
     // Codex groups its ordinary tools under "functions"; they are root tools.
     ...["functions", "", undefined].flatMap(namespace => ["web_search", "advisor"].map(name => [{
       tools: [{ type: "namespace", name: "functions", tools: [{ type: "function", name }] }, search], tool_choice: { type: "function", name, ...(namespace === undefined ? {} : { namespace }) },
