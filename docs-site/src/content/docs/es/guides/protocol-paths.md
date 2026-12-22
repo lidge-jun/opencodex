@@ -92,6 +92,7 @@ Al continuar un hilo de Messages, Anthropic puede conservar definiciones de herr
 Si OpenCodex necesita sustituir una elección por nombre por `auto`, devuelve HTTP 400 con `thread_unsupported_request`
 antes de enviar la solicitud. Vuelve a enviar la conversación completa y las definiciones de las herramientas
 sin `thread` para que OpenCodex pueda ofrecer solo la herramienta elegida.
+Si el cliente no puede reintentar tras un 400, envía la solicitud completa sin `thread` desde el primer intento.
 
 OpenCode 1.x fuerza una herramienta para la salida estructurada y no reintenta tras un 400, por lo que las herramientas basadas en él conservan el comportamiento anterior. OpenCode 2.x reintenta por sí mismo. La excepción se reconoce por un User-Agent que empieza por `opencode/1`, y esa cabecera no decide nada más.
 

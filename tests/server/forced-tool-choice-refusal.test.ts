@@ -250,6 +250,22 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
     expect(resend.wires[0].thread).toBeUndefined();
   });
 
+  test("OpenCode 1.x requests a full resend only when the named choice would change", async () => {
+    const thread = { type: "continue", previous_message_id: "msg_previous" };
+    const options = { thread, userAgent: OPENCODE_1 };
+    const fallback = await forward(options);
+    expect(fallback.response.status).toBe(400);
+    expect(fallback.wires).toEqual([]);
+    expect(JSON.parse(fallback.text).error.details).toEqual({ error_code: "thread_unsupported_request" });
+    expectRefusal("messages", await forward({ ...options, setting: "refuse" }));
+
+    const search = { type: "tool", name: "web_search" };
+    const hosted = await forward({ ...options, tools: [{ type: "web_search_20250305", name: "web_search" }], tool_choice: search });
+    expect(hosted.response.status).toBe(200);
+    expect(hosted.wires).toHaveLength(1);
+    expect(hosted.wires[0]).toMatchObject({ thread, tool_choice: search });
+  });
+
   test("first-party threads stay native when the choice needs no named downgrade", async () => {
     const thread = { type: "continue", previous_message_id: "msg_previous" };
     const choice = { type: "tool", name: "todo" };
