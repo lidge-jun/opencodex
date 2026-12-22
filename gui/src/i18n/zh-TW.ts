@@ -3567,6 +3567,8 @@ export const zhTW: Record<TKey, string> = {
   "routing.analyticsTruncated": "已截斷的歷史",
   "routing.analyticsRequests": "請求",
   "routing.analyticsEmpty": "尚無分析資料 — 請先傳送一些請求。",
+  "routing.analyticsBuilding": "正在為請求歷史建立索引：已讀取 {percent}%。",
+  "routing.analyticsFailed": "無法載入分析資料。",
   "dash.updateVersionTransition": "{currentVersion} -> {latestVersion}。",
   "prov.loginSameAccount": "仍是同一個 {provider} 帳號 — 請在瀏覽器中切換帳號後，再試一次「新增帳號」。",
   "models.tab.catalog": "模型",

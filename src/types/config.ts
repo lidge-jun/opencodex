@@ -402,6 +402,12 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
       missing?: Record<string, number>;
       /** Saved under separate active and removed limits; absent on baselines older builds wrote. */
       separateLimits?: true;
+      /** Evidence for the automatic suffix of each provider-local list. No duplicate model ids. */
+      automaticChoices?: Partial<Record<"disabled" | "selected", {
+        count: number; digest: string;
+        /** Positions in the verified suffix that were observed as tiers of a complete effort family. */
+        familyTiers?: number[];
+      }>>;
     }>;
     recentArrivals?: Record<string, Array<{
       id: string;
@@ -1080,6 +1086,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
     nextFiveHourResetAt?: number;
     nextWeeklyResetAt?: number;
   }>;
+  /** Internal, per-account no-replay deadlines in ms. Older readers require strict policy entries. */
+  codexQuotaActivationHolds?: Record<string, { fiveHour?: number; weekly?: number }>;
   /**
    * Selection order per account id, higher used earlier; absent = 0. Keyed by id
    * rather than stored on `codexAccounts` rows so the Desktop login (`__main__`),

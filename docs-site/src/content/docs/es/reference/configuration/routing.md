@@ -329,8 +329,16 @@ Tras una comprobación o reconstrucción correcta, la primera lectura realizada 
 
 La corrupción detectada provoca una reconstrucción automática a partir de `usage.jsonl`, con un reintento para la lectura asíncrona de historial o analítica afectada. Cerrar o reconstruir el índice descarta los resultados antiguos y espera a que el comprobador libere el archivo antes de sustituirlo. La validación y recuperación nunca reescriben el registro canónico. La comprobación inicial sigue tardando un tiempo proporcional al tamaño del índice; las posteriores solo se ejecutan cuando se utiliza.
 
+<a id="disk-space"></a>
+
+### Espacio en disco
+
+El índice guarda la posición de cada solicitud en `usage.jsonl`, no una copia. En una prueba con 3,4 millones de solicitudes ocupó 1 GB, frente a los 16 GB del formato anterior. Tras una actualización, OpenCodex elimina el índice en el formato antiguo y crea el nuevo la próxima vez que se utiliza el historial. También elimina un índice que nadie ha leído durante 30 días.
+
+Un índice solo se elimina mientras `usage.jsonl` conserve todo aquello a partir de lo cual se creó. De lo contrario, el archivo antiguo se conserva y, al crear un índice nuevo, pasa a llamarse, por ejemplo, `routing-history-v3.sqlite`. OpenCodex no vuelve a leer ese archivo, así que puedes borrarlo.
+
 <a id="migration"></a>
 
 ## Migración
 
-`routingProfiles` es opcional y aditivo: los archivos de configuración existentes se cargan sin cambios. Las filas antiguas de `usage.jsonl` que no incluyen `routeDecision` se siguen analizando sin cambios. El índice histórico se puede reconstruir: eliminar `routing-history.sqlite` provoca su reconstrucción automática desde `usage.jsonl` en la siguiente consulta; `ocx logs rebuild-index` permite forzarla. Cuando `usage.jsonl` alcanza 1 MiB, la reconstrucción se ejecuta en un hilo de trabajo para que el proxy siga atendiendo solicitudes. Las consultas del historial esperan a que termine y los perfiles de enrutamiento tratan mientras tanto el estado histórico como evidencia desconocida, según la política `unknownEvidence.health` del perfil. Este sistema no ajusta automáticamente los pesos, presupuestos ni conjuntos de candidatos.
+`routingProfiles` es opcional y aditivo: los archivos de configuración existentes se cargan sin cambios. Las filas antiguas de `usage.jsonl` que no incluyen `routeDecision` se siguen analizando sin cambios. El índice histórico se puede reconstruir: eliminar `routing-history.sqlite` provoca su reconstrucción automática desde `usage.jsonl` en la siguiente consulta; `ocx logs rebuild-index` permite forzarla. Cuando `usage.jsonl` alcanza 1 MiB, la reconstrucción se ejecuta en un hilo de trabajo para que el proxy siga atendiendo solicitudes. Mientras tanto, los perfiles de enrutamiento tratan el estado histórico como evidencia desconocida, según la política `unknownEvidence.health` del perfil. Las consultas del historial esperan hasta 5 segundos. Después devuelven HTTP 503 con el código `request_history_building` y el porcentaje leído hasta el momento. Este sistema no ajusta automáticamente los pesos, presupuestos ni conjuntos de candidatos.

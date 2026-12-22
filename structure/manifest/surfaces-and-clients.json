@@ -62,9 +62,21 @@
       "src/codex/",
       "src/lib/",
       "src/quota/",
-      "src/routing/history/",
       "src/server/",
       "src/usage/"
+    ]
+  },
+  {
+    "path": "request-history-index.md",
+    "tier": 5,
+    "title": "Request History Index",
+    "scope": "The derived routing-history.sqlite projection: row storage, rebuilds, integrity checks and file removal.",
+    "documents": [
+      "src/routing/history/",
+      "src/usage/ledger-lines.ts",
+      "src/server/request-history-maintenance.ts",
+      "src/server/management/history-response.ts",
+      "src/server/management/request-history-routes.ts"
     ]
   },
   {

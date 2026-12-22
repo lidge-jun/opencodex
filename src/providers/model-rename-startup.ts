@@ -30,6 +30,13 @@ export function projectStartupConfigRepairs(config: OcxConfig): ReturnType<typeo
   };
 }
 
+/** Repair one config in place; an already repaired one is left unchanged. */
+export function applyStartupConfigRepairs(config: OcxConfig): boolean {
+  const next = projectStartupConfigRepairs(structuredClone(config));
+  if (next.changed) adoptConfig(config, next.config);
+  return next.changed;
+}
+
 /** A contended lock or failed write is reported like a missing file; its error text may hold private paths. */
 function persistProjection(deps: ModelRenameStartupDeps, recordIntent: (before: OcxConfig, after: OcxConfig) => boolean) {
   try {

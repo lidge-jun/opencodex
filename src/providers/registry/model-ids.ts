@@ -82,6 +82,7 @@ export const REGISTRY_FIELD_MODEL_ID_ROLES = {
   supportsServiceTier: NONE,
   supportsOpenAiWebSearchToolFields: NONE,
   minImageEdge: NONE,
+  reserveReasoningOutputHeadroom: NONE,
   supportsResponsesCustomTools: NONE,
   modelSupportsServiceTier: RECORD_KEYS,
   keyAuthServiceTier: KEY_AUTH_SERVICE_TIER,

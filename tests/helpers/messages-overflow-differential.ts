@@ -62,8 +62,8 @@ function replaceOnce(source: string, needle: string, replacement: string): strin
     }
     if (path === "src/protocols/encoders/messages.ts" && !base) {
       source = replaceOnce(source,
-        '  const status = isError ? (baselineOverflow ? 400 : 502) : 200;',
-        '  const status = isError ? (baselineOverflow ? 400 : 502) : 200;\n  globalThis.__messagesOverflowRecord("direct-collector", baselineOverflow);');
+        '  const status = isError ? collectedMessagesErrorStatus(translatedError) : 200;',
+        '  const status = isError ? collectedMessagesErrorStatus(translatedError) : 200;\n  globalThis.__messagesOverflowRecord("direct-collector", isError && translatedError?.code === "context_length_exceeded");');
       source = replaceOnce(source,
         'contract: "replay_refused", overflow: false,',
         'contract: "replay_refused", overflow: globalThis.__messagesOverflowRecord("direct-refusal", false),');

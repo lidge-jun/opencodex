@@ -43,7 +43,7 @@ function privateDebris(home: string): string[] {
 
 describe.skipIf(process.platform === "win32")("Codex overlay publication transactions", () => {
   test("device drift within one inspection is refused even when inode and content match", () => fixture(f => {
-    expect(installCodexShim().installed).toBe(true);
+    expect(installCodexShim()).toMatchObject({ installed: true });
     const original = saved(f.wrapper);
     const lstat = fs.lstatSync;
     let reads = 0;
@@ -118,12 +118,12 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
         expect(diagnoseCodexShim().runnable).toBe(priorRunnable);
         expect(spawnSync(f.wrapper, ["--version"], { env: process.env, encoding: "utf8", timeout: 5000 }).stdout).toBe("native\n");
       }
-      expect(installCodexShim().installed).toBe(true);
+      expect(installCodexShim()).toMatchObject({ installed: true });
     }));
   }
 
   test("chmod-lost owned wrapper is unhealthy, respects opt-out, and repairs with opt-in", () => fixture(f => {
-    expect(installCodexShim().installed).toBe(true);
+    expect(installCodexShim()).toMatchObject({ installed: true });
     const native = saved(f.native);
     fs.chmodSync(f.wrapper, 0o644);
     expect(diagnoseCodexShim()).toMatchObject({ runnable: false, healthy: false });
@@ -136,7 +136,7 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
 
   for (const operation of ["diagnosis", "auto-restore", "install"] as const) {
     test.each(["env-replace", "env-chmod", "state-chmod"])(`${operation} rejects late %s during executable inspection`, mutation => fixture(f => {
-      expect(installCodexShim().installed).toBe(true);
+      expect(installCodexShim()).toMatchObject({ installed: true });
       process.env.PATH = `${dirname(f.wrapper)}:${process.env.PATH}`;
       const targets = [f.statePath, f.wrapper, f.envFile, f.native];
       const before = targets.map(saved);
@@ -198,7 +198,7 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
   }
 
   test("foreign replacement with identical marker-bearing bytes is preserved by install, repair and uninstall", () => fixture(f => {
-    expect(installCodexShim().installed).toBe(true);
+    expect(installCodexShim()).toMatchObject({ installed: true });
     const original = saved(f.wrapper);
     fs.renameSync(f.wrapper, `${f.wrapper}.previous`);
     fs.writeFileSync(f.wrapper, original.bytes, { mode: 0o755 });
@@ -214,7 +214,7 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
   }));
 
   test.each(["uninstall", "install", "auto-repair"])("identity-less schema 2 does not authorize %s of a foreign marker-bearing wrapper", operation => fixture(f => {
-    expect(installCodexShim().installed).toBe(true);
+    expect(installCodexShim()).toMatchObject({ installed: true });
     const state = JSON.parse(fs.readFileSync(f.statePath, "utf8"));
     delete state.wrapperIdentity;
     delete state.envIdentity;
@@ -242,7 +242,7 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
 
   for (const artifact of ["environment", "state"] as const) {
     test(`${artifact} chmod 0666 is not diagnosed healthy`, () => fixture(f => {
-      expect(installCodexShim().installed).toBe(true);
+      expect(installCodexShim()).toMatchObject({ installed: true });
       process.env.PATH = `${dirname(f.wrapper)}:${process.env.PATH}`;
       expect(diagnoseCodexShim().healthy).toBe(true);
       const path = artifact === "environment" ? f.envFile : f.statePath;
@@ -253,7 +253,7 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
     }));
 
     test(`${artifact} chmod 0666 bypasses no ownership checks on automatic healthy fast path`, () => fixture(f => {
-      expect(installCodexShim().installed).toBe(true);
+      expect(installCodexShim()).toMatchObject({ installed: true });
       process.env.PATH = `${dirname(f.wrapper)}:${process.env.PATH}`;
       const path = artifact === "environment" ? f.envFile : f.statePath;
       fs.chmodSync(path, 0o666);
@@ -270,7 +270,7 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
   }
 
   test.each(["identical", "foreign-content"])("a replaced %s activation file is unhealthy and preserved by auto-repair", kind => fixture(f => {
-    expect(installCodexShim().installed).toBe(true);
+    expect(installCodexShim()).toMatchObject({ installed: true });
     process.env.PATH = `${dirname(f.wrapper)}:${process.env.PATH}`;
     const original = saved(f.envFile);
     fs.renameSync(f.envFile, `${f.envFile}.previous`);
@@ -285,7 +285,7 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
   }));
 
   test("missing owned activation file is unhealthy, respects opt-out and repairs on opt-in", () => fixture(f => {
-    expect(installCodexShim().installed).toBe(true);
+    expect(installCodexShim()).toMatchObject({ installed: true });
     process.env.PATH = `${dirname(f.wrapper)}:${process.env.PATH}`;
     const env = saved(f.envFile);
     const native = saved(f.native);
@@ -409,7 +409,7 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
   }));
 
   test("shared operation lock defers repair and allows retry after release", () => fixture(f => {
-    expect(installCodexShim().installed).toBe(true);
+    expect(installCodexShim()).toMatchObject({ installed: true });
     fs.unlinkSync(f.wrapper);
     const lock = tryAcquireShimRestoreLock();
     expect(lock).not.toBeNull();
@@ -418,5 +418,34 @@ describe.skipIf(process.platform === "win32")("Codex overlay publication transac
       expect(fs.existsSync(f.wrapper)).toBe(false);
     } finally { lock?.release(); }
     expect(autoRestoreCodexShim({ enabled: () => true, stabilitySleep: () => {} }).status).toBe("restored");
+  }));
+
+  /** Patch only the probe supervisor: its first `refusals` group checks answer EPERM, as macOS does for a group that is still exiting. */
+  function withGroupCheckRefusals(root: string, refusals: number, run: () => void): void {
+    const preload = join(root, "refuse-group-checks.ts");
+    fs.writeFileSync(preload, `const kill = process.kill.bind(process);
+let left = ${refusals};
+process.kill = ((pid: number, signal?: string | number) => {
+  if (pid < 0 && signal === 0 && left-- > 0) throw Object.assign(new Error("group is exiting"), { code: "EPERM" });
+  return kill(pid, signal as never);
+}) as typeof process.kill;
+`);
+    process.env.BUN_OPTIONS = `--preload=${preload}`;
+    run();
+  }
+
+  test("an exiting launcher group is checked again before it counts as a background descendant", () => fixture(f => {
+    withGroupCheckRefusals(f.root, 3, () => expect(installCodexShim()).toMatchObject({ installed: true, runnable: true }));
+    expect(privateDebris(f.home)).toEqual([]);
+  }));
+
+  test("a launcher group that never settles is still refused", () => fixture(f => {
+    withGroupCheckRefusals(f.root, 1_000_000, () => {
+      const result = installCodexShim();
+      expect(result).toMatchObject({ installed: false, refused: true });
+      expect(result.message).toContain("left background descendants running after --version");
+    });
+    expect(fs.existsSync(f.wrapper)).toBe(false);
+    expect(privateDebris(f.home)).toEqual([]);
   }));
 });

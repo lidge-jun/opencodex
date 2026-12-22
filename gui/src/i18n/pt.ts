@@ -581,6 +581,8 @@ export const pt: Record<TKey, string> = {
   "routing.analyticsTruncated": "histórico truncado",
   "routing.analyticsRequests": "Requisições",
   "routing.analyticsEmpty": "Ainda não há análises — envie algumas requisições primeiro.",
+  "routing.analyticsBuilding": "Indexando o histórico de requisições: {percent}% lido.",
+  "routing.analyticsFailed": "Não foi possível carregar as análises.",
   "startup.title": "Segurança na inicialização",
   "startup.subtitle": "Verifique se o Codex consegue alcançar o opencodex após uma reinicialização, antes que o roteamento pelo proxy local vire um loop de reconexão.",
   "startup.refresh": "Atualizar",

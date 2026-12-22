@@ -62,15 +62,19 @@ when a maintainer steps down.
 - Pull requests require successful required CI checks before merge. Contributor pull requests
   normally require approval from at least one maintainer other than the author.
 - **Batched merges.** A pull request's own CI is the fast lane by default: `gates` plus
-  `test changed` (the tests Bun's import graph reaches from the diff), not the four full
-  Ubuntu shards. The shards still run on a pull request that carries the `ci:full` label at
-  push time or touches the CI/test harness, fixtures, toolchain or dependency set
-  (`scripts/ci/select-test-lane.sh`). Add `ci:full` before pushing when a change reaches shared
-  contracts in ways an import graph cannot see (subprocesses, files read as data, generated
-  output). Merge green pull requests one at a time; after roughly every five merges, run
+  `test changed`, the tests closest to the diff up to a time budget. The job summary says how many
+  it deferred. The five full Ubuntu shards run instead when the pull request carries the `ci:full`
+  label or touches the CI/test harness, fixtures, toolchain or dependency set
+  (`scripts/ci/select-test-lane.sh`). `ci:windows` and `ci:macos` add those platforms. Add a label
+  when a change reaches shared contracts in ways the selection cannot see (subprocesses, files a
+  script reads as data, generated output) or is risky on one platform. A label change starts a new run.
+  Merge green pull requests one at a time; after roughly every five merges, run
   `gh workflow run ci.yml --ref dev` (the default `lane=all`). If that run is red, stop merging,
   fix `dev` from the batch it covers, and resume once it is green. A complete successful
   dispatch is also the cross-platform evidence for the exact commit it tests.
+- **Complete Windows suite.** `lane=all` runs the Windows tests that can differ there plus core paths.
+  After a green batch run, start `gh workflow run windows-full.yml --ref dev` for the rest. A release does
+  not wait for it. Treat a red result as a bug on `dev`: file it, and decide whether it needs a release fix.
 - A current maintainer with GitHub `maintain` or `admin` access may explicitly integrate a pull
   request into `dev` without another maintainer's approval, including their own pull request.
   Record that choice and the exact-head verification in the pull-request description or comment.

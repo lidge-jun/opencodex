@@ -555,6 +555,8 @@ export const es = {
   "routing.analyticsTruncated": "historial truncado",
   "routing.analyticsRequests": "Solicitudes",
   "routing.analyticsEmpty": "Sin análisis aún — enviar algunas solicitudes primero.",
+  "routing.analyticsBuilding": "Indexando el historial de solicitudes: {percent} % leído.",
+  "routing.analyticsFailed": "No se pudieron cargar los análisis.",
 
   "startup.title": "Seguridad de inicio",
   "startup.subtitle": "Comprueba que Codex pueda llegar a opencodex después de un reinicio, antes de que el enrutamiento proxy local se convierta en un bucle de reconexión.",

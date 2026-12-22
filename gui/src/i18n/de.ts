@@ -486,6 +486,8 @@ export const de: Record<TKey, string> = {
   "routing.analyticsTruncated": "abgeschnittener Verlauf",
   "routing.analyticsRequests": "Anfragen",
   "routing.analyticsEmpty": "Noch keine Analysen – senden Sie zuerst einige Anfragen.",
+  "routing.analyticsBuilding": "Anfrageverlauf wird indiziert: {percent} % gelesen.",
+  "routing.analyticsFailed": "Analysen konnten nicht geladen werden.",
   "nav.logs": "Protokolle & Diagnose",
   "nav.usage": "Nutzung",
   "common.github": "GitHub",

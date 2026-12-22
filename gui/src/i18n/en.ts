@@ -561,6 +561,8 @@ export const en = {
   "routing.analyticsTruncated": "truncated history",
   "routing.analyticsRequests": "Requests",
   "routing.analyticsEmpty": "No analytics yet — send some requests first.",
+  "routing.analyticsBuilding": "Indexing request history: {percent}% read.",
+  "routing.analyticsFailed": "Analytics could not be loaded.",
 
   // startup health
   "startup.title": "Startup safety",

@@ -486,6 +486,8 @@ export const ja: Record<TKey, string> = {
   "routing.analyticsTruncated": "切り捨て履歴",
   "routing.analyticsRequests": "リクエスト",
   "routing.analyticsEmpty": "分析はまだありません。まずリクエストを送信してください。",
+  "routing.analyticsBuilding": "リクエスト履歴をインデックス化しています: {percent}% 読み込み済み。",
+  "routing.analyticsFailed": "分析を読み込めませんでした。",
   "nav.logs": "ログ & デバッグ",
   "nav.usage": "使用量",
   "common.github": "GitHub",
