@@ -70,6 +70,8 @@ Las solicitudes con más de **20.000 objetos y arrays** comparten además un lí
 
 Una solicitud grande que no cabe junto a las demás se rechaza con HTTP **503** y `Retry-After: 5`. No se contacta con ningún proveedor y el rechazo no cuenta como un fallo del proveedor. Repite la solicitud después del tiempo indicado. El cuerpo del error sigue la API del cliente. La mayoría de los clientes recibe el código de error `server_busy`. Un cliente Gemini recibe `error.code` 503 con `error.status` `UNAVAILABLE`, y un cliente Ollama solo recibe un texto en `error`. Un cliente WebSocket recibe un mensaje de error con el estado 503 y `server_busy`. Si el mensaje rechazado dirige o continúa un turno en curso, ese turno sigue.
 
+Los mensajes grandes que dirigen o continúan el mismo turno se suman hasta que ese turno termina. Por eso, uno posterior puede rechazarse aunque no haya ninguna otra solicitud en curso. En ese caso esperar no sirve, porque el espacio solo queda libre cuando termina el turno.
+
 `GET /api/system/memory` muestra en `requestContainers` el total actual, el total más alto y el número de rechazos.
 
 ## Qué mide el presupuesto
