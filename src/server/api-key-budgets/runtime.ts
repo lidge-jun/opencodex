@@ -7,7 +7,7 @@
  * that gets a budget creates the store and imports the history `usage.jsonl` still holds.
  * See structure/api-key-policies.md.
  */
-import { readFileSync, unlinkSync } from "node:fs";
+import { unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFile, isMissingPathError } from "../../config/atomic-write";
 import { readConfigDiagnostics } from "../../config/diagnostics";
@@ -15,6 +15,7 @@ import { getConfigDir } from "../../config/paths";
 import { OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
 import { resolveOpenAiVirtualModel, type OpenAiVirtualModelResolution } from "../../providers/openai-virtual-models";
 import type { OcxApiKeyBudget, OcxApiKeyEntry, OcxConfig } from "../../types";
+import { readJsonFile } from "./saved-state-file";
 import { scanUsageLedgerCooperatively } from "../../usage/ledger-scanner";
 import { currentUsageLogRevision, usageLogIdentityKey, type PersistedUsageEntry } from "../../usage/log";
 import { computeEntryCost } from "../../usage/summary";
@@ -201,16 +202,6 @@ function errorText(error: unknown): string {
 
 function asRecord(value: unknown): Record<string, unknown> {
   return typeof value === "object" && value !== null && !Array.isArray(value) ? value as Record<string, unknown> : {};
-}
-
-/** A JSON file's value, or undefined when it does not exist. Any other failure throws. */
-function readJsonFile(path: string): unknown {
-  try {
-    return JSON.parse(readFileSync(path, "utf8"));
-  } catch (error) {
-    if (isMissingPathError(error)) return undefined;
-    throw error;
-  }
 }
 
 /** Remove a file that may already be gone. Returns whether it is gone. */
