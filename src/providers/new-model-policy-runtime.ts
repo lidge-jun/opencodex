@@ -177,21 +177,30 @@ export function finalizeModelDiscovery(
   }
   // A file-loaded instance remains file-backed after inventory drift. The locked
   // freshness gate below refuses stale rows without creating unsaved live disables.
+  let attempted: CatalogDiscovery | undefined;
   try {
     const result = mutatePersistedConfig(fresh => {
+      // A rebase can invalidate an earlier tentative choice.
+      attempted = undefined;
       if (!current() || !isDeepStrictEqual(baseline.identity, inventory(fresh))) {
         return { changed: false, value: null };
       }
       // Re-evaluate against the latest baseline and manual choices under the mutation lock.
       // A second caller then adopts a first caller's result rather than disabling an ID twice.
       const { changed, selectedModels } = capturePolicySelections(fresh, () => reconcile(fresh));
-      return { changed, value: { modelDiscovery: fresh.modelDiscovery, disabledModels: fresh.disabledModels, selectedModels } };
+      const value = { modelDiscovery: fresh.modelDiscovery, disabledModels: fresh.disabledModels, selectedModels };
+      if (changed) attempted = value;
+      return { changed, value };
     });
     if (result.status === "unavailable" || !result.value) return false;
     adoptPersistedModelDiscovery(config, result.value);
     return true;
   } catch {
-    // Do not publish an unrecorded arrival when persistence failed. The caller retries discovery.
+    // A post-rename failure is still a failed call. Only a fresh, exact disk
+    // match can advance the running selection and its scoped merge baseline.
+    try {
+      if (attempted && current()) recoverChoices(config, attempted, "failed");
+    } catch { /* No reliable readback. Keep the live picker unchanged. */ }
     return false;
   }
 }
