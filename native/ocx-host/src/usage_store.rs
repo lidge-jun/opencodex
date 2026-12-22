@@ -81,8 +81,16 @@ pub(crate) fn encode_usage_entry(entry: &RequestLogEntry) -> (usize, Option<Stri
     if serde_json::to_writer(&mut encoder, entry).is_err() {
         return (usize::MAX, None);
     }
-    let line = (encoder.bytes <= MAX_RELOAD_LINE_BYTES)
-        .then(|| String::from_utf8(encoder.json).expect("serde_json emits UTF-8"));
+    let line = (encoder.bytes <= MAX_RELOAD_LINE_BYTES).then(|| {
+        // The queue charges capacity. A large first field can make Vec's next
+        // growth exceed the row limit even though the serialized payload fits.
+        let json = if encoder.json.capacity() > MAX_RELOAD_LINE_BYTES {
+            encoder.json.into_boxed_slice().into_vec()
+        } else {
+            encoder.json
+        };
+        String::from_utf8(json).expect("serde_json emits UTF-8")
+    });
     (encoder.bytes, line)
 }
 
@@ -102,10 +110,10 @@ impl GapState {
     ) -> Result<(), String> {
         if let Some((id, line, kind)) = request {
             if let Err(err) = sink(id, line, kind) {
-                if *self == Self::Clean {
+                if *self != Self::Persisted {
                     *self = Self::Pending;
-                    // A refusal can hit the lower ceiling before the file is
-                    // full. Warn even if no later accounting row arrives.
+                    // A repaired sink may fit a marker but no zero-send row.
+                    // Try only the marker once per refusal until it sticks.
                     if kind == UsageKind::ZeroSend
                         && sink("gap", PERSISTENCE_GAP, UsageKind::Gap).is_ok()
                     {

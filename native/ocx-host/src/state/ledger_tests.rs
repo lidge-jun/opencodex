@@ -1,4 +1,5 @@
 use super::*;
+use std::sync::mpsc;
 
 /// Reserve a fresh home atomically. A stale file or concurrent test is never reused.
 struct TestLedger(PathBuf);
@@ -146,6 +147,163 @@ fn retiring_a_writer_keeps_ownership_until_the_last_admitted_write() {
 }
 
 #[test]
+fn oversized_zero_send_still_counts_live_and_warns_on_reload() {
+    let ledger = TestLedger::new();
+    let state = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+    state.acquire_home_lock().unwrap();
+    let mut row = super::tests::row("oversized");
+    row.usage_status = "unreported".into();
+    row.usage = None;
+    row.total_tokens = None;
+    row.close_reason = "x".repeat(MAX_RELOAD_LINE_BYTES);
+    assert_eq!(UsageKind::for_entry(&row), UsageKind::ZeroSend);
+    state.record_request(row);
+    assert!(state.usage_writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(state.usage_write_failures(), 1);
+    assert_eq!(state.summarize_usage().requests, 1);
+    assert!(state.usage_persistence_warning());
+    state.release_home_lock();
+    let (saved, skipped) = LogStore::load_jsonl(&ledger.path(), unix_now_ms()).unwrap();
+    assert_eq!((saved.summary.requests, skipped), (0, 0));
+    assert!(saved.persistence_warning);
+}
+
+fn stalled_writer() -> (UsageLogWriter, mpsc::Sender<()>, mpsc::Receiver<UsageKind>) {
+    let (release, blocked) = mpsc::channel();
+    let (sent, seen) = mpsc::channel();
+    let mut first = true;
+    let writer = UsageLogWriter::spawn_with_typed_sink(move |_, _, kind| {
+        sent.send(kind).unwrap();
+        if first {
+            first = false;
+            blocked.recv_timeout(Duration::from_secs(10)).unwrap();
+        }
+        Ok(())
+    });
+    (writer, release, seen)
+}
+
+#[test]
+fn zero_send_byte_pressure_leaves_room_for_a_maximum_accounting_row_and_id() {
+    let mut entry = super::tests::row("edge");
+    entry.request_id.clear();
+    let base = serde_json::to_string(&entry).unwrap().len();
+    entry.request_id = "r".repeat(MAX_RELOAD_LINE_BYTES - base);
+    let (bytes, line) = encode_usage_entry(&entry);
+    let line = line.unwrap();
+    assert_eq!(bytes, MAX_RELOAD_LINE_BYTES);
+    assert!(line.capacity() <= MAX_RELOAD_LINE_BYTES);
+    let id = entry.request_id.clone();
+    let charge = id.capacity() + line.capacity();
+    assert!(charge <= MAX_PENDING_LOG_BYTES - ZERO_SEND_PENDING_BYTES);
+
+    let (writer, release, seen) = stalled_writer();
+    let timeout = Duration::from_secs(5);
+    let half = || {
+        UsageLine::Request(
+            String::new(),
+            String::with_capacity(ZERO_SEND_PENDING_BYTES / 2),
+            UsageKind::ZeroSend,
+        )
+    };
+    writer.enqueue(half());
+    assert_eq!(seen.recv_timeout(timeout).unwrap(), UsageKind::ZeroSend);
+    writer.enqueue(half());
+    writer.enqueue(UsageLine::Request(
+        String::new(),
+        "x".into(),
+        UsageKind::ZeroSend,
+    ));
+    writer.enqueue(UsageLine::Request(id, line, UsageKind::for_entry(&entry)));
+    assert_eq!(writer.failures(), 1);
+    {
+        let q = writer.shared.queue();
+        assert_eq!(q.pending_requests, 3);
+        assert_eq!(q.pending_bytes, ZERO_SEND_PENDING_BYTES + charge);
+    }
+    release.send(()).unwrap();
+    assert!(writer.flush_bounded(timeout));
+    assert_eq!(
+        seen.try_iter().collect::<Vec<_>>(),
+        [UsageKind::ZeroSend, UsageKind::Gap, UsageKind::Accounting]
+    );
+    let q = writer.shared.queue();
+    assert_eq!((q.pending_bytes, q.pending_requests), (0, 0));
+}
+
+#[test]
+fn zero_send_row_pressure_preserves_accounting_slots_and_one_separate_gap() {
+    let (writer, release, seen) = stalled_writer();
+    let timeout = Duration::from_secs(5);
+    let push = |kind| writer.enqueue(UsageLine::Request(String::new(), "{}".into(), kind));
+    push(UsageKind::ZeroSend);
+    assert_eq!(seen.recv_timeout(timeout).unwrap(), UsageKind::ZeroSend);
+    for _ in 1..ZERO_SEND_PENDING_ROWS {
+        push(UsageKind::ZeroSend);
+    }
+    push(UsageKind::ZeroSend);
+    assert_eq!(writer.failures(), 1);
+    for _ in ZERO_SEND_PENDING_ROWS..USAGE_WRITER_QUEUE_CAP {
+        push(UsageKind::Accounting);
+    }
+    assert_eq!(writer.failures(), 1);
+    push(UsageKind::Accounting);
+    assert_eq!(writer.failures(), 2);
+    assert_eq!(
+        writer.shared.queue().pending_requests,
+        USAGE_WRITER_QUEUE_CAP
+    );
+    release.send(()).unwrap();
+    assert!(writer.flush_bounded(timeout));
+    let events: Vec<_> = seen.try_iter().collect();
+    // The first in-flight request was observed above. The marker is separate.
+    assert_eq!(events.len(), USAGE_WRITER_QUEUE_CAP);
+    let marker = ZERO_SEND_PENDING_ROWS - 1;
+    assert!(events[..marker].iter().all(|&k| k == UsageKind::ZeroSend));
+    assert_eq!(events[marker], UsageKind::Gap);
+    assert!(
+        events[marker + 1..]
+            .iter()
+            .all(|&k| k == UsageKind::Accounting)
+    );
+    assert_eq!(writer.shared.queue().pending_requests, 0);
+}
+
+#[test]
+fn pending_gap_recovers_after_repair_when_only_a_marker_fits() {
+    let ledger = TestLedger::new();
+    let path = ledger.path();
+    let kept = serde_json::to_string(&super::tests::row("kept")).unwrap();
+    fs::write(&path, format!("{kept}\n")).unwrap();
+    let soft = fs::metadata(&path).unwrap().len() + 64;
+    let mut gap = GapState::Clean;
+    let mut calls = Vec::new();
+    let mut sink = |id: &str, line: &str, kind| {
+        calls.push(id.to_owned());
+        if calls.len() <= 2 {
+            return Err("storage unavailable".to_owned());
+        }
+        let mut file = crate::usage_store::open_usage_log(&path).unwrap();
+        append_usage_line(&mut file, line, kind, soft, soft + 1024).map_err(|e| e.to_string())
+    };
+    let row = "x".repeat(65);
+    for id in ["offline", "repaired", "later"] {
+        assert!(
+            gap.append(&mut sink, Some((id, &row, UsageKind::ZeroSend)))
+                .is_err()
+        );
+    }
+    assert_eq!(calls, ["offline", "gap", "repaired", "gap", "later"]);
+    assert_eq!(
+        fs::read_to_string(&path).unwrap(),
+        format!("{kept}\n{PERSISTENCE_GAP}\n")
+    );
+    let (saved, skipped) = LogStore::load_jsonl(&path, unix_now_ms()).unwrap();
+    assert_eq!((saved.summary.requests, skipped), (1, 0));
+    assert!(saved.persistence_warning);
+}
+
+#[test]
 fn zero_send_refusals_leave_space_for_sends_and_usage() {
     let ledger = TestLedger::new();
     let mut refused = super::tests::row("cooldown");
@@ -215,6 +373,35 @@ fn zero_send_refusals_leave_space_for_sends_and_usage() {
     assert_eq!(saved.summary.requests, 3);
     assert_eq!(saved.summary.sends, 1);
     assert_eq!(saved.summary.total_tokens, 3);
+}
+
+#[test]
+fn existing_history_over_the_append_limit_keeps_serving_live_usage() {
+    let ledger = TestLedger::new();
+    let previous = super::tests::row("saved");
+    let data = format!("{}\n", serde_json::to_string(&previous).unwrap());
+    fs::write(ledger.path(), &data).unwrap();
+    let limit = data.len() as u64 - 1;
+    assert!(needs_size_warning(data.len() as u64, limit));
+    assert!(usage_near_limit(MAX_USAGE_FILE_BYTES + 1));
+    let mut state = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+    Arc::get_mut(&mut state).unwrap().usage_writer = Arc::new(UsageLogWriter::spawn_with_limits(
+        ledger.0.clone(),
+        limit,
+        limit,
+    ));
+    state.acquire_home_lock().unwrap();
+    assert_eq!(state.summarize_usage().requests, 1);
+    for id in ["first", "second"] {
+        state.record_request(super::tests::row(id));
+    }
+    assert!(state.usage_writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(state.usage_write_failures(), 2);
+    assert!(state.usage_persistence_warning());
+    let live = state.summarize_usage();
+    assert_eq!((live.requests, live.total_tokens), (3, 9));
+    state.release_home_lock();
+    assert_eq!(fs::read_to_string(ledger.path()).unwrap(), data);
 }
 
 #[test]

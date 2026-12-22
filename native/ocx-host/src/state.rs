@@ -32,6 +32,10 @@ const USAGE_WRITER_QUEUE_CAP: usize = 4096;
 // The ring counts serialized UTF-8 bytes. The writer charges the capacity of both strings.
 pub(crate) const MAX_RETAINED_LOG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PENDING_LOG_BYTES: usize = 16 * 1024 * 1024;
+// Leave one maximum serialized row plus its separately owned request ID,
+// and one eighth of the slots, for sends and usage during refusal bursts.
+const ZERO_SEND_PENDING_BYTES: usize = MAX_PENDING_LOG_BYTES - 2 * MAX_RELOAD_LINE_BYTES;
+const ZERO_SEND_PENDING_ROWS: usize = USAGE_WRITER_QUEUE_CAP - USAGE_WRITER_QUEUE_CAP / 8;
 const MAX_USAGE_FILE_BYTES: u64 = 128 * 1024 * 1024;
 const ZERO_SEND_LIMIT: u64 = MAX_USAGE_FILE_BYTES - 16 * 1024 * 1024;
 
@@ -152,12 +156,25 @@ struct UsageWriterQueue {
     gap_admitted: bool,
     home: Option<Arc<fs::File>>,
     retired: bool,
-    // Includes the line held by the worker until its sink returns.
+    // Both charges include the in-flight row until its sink returns. A gap
+    // uses only the separate metadata slot, never an accounting reservation.
+    pending_requests: usize,
     pending_bytes: usize,
     enqueued_seq: u64,
     completed_seq: u64,
     shutdown: bool,
     worker_exited: bool,
+}
+
+impl UsageWriterQueue {
+    fn has_room(&self, kind: UsageKind, bytes: usize) -> bool {
+        let (rows, budget) = match kind {
+            UsageKind::ZeroSend => (ZERO_SEND_PENDING_ROWS, ZERO_SEND_PENDING_BYTES),
+            UsageKind::Accounting => (USAGE_WRITER_QUEUE_CAP, MAX_PENDING_LOG_BYTES),
+            UsageKind::Gap => return false,
+        };
+        self.pending_requests < rows && self.pending_bytes.saturating_add(bytes) <= budget
+    }
 }
 
 struct UsageWriterShared {
@@ -313,6 +330,9 @@ impl UsageLogWriter {
                     }
                     drop(item);
                     let mut q = worker_shared.queue();
+                    if !explicit_gap {
+                        q.pending_requests -= 1;
+                    }
                     q.pending_bytes -= bytes;
                     // Rearm only after the queued marker finishes. An ordinary
                     // failure must not release a different marker's slot.
@@ -356,12 +376,11 @@ impl UsageLogWriter {
             let mut q = self.shared.queue();
             let active = !q.shutdown && !q.retired && !q.worker_exited;
             if active
-                && q.lines.len() < USAGE_WRITER_QUEUE_CAP
-                && let UsageLine::Request(id, line, _) = &item
+                && let UsageLine::Request(id, line, kind) = &item
                 && line.len() <= MAX_RELOAD_LINE_BYTES
-                && id.capacity().saturating_add(line.capacity())
-                    <= MAX_PENDING_LOG_BYTES.saturating_sub(q.pending_bytes)
+                && q.has_room(*kind, id.capacity().saturating_add(line.capacity()))
             {
+                q.pending_requests += 1;
                 q.pending_bytes += id.capacity() + line.capacity();
                 let home = q.home.clone();
                 q.lines.push_back((item, home));

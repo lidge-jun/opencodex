@@ -17,6 +17,18 @@ to record a single gap marker below that threshold. When even the marker
 and newline no longer fit there, file size alone triggers the warning on
 reload. Markers never consume the reserve.
 
+The limit controls storage. Reaching it does not shut down the server or
+reject new requests. Writers share one budget per home, so sends by one
+caller can exhaust space for others. A ledger already over the limit still
+loads on startup. Use independent records for any totals that must be
+complete across restarts.
+
+The writer also limits pending request strings to 16 MiB and 4,096 entries,
+including the write in progress. A row without sends or usage may bring the
+shared queue up to 8 MiB or 3,584 entries. This leaves space for accounting
+rows during a burst of local refusals. Accounting rows can still exhaust
+the queue. A separate slot holds a warning when records are dropped.
+
 ## Recovering append capacity
 
 Check `usagePersistenceWarning` on `/api/logs` or `/api/usage` and the host's
