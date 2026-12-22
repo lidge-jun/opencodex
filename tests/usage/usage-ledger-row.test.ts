@@ -279,3 +279,17 @@ test("a stored count that makes no sense is ignored", () => {
   const broken = { ...request([paid(1)]), droppedAttempts: [{ provider: "a", model: "m", count: -1, sends: 0 }, "x", { provider: "a", model: "m", count: 2, sends: 3, extra: "y" }] };
   expect(stored(broken as unknown as PersistedUsageEntry).droppedAttempts).toEqual([{ provider: "a", model: "m", count: 2, sends: 3 }]);
 });
+
+test.each(["no output first", "no duration first"] as const)("attempts without a measurable speed do not become one together (%s)", order => {
+  const kinds = [{ usage: { inputTokens: 1_000, outputTokens: 0 }, totalTokens: 1_000, durationMs: 100 }, { durationMs: 0 }];
+  if (order === "no duration first") kinds.reverse();
+  const entry = request(Array.from({ length: 9_000 }, (_, index) => paid(index + 1, kinds[index % 2])));
+  const row = stored(entry);
+  expect(row.droppedAttempts).toBeDefined();
+  const speeds = (value: PersistedUsageEntry) => {
+    const { summary, models, providers } = summarizeUsage([value], "all", NOW);
+    return [summary, ...models, ...providers].map(({ throughputSamples, throughputOutputTokens, throughputDurationMs }) => [throughputSamples ?? 0, throughputOutputTokens ?? 0, throughputDurationMs ?? 0]);
+  };
+  expect(speeds(row)).toEqual(speeds(entry));
+  expect(speeds(row)[0]).toEqual([0, 0, 0]);
+});

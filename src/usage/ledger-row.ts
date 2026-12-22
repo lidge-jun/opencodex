@@ -12,7 +12,6 @@
  *   as `missing`, and every total they would belong to is reported as not fully measured.
  */
 import { cacheTokensFromUsage } from "./cache-provenance";
-import { tokensPerSecond } from "./cost";
 import { spentNothing } from "./entry-cost";
 import { USAGE_LEDGER_MAX_ROW_BYTES } from "./ledger-layout";
 import type { DroppedUsageAttempts, PersistedUsageAttempt, PersistedUsageEntry } from "./log-normalize";
@@ -29,7 +28,8 @@ function foldKey(attempt: PersistedUsageAttempt): string {
     attempt.provider, attempt.model, attempt.accountLogLabel, attempt.accountTag, attempt.credentialSource, attempt.usageStatus,
     attempt.cacheProvenance, attempt.sendCount === 0 || attempt.locallyAnswered === true, spentNothing(attempt),
     attempt.totalTokens !== undefined, usage?.estimated === true,
-    usage ? [Object.keys(usage).sort(), tokensPerSecond(usage.outputTokens, attempt.durationMs) !== null] : null,
+    // A speed needs both. An attempt without output and one without a duration must not make one together.
+    usage ? [Object.keys(usage).sort(), usage.outputTokens > 0, attempt.durationMs > 0] : null,
   ]);
 }
 
