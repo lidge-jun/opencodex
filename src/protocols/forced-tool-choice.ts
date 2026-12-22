@@ -11,6 +11,7 @@
 import { rejectsForcedToolChoice } from "../adapters/anthropic-model-contract";
 import { ADVISOR_SERVER_TOOL_NAME } from "../adapters/anthropic/advisor-tool";
 import { HOSTED_TOOL_TYPES } from "../responses/schema";
+import { nativeMessagesInlineToolNames } from "../server/messages-native-tool-guard";
 import type { OcxConfig } from "../types";
 import type { ProtocolReasonCode } from "./contract";
 import { resolveProtocolSettings } from "./settings";
@@ -89,9 +90,15 @@ const ANTHROPIC_CLIENT_TOOL = /^(?:custom$|bash_|text_editor_|computer_|memory_)
 export function forcesClientMessagesTool(body: Readonly<Rec>): boolean {
   const choice = body.tool_choice;
   if (!isRec(choice) || (choice.type !== "any" && choice.type !== "tool")) return false;
-  const tools = Array.isArray(body.tools) ? body.tools : [];
-  return tools.some(tool => isRec(tool) && (tool.type === undefined || ANTHROPIC_CLIENT_TOOL.test(String(tool.type)))
-    && (choice.type === "any" || tool.name === choice.name));
+  const tools = (Array.isArray(body.tools) ? body.tools : []).filter(isRec);
+  const runsAtClient = (tool: Rec) => tool.type === undefined || ANTHROPIC_CLIENT_TOOL.test(String(tool.type));
+  // Tools can also be declared inside system messages; those are always the client's.
+  if (choice.type === "any") return tools.some(runsAtClient) || nativeMessagesInlineToolNames(body).size > 0;
+  const named = tools.filter(tool => tool.name === choice.name);
+  if (named.length > 0) return named.some(runsAtClient);
+  // Not declared at top level: inline, or unknown. Only the hosted advisor, which the spend policy
+  // may have withheld, and a tool of a declared MCP server run at the provider.
+  return choice.name !== ADVISOR_SERVER_TOOL_NAME && !tools.some(tool => tool.type === "mcp_toolset");
 }
 
 /** What to do with a Messages body sent without the bridge; undefined when nothing is forced. */
@@ -103,13 +110,14 @@ export function forcedMessagesToolChoiceHandling(
 
 /**
  * The Messages body with its forced choice replaced by `auto`, for a request forwarded without the
- * bridge. A named tool becomes the only tool offered, as the Anthropic adapter does.
+ * bridge. A named tool becomes the only tool offered, as the Anthropic adapter does. A tool declared
+ * inline cannot be singled out, so the catalog then stays as it is.
  */
 export function withAutoMessagesToolChoice(body: Readonly<Rec>): Rec {
   const choice = body.tool_choice as Rec;
   return {
     ...body,
-    ...(choice.type === "tool" && Array.isArray(body.tools)
+    ...(choice.type === "tool" && Array.isArray(body.tools) && body.tools.some(tool => isRec(tool) && tool.name === choice.name)
       ? { tools: body.tools.filter(tool => isRec(tool) && tool.name === choice.name) } : {}),
     tool_choice: { type: "auto", ...(choice.disable_parallel_tool_use === true ? { disable_parallel_tool_use: true } : {}) },
   };

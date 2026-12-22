@@ -264,6 +264,27 @@ describe("Messages choices are judged on the original body", () => {
     expect(wires.map(wire => [wire.body.tool_choice, wire.body.tools])).toEqual([[{ type: "auto" }, [typed("bash_20250124", "bash")]]]);
     expect(trace?.reasonCodes).toContain("forced-tool-choice-auto-for-opencode-1");
   });
+  const inline = { tools: [], messages: [{ role: "user", content: "hi" }, { role: "system", content: [
+    { type: "tool_addition", tool: { type: "tool_definition", definition: { name: "lookup", input_schema: { type: "object" } } } }] }] };
+  for (const [label, tool_choice] of [["any", { type: "any" }], ["named", { type: "tool", name: "lookup" }]] as const) for (const native of [true, false]) {
+    test(`${label} with a tool declared inline is refused (native=${native})`, async () => {
+      expectRefusal("messages", await send("messages", { native, override: { ...inline, tool_choice } }));
+    });
+  }
+  test("auto keeps an inline declaration on the native lane", async () => {
+    const { wires } = await send("messages", { native: true, setting: "auto", override: { ...inline, tool_choice: { type: "tool", name: "lookup" } } });
+    expect(wires[0]!.body.tool_choice).toEqual({ type: "auto" });
+    expect(JSON.stringify(wires[0]!.body.messages)).toContain("tool_definition");
+  });
+  test("a withdrawn inline tool, a withheld hosted advisor and an MCP tool are not client tools", () => {
+    const [user, added] = inline.messages;
+    const withdrawn = { role: "system", content: [{ type: "tool_removal", tool: { type: "tool_reference", name: "lookup" } }] };
+    expect(forcesClientMessagesTool({ messages: [user, added], tool_choice: { type: "any" } })).toBe(true);
+    expect(forcesClientMessagesTool({ messages: [user, added, withdrawn], tool_choice: { type: "any" } })).toBe(false);
+    expect(forcesClientMessagesTool({ tools: [{ name: "todo" }], tool_choice: { type: "tool", name: "advisor" } })).toBe(false);
+    expect(forcesClientMessagesTool({ tools: [{ type: "mcp_toolset", mcp_server_name: "docs" }], tool_choice: { type: "tool", name: "docs_search" } })).toBe(false);
+    expect(forcesClientMessagesTool({ tools: [{ name: "todo" }], tool_choice: { type: "tool", name: "missing" } })).toBe(true);
+  });
   for (const [type, name] of [["web_search_20250305", "web_search"], ["web_fetch_20250910", "web_fetch"], ["code_execution_20250825", "code_execution"]] as const) {
     test(`a forced hosted ${name} is still sent`, async () => {
       const override = { tools: [typed(type, name)], tool_choice: { type: "tool", name } };
