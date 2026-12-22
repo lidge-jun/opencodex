@@ -1155,6 +1155,7 @@
   "update-home-launcher.test.ts": "update",
   "update-home-recovery.test.ts": "update",
   "update-home-worker.test.ts": "update",
+  "update-job-release-notes.test.ts": "update",
   "update-job-supervised-restart.test.ts": "update",
   "update-job.test.ts": "update",
   "update-managed-release.test.ts": "update",
@@ -1210,6 +1211,7 @@
   "update-tree-ownership.test.ts": "update",
   "update-trust-root.test.ts": "update",
   "update-windows-installer-witness.test.ts": "update",
+  "update-windows-hardening.test.ts": "update",
   "update-windows-wrapper-authority.test.ts": "update",
   "update-worker-launch.test.ts": "update",
   "upstream-condition.test.ts": "lib",
@@ -1376,6 +1378,7 @@
   "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
   "cli-agy-task.test.ts": "cli",
   "agy-delegation-config.test.ts": "config",
+  "jev-model-profile-routing.test.ts": "routing",
   "provider-header-env-refs.test.ts": "providers",
   "generation-fence.test.ts": "lib"
 }

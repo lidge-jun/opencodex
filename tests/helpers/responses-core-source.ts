@@ -51,6 +51,7 @@ export const RESPONSES_CORE_MODULES = [
   "core-combo.ts",
   // Reached from core-combo.ts: the per-target send-budget scope moved out of it (#9163).
   "combo-send-budget-scope.ts",
+  "combo-target-binding.ts",
   // Reached from core.ts: the keepalive head a slow streaming combo selection commits (#8326).
   "combo-selection-keepalive.ts",
   "deferred-send-reporter.ts",
@@ -124,6 +125,7 @@ export const RESPONSES_CORE_MODULES = [
   "attempt-wire-marks.ts",
   "reset-replay.ts",
   "passthrough-delivery.ts",
+  "passthrough-plaintext-sse.ts",
   // Reached from passthrough-delivery.ts: buffered combo children must honor a required tool_choice (#7456).
   "combo-required-tool-contract.ts",
   // Reached from passthrough-delivery.ts: streaming combo children enforce the caller's required tool (#7456).

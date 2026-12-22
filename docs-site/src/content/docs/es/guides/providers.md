@@ -150,6 +150,7 @@ Los esfuerzos Mistral aceptados se declaran por modelo en `modelReasoningEfforts
 |---|---|
 | `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` | `low`, `high`, `max` |
 | `mistral-large-4`, `mistral-large-4-0` | `low`, `medium`, `high` |
+| `mistral-5-flash`, `mistral-5-0-flash`, `mistral-5-nano`, `mistral-5-0-nano` | `low`, `medium`, `high` |
 | `deepseek-v4-1-flash-1017` | `low`, `high`, `xhigh`, `max` |
 
 GLM y Large 4 siguen la [guía de razonamiento Mistral](https://docs.mistral.ai/capabilities/reasoning). La fila DeepSeek se midió con HTTP 200 en noviembre de 2026, pues Mistral no documenta esos valores; puede cambiar. Una fila propia reemplaza la del registro. En Chat nativo con razonamiento, `ultra` pasa a `max` o al máximo declarado inferior, `high` en Large 4, salvo que la escala admita ultra. `reasoningEffortMap` se aplica al valor final y `__omit__` omite el campo. Con pensamiento y esfuerzo independientes, el esfuerzo también selecciona el interruptor; las rutas antiguas conservan su discriminador. `noReasoningModels` elimina `reasoning_effort`. Otros valores se conservan salvo fijación o límite que los reescriba.
@@ -183,9 +184,9 @@ Si el inicio de sesión de Antigravity no descubre un proyecto de Cloud Code Ass
 
 La pestaña Cuentas Antigravity muestra un nivel de membresía observado como una insignia junto a la etiqueta de la cuenta, utilizando el ID de nivel ascendente (por ejemplo, `free-tier` o `gemini-pro`). No aparece ninguna insignia cuando el plan es desconocido; no afecta el enrutamiento ni la cuota.
 
-Gemini 4 Argon (`gemini-4-argon`) aparece en el preajuste `google` con niveles de pensamiento bajos, medios (el predeterminado) y altos. Google lo ofrece solo en el nivel pagado Gemini API, no en el nivel gratuito. El `google-antigravity`, Argon aparece con los mismos tres niveles, que se asignan a los modelos del protocolo `gemini-4-argon-low`, `-medium` y `-high`. Google lo limita a las cuentas AI Ultra y Enterprise elegibles. Cloud Code Assist sirve Argon solo al cliente Antigravity CLI, por lo que OpenCodex envía todas las solicitudes de modelos Gemini 4 y el descubrimiento de modelos con el CLI User-Agent (`antigravity/cli/1.3.4` ) y mantiene el IDE User-Agent para cualquier otro modelo. Gemini 4 Hydrogen (low, medium, high por defecto y xhigh) aparece en `google-antigravity` solo cuando la lista de modelos de tu cuenta lo incluye, y cada nivel se asigna a su modelo del protocolo `gemini-4-hydrogen-*`; solicitar `max` o `ultra` también selecciona xhigh.
+Gemini 4 Argon (`gemini-4-argon`) está obsoleto en el preajuste `google` de AI Studio. Desde el 15 de diciembre de 2026, los proyectos existentes enrutan las solicitudes de Argon a Gemini 4 Carbon y los proyectos nuevos no pueden llamar a Argon. Las selecciones y los valores predeterminados guardados de `google` se migran a Carbon. En `google-antigravity`, Argon aparece con los mismos tres niveles, que se asignan a los modelos del protocolo `gemini-4-argon-low`, `-medium` y `-high`. Google lo limita a las cuentas AI Ultra y Enterprise elegibles. Cloud Code Assist sirve Argon solo al cliente Antigravity CLI, por lo que OpenCodex envía todas las solicitudes de modelos Gemini 4 y el descubrimiento de modelos con el CLI User-Agent (`antigravity/cli/1.3.4` ) y mantiene el IDE User-Agent para cualquier otro modelo. Gemini 4 Hydrogen (low, medium, high por defecto y xhigh) aparece en `google-antigravity` solo cuando la lista de modelos de tu cuenta lo incluye, y cada nivel se asigna a su modelo del protocolo `gemini-4-hydrogen-*`; solicitar `max` o `ultra` también selecciona xhigh.
 
-El preajuste `google` incluye Gemini 4 Neon, Hydrogen, Carbon y Argon, Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash-Lite y Gemini 3.1 Pro Preview, y usa `gemini-3.6-flash` como modelo predeterminado. Google ya no ofrece `gemini-3.5-flash` ni `gemini-3.7-flash` en AI Studio y redirige sus endpoints a `gemini-3.6-flash` y `gemini-3.8-flash` ([deprecaciones](https://ai.google.dev/gemini-api/docs/deprecations), consultado el 2026-11-26), por lo que las instalaciones nuevas ya no los incluyen. Una lista de modelos guardada los conserva y una selección guardada sigue funcionando. Las estimaciones de uso de Gemini 4 Argon y Carbon usan la tarifa de lista de Google: 4 USD de entrada, 20 USD de salida y 0,20 USD de entrada en caché por millón de tokens. No se aplica la tarifa introductoria vigente hasta el 30 de noviembre de 2026.
+El preajuste `google` incluye Gemini 4 Neon, Hydrogen y Carbon, Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash-Lite y Gemini 3.1 Pro Preview, y usa `gemini-3.6-flash` como modelo predeterminado. Google ya no ofrece `gemini-3.5-flash` ni `gemini-3.7-flash` en AI Studio y redirige sus endpoints a `gemini-3.6-flash` y `gemini-3.8-flash` ([deprecaciones](https://ai.google.dev/gemini-api/docs/deprecations), consultado el 2026-11-26), por lo que las instalaciones nuevas ya no los incluyen. Una lista de modelos guardada los conserva y una selección guardada sigue funcionando. Las estimaciones de uso de Gemini 4 Argon y Carbon usan la tarifa de lista de Google: 4 USD de entrada, 20 USD de salida y 0,20 USD de entrada en caché por millón de tokens. No se aplica la tarifa introductoria vigente hasta el 30 de noviembre de 2026.
 
 En Vertex AI, los modelos Gemini 3 y posteriores (incluidos `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen` y `gemini-4-neon`) reciben las imágenes devueltas por herramientas, como capturas de pantalla, dentro de la respuesta de función correspondiente. El descubrimiento de modelos de Vertex AI, sus reglas de credenciales y este tratamiento se describen en [Google Vertex AI](/es/guides/google-vertex/).
 
@@ -518,6 +519,22 @@ DeepSeek, Alibaba, Moonshot y otros, con pago por uso. Admite OpenAI Chat Comple
 y Anthropic Messages, según el modelo. Un proveedor guardado con la URL base anterior
 `https://runapi.co/v1` conserva ese punto final; cambia su URL base a `https://runapi.host/v1` para
 seguir el preajuste.
+
+### CometAPI
+
+[CometAPI](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main)
+es un patrocinador Standard; el enlace conserva sus parámetros de campaña. Selecciona **CometAPI** en
+**Añadir proveedor** o `ocx init`, o ejecuta `ocx provider add cometapi` e introduce una clave API de
+CometAPI (o `${COMETAPI_API_KEY}`). El preajuste apunta a `https://api.cometapi.com/v1` con
+`gpt-6.2-sol` como modelo predeterminado. El descubrimiento en vivo de `/v1/models` valida la clave
+(`401` ante claves ausentes o inválidas) y muestra los modelos de chat disponibles para tu clave,
+descartando entradas de imagen, vídeo, voz, embeddings y rerank. Los modelos GPT verificados
+(`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`,
+`gpt-6-astra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.4`) usan OpenAI Responses de
+forma predeterminada para compatibilidad con Codex y llamadas a herramientas; el resto usa Chat
+Completions de OpenAI y las anulaciones explícitas de `modelAdapters` siguen teniendo prioridad.
+CometAPI es una pasarela multimodelo de pago por uso con más de 480 modelos, incluidos GPT, Claude,
+Gemini, Grok y DeepSeek.
 
 ## 4. Proveedores locales
 

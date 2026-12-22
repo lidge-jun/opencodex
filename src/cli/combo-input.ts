@@ -1,4 +1,4 @@
-import { isComboSpeedTiers, JEV_MAX_CANDIDATE_FIELD_CHARS } from "../combos/types";
+import { isComboSpeedTiers, isJevCostTier, JEV_COST_TIERS, JEV_MAX_CANDIDATE_FIELD_CHARS } from "../combos/types";
 import { isCodexReasoningEffort } from "../reasoning-effort";
 import { readJsonInput } from "./json-input";
 import { CliUsageError, takeOptionWithSyntax, type RuntimeApiDeps } from "./runtime-api";
@@ -14,7 +14,7 @@ type ComboInput = {
   quotaOnlyFallback?: boolean;
   preserveFallbackModel?: boolean;
 };
-const TARGET_KEYS = new Set(["provider", "model", "weight", "reasoningEfforts", "speedTiers", "modelProfile", "lastResort", "metered"]);
+const TARGET_KEYS = new Set(["provider", "model", "weight", "reasoningEfforts", "speedTiers", "modelProfile", "costTier", "lastResort", "metered"]);
 
 export function parseComboTargets(value: unknown): Array<Record<string, unknown>> {
   if (!Array.isArray(value) || value.length === 0) throw new CliUsageError("Targets input must be a nonempty array");
@@ -45,6 +45,9 @@ export function parseComboTargets(value: unknown): Array<Record<string, unknown>
       || !target.modelProfile.trim() || target.modelProfile.length > JEV_MAX_CANDIDATE_FIELD_CHARS
       || /[\u0000-\u0008\u000b\u000c\u000e-\u001f\u007f]/u.test(target.modelProfile))) {
       throw new CliUsageError("Target modelProfile must be nonblank, at most 512 characters, with no controls except tab or newline");
+    }
+    if (Object.hasOwn(target, "costTier") && target.costTier !== null && !isJevCostTier(target.costTier)) {
+      throw new CliUsageError(`Target costTier must be one of: ${JEV_COST_TIERS.join(", ")} or null`);
     }
     if (Object.hasOwn(target, "lastResort") && typeof target.lastResort !== "boolean") {
       throw new CliUsageError("Target lastResort must be a boolean");

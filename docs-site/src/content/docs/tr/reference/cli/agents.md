@@ -104,6 +104,13 @@ sözleşmesini okuyun.
 
 Yönlendirme davranışı ve yapılandırma rehberliği için
 [Kombolar](/tr/guides/combos/) sayfasına bakın.
+`ocx combo set <id> --decision-trust-model-profiles on|off|-` (yalnızca JEV), yerleşik profil
+yoksa `modelProfile` notunun TypeSafe ve System One için güvenilir `instructions.model_profiles`
+girdisi olarak kullanılıp kullanılmayacağını denetler; yerleşik profiller yetkili kalır.
+Etkinleştirildiğinde Decisions çözümlenmiş profili seçim açıklamalarında kullanır ve model arka ucu
+seçenek açıklamalarına ekler. `--targets-file` ayrıca
+`costTier` (`"low"`, `"medium"`, `"high"` veya temizlemek için `null`) kabul eder. Bkz.
+[JEV için operatör model profilleri ve maliyet katmanları](/tr/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
 
 ## Gözlemlenebilirlik ve hata ayıklama
 

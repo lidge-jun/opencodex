@@ -349,6 +349,8 @@ La descripción general de los proveedores resume por separado el uso del modo P
 
 ## Tú decides si dar una estrella
 
+En Linux sin escritorio ni bus de sesión, la comprobación de estrellas no inicia una sesión D-Bus nueva. Si `gh` necesita un llavero de escritorio para autenticarse, el botón puede aparecer sin sesión; utiliza un bus de sesión existente o abre el repositorio en el navegador.
+
 El botón de la barra lateral y la pregunta que `ocx start` muestra en una terminal interactiva usan **tu propia sesión de `gh`**. opencodex no guarda un token de GitHub para esta acción; solo registra tu respuesta.
 
 Como esta acción modifica tu cuenta de GitHub, se rechazan las llamadas dirigidas por agentes en lugar de permitir que respondan por ti:

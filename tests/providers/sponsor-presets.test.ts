@@ -10,6 +10,24 @@ import { pinSponsorRows, pinSponsorsWithinKind } from "../../src/providers/spons
  * dashboard and `ocx provider presets` read, and that every sponsor entry carries a landing URL.
  */
 describe("sponsor presets", () => {
+  test("CometAPI exposes its Standard sponsor key preset", () => {
+    const cometUrl =
+      "https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main";
+    expect(deriveProviderPresets().find(preset => preset.id === "cometapi")).toMatchObject({
+      label: "CometAPI",
+      adapter: "openai-chat",
+      auth: "key",
+      baseUrl: "https://api.cometapi.com/v1",
+      dashboardUrl: cometUrl,
+      sponsor: "standard",
+      sponsorUrl: cometUrl,
+    });
+    const entry = PROVIDER_REGISTRY.find(candidate => candidate.id === "cometapi");
+    expect(entry?.liveModels).toBe(true);
+    expect(entry?.defaultModel).toBe("gpt-6.2-sol");
+    expect(entry?.preserveCustomDestination).toBe(true);
+  });
+
   test("RunAPI exposes its Standard sponsor key preset", () => {
     expect(deriveProviderPresets().find(preset => preset.id === "runapi")).toMatchObject({
       label: "RunAPI",
