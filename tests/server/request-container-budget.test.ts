@@ -160,7 +160,7 @@ describe("over the real listener", () => {
       const response = await post(path, body("combo/pair"));
       const json = await response.json() as { type?: string; error: { type?: string; code?: unknown; message: string } };
       expect({ status: response.status, retryAfter: response.headers.get("retry-after"), hits: hits.length })
-        .toEqual({ status: 503, retryAfter: "1", hits: 0 });
+        .toEqual({ status: 503, retryAfter: "5", hits: 0 });
       if (path.startsWith("/v1/messages")) {
         expect(json.type).toBe("error");
         expect(json.error.type).toBe("overloaded_error");
