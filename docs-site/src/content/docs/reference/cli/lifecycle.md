@@ -430,7 +430,7 @@ Config cleanup requires ownership metadata created by a fresh install; legacy or
 are left in place. OpenCodex 2.100.30 and earlier could also create a config directory without that
 metadata, usually when `ocx start` or `ocx sync` was the first command. OpenCodex cannot tell such a
 directory from one that holds your own files, so uninstall leaves it in place, explains why, and
-prints a command that renames it. Check the contents before you delete the renamed copy.
+prints a command that moves it aside. Check the contents before you delete it.
 
 When `ocx uninstall` runs as root or from an elevated (administrator) Windows prompt, it first
 checks that no other account can change the config directory, the directories above it, or any

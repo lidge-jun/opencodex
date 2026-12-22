@@ -17,7 +17,7 @@ takes that mutex under Node, so creation lives in `src/lib/config-ownership-crea
 
 A home that already holds anything is never claimed. Homes OpenCodex 2.100.30 and earlier left
 unowned look the same as a directory that held someone's files first, so uninstall refuses both, and
-`src/lib/config-ownership-refusal.ts` explains the cause and prints a rename the user can undo
+`src/lib/config-ownership-refusal.ts` explains the cause and prints a command that moves it aside
 (`tests/config/config-ownership-first-command.test.ts`).
 
 ## One lock for every manifest update

@@ -3,13 +3,13 @@
  * created there was a lock, so homes made by OpenCodex 2.100.30 and earlier stayed unowned and
  * `ocx uninstall` refused them. These commands now claim the home first. Homes already in that state
  * cannot be told apart from a directory holding someone's own files, so they are never adopted: the
- * refusal explains the cause and names a rename the user can undo.
+ * refusal explains the cause and prints a command that moves it aside.
  */
 import { afterEach, beforeEach, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { pathToFileURL } from "node:url";
 import { CONFIG_OWNER_FILE, CONFIG_UNINSTALL_MANIFEST, recordOwnedConfigPath, removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { setAsideCommand, unownedConfigRefusal } from "../../src/lib/config-ownership-refusal";
@@ -110,22 +110,25 @@ test("damaged ownership metadata gets its own explanation", () => {
   expect(existsSync(join(home, "config.json"))).toBe(true);
 });
 
-test.skipIf(process.platform === "win32")("the printed rename moves exactly the config directory, whatever its path", () => {
+test.skipIf(process.platform === "win32")("the printed command moves exactly the config directory, whatever its path", () => {
   const odd = join(root, "it's $HOME `x` dir");
   mkdirSync(odd);
   writeFileSync(join(odd, "config.json"), "kept\n");
   const run = spawnSync("/bin/sh", ["-c", setAsideCommand(odd)!], { cwd: root });
   expect(run.status).toBe(0);
   expect(existsSync(odd)).toBe(false);
-  expect(readFileSync(join(`${odd}.removed`, "config.json"), "utf8")).toBe("kept\n");
+  expect(readdirSync(`${odd}.removed`)).toEqual([basename(odd)]);
+  expect(readFileSync(join(`${odd}.removed`, basename(odd), "config.json"), "utf8")).toBe("kept\n");
 });
 
-test.skipIf(process.platform === "win32")("the printed rename changes nothing when the new name is already taken", () => {
+test.skipIf(process.platform === "win32")("the printed command changes nothing when the new name is already taken", () => {
   writeState("config.json");
   const taken = `${home}.removed`;
   mkdirSync(taken);
   writeFileSync(join(taken, "mine.txt"), "kept\n");
-  spawnSync("/bin/sh", ["-c", setAsideCommand(home)!], { cwd: root });
+  // The name has to be claimed by the step that fails when it exists. A separate check could go stale.
+  expect(setAsideCommand(home, "linux")).toBe(`mkdir '${taken}' && mv -n '${home}' '${taken}'/`);
+  expect(spawnSync("/bin/sh", ["-c", setAsideCommand(home)!], { cwd: root }).status).not.toBe(0);
   expect(readdirSync(taken)).toEqual(["mine.txt"]);
   expect(existsSync(join(home, "config.json"))).toBe(true);
 });

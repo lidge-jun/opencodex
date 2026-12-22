@@ -7,11 +7,11 @@
  * record, and a directory that already held someone's files when OpenCodex was pointed at it all look
  * the same: OpenCodex file names, no record. Names such as `config.json`, `auth.json` or `artifacts` are
  * common, and timestamps change with every rewrite, copy or restore. So nothing is adopted; the
- * message gives the one step that is safe in every case, a rename the user can undo.
+ * message gives the one step that is safe in every case, moving it aside, which the user can undo.
  */
 import { basename } from "node:path";
 
-/** A paste-safe rename of `configDir` to a sibling name, or null when no single command is safe to print. */
+/** A paste-safe command that moves `configDir` aside, or null when no single command is safe to print. */
 export function setAsideCommand(configDir: string, platform: NodeJS.Platform = process.platform): string | null {
   if (/[\x00-\x1f\x7f-\x9f]/.test(configDir)) return null;
   if (platform === "win32") {
@@ -21,8 +21,9 @@ export function setAsideCommand(configDir: string, platform: NodeJS.Platform = p
   }
   const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
   const target = quote(`${configDir}.removed`);
-  // mv puts a directory inside an existing one, so the rename only runs while the new name is free.
-  return `[ -e ${target} ] || mv -n ${quote(configDir)} ${target}`;
+  // mv puts a directory inside an existing one. mkdir fails if the name is taken, with no gap between
+  // check and use, so the home only ever goes into a directory this command created.
+  return `mkdir ${target} && mv -n ${quote(configDir)} ${target}/`;
 }
 
 export function unownedConfigRefusal(configDir: string, metadata: "missing" | "invalid", platform: NodeJS.Platform = process.platform): string {
@@ -32,8 +33,8 @@ export function unownedConfigRefusal(configDir: string, metadata: "missing" | "i
     : "The files are present but not valid for this directory, for example because it was moved or restored from a copy";
   return [
     `config ownership metadata is missing or invalid. ${why}. OpenCodex cannot tell its own files from yours here, so it removed nothing from this directory.`,
-    "   Check that it holds nothing you want to keep in place, then rename it:",
+    "   Check that it holds nothing you want to keep in place, then move it aside:",
     `     ${command ?? `rename it by hand, for example to ${JSON.stringify(`${basename(configDir)}.removed`)}`}`,
-    "   Delete the renamed copy once you no longer need it",
+    "   Delete it there once you no longer need it",
   ].join("\n");
 }
