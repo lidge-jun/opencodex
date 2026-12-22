@@ -75,12 +75,13 @@ export function completeRowsEnd(fd: number, from: number, now: number): number {
  * How many of the rows, which were appended in order, the ledger already holds after `from`. It can have
  * grown by a lot since, so it is read in chunks.
  */
-function countArrivedRows(path: string, from: number, rows: Buffer[]): { arrived: number; endsInRow: boolean } {
+function countArrivedRows(path: string, from: number, rows: Buffer[]): number {
+  if (rows.length === 0) return 0;
   let fd: number;
   try {
     fd = openSync(path, "r");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { arrived: 0, endsInRow: false };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
     throw error;
   }
   try {
@@ -88,14 +89,11 @@ function countArrivedRows(path: string, from: number, rows: Buffer[]): { arrived
     const buffer = Buffer.allocUnsafe(8 * CHUNK_BYTES + overlap);
     let arrived = 0;
     let kept = 0;
-    let lastByte = LF;
-    // The byte before shows whether the file ended in the middle of a row even then.
-    for (let position = Math.max(0, Math.min(from, fstatSync(fd).size) - 1); ;) {
+    for (let position = from; ;) {
       const count = readSync(fd, buffer, kept, buffer.length - kept, position);
-      if (count <= 0) return { arrived, endsInRow: lastByte !== LF };
+      if (count <= 0) return arrived;
       position += count;
       const window = buffer.subarray(0, kept + count);
-      lastByte = window[window.length - 1]!;
       let searched = 0;
       while (arrived < rows.length) {
         const index = window.indexOf(rows[arrived]!, searched);
@@ -141,6 +139,27 @@ function endCutOffRow(fd: number, ledgerPath: string, before: number, written: B
 }
 
 /**
+ * Appends rows to a file that other programs append to as well. The file may end in a cut-off row, and that
+ * can change until the very moment of the write. So the line feed that ends it is part of the same write,
+ * needed or not: readers skip an empty line. The same after a write that stored only a part: the row it cut
+ * off is written again, on a line of its own. `open` says that the last row there may lack its line feed.
+ * `stored` gets what each write stored.
+ */
+function appendRows(fd: number, rows: Buffer[], open: boolean, stored: (bytes: Buffer) => void): void {
+  const lineFeed = Buffer.from("\n");
+  for (let first = 0; first < rows.length || open;) {
+    const bytes = Buffer.concat([lineFeed, ...rows.slice(first).flatMap(row => [row, lineFeed])]);
+    const count = writeSync(fd, bytes);
+    stored(bytes.subarray(0, count));
+    const before = first;
+    let end = 1;
+    for (; first < rows.length && end + rows[first]!.length <= count; first += 1) end += rows[first]!.length + 1;
+    if (count === 0 || (first === before && first < rows.length)) throw new Error("the disk took only a part of a late row. It may be full");
+    open = end > count;
+  }
+}
+
+/**
  * Appends the rows between two offsets to the ledger and flushes. `resumed` says that an earlier try may
  * have written some of them after `movingTo`. Otherwise an equal row there is another program's.
  */
@@ -154,19 +173,16 @@ export function moveRows(fd: number, from: number, to: number, ledgerPath: strin
     if (row.length > 0) rows.push(row);
     start += row.length + 1;
   }
-  const { arrived, endsInRow } = countArrivedRows(ledgerPath, movingTo, resumed ? rows : []);
-  const missing = rows.slice(arrived).flatMap(row => [row, Buffer.from("\n")]);
-  // The ledger, or an earlier try, may end in the middle of a row.
-  if (endsInRow) missing.unshift(Buffer.from("\n"));
+  const missing = rows.slice(countArrivedRows(ledgerPath, movingTo, resumed ? rows : []));
   const target = openSync(ledgerPath, "a+", 0o600);
   try {
-    const bytes = Buffer.concat(missing);
     const before = fstatSync(target).size;
-    let written = 0;
+    let last: Buffer = Buffer.alloc(0);
     try {
-      while (written < bytes.length) written += writeSync(target, bytes, written, bytes.length - written);
+      // An earlier try may have stored every row and ended right before the last line feed.
+      appendRows(target, missing, resumed && before > 0 && readExactly(target, before - 1, 1)[0] !== LF, bytes => { last = bytes; });
     } catch (error) {
-      try { endCutOffRow(target, ledgerPath, before, bytes.subarray(0, written)); } catch { /* the first error says why */ }
+      try { endCutOffRow(target, ledgerPath, before, last); } catch { /* the first error says why */ }
       throw error;
     }
     // Also when nothing was missing: an earlier try may have ended before its flush.

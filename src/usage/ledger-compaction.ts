@@ -621,20 +621,26 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
   const buffer = Buffer.allocUnsafe(CHUNK_BYTES);
   let bytes = 0;
   let lastByte = 0x0a;
-  const put = (chunk: Buffer): void => {
+  const write = (chunk: Buffer): void => {
     writeFully(output, chunk, outputEnd);
     if (outputEnd !== undefined) outputEnd += chunk.length;
     hash.update(chunk);
     bytes += chunk.length;
     lastByte = chunk[chunk.length - 1]!;
   };
+  const endLine = (): void => {
+    if (lastByte !== 0x0a) write(Buffer.from("\n"));
+  };
+  /**
+   * The only way into the restored file. Whatever is there may end in a cut-off row, so every range starts on
+   * a line of its own, also one that continues a file: such a row counts as finished by then.
+   */
   const copy = async (read: LedgerRead, from: number, end: number): Promise<void> => {
-    // A row that was cut off must not run into the next file.
-    if (lastByte !== 0x0a && from < end) put(Buffer.from("\n"));
+    if (from < end) endLine();
     for (let position = from; position < end;) {
       const count = read(buffer, 0, Math.min(buffer.length, end - position), position);
       if (count <= 0) throw new LedgerCompactionError("a ledger file ended early");
-      put(buffer.subarray(0, count));
+      write(buffer.subarray(0, count));
       position += count;
       await run.pause(count);
     }
@@ -691,13 +697,11 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
       if (current === undefined && existsSync(ledgerPath)) throw new LedgerCompactionError(WRITTEN_MEANWHILE);
       if (current !== undefined) {
         const end = completeRowsEnd(current, copied, run.now());
-        if (end > copied) {
-          const tail = Buffer.allocUnsafe(end - copied);
-          if (readSync(current, tail, 0, tail.length, copied) !== tail.length) throw new LedgerCompactionError("usage.jsonl could not be read");
-          put(tail);
-          copied = end;
-        }
+        await copy(readCurrent, copied, end);
+        copied = end;
       }
+      // The next row is appended to this file by anybody, who does not look at what is there.
+      endLine();
       flushFileToDisk(output);
       if (current !== undefined) {
         second = join(run.dir, outgoingName(REPLACED_NAME, copied));

@@ -94,7 +94,8 @@ describe("compressing", () => {
     await compact({ now: later, onStep: name => { if (name === "retired") writeSync(open, row(500)); } });
     closeSync(open);
     expect(pendingFiles()).toHaveLength(0);
-    expect(readFileSync(ledger, "utf8")).toBe(row(500));
+    // It brings the line feed that ends whatever was there before.
+    expect(readFileSync(ledger, "utf8")).toBe("\n" + row(500));
     expect(ids()).toEqual(range(501));
   });
 

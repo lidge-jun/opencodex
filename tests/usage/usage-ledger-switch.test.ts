@@ -1,6 +1,6 @@
 /** The moment a restore or a deletion hands over to another file: nothing that arrives then is overwritten, skipped or hidden. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, utimesSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { compactUsageLedger, restoreUsageLedger, waitingRowBytes, type CompactionOptions, type CompactionStep } from "../../src/usage/ledger-compaction";
@@ -44,6 +44,22 @@ const at = (wanted: CompactionStep, work: () => void) => {
 };
 
 describe("the switch at the end of a restore", () => {
+  test.each(["empty", "a started row"] as const)("the first row of a new usage.jsonl does not run into a row that was cut off before it (%s)", async start => {
+    writeFileSync(ledger, rows(0, 500) + '{"requestId":"cut');
+    await compact();
+    const first = row(500);
+    const begun = start === "empty" ? 0 : 5;
+    writeFileSync(ledger, first.slice(0, begun));
+    // The old file is old enough that nobody completes its last row any more. The new file is not.
+    const plain = join(usageSegmentsDir(ledger), oldFiles().find(name => name.endsWith(".pending.jsonl"))!);
+    const past = new Date(Date.now() - 2 * 60 * 60_000);
+    utimesSync(plain, past, past);
+    await restore({ onStep: at("restore-marked", () => appendFileSync(ledger, first.slice(begun))) });
+    const lines = readFileSync(ledger, "utf8").split("\n");
+    expect(lines).toContain(first.trim());
+    expect(lines.filter(line => line.startsWith('{"requestId":"r'))).toHaveLength(501);
+  });
+
   test("does not replace a usage.jsonl that another program has just created", async () => {
     writeFileSync(ledger, rows(0, 500));
     await compact();
