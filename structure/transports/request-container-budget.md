@@ -1,0 +1,14 @@
+# Request Container Budget
+
+`src/server/request-container-budget.ts` shares 4,000,000 objects and arrays between all client requests in progress.
+A request with more than 20,000 is charged once, after its body is counted and before it is parsed. The charge is
+attached to the turn lease and ends with it. Gemini `countTokens` has no turn, so `runAdmittedBodyRead` in
+`src/server/admitted-http-turn.ts` holds the
+charge until its answer is ready. A request that the proxy builds for a retry, a combo target or a translation has no
+owner in `bindRequestContainerOwner` and is never charged again. A request that is alone always fits. A refusal is a
+local 503 `server_busy` with `Retry-After: 5`, and every catch between a reader and the admitted turn has to let it
+through with `rethrowRequestContainerCapacity`. On a WebSocket a refused frame does not become the first turn.
+`tests/server/inbound-container-budget.test.ts` covers the routes, the release on every ending and the refusal.
+
+The size of one request is limited separately, by `MAX_JSON_BODY_CONTAINERS` in `src/lib/json-container-count.ts`.
+The byte allowance of raised body limits is a third gate, see [byte accounting](byte-accounting.md).
