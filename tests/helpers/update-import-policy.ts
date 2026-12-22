@@ -227,8 +227,7 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { runMutationChild } from \"./timed-mutation-child\";"
   ],
   "src/update/timed-mutation-child.ts": [
-    "import { spawn } from \"node:child_process\";",
-    "import { guardedRun, type UpdateMutationAuthorizer } from \"./mutation-guard.mjs\";"
+    "import { guardedRun, guardedSpawn, type UpdateMutationAuthorizer } from \"./mutation-guard.mjs\";"
   ],
   // #8911: a read-only accessor of the launch context the Node launcher bound at startup;
   // it opens no process, file or network capability and only selects update guidance.

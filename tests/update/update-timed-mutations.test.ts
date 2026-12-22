@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { expect, test, spyOn } from "bun:test";
 import type { ChildProcess } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { readFileSync, writeFileSync } from "node:fs";
@@ -51,6 +51,26 @@ function clock() {
     advance() { fire?.(); },
   };
 }
+
+test("a failed overrun notice does not end the wait for the child", async () => {
+  const child = new FakeChild();
+  const timer = clock();
+  const errors: string[] = [];
+  const error = spyOn(console, "error").mockImplementation((...parts: unknown[]) => { errors.push(parts.join(" ")); });
+  try {
+    const running = runMutationChild(() => true, "package", "fixture", ["update"], { timeoutMs: 10 }, {
+      spawnFn: fakeSpawn(child, {}),
+      setTimer: timer.setTimer,
+      clearTimer: timer.clearTimer,
+      onOverrun: () => { throw new Error("disk full at a private path"); },
+    });
+    expect(() => timer.advance()).not.toThrow();
+    child.close(0);
+    await expect(running).resolves.toMatchObject({ status: 0 });
+  } finally { error.mockRestore(); }
+  expect(errors).toHaveLength(1);
+  expect(errors[0]).not.toContain("private path");
+});
 
 test("a package child keeps running past its limit and late exit 0 completes", async () => {
   const child = new FakeChild();

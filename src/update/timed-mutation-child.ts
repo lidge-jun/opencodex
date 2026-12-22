@@ -1,6 +1,5 @@
-import { spawn } from "node:child_process";
 import type { ChildProcess, SpawnOptions } from "node:child_process";
-import { guardedRun, type UpdateMutationAuthorizer } from "./mutation-guard.mjs";
+import { guardedRun, guardedSpawn, type UpdateMutationAuthorizer } from "./mutation-guard.mjs";
 
 export interface MutationChildResult {
   status: number | null;
@@ -11,7 +10,7 @@ export interface MutationChildResult {
 }
 
 export interface MutationChildIo {
-  spawnFn?: typeof spawn;
+  spawnFn?: typeof import("node:child_process").spawn;
   setTimer?: (callback: () => void, delayMs: number) => unknown;
   clearTimer?: (timer: unknown) => void;
   onOverrun?: () => void;
@@ -61,11 +60,10 @@ export function runMutationChild(
   io: MutationChildIo = {},
 ): Promise<MutationChildResult> {
   const { timeoutMs, ...spawnOptions } = options;
-  const child = guardedRun(authorizeMutation, kind, io.spawnFn ?? spawn, [
-    file,
-    args,
-    { ...spawnOptions, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
-  ]) as ChildProcess;
+  const childOptions: SpawnOptions = { ...spawnOptions, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] };
+  const child: ChildProcess = io.spawnFn
+    ? guardedRun(authorizeMutation, kind, io.spawnFn, [file, args, childOptions])
+    : guardedSpawn(authorizeMutation, kind, file, args, childOptions);
   const stdout = tailCollector();
   const stderr = tailCollector();
   child.stdout?.on("data", stdout.push);
@@ -111,7 +109,10 @@ export function runMutationChild(
     overrunTimer = setTimer(() => {
       if (!settled && !overrunNotified) {
         overrunNotified = true;
-        io.onOverrun?.();
+        // Only a notice. An error thrown from this timer would end the worker while the child is
+        // still replacing files, so it is reported and the wait goes on.
+        try { io.onOverrun?.(); }
+        catch (error) { console.error("[update] could not record that a step takes longer than expected: " + (error instanceof Error ? error.name : "unknown error")); }
       }
     }, Math.max(0, timeoutMs));
   });
