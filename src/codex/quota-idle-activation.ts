@@ -4,7 +4,7 @@ import { idleQuotaStartReserved, matchesIdleQuotaStart, recordIdleQuotaStart, wi
 import { normalizeResetAt } from "../providers/quota-wire";
 import type { OcxConfig } from "../types";
 import { poolQuotaHistoryIdentity } from "./account-store";
-import { scheduledByAccount, type CodexQuotaAutoRefreshWindows } from "./quota-auto-refresh-state";
+import { pendingRefusals, scheduledByAccount, type CodexQuotaAutoRefreshWindows } from "./quota-auto-refresh-state";
 import type { ReadonlyQuotaHistorySample } from "./quota-history";
 import type { StoredAccountQuota } from "./quota-types";
 
@@ -159,6 +159,11 @@ export function preparePoolStart(
         const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
         if (current[saved] !== expected[saved] || current[last] !== expected[last]) continue;
         if (due?.[key] !== undefined) {
+          // A busy lock can leave the old, earlier reset in memory. The final
+          // admission must honor the saved claim even if reconciliation failed.
+          const deadline = normalizeResetAt(current[saved]);
+          if (deadline && deadline > now && (!expectedScope || (idleQuotaStartReserved(expectedScope, key, now)
+            && matchesIdleQuotaStart(expectedScope, key, deadline, now)))) continue;
           accepted[key] = due[key];
           continue;
         }
@@ -207,34 +212,54 @@ export function restoreRejectedStart(
   config: OcxConfig, id: string, early: CodexQuotaAutoRefreshWindows, prior: CodexQuotaAutoRefreshWindows,
   expectedScope: string | undefined, previous: ActivationSetting, now: number,
 ) {
+  if (!expectedScope) return;
+  const pending: NonNullable<ReturnType<typeof pendingRefusals.get>> = { ...pendingRefusals.get(id) };
+  for (const key of activationWindows) {
+    const original = prior[key];
+    const until = early[key];
+    if (!original || !until) continue;
+    pending[key] = { owner: expectedScope, until, original,
+      last: key === "weekly" ? previous.lastWeeklyResetAt : previous.lastFiveHourResetAt };
+  }
+  if (!pending.fiveHour && !pending.weekly) return;
+  pendingRefusals.set(id, pending);
+  retryRejectedStart(config, id, now);
+}
+
+/** Retry the local edit only. A fresh account and config read must still authorize each window. */
+export function retryRejectedStart(config: OcxConfig, id: string, now: number): void {
+  const pending = pendingRefusals.get(id);
+  if (!pending) return;
+  if (activationWindows.every(key => (pending[key]?.until ?? 0) <= now)) {
+    pendingRefusals.delete(id);
+    return;
+  }
   try {
     const result = mutatePersistedConfig(disk => {
       const next = disk.codexQuotaAutoRefresh?.[id];
       const holds = { ...disk.codexQuotaActivationHolds?.[id] };
-      if (!next || !expectedScope || poolQuotaHistoryIdentity(id) !== expectedScope) {
-        return { changed: false, value: null };
-      }
+      const owner = poolQuotaHistoryIdentity(id);
+      if (!owner) return { changed: false, value: null };
       let changed = false;
       for (const key of activationWindows) {
+        const receipt = pending[key];
+        if (!receipt || !next?.[key] || owner !== receipt.owner) continue;
         const field = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
-        const original = prior[key];
         const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
-        const boundary = early[key];
-        // A legacy save can drop the holds map while preserving the strict schedule.
-        // Keep the SQLite veto against replay even after restoring the regular deadline.
-        if (!original || !boundary || !next[key] || next[field] !== boundary || next[last] !== previous[last]
-          || (holds[key] !== undefined && holds[key] !== boundary)
-          || !matchesIdleQuotaStart(expectedScope, key, boundary, now)) continue;
-        holds[key] = next[field] = original;
+        if (next[field] !== receipt.until || next[last] !== receipt.last
+          || (holds[key] !== undefined && holds[key] !== receipt.until)
+          || !matchesIdleQuotaStart(owner, key, receipt.until, now)) continue;
+        holds[key] = next[field] = receipt.original;
         changed = true;
       }
       if (changed) disk.codexQuotaActivationHolds = { ...disk.codexQuotaActivationHolds, [id]: holds };
-      return { changed, value: changed ? { next, holds } : null };
+      return { changed, value: { next, holds, changed } };
     });
-    if (result.status !== "unavailable" && result.value) {
-      adoptActivationSchedule(config, id, result.value.next, result.value.holds);
-    }
+    if (result.status === "unavailable" || !result.value) return;
+    pendingRefusals.delete(id);
+    const { next, holds, changed } = result.value;
+    if (changed && next) adoptActivationSchedule(config, id, next, holds);
   } catch {
-    // An unavailable store cannot safely release a claim.
+    // Keep evidence only in memory. Uncertain delivery never enters this path.
   }
 }

@@ -29,6 +29,7 @@ import {
 } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import { startupHealthFixture } from "../helpers/startup-health";
+import * as accounts from "../../src/codex/account-store";
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth, isAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
@@ -302,6 +303,74 @@ describe("Codex quota window auto refresh", () => {
       ...deps, warmAccount: async () => publish(now + 1, { weeklyPercent: 1, weeklyResetAt: reset }, "response-header"),
     });
     expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(reset);
+  });
+
+  test("a due sibling cannot forget the response deadline of a pending weekly receipt", async () => {
+    const { cfg, now, first, week, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    const due = now + 60_000;
+    const confirmed = now + week - 90_000;
+    const both = (at: number) => ({ ...zero(at), shortPercent: 20, shortWindowSeconds: 18_000, shortResetAt: due });
+    for (const at of [first, now]) publish(at, both(at));
+    await runCodexQuotaAutoRefresh(cfg, now, { ...deps, warmAccount: async () => {
+      calls.warm++;
+      publish(now + 1, { ...both(now), weeklyPercent: 1, weeklyResetAt: confirmed }, "response-header");
+    }, persistCompleted: () => false });
+    let writes = 0;
+    await runCodexQuotaAutoRefresh(cfg, due, { ...deps, persistCompleted: () => { writes++; return false; } });
+    expect(calls.warm).toBe(2);
+    expect(writes).toBe(2);
+    await runCodexQuotaAutoRefresh(cfg, due + 60_000, deps);
+    expect(calls.warm).toBe(2);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]).toMatchObject({
+      lastWeeklyResetAt: now, lastFiveHourResetAt: due, nextWeeklyResetAt: confirmed,
+    });
+  });
+
+  test("a confirmed refusal retries a busy schedule edit without another request", async () => {
+    const { cfg, first, now, retained, week, publish, zero, calls, deps } = idleFixture();
+    for (const at of [first, now]) publish(at, zero(at));
+    try {
+      await runCodexQuotaAutoRefresh(cfg, now, { ...deps, warmAccount: async () => {
+        calls.warm++;
+        setPersistedConfigMutationBeforeCommitForTests(() => { throw new Error("fixture busy"); });
+        throw new CodexWarmupError("http_status", "fixture", { status: 429 });
+      } });
+    } finally { setPersistedConfigMutationBeforeCommitForTests(null); }
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(now + week);
+    await runCodexQuotaAutoRefresh(cfg, now + 60_000, deps);
+    expect(calls.warm).toBe(1);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(retained);
+    expect(cfg.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBe(retained);
+  });
+
+  test("an unreadable owner cannot replace a future reservation with an old cache", async () => {
+    const { cfg, first, now, retained, week, publish, zero, calls, deps } = idleFixture();
+    for (const at of [first, now]) publish(at, zero(at));
+    await runCodexQuotaAutoRefresh(cfg, now, { ...deps, warmAccount: async () => { throw new Error("unknown"); } });
+    resetCodexQuotaAutoRefreshForTests();
+    const disk = loadConfig();
+    delete disk.codexQuotaActivationHolds;
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(disk));
+    const probe = spyOn(accounts, "readCodexAccountRecord").mockReturnValue(null);
+    try {
+      await runCodexQuotaAutoRefresh(disk, retained, { ...deps, getQuota: () => ({
+        weeklyPercent: 0, weeklyResetAt: retained, updatedAt: retained,
+      }) });
+    } finally { probe.mockRestore(); }
+    expect(calls.warm).toBe(0);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(now + week);
+  });
+
+  test("an earlier due value cannot cross a live reservation when the schedule update was busy", () => {
+    const { cfg, now, retained, week } = idleFixture();
+    const owner = readCodexAccountRecord("pool-a")!.quotaHistoryIdentity!;
+    const weekly = now + week;
+    expect(preparePoolStart(cfg, "pool-a", null, { weekly }, now, () => true, owner)?.early.weekly).toBe(weekly);
+    delete cfg.codexQuotaActivationHolds;
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(cfg));
+    const retry = preparePoolStart(cfg, "pool-a", { weekly: retained }, {}, retained, () => true, owner);
+    expect(retry?.accepted.weekly).toBeUndefined();
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(weekly);
   });
 
   test("a missed idle reservation cannot block a sibling at its real deadline", async () => {

@@ -19,7 +19,11 @@ deadline and prior completion must still match. The SQLite claim still prevents
 another early start. An uncertain response never releases the reservation.
 A successful response can recover an unchanged reservation after a legacy save
 using the same owner, original marker, exact deadline and live claim. Failed
-account reads preserve pending receipts. A new generation's running-window
+account reads preserve pending receipts and future boundaries. The final
+admission checks unexpired reservations again even when a previous disk
+update was busy. A confirmed refusal with a failed settings write can
+retry that edit during a later sweep in the same process. No additional
+model call is made for the edit. A new generation's running-window
 header replaces the stale deadline across sweeps. Older schedulers do not
 check claims and may still prefer an earlier cached reset.
 Pool completion markers, their cached copies and pending writes follow the

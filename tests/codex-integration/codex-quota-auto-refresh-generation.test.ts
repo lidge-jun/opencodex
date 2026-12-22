@@ -102,6 +102,48 @@ describe("quota auto-refresh retry evidence follows the credential", () => {
     },
   );
 
+  test("post-send read failure preserves the receipt until the same account returns", async () => {
+    const cfg = config();
+    const original = accounts.readCodexAccountRecord;
+    let unavailable = false;
+    let sends = 0;
+    const probe = spyOn(accounts, "readCodexAccountRecord").mockImplementation(id =>
+      unavailable ? null : original(id));
+    try {
+      await runCodexQuotaAutoRefresh(cfg, NOW, {
+        getQuota: quota, warmAccount: async () => { unavailable = true; sends++; },
+      });
+      expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.lastFiveHourResetAt).toBeUndefined();
+    } finally { probe.mockRestore(); }
+    await runCodexQuotaAutoRefresh(cfg, NOW + 60_000, {
+      getQuota: quota, warmAccount: async () => { sends++; },
+    });
+    expect(sends).toBe(1);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.lastFiveHourResetAt).toBe(NOW);
+  });
+
+  test("an expired hold removed by an older writer does not suppress ordinary completion", async () => {
+    const cfg = config();
+    cfg.codexQuotaAutoRefresh!["pool-a"]!.nextWeeklyResetAt = NOW;
+    cfg.codexQuotaActivationHolds = { "pool-a": { weekly: NOW } };
+    const path = join(testHome, "config.json");
+    writeFileSync(path, JSON.stringify(cfg));
+    let sends = 0;
+    await runCodexQuotaAutoRefresh(cfg, NOW, { getQuota: quota, warmAccount: async () => {
+      sends++;
+      const older = loadConfig();
+      delete older.codexQuotaActivationHolds;
+      writeFileSync(path, JSON.stringify(older));
+    } });
+    resetCodexQuotaAutoRefreshForTests();
+    const saved = loadConfig();
+    expect(saved.codexQuotaAutoRefresh?.["pool-a"]?.lastWeeklyResetAt).toBe(NOW);
+    await runCodexQuotaAutoRefresh(saved, NOW + 60_000, {
+      getQuota: quota, warmAccount: async () => { sends++; },
+    });
+    expect(sends).toBe(1);
+  });
+
   test.each([false, true])("a transient account read after a failed completion save (replaced: %p)", async replaced => {
     const cfg = config();
     let sends = 0;

@@ -22,7 +22,7 @@ import {
   applyAccountQuotaFromUpstreamHeaders, getAccountQuota, hasCurrentMainShortWindowAbsence,
   hasCurrentPoolShortWindowAbsence, recentPoolActivationSamples, type StoredAccountQuota,
 } from "./quota";
-import { activationReading, activationWindows, adoptActivationSchedule, observedActivation, preparePoolStart, restoreRejectedStart } from "./quota-idle-activation";
+import { activationReading, activationWindows, adoptActivationSchedule, observedActivation, preparePoolStart, restoreRejectedStart, retryRejectedStart } from "./quota-idle-activation";
 import { CodexWarmupError, codexWarmupFailureReason, warmCodexAccount } from "./warmup";
 import { codexAccountFetch, CodexAccountRouteUnavailableError } from "./account-egress-runtime";
 import {
@@ -112,14 +112,17 @@ function sameHistory(id: string, owner?: string): boolean {
   return owner ? poolQuotaHistoryIdentityOf(record) === owner : !record;
 }
 
+function ownerReplaced(id: string, owner?: string): boolean {
+  if (id === MAIN_CODEX_ACCOUNT_ID) return false;
+  const record = readCodexAccountRecord(id);
+  return !!record && poolQuotaHistoryIdentityOf(record) !== owner;
+}
+
 /** A reused slot cannot inherit a failed write or a schedule derived from that receipt. */
 function liveCompletion(id: string) {
   const entry = completedByAccount.get(id);
-  if (!entry || id === MAIN_CODEX_ACCOUNT_ID) return entry;
-  // A failed read cannot prove a change of owner. Use the same observation
-  // for both decisions. Marker writes still require a current history match.
-  const record = readCodexAccountRecord(id);
-  if (!record || poolQuotaHistoryIdentityOf(record) === entry.historyOwner) return entry;
+  // Missing evidence cannot retire a receipt. Disk writes still require a positive owner match.
+  if (!entry || !ownerReplaced(id, entry.historyOwner)) return entry;
   completedByAccount.delete(id);
   scheduledByAccount.delete(id);
   return undefined;
@@ -245,7 +248,7 @@ function rememberWindows(
         if (deadline && deadline > now && (next[key] ?? 0) < deadline && !persisted.codexQuotaActivationHolds?.[accountId]?.[key]
           && accountId !== MAIN_CODEX_ACCOUNT_ID) {
           const owner = poolQuotaHistoryIdentityOf(readCodexAccountRecord(accountId));
-          if (owner && idleQuotaStartReserved(owner, key, now) && matchesIdleQuotaStart(owner, key, deadline, now)) continue;
+          if (!owner || (idleQuotaStartReserved(owner, key, now) && matchesIdleQuotaStart(owner, key, deadline, now))) continue;
         }
         if (current[key] && next[key] !== undefined) setting[dueKey] = next[key];
         else delete setting[dueKey];
@@ -382,7 +385,9 @@ function persistCompleted(
           }
           holds = { ...holds, [key]: claim.until };
           persisted.codexQuotaActivationHolds = { ...persisted.codexQuotaActivationHolds, [accountId]: holds };
-        } else if (holds?.[key] !== (claim?.until ?? config.codexQuotaActivationHolds?.[accountId]?.[key])) {
+        } else if (claim ? holds?.[key] !== claim.until
+          : holds?.[key] !== config.codexQuotaActivationHolds?.[accountId]?.[key]
+            && Math.max(holds?.[key] ?? 0, config.codexQuotaActivationHolds?.[accountId]?.[key] ?? 0) > now) {
           complete = false;
           continue;
         }
@@ -461,6 +466,7 @@ export async function runCodexQuotaAutoRefresh(
     for (let index = 0; index < accountIds.length; index += CONCURRENCY) {
       await Promise.all(accountIds.slice(index, index + CONCURRENCY).map(async accountId => {
         if (!eligible(accountId)) return;
+        retryRejectedStart(config, accountId, now);
         // Capture before WHAM can move an idle window's reset into the future.
         rememberWindows(config, accountId, quotaFor(accountId), {}, undefined, now);
         const quota = quotaFor(accountId);
@@ -557,26 +563,33 @@ export async function runCodexQuotaAutoRefresh(
             if (verify && !verify(true)) return;
             if (await deps.warmAccount(config, accountId) === false) return;
           } else if (await warmAccount(config, accountId, verify) === false) return;
-          if (!sameHistory(accountId, historyOwner)) return;
+          if (ownerReplaced(accountId, historyOwner)) return;
           retryAfterByAccount.delete(accountId);
           const priorReceipt = liveCompletion(accountId);
           const completed = { ...priorReceipt?.windows, ...windows };
           const claims = { ...priorReceipt?.claims };
           const after = quotaFor(accountId);
-          const rearmed: CodexQuotaAutoRefreshWindows = {};
+          const rearmed: CodexQuotaAutoRefreshWindows = { ...priorReceipt?.rearmed };
           for (const key of activationWindows) {
             const reset = normalizeResetAt(key === "weekly" ? after?.weeklyResetAt : after?.shortResetAt);
-            if (windows[key] !== undefined) delete claims[key];
+            if (windows[key] !== undefined) {
+              delete claims[key];
+              delete rearmed[key];
+            }
             if (early[key]) {
               claims[key] = { until: early[key], last: key === "weekly" ? previous.lastWeeklyResetAt : previous.lastFiveHourResetAt };
               rearmed[key] = reset && reset > now ? reset : early[key];
             }
           }
-          if (!sameHistory(accountId, historyOwner)) return;
+          if (ownerReplaced(accountId, historyOwner)) return;
           completedByAccount.set(accountId, { windows: completed, historyOwner, rearmed, claims });
           const finishedAt = clock();
           const saved = persist(config, accountId, completed, rearmed, historyOwner, finishedAt);
-          if (saved || !historyOwner) rememberWindows(config, accountId, after, rearmed, historyOwner, finishedAt);
+          if (saved || !historyOwner) {
+            const active: CodexQuotaAutoRefreshWindows = {};
+            for (const key of activationWindows) if (early[key]) active[key] = rearmed[key];
+            rememberWindows(config, accountId, after, active, historyOwner, finishedAt);
+          }
         } catch (error) {
           // The reservation belongs to a quota history. A token refresh can keep that
           // history even though backoff and authentication failures belong to the old token.
