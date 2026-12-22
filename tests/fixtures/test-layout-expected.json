@@ -1228,6 +1228,7 @@
   "usage-failure-persistence.test.ts": "usage",
   "usage-failure-projection.test.ts": "usage",
   "usage-filter-index.test.ts": "usage",
+  "usage-filter-index-home-maintenance.test.ts": "usage",
   "usage-filter-paging.test.ts": "usage",
   "usage-passive-tail.test.ts": "usage",
   "usage-haiku-5-5-pricing.test.ts": "usage",
@@ -1370,5 +1371,6 @@
   "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
   "cli-agy-task.test.ts": "cli",
   "agy-delegation-config.test.ts": "config",
-  "provider-header-env-refs.test.ts": "providers"
+  "provider-header-env-refs.test.ts": "providers",
+  "generation-fence.test.ts": "lib"
 }

@@ -302,7 +302,7 @@
       "tier": 3,
       "title": "Combo Streaming Boundaries",
       "scope": "Combo preflight output commitment, turn lease lifetime, and bounded hop warnings. Reasoning-effort diagnostic limits for repair and fallback. Original client labels on terminal envelopes and failed-turn request identities.",
-      "documents": ["src/providers/reasoning-metadata.ts", "src/server/"]
+      "documents": ["src/providers/reasoning-metadata.ts", "src/providers/reasoning-effort-diagnostic.ts", "src/server/"]
     },
     {
       "path": "transports/policy-fallback.md",
