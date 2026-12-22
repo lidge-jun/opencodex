@@ -221,6 +221,7 @@
   "claude-remote-tunnel.test.ts": "claude-integration",
   "claude-request-copy-budget.test.ts": "claude-integration",
   "claude-shell-hook.test.ts": "claude-integration",
+  "claude-shell-tier-fallback.test.ts": "claude-integration",
   "claude-sidecar-override.test.ts": "claude-integration",
   "claude-source-envelope.test.ts": "claude-integration",
   "claude-subagent-model-force.test.ts": "claude-integration",

@@ -674,6 +674,14 @@ Claude Code CLI is present on `PATH`. Startup and `ocx ensure` remove the OpenCo
 Claude Code is absent or system environment integration is inactive. Claude Desktop uses its
 separate profile and does not cause shell-hook installation.
 
+While the Opus and Sonnet slots are unset, the shared values follow the Claude Code version the
+proxy finds. If a new shell's own `claude` is older than 2.1.354, `claude-env.sh` switches that
+shell to `claude-opus-5-5[1m]` and `claude-sonnet-5-5[1m]`. It reads the version from the
+installed files without starting Claude Code, using `PATH` as it is when the file loads. If it
+cannot tell the version, the shared values stay. Apps that get their environment only from
+`launchctl` always use the shared values. If such an app runs an older Claude Code, set both slots
+in OpenCodex; that choice then applies everywhere.
+
 Disable with `claudeCode.systemEnv: false` in the configuration or with the GUI toggle. This
 feature is macOS-only; on other platforms, use `ocx claude`.
 
