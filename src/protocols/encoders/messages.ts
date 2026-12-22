@@ -1,7 +1,7 @@
 import type { UpstreamConditionEvidence } from "../../lib/upstream-condition";
 import { ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../../lib/messages-error-body";
 import { proxyMessagePresentation, markProxyError, isProxyError, hasProxyErrorMessage } from "../../lib/client-error-body";
-import { admitMessagesFailure, collectedMessagesHeaders, messagesTerminalErrorPayload, messagesTerminalReplay, type MessagesTerminalReplay, type MessagesFailureVerdictSink } from "../../claude/failure-verdict";
+import { admitMessagesFailure, collectedMessagesErrorStatus, collectedMessagesHeaders, messagesTerminalErrorPayload, messagesTerminalReplay, type MessagesTerminalReplay, type MessagesFailureVerdictSink } from "../../claude/failure-verdict";
 /**
  * AdapterEvent -> Anthropic Messages, without the internal Responses SSE (PF-09).
  *
@@ -466,8 +466,8 @@ export function encodeAnthropicMessageSse(
 /**
  * Fold an encoded Messages stream into the non-streaming client response, with the status
  * mapping the Messages ingress applied to its collected message: a translator overflow is 413,
- * a classified context rejection is 400; an admitted replay refusal uses its client retry policy;
- * other error frames/unexpected failures stay 502.
+ * a classified context rejection is 400; a declared client refusal keeps its 4xx; an admitted replay
+ * refusal uses its client retry policy; other error frames/unexpected failures stay 502.
  */
 export async function collectAnthropicMessageResponse(
   stream: ReadableStream<Uint8Array>,
@@ -509,7 +509,7 @@ export async function collectAnthropicMessageResponse(
   const legacy = collectorVerdictSink.collected ?? message;
   const isError = legacy.type === "error";
   const translatedError = isError && typeof legacy.error === "object"
-    ? (legacy as { error: { code?: unknown; message?: unknown } }).error
+    ? (legacy as { error: { type?: unknown; code?: unknown; message?: unknown } }).error
     : undefined;
   if (translatedError?.code === "translation_buffer_limit") {
     const originalMessage = typeof translatedError.message === "string" ? translatedError.message : "upstream translation buffer exceeded the safe limit";
@@ -517,8 +517,7 @@ export async function collectAnthropicMessageResponse(
     return ownedAnthropicErrorResponse({ status: 413, type: "request_too_large", code: "translation_buffer_limit",
       evidence: { status: 413, message: originalMessage }, overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy);
   }
-  const baselineOverflow = isError && translatedError?.code === "context_length_exceeded";
-  const status = isError ? (baselineOverflow ? 400 : 502) : 200;
+  const status = isError ? collectedMessagesErrorStatus(translatedError) : 200;
   if (collectorVerdictSink.collectedErrorEvent && !collectorVerdictSink.collectedProjection) {
     const error = (message.error ?? {}) as Rec;
     const originalMessage = typeof error.message === "string" ? error.message : "";

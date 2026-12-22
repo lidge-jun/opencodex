@@ -1,0 +1,441 @@
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+import { nativeMainClaimPath, withNativeMainSharedClaim } from "../../src/codex/native-main-claim";
+import { NATIVE_MAIN_OWNER_DB, retainNativeMainOwner } from "../../src/codex/native-main-owner";
+import type { NativeProfileContext } from "../../src/codex/native-profile-store";
+import {
+  hardenSecretPath,
+  resetHardenedStateForTests,
+  setAsyncIcaclsRunnerForTests,
+  setIcaclsRunnerForTests,
+  setPlatformForTests,
+  setWindowsPermissionReaderForTests,
+  type IcaclsResult,
+} from "../../src/lib/windows-secret-acl";
+import { openWithSecretRepair, openWithSecretRepairSync, repairOwnedSecretPath, repairOwnedSecretPathSync } from "../../src/lib/windows-secret-repair";
+import { codexInstallationIdForAccount } from "../../src/codex/installation-id";
+import { hardenReusedServiceApiToken } from "../../src/lib/service-secrets";
+import { withWindowsServiceMutationLock } from "../../src/lib/windows-service-mutation-lock";
+import { writeServiceApiTokenFile } from "../../src/service/guards";
+import { checkPrivateFiles } from "../../src/cli/doctor-private-files";
+import { doctorFailed, runDoctor } from "../../src/cli/doctor-command";
+import { listOwnedConfigPaths, recordOwnedConfigPath } from "../../src/lib/config-ownership";
+import type { WindowsPermissionRead } from "../../src/lib/windows-file-permissions";
+import {
+  resetWindowsPrincipalForTests,
+  setAsyncWindowsPrincipalRunnerForTests,
+  setWindowsPrincipalRunnerForTests,
+} from "../../src/lib/windows-user-principal";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+const USER = "S-1-5-21-9-9-9-1001";
+const ADMINISTRATORS = "S-1-5-32-544";
+const OK: IcaclsResult = { success: true, exitCode: 0, timedOut: false, stdout: "" };
+const principal = { ...OK, stdout: USER + "\nEXAMPLE\\Owner\n" };
+
+// Mode 0 stands in for an empty permission list: every open is refused, and the owner may still
+// change it. The grant command below restores access. Root is never refused.
+const refusable = process.platform !== "win32" && process.getuid!() !== 0;
+
+let root = "";
+let commands: string[][] = [];
+let ownerSid = USER;
+let onGrant: (path: string) => void;
+
+function read(path: string): WindowsPermissionRead {
+  const stat = statSync(path);
+  const entry = { type: 0, flags: stat.isDirectory() ? 3 : 0, mask: 0x1f01ff, sid: USER };
+  return { ownerSid, protected: true, list: "present", entries: (stat.mode & 0o777) === 0 ? [] : [entry] };
+}
+const sddl = (path: string) => (statSync(path).mode & 0o777) === 0 ? "D:PAI" : "D:PAI(A;;FA;;;" + USER + ")";
+/** What icacls writes for /save: the name and the list, as UTF-16. */
+const save = (args: string[], list: string) => writeFileSync(args[2]!, "\uFEFFname\r\n" + list + "\r\n", "utf16le");
+function icacls(args: string[]): IcaclsResult {
+  if (args[1] === "/save") { save(args, sddl(args[0]!)); return OK; }
+  commands.push(args);
+  if (args.includes("/grant:r") && !statSync(args[0]!).isDirectory()) onGrant(args[0]!);
+  return OK;
+}
+function damagedFile(name: string, content = ""): string {
+  const path = join(root, name);
+  writeFileSync(path, content);
+  chmodSync(path, 0);
+  return path;
+}
+const grants = () => commands.filter(args => args.includes("/grant:r")).length;
+
+beforeEach(() => {
+  root = mkdtempSync(join(tmpdir(), "ocx-secret-repair-"));
+  commands = [];
+  ownerSid = USER;
+  onGrant = path => chmodSync(path, 0o600);
+  setPlatformForTests("win32");
+  resetHardenedStateForTests();
+  setWindowsPrincipalRunnerForTests(() => principal);
+  setAsyncWindowsPrincipalRunnerForTests(async () => principal);
+  setWindowsPermissionReaderForTests(read);
+  setIcaclsRunnerForTests(icacls);
+  setAsyncIcaclsRunnerForTests(async args => { await Promise.resolve(); return icacls(args); });
+});
+
+afterEach(() => {
+  setIcaclsRunnerForTests(null);
+  setAsyncIcaclsRunnerForTests(null);
+  setWindowsPermissionReaderForTests(null);
+  setWindowsPrincipalRunnerForTests(null);
+  setAsyncWindowsPrincipalRunnerForTests(null);
+  resetWindowsPrincipalForTests();
+  resetHardenedStateForTests();
+  setPlatformForTests(null);
+  removeTreeWithRetry(root);
+});
+
+describe.skipIf(!refusable)("repair of a private file without permissions", () => {
+  test.each([false, true])("restores access and keeps content and identity (async %s)", async asynchronous => {
+    const path = damagedFile("auth.json", "{\"token\":\"made-up\"}\n");
+    const before = lstatSync(path, { bigint: true });
+    expect(() => readFileSync(path)).toThrow(/EACCES/);
+    expect(asynchronous ? await repairOwnedSecretPath(path) : repairOwnedSecretPathSync(path)).toBe("repaired");
+    expect(readFileSync(path, "utf8")).toBe("{\"token\":\"made-up\"}\n");
+    expect(lstatSync(path, { bigint: true }).ino).toBe(before.ino);
+    expect(grants()).toBe(1);
+  });
+
+  test("leaves everything else alone and runs no command", async () => {
+    const refused = async (path: string, outcome: string) => {
+      expect(repairOwnedSecretPathSync(path)).toBe(outcome as never);
+      expect(await repairOwnedSecretPath(path)).toBe(outcome as never);
+    };
+    const target = damagedFile("target.json");
+    const link = join(root, "link.json"); symlinkSync(target, link);
+    await refused(link, "not-regular");
+    await refused(root, "not-regular");
+    await refused(join(root, "gone.json"), "missing");
+
+    const named = damagedFile("named.json"); linkSync(named, join(root, "second-name.json"));
+    await refused(named, "not-regular");
+
+    const readable = damagedFile("readable.json"); chmodSync(readable, 0o600);
+    await refused(readable, "not-needed");
+
+    ownerSid = ADMINISTRATORS;
+    await refused(target, "administrators-owner");
+    ownerSid = "S-1-5-21-9-9-9-2002";
+    await refused(target, "other-owner");
+    expect(repairOwnedSecretPathSync(target, { allowAdministratorsOwner: true })).toBe("other-owner");
+    ownerSid = USER;
+    setWindowsPermissionReaderForTests(() => "unknown");
+    await refused(target, "unknown-state");
+    setWindowsPermissionReaderForTests(read);
+    setPlatformForTests("linux");
+    await refused(target, "not-windows");
+    expect(commands).toEqual([]);
+  });
+
+  test("without a native read it needs a refused open", () => {
+    const path = damagedFile("auth.json");
+    setWindowsPermissionReaderForTests(() => "unavailable");
+    expect(repairOwnedSecretPathSync(path)).toBe("unknown-state");
+    expect(commands).toEqual([]);
+    expect(openWithSecretRepairSync(path, () => readFileSync(path, "utf8"))).toBe("");
+    expect(grants()).toBe(1);
+
+    // A refusal with another cause: the list has entries or cannot be read, so nothing is changed.
+    commands = [];
+    for (const list of ["D:PAI(A;;FR;;;BU)", "D:PAI(D;;FA;;;WD)", "D:PAI(A;OIIO;FA;;;" + USER + ")", "not a list"]) {
+      setIcaclsRunnerForTests(args => { if (args[1] === "/save") { save(args, list); return OK; } return icacls(args); });
+      expect(repairOwnedSecretPathSync(path, { accessRefused: true })).toBe(list.startsWith("D:") ? "not-needed" : "unknown-state");
+    }
+    expect(commands).toEqual([]);
+  });
+
+  test("a list with entries is never replaced, even when none gives access", () => {
+    const path = damagedFile("auth.json");
+    for (const entry of [{ type: 0, flags: 8, mask: 0x1f01ff, sid: USER }, { type: 1, flags: 0, mask: 0x1f01ff, sid: USER }]) {
+      setWindowsPermissionReaderForTests(() => ({ ownerSid: USER, protected: true, list: "present", entries: [entry] }));
+      expect(repairOwnedSecretPathSync(path, { accessRefused: true })).toBe("not-needed");
+    }
+    setWindowsPermissionReaderForTests(() => ({ ownerSid: USER, protected: true, list: "missing", entries: [] }));
+    expect(repairOwnedSecretPathSync(path, { accessRefused: true })).toBe("not-needed");
+    expect(commands).toEqual([]);
+  });
+
+  test("a file that was repaired since the refusal is opened again", async () => {
+    const path = damagedFile("auth.json", "content");
+    const refused = Object.assign(new Error("refused"), { code: "EPERM" });
+    for (const open of [openWithSecretRepairSync, openWithSecretRepair]) {
+      let opens = 0;
+      chmodSync(path, 0o600);
+      expect(await open(path, () => { if (opens++ === 0) throw refused; return readFileSync(path, "utf8"); })).toBe("content");
+    }
+    expect(commands).toEqual([]);
+  });
+
+  test("a file that is replaced meanwhile is not reported as repaired", () => {
+    const path = damagedFile("auth.json");
+    onGrant = target => {
+      const other = join(root, "other.json"); writeFileSync(other, "other", { mode: 0o600 });
+      renameSync(other, target);
+    };
+    expect(repairOwnedSecretPathSync(path)).toBe("failed");
+  });
+
+  test("a file that is replaced before the first command is not reported as repaired", () => {
+    const path = damagedFile("auth.json");
+    let swapped = false;
+    setWindowsPermissionReaderForTests(target => {
+      const state = read(target);
+      if (!swapped) {
+        swapped = true;
+        renameSync(damagedFile("other.json", "other"), target);
+      }
+      return state;
+    });
+    expect(repairOwnedSecretPathSync(path)).toBe("failed");
+    // The file that took its place lost its permissions too, but it was never inspected.
+    expect(commands).toEqual([]);
+  });
+
+  test("a remembered file that lost its permissions is set again before it is read", async () => {
+    const path = join(root, "config.json");
+    writeFileSync(path, "{}", { mode: 0o644 });
+    setWindowsPermissionReaderForTests(target => (statSync(target).mode & 0o777) === 0o644 ? "unknown" : read(target));
+    hardenSecretPath(path, { required: false });
+    expect(grants()).toBe(1);
+    hardenSecretPath(path, { required: false });
+    expect(grants()).toBe(1);
+    await Bun.sleep(20); // Two changes within one clock tick would share a change time.
+    chmodSync(path, 0);
+    // The call hardenExistingSecret makes before config.json, auth.json and codex-accounts.json are read.
+    hardenSecretPath(path, { required: false });
+    expect(readFileSync(path, "utf8")).toBe("{}");
+    expect(grants()).toBe(2);
+  });
+
+  test("an unrelated error or a failed repair keeps the original error", () => {
+    const path = damagedFile("auth.json");
+    const missing = Object.assign(new Error("gone"), { code: "ENOENT" });
+    expect(() => openWithSecretRepairSync(path, () => { throw missing; })).toThrow(missing);
+    expect(commands).toEqual([]);
+    onGrant = () => {};
+    let opens = 0;
+    expect(() => openWithSecretRepairSync(path, () => { opens++; return readFileSync(path); })).toThrow(/EACCES/);
+    expect(opens).toBe(1);
+  });
+});
+
+describe.skipIf(!refusable)("ocx doctor", () => {
+  const codexHome = () => join(root, "codex");
+  const check = () => checkPrivateFiles(root, codexHome())!;
+
+  test("repairs refused files and leaves Codex's own login alone", () => {
+    mkdirSync(codexHome());
+    writeFileSync(join(root, "config.json"), "{}", { mode: 0o600 });
+    const login = damagedFile("auth.json", "made-up");
+    const claim = damagedFile("codex/.opencodex-native-main.claim.sqlite");
+    const codexLogin = damagedFile("codex/auth.json", "codex");
+    const report = check();
+    expect(report.failed).toBe(false);
+    expect(report.lines).toEqual([
+      "  ok  auth.json (OpenCodex home) had lost its permissions and was repaired. Its content is unchanged.",
+      "  ok  .opencodex-native-main.claim.sqlite (Codex home) had lost its permissions and was repaired. Its content is unchanged.",
+    ]);
+    expect(readFileSync(login, "utf8")).toBe("made-up");
+    expect(readFileSync(claim, "utf8")).toBe("");
+    expect(statSync(codexLogin).mode & 0o777).toBe(0);
+    expect(check()).toEqual({ lines: ["  ok  Every private file can be opened."], failed: false });
+    expect(grants()).toBe(2);
+  });
+
+  test("includes files from the ownership list", () => {
+    const kept = join(root, "quota-cache.json");
+    expect(recordOwnedConfigPath(root, kept)).toBe(true);
+    damagedFile("quota-cache.json");
+    damagedFile("someone-elses.json");
+    expect(check().lines).toEqual([expect.stringContaining("quota-cache.json")]);
+  });
+
+  test("names the reason and the next step for a file it cannot repair", () => {
+    damagedFile("auth.json");
+    ownerSid = ADMINISTRATORS;
+    setIcaclsRunnerForTests(args => { commands.push(args); return { ...OK, success: false, exitCode: 5 }; });
+    const refused = check();
+    expect(refused.failed).toBe(true);
+    expect(refused.lines.join("\n")).toContain("auth.json (OpenCodex home) cannot be opened and was not repaired.");
+    expect(refused.lines.join("\n")).toContain("\"Run as administrator\" and run 'ocx doctor' there once");
+
+    ownerSid = "S-1-5-21-9-9-9-2002";
+    expect(check().lines.join("\n")).toContain("takeown /F \"auth.json\"");
+    ownerSid = USER;
+    expect(check().lines.join("\n")).toContain("icacls \"auth.json\" /reset");
+    for (const line of refused.lines) expect(line).not.toContain(root);
+
+    // The same file in a terminal with administrator rights: the commands work.
+    ownerSid = ADMINISTRATORS;
+    setIcaclsRunnerForTests(icacls);
+    expect(check()).toMatchObject({ failed: false, lines: [expect.stringContaining("was repaired")] });
+  });
+
+  test("a file it cannot repair makes the command fail", async () => {
+    const previous = { OPENCODEX_HOME: process.env.OPENCODEX_HOME, CODEX_HOME: process.env.CODEX_HOME };
+    mkdirSync(codexHome());
+    process.env.OPENCODEX_HOME = root;
+    process.env.CODEX_HOME = codexHome();
+    damagedFile("service-api-token");
+    onGrant = () => {};
+    const lines: string[] = [];
+    const log = spyOn(console, "log").mockImplementation((...parts: unknown[]) => { lines.push(parts.join(" ")); });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try { await runDoctor([]); }
+    finally {
+      log.mockRestore(); warn.mockRestore();
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
+    expect(lines).toContain("\nPrivate files");
+    expect(lines).toContain("  !!  service-api-token (OpenCodex home) cannot be opened and was not repaired.");
+    expect(doctorFailed()).toBe(true);
+  });
+
+  test("leaves the login of Codex alone when both homes are one folder", () => {
+    const login = damagedFile("auth.json", "codex");
+    damagedFile("config.json", "{}");
+    const alias = join(root, "alias"); symlinkSync(root, alias);
+    for (const home of [root, alias]) {
+      const report = checkPrivateFiles(root, home)!;
+      expect(report.lines.join("\n")).not.toContain("auth.json");
+    }
+    expect(statSync(login).mode & 0o777).toBe(0);
+    expect(readFileSync(join(root, "config.json"), "utf8")).toBe("{}");
+  });
+
+  test("never leaves the home, whatever the ownership list says", () => {
+    const outside = mkdtempSync(join(tmpdir(), "ocx-secret-outside-"));
+    try {
+      expect(recordOwnedConfigPath(root, join(root, "linked", "secret"))).toBe(true);
+      const manifestPath = join(root, ".opencodex-uninstall.json");
+      const manifest = JSON.parse(readFileSync(manifestPath, "utf8")) as { paths: string[] };
+      manifest.paths.push("../" + basename(outside) + "/secret");
+      writeFileSync(manifestPath, JSON.stringify(manifest), { mode: 0o600 });
+      writeFileSync(join(outside, "secret"), "not ours"); chmodSync(join(outside, "secret"), 0);
+      symlinkSync(outside, join(root, "linked"));
+      const listed = listOwnedConfigPaths(root);
+      expect(listed).toContain(join(root, "linked", "secret"));
+      expect(listed.filter(path => !path.startsWith(root + "/"))).toEqual([]);
+      expect(check()).toEqual({ lines: ["  ok  Every private file can be opened."], failed: false });
+      expect(commands).toEqual([]);
+    } finally { chmodSync(join(outside, "secret"), 0o600); removeTreeWithRetry(outside); }
+  });
+
+  test("names a file in a subfolder so that the command reaches it", () => {
+    expect(recordOwnedConfigPath(root, join(root, "nested", "secret"))).toBe(true);
+    mkdirSync(join(root, "nested"));
+    damagedFile("nested/secret");
+    onGrant = () => {};
+    const text = check().lines.join("\n");
+    expect(text).toContain("nested/secret (OpenCodex home) cannot be opened");
+    expect(text).toContain("icacls \"nested/secret\" /reset");
+    expect(text).not.toContain(root);
+  });
+
+  test("says nothing outside Windows", () => {
+    setPlatformForTests("linux");
+    expect(checkPrivateFiles(root, codexHome())).toBeNull();
+  });
+});
+
+describe.skipIf(!refusable)("other private files that are opened before their permissions are set", () => {
+  test("the installation secret keeps its identity", () => {
+    const first = codexInstallationIdForAccount("example-account", root);
+    const secret = join(root, "codex-installation-secret");
+    chmodSync(secret, 0);
+    commands = [];
+    expect(codexInstallationIdForAccount("example-account", root)).toBe(first);
+    expect(grants()).toBeGreaterThan(0);
+  });
+
+  test("the stored service token is read and replaced", () => {
+    const previous = process.env.OPENCODEX_HOME;
+    const token = "a".repeat(64);
+    process.env.OPENCODEX_HOME = root;
+    try {
+      damagedFile("service-api-token", token + "\n");
+      expect(hardenReusedServiceApiToken(() => {})).toMatchObject({ kind: "present" });
+      expect(readFileSync(join(root, "service-api-token"), "utf8")).toBe(token + "\n");
+
+      chmodSync(join(root, "service-api-token"), 0);
+      process.env.OPENCODEX_API_AUTH_TOKEN = "b".repeat(64);
+      const log = spyOn(console, "log").mockImplementation(() => {});
+      try { expect(writeServiceApiTokenFile()).toMatchObject({ origin: "env" }); }
+      finally { log.mockRestore(); delete process.env.OPENCODEX_API_AUTH_TOKEN; }
+      expect(readFileSync(join(root, "service-api-token"), "utf8")).toBe("b".repeat(64) + "\n");
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previous;
+    }
+  });
+
+  test("the Windows service lock can be taken", async () => {
+    const lockPath = damagedFile("service.sqlite");
+    await expect(withWindowsServiceMutationLock(async () => "ran", { lockPath })).resolves.toBe("ran");
+    expect(grants()).toBeGreaterThan(0);
+  });
+});
+
+describe.skipIf(!refusable)("native main files without permissions", () => {
+  const context = () => ({ codexHome: root, homeId: crypto.randomUUID() }) as NativeProfileContext;
+  const claim = (value: string) => withNativeMainSharedClaim(context(), async () => value, { platform: "win32" });
+
+  test("a refused claim works again in the same process", async () => {
+    const path = damagedFile(".opencodex-native-main.claim.sqlite");
+    expect(path).toBe(nativeMainClaimPath(context()));
+    await expect(claim("ran")).resolves.toBe("ran");
+    expect(grants()).toBe(1);
+    // Lost again while the process still remembers the file: the next claim recovers too.
+    chmodSync(path, 0);
+    await expect(claim("again")).resolves.toBe("again");
+    expect(grants()).toBe(2);
+  });
+
+  test("a file that is lost while another claim holds it recovers", async () => {
+    await withNativeMainSharedClaim(context(), async () => {
+      chmodSync(nativeMainClaimPath(context()), 0);
+      await expect(claim("second")).resolves.toBe("second");
+    }, { platform: "win32" });
+  });
+
+  test("claims that start together share one repair", async () => {
+    damagedFile(".opencodex-native-main.claim.sqlite");
+    await expect(Promise.all([claim("a"), claim("b"), claim("c")])).resolves.toEqual(["a", "b", "c"]);
+    expect(grants()).toBe(1);
+  });
+
+  test("a failed repair is logged with a fixed word and stays unavailable", async () => {
+    damagedFile(".opencodex-native-main.claim.sqlite");
+    onGrant = () => {};
+    const lines: string[] = [];
+    const warn = spyOn(console, "warn").mockImplementation((...parts: unknown[]) => { lines.push(parts.join(" ")); });
+    try {
+      await expect(claim("must-not-run")).rejects.toMatchObject({ code: "NATIVE_MAIN_CLAIM_UNAVAILABLE", status: 503, retryable: true });
+      await expect(claim("must-not-run")).rejects.toThrow(/could not be repaired automatically. Run 'ocx doctor'/);
+    } finally { warn.mockRestore(); }
+    const line = lines.find(entry => entry.includes("native main claim unavailable"))!;
+    expect(line).toMatch(/step=open error=Error code=EACCES repair=failed elapsedMs=\d+$/);
+    expect(lines.join("\n")).not.toContain(root);
+    expect(lines.join("\n")).not.toContain(USER);
+  });
+
+  test("the owner lock is repaired and held", async () => {
+    damagedFile(NATIVE_MAIN_OWNER_DB);
+    const lease = retainNativeMainOwner(context(), { platform: "win32", retryMs: 10 });
+    try {
+      const deadline = Date.now() + 5_000;
+      while (lease.snapshot().status === "acquiring" && Date.now() < deadline) await Bun.sleep(5);
+      expect(lease.snapshot().status).toBe("held");
+      expect(grants()).toBe(1);
+    } finally { await lease.release(); }
+  });
+});

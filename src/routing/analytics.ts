@@ -13,7 +13,9 @@
 
 import { normalizePersistedUsageRow, type PersistedUsageEntry } from "../usage/log";
 import { computeEntryCost } from "../usage/summary";
-import { withRequestHistoryRead } from "./history/indexer";
+import { withRequestHistoryEntries } from "./history/indexer";
+import { historyNameReader } from "./history/names";
+import { HISTORY_PAGE_ORDER, historyWhere, ROW_LOCATION_COLUMNS, type HistoryRowLocation } from "./history/query-sql";
 
 export const ANALYTICS_MAX_ROWS = 50_000;
 /** Default row cap for the management API (full cap remains available via `limit`). */
@@ -90,7 +92,23 @@ export interface RoutingAnalyticsResult {
   profileBreakdown: AnalyticsProfileRow[];
 }
 
+interface IndexedRow extends HistoryRowLocation {
+  provider_ref: number;
+  model_ref: number;
+  api_key_ref: number | null;
+  profile_ref: number | null;
+  profile_revision_ref: number | null;
+  status: number;
+  duration_ms: number;
+  first_output_ms: number | null;
+  close_reason_ref: number | null;
+  terminal_status_ref: number | null;
+  usage_status_ref: number | null;
+  attempt_count: number;
+}
+
 interface ScannedRow {
+  location: HistoryRowLocation;
   provider: string;
   model: string;
   apiKeyId?: string | null;
@@ -102,10 +120,8 @@ interface ScannedRow {
   closeReason?: string | null;
   terminalStatus?: string | null;
   usageStatus: string;
-  usageJson?: string | null;
   attemptCount: number;
-  fallback: number;
-  rowJson: string;
+  fallback: boolean;
 }
 
 interface Bucket extends AnalyticsBreakdownRow {
@@ -139,17 +155,8 @@ function classifyRow(row: ScannedRow): "success" | "failure" | "cancelled" {
   return "success";
 }
 
-function parseEntry(rowJson: string): PersistedUsageEntry | null {
-  try {
-    return normalizePersistedUsageRow(JSON.parse(rowJson)) ?? null;
-  } catch {
-    return null;
-  }
-}
-
-function cooldownTriggering(entry: PersistedUsageEntry | null, status: number): boolean {
-  if (status === 429) return true;
-  if (!Array.isArray(entry?.attempts)) return false;
+function cooldownTriggering(entry: PersistedUsageEntry): boolean {
+  if (!Array.isArray(entry.attempts)) return false;
   return entry.attempts.some((attempt: unknown) => {
     if (!attempt || typeof attempt !== "object") return false;
     const recoveryKinds = (attempt as { recoveryKinds?: unknown }).recoveryKinds;
@@ -173,32 +180,57 @@ export async function computeRoutingAnalytics(
     ANALYTICS_MAX_ROWS,
   );
 
-  const where: string[] = [];
-  const values: Array<string | number> = [];
-  const add = (clause: string, value: string | number) => {
-    where.push(clause);
-    values.push(value);
-  };
-  if (filters.provider !== undefined) add("provider = ?", filters.provider);
-  if (filters.model !== undefined) add("model = ?", filters.model);
-  if (filters.profileId !== undefined) add("profile_id = ?", filters.profileId);
-  if (filters.surface !== undefined) add("surface = ?", filters.surface);
-  if (filters.from !== undefined) add("timestamp >= ?", filters.from);
-  if (filters.to !== undefined) add("timestamp <= ?", filters.to);
-  const whereSql = where.length > 0 ? ` WHERE ${where.join(" AND ")}` : "";
+  const { clauses, values } = historyWhere(filters);
+  const whereSql = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";
 
-  const rows = await withRequestHistoryRead(handle => handle.query(
-    `SELECT provider, model, api_key_id AS apiKeyId, profile_id AS profileId,
-            profile_revision AS profileRevision, status,
-            duration_ms AS durationMs, first_output_ms AS firstOutputMs,
-            close_reason AS closeReason, terminal_status AS terminalStatus,
-            usage_status AS usageStatus, usage_json AS usageJson,
-            attempt_count AS attemptCount, fallback, row_json AS rowJson
-     FROM requests${whereSql} ORDER BY timestamp DESC LIMIT ?`,
-  ).all(...values, maxRows + 1) as ScannedRow[]);
-
-  const scanned = rows.slice(0, maxRows);
-  const historyTruncated = rows.length > maxRows;
+  const { scanned, historyTruncated, costs, cooldowns } = await withRequestHistoryEntries(handle => {
+    const nameOf = historyNameReader(handle);
+    const selected = handle.query<IndexedRow, Array<string | number>>(
+      `SELECT ${ROW_LOCATION_COLUMNS}, provider_ref, model_ref, api_key_ref, profile_ref, profile_revision_ref,
+              status, duration_ms, first_output_ms, close_reason_ref, terminal_status_ref,
+              usage_status_ref, attempt_count
+       FROM history_rows${whereSql} ${HISTORY_PAGE_ORDER} LIMIT ?`,
+    ).all(...values, maxRows + 1);
+    const historyTruncated = selected.length > maxRows;
+    const scanned = selected.slice(0, maxRows).map((row): ScannedRow => ({
+      location: row,
+      provider: nameOf(row.provider_ref) ?? "",
+      model: nameOf(row.model_ref) ?? "",
+      apiKeyId: nameOf(row.api_key_ref),
+      profileId: nameOf(row.profile_ref),
+      profileRevision: nameOf(row.profile_revision_ref),
+      status: row.status,
+      durationMs: row.duration_ms,
+      firstOutputMs: row.first_output_ms,
+      closeReason: nameOf(row.close_reason_ref),
+      terminalStatus: nameOf(row.terminal_status_ref),
+      usageStatus: nameOf(row.usage_status_ref) ?? "",
+      attemptCount: row.attempt_count,
+      fallback: row.attempt_count > 1,
+    }));
+    // Prices and recovery kinds are not indexed, so only rows that need them are read from the ledger.
+    const needed = scanned.filter(row => {
+      const kind = classifyRow(row);
+      return kind === "success" || (kind === "failure" && row.status !== 429);
+    });
+    const costs = new Map<ScannedRow, number>();
+    const cooldowns = new Set<ScannedRow>();
+    return {
+      rows: needed.map(row => row.location),
+      onEntry: (raw, index) => {
+        const row = needed[index]!;
+        const entry = normalizePersistedUsageRow(raw);
+        if (!entry) return;
+        if (classifyRow(row) === "failure") {
+          if (cooldownTriggering(entry)) cooldowns.add(row);
+          return;
+        }
+        const cost = successCostUsd(entry);
+        if (cost !== null) costs.set(row, cost);
+      },
+      finish: () => ({ scanned, historyTruncated, costs, cooldowns }),
+    };
+  });
 
   let successes = 0;
   let failures = 0;
@@ -221,7 +253,7 @@ export async function computeRoutingAnalytics(
     if (kind === "success") successes += 1;
     else if (kind === "failure") failures += 1;
     else cancelled += 1;
-    if (row.fallback === 1) fallbacks += 1;
+    if (row.fallback) fallbacks += 1;
     totalAttempts += row.attemptCount;
     if (row.terminalStatus === "incomplete") incompleteStreams += 1;
     durations.push(row.durationMs);
@@ -230,22 +262,12 @@ export async function computeRoutingAnalytics(
     }
     if (row.usageStatus !== "unreported") usageReported += 1;
 
-    let rowCostUsd: number | null = null;
-    if (kind === "success") {
-      const entry = parseEntry(row.rowJson);
-      if (entry) {
-        rowCostUsd = successCostUsd(entry);
-        if (rowCostUsd !== null) {
-          costTotalUsd += rowCostUsd;
-          costCount += 1;
-        }
-      }
+    const rowCostUsd = costs.get(row) ?? null;
+    if (rowCostUsd !== null) {
+      costTotalUsd += rowCostUsd;
+      costCount += 1;
     }
-
-    if (kind === "failure") {
-      const failureEntry = parseEntry(row.rowJson);
-      if (cooldownTriggering(failureEntry, row.status)) cooldownFailures += 1;
-    }
+    if (kind === "failure" && (row.status === 429 || cooldowns.has(row))) cooldownFailures += 1;
 
     const key = `${row.provider}\0${row.model}\0${row.apiKeyId ?? ""}\0${row.profileId ?? ""}`;
     let bucket: Bucket | undefined = byKey.get(key);
@@ -293,7 +315,7 @@ export async function computeRoutingAnalytics(
       profile.requests += 1;
       if (kind === "success") profile.successes += 1;
       else if (kind === "failure") profile.failures += 1;
-      if (row.fallback === 1) profile.fallbacks += 1;
+      if (row.fallback) profile.fallbacks += 1;
     }
   }
 

@@ -457,7 +457,7 @@ classification. Buffered passthrough and count_tokens preserve the upstream stat
 Those carry the exact refusal code and fixed wording with the [projected status and retry directive](replay-refusals.md#client-projection) and no `Retry-After`. The type chosen
 by that writer survives collection independently of the final HTTP status: a converted rate-limit
 error can retain `rate_limit_error` inside a 502. `src/claude/failure-verdict.ts` carries delivered legacy
-records into the collector without serializing them; publication follows successful frame admission. A matching admitted direct refusal carries its code and client retry policy into the collector response. Other legacy mappings remain. The sink records error-event dispatch independently
+records into the collector without serializing them; publication follows successful frame admission. A matching admitted direct refusal carries its code and client retry policy into the collector response. The translated and direct collectors share `collectedMessagesErrorStatus`: a declared client refusal keeps its 400, 401, 403 or 404, while rate limits and server classes stay 502. Other legacy mappings remain. The sink records error-event dispatch independently
 of JSON parsing, so scalar, array, malformed and empty payloads cannot suppress projection.
 The direct sink in `src/protocols/encoders/adapter-events.ts` acknowledges successful enqueue through an
 optional callback. Failure admission charges the legacy frame size, keeping buffer-limit decisions

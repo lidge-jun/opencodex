@@ -8,7 +8,8 @@ import {
 } from "./bundled-bun-diagnostic";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
-import { readConfigDiagnostics } from "../config";
+import { getConfigDir, readConfigDiagnostics } from "../config";
+import { checkPrivateFiles } from "./doctor-private-files";
 import { readPid } from "../config/process-state";
 import { inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
 import {
@@ -201,6 +202,14 @@ export async function runDoctor(args: string[] = []): Promise<void> {
     const flags = [fs.fstype !== "n/a" ? `fs=${fs.fstype}` : null, fs.isDrvfs || fs.isMntDrive ? "WSL /mnt drive" : null]
       .filter(Boolean).join(", ");
     console.log(`  ${row.exists ? "ok " : "-- "} ${row.label}: ${row.path}${flags ? `  (${flags})` : ""}`);
+  }
+
+  // Before any section that reads these files, so a repaired one is already usable below.
+  const privateFiles = checkPrivateFiles(getConfigDir(), resolveCodexHomeDirImpl());
+  if (privateFiles) {
+    console.log("\nPrivate files");
+    for (const line of privateFiles.lines) console.log(line);
+    if (privateFiles.failed) recordDoctorFailure();
   }
 
   console.log("\nocx command selection");

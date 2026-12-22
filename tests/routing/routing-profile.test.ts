@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync} from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { clearCodexUpstreamHealth } from "../../src/codex/routing";
 import { validateConfigCandidate } from "../../src/config";
 import { updateAccountQuota } from "../../src/codex/quota";
 import { clearAccountQuotaCache } from "../../src/providers/quota";
@@ -31,6 +32,8 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  // Cooldowns are process-wide and would make the account ineligible for later files.
+  clearCodexUpstreamHealth();
   clearAccountQuotaCache();
   closeRequestHistoryIndex();
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
