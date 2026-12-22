@@ -9,11 +9,22 @@ const SHIM_MARKER = "opencodex codex autostart shim";
 // Revision 4: OCX_SHIM_BYPASS skips loading the service API token. Bumping the marker
 // makes installed revision-3 wrappers obsolete so the existing refresh path rewrites them.
 const UNIX_SHIM_REVISION_MARKER = "opencodex unix codex shim revision 4";
-// Windows CMD and PowerShell wrappers carry their own revision. Revision 1 was the first one that
-// skips the service token under OCX_SHIM_BYPASS. Revision 2 quotes typographic quotation marks in
-// PowerShell paths. A marked wrapper without the current revision is obsolete and install/auto-restore
-// rewrite it in place. (The extensionless Git-Bash wrapper is the Unix template and carries the Unix revision.)
-const WINDOWS_SHIM_REVISION_MARKER = "opencodex windows codex shim revision 2";
+// Windows CMD and PowerShell wrappers carry their own revision. Revision 1 is the first one that
+// skips the service token under OCX_SHIM_BYPASS; a marked wrapper without it is obsolete and
+// install/auto-restore rewrite it in place. (The extensionless Git-Bash wrapper is the Unix
+// template and carries the Unix revision.)
+const WINDOWS_SHIM_REVISION_MARKER = "opencodex windows codex shim revision 1";
+// Revision 1 did not double typographic quotation marks in PowerShell paths. Only a wrapper that has one
+// is wrong, so the revision stays: the CMD wrapper must match its template exactly to be started by
+// "ocx codex", and an older OpenCodex keeps accepting the new PowerShell wrapper.
+const POWERSHELL_SHIM_QUOTES_MARKER = "typographic quotation marks in this file are doubled";
+
+/** Whether a Windows wrapper (CMD, PowerShell, or Git Bash with the Unix revision) needs no rewrite. */
+export function isCurrentWindowsShimText(text: string): boolean {
+  if (text.includes(UNIX_SHIM_REVISION_MARKER)) return true;
+  if (!text.includes(WINDOWS_SHIM_REVISION_MARKER)) return false;
+  return !text.includes("# " + WINDOWS_SHIM_REVISION_MARKER) || text.includes(POWERSHELL_SHIM_QUOTES_MARKER) || !/[\u2018-\u201b]/.test(text);
+}
 
 const CODEX_SHIM_REENTRY_EXIT_CODE = 126;
 const CODEX_SHIM_REENTRY_DIAGNOSTIC = "opencodex: saved Codex launcher resolved back to the autostart shim; run ocx codex-shim uninstall and reinstall Codex before enabling codexAutoStart.";
@@ -253,6 +264,7 @@ export function buildWindowsPowerShellCodexShim(realCodexPath: string, bunPath: 
   return `#!/usr/bin/env pwsh
 # ${SHIM_MARKER}
 # ${WINDOWS_SHIM_REVISION_MARKER}
+# ${POWERSHELL_SHIM_QUOTES_MARKER}
 $hadApiAuthToken = Test-Path Env:\\OPENCODEX_API_AUTH_TOKEN
 $priorApiAuthToken = $env:OPENCODEX_API_AUTH_TOKEN
 try {
@@ -307,4 +319,4 @@ function gitBashPath(path: string): string {
   return path.replace(/\\/g, "/");
 }
 
-export { SHIM_MARKER, UNIX_SHIM_REVISION_MARKER, WINDOWS_SHIM_REVISION_MARKER, CODEX_SHIM_REENTRY_EXIT_CODE, CODEX_SHIM_REENTRY_DIAGNOSTIC, shQuote, windowsBatchSet, psString, gitBashPath };
+export { SHIM_MARKER, UNIX_SHIM_REVISION_MARKER, WINDOWS_SHIM_REVISION_MARKER, POWERSHELL_SHIM_QUOTES_MARKER, CODEX_SHIM_REENTRY_EXIT_CODE, CODEX_SHIM_REENTRY_DIAGNOSTIC, shQuote, windowsBatchSet, psString, gitBashPath };
