@@ -47,6 +47,7 @@ import type { NativeProfileContext } from "../../src/codex/native-profile-store"
 import { repoPath, repoRoot } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
+import { setPlatformForTests } from "../../src/lib/windows-secret-acl";
 
 const QUOTA_PROVENANCE_IMPORT_PROLOGUE = `
         import { getAccountQuota, getMainPolicyQuota } from ${JSON.stringify(repoPath("src/codex/quota.ts"))};
@@ -591,8 +592,10 @@ describe("main policy quota durability and lifecycle", () => {
     } finally { observer.restore(); Database.prototype.query = query; }
   });
 
-  test("claim observation leaves stateful error-code mapping unchanged", async () => {
+  // The Windows branch looks at the code of a refused open as well. Linux CI has to see that too.
+  test.each([null, "win32"] as const)("claim observation leaves stateful error-code mapping unchanged (forced platform: %s)", async platform => {
     const context = { codexHome: testDir } as NativeProfileContext;
+    setPlatformForTests(platform);
     async function run(observed: boolean) {
       let reads = 0;
       const error = Object.defineProperty(new Error("private-marker-code"), "code", {
@@ -605,10 +608,12 @@ describe("main policy quota durability and lifecycle", () => {
         return { code: mapped.code, reads, diagnostics: observer?.snapshot() };
       } finally { observer?.restore(); baseline?.mockRestore(); }
     }
-    const baseline = await run(false);
-    const observed = await run(true);
-    expect(baseline).toMatchObject({ code: "NATIVE_MAIN_CLAIM_BUSY", reads: 1 });
-    expect(observed).toMatchObject({ code: baseline.code, reads: baseline.reads, diagnostics: { failure: { phase: "open" } } });
+    try {
+      const baseline = await run(false);
+      const observed = await run(true);
+      expect(baseline).toMatchObject({ code: "NATIVE_MAIN_CLAIM_BUSY", reads: 1 });
+      expect(observed).toMatchObject({ code: baseline.code, reads: baseline.reads, diagnostics: { failure: { phase: "open" } } });
+    } finally { setPlatformForTests(null); }
   });
 
   test("claim diagnostics never execute an ACL accessor that tampers with allowlists", async () => {

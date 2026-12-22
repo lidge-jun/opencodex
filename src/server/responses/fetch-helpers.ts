@@ -40,7 +40,7 @@ import { redactSecretString } from "../../lib/redact";
 import { inheritTlsContextProof, isTlsContextTransparentExecutor, markTlsContextTransparentExecutor } from "../../lib/tls-context-proof";
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
 import { replayRefusalResponse } from "../../lib/upstream-retry";
-import { compressUpstreamRequestBody, isCanonicalCodexResponsesUrl } from "./request-compression";
+import { compressUpstreamRequestBody, isCanonicalCodexResponsesUrl, prepareNanoGptRequestBody, type PreparedUpstreamBody } from "./request-compression";
 import { attemptBodyEncoding, sentBodyBytes, wireElapsedMs } from "../../usage/attempt-wire";
 import { markAttemptWire } from "./attempt-wire-marks";
 import { redeemOutboundTurnState, TURN_STATE_BINDING_INIT, turnStateBinding } from "../turn-state-handles";
@@ -71,6 +71,8 @@ const HTTP_WIRE_SEND = Symbol("http-wire-send");
 // must attribute a response to the credential that actually reached the wire.
 const PHYSICAL_SEND_OBSERVER = Symbol.for("opencodex.physical-send-observer");
 const PHYSICAL_SEND_GUARD = Symbol.for("opencodex.physical-send-guard");
+/** Bytes one attempt compressed before its admission checks. The final send takes them once. */
+const PREPARED_BODY = Symbol("opencodex.prepared-request-body");
 export type PhysicalHeaderGuard = ((headers: Headers) => void) & {
   /** Recheck credential-bound authority with the final headers, after transport rewrites. */
   finalCredentials?: (headers: Headers) => void;
@@ -267,7 +269,8 @@ export function sendWithConnectionPolicy(
     return Promise.reject(new Error("Cannot apply classical TLS groups to a custom provider transport"));
   }
   const body = init?.body;
-  const compressed = compressUpstreamRequestBody(target, body, headers);
+  const compressed = compressUpstreamRequestBody(target, body, headers, undefined,
+    (init as { [PREPARED_BODY]?: PreparedUpstreamBody } | undefined)?.[PREPARED_BODY]);
   if (compressed) {
     headers.set("Content-Encoding", compressed.encoding);
     headers.delete("Content-Length");
@@ -498,7 +501,13 @@ export function providerFetch(
       // wins regardless of what any caller or hook put in the header.
       const original = init;
       init = slimOutboundCodexHistory(input, init);
-      options.beforeDispatch?.(new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined)));
+      // Compressing a large NanoGPT body has to wait, so it comes before every admission and
+      // credential check. Nothing between those checks and the send may wait for it.
+      const outgoingHeaders = new Headers(init?.headers ?? (input instanceof Request ? input.headers : undefined));
+      const preparing = prepareNanoGptRequestBody(input instanceof Request ? input.url : String(input), init?.body,
+        outgoingHeaders, init?.signal ?? (input instanceof Request ? input.signal : undefined));
+      const prepared = preparing && await preparing;
+      options.beforeDispatch?.(outgoingHeaders);
       // No proxy option is attached here: a `dispatchOverride` may rebuild this request against
       // a different destination, so the route is decided at the physical send instead.
       const sharedReceipt = (init as Record<symbol, ((body: BodyInit | null | undefined) => void) | undefined> | undefined)?.[WS_FALLBACK_RECEIPT];
@@ -506,6 +515,7 @@ export function providerFetch(
       let notified = false;
       const dispatchInit = { ...withUpstreamHttpVersion(input, init, provider), timeout: 0,
         ...httpObservation(original, init),
+        ...(prepared && { [PREPARED_BODY]: prepared }),
         ...(options.beforeDispatch?.finalCredentials && physicalSendGuardInit((target, finalHeaders) => {
           (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_GUARD]?.(target, finalHeaders);
           options.beforeDispatch!.finalCredentials!(finalHeaders);

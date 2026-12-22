@@ -493,6 +493,20 @@ release the file before replacing it. Validation and recovery never rewrite the
 canonical ledger. The initial check still takes time proportional to index size;
 later background checks run only when the index is used.
 
+### Disk space
+
+The index stores where each request is in `usage.jsonl`, not a copy of it. In a
+test with 3.4 million requests it took 1 GB, compared with 16 GB in the previous
+format. After an update, OpenCodex removes an index in the old format and builds
+the new one the next time request history is used. It also removes an index that
+nothing has read for 30 days.
+
+An index is only removed while `usage.jsonl` still holds everything it was built
+from. Otherwise the old file is kept, renamed to for example
+`routing-history-v3.sqlite` when a new index is built. OpenCodex does not read
+that file again, but it may hold the only copy of requests that are missing from
+`usage.jsonl`. Delete it only if you do not need them, or back it up first.
+
 ## Migration
 
 `routingProfiles` is optional and additive: existing config files load
@@ -501,7 +515,8 @@ The history index is disposable - deleting `routing-history.sqlite` triggers
 an automatic rebuild from `usage.jsonl` on the next query; `ocx logs
 rebuild-index` forces one. Once `usage.jsonl` reaches 1 MiB, a rebuild runs on
 a worker thread, so the proxy keeps serving requests while it runs. Until it
-finishes, history queries wait for it and routing profiles treat historical
-health as unknown evidence (the profile's `unknownEvidence.health` policy
-applies). Nothing in this system auto-tunes weights, budgets, or candidate
+finishes, routing profiles treat historical health as unknown evidence (the
+profile's `unknownEvidence.health` policy applies). History queries wait up to
+5 seconds for it. After that they return HTTP 503 with the code
+`request_history_building` and the percentage read so far. Nothing in this system auto-tunes weights, budgets, or candidate
 sets.

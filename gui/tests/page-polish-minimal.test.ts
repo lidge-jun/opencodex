@@ -59,6 +59,6 @@ describe("page polish", () => {
     // dry-run form during creation is exactly the dead weight this removes.
     expect(routing).toContain("{selected && (\n      <div className=\"panel\"");
     expect(routing).not.toContain("{draft && (\n      <div className=\"panel\"");
-    expect(routing).toContain("{profiles.length > 0 && (\n      <div className=\"panel\"");
+    expect(routing.match(/.*<RoutingAnalyticsPanel /g)).toEqual(["      {profiles.length > 0 ? <RoutingAnalyticsPanel "]);
   });
 });

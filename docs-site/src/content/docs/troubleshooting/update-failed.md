@@ -57,10 +57,10 @@ it on its own. Check `ocx status` first: the service may already be serving afte
 recovery. If the proxy remains down, run `ocx service restart` (or `ocx start` without a background
 service) to serve again, or `ocx stop` to return Codex to its native setup, then check `ocx status`
 and retry the update.
-If the dashboard says the update did not finish within its time limit, it ended the update before
-the update could finish or recover, so a proxy it had already stopped stays down. The limit allows
-for the update's stop, package install, one service repair and status check; a pnpm update that has
-to roll back can take longer. Check `ocx status` and recover the same way.
+While the dashboard still shows that it is updating or restarting, the update is running, even if it
+takes much longer than usual. The dashboard does not end it, because stopping a package install or
+service repair partway would skip its recovery. Leave it running and do not start a second update. A Windows permission prompt that
+nobody has answered can also hold it, so check the desktop for one.
 For other failures, run `ocx update` in a terminal for details. The dashboard withholds raw
 installer output because it can contain local paths.
 

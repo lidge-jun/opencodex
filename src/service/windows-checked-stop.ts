@@ -296,7 +296,7 @@ export async function stopWindowsServiceChecked(
         const afterPartA = budget.rows.reduce((ms, row) => row.step === "part-a" ? ms : ms + row.ms, 0);
         restartWrapperDeadline = options.admission.deadlineAt - afterPartA - C.managerState * (winswStarted ? 2 : 1);
       }
-      if (taskRegistered && (options.admission.schedulerInstall || options.admission.preUpdate) && options.bindSnapshot === undefined) {
+      if (taskRegistered && (options.admission.schedulerInstall || options.admission.preUpdate || options.admission.schedulerRestart) && options.bindSnapshot === undefined) {
         // The original budget already includes one enumeration. Reserve everything after it.
         bindDeadline = options.admission.deadlineAt - (budget.totalMs - C.enumeration);
       }
