@@ -14,8 +14,9 @@ const run = (id, over = {}) => ({ id, status: 'in_progress', conclusion: null, h
 const forkRun = over => run(1, { status: 'completed', head_repository: { id: 2 }, ...over });
 const changes = (status, labelsAt) => [{ name: 'gates', status: 'queued' }, { name: CHANGES_JOB, status, steps: labelsAt === undefined ? [] : [{ name: LABELS_STEP, started_at: labelsAt }] }];
 
-/** `heads` and `states` answer one call each, and `jobs` too for each run. The last answer repeats. `since` changed after the list. */
-function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], since = {}, cancelError, rerunError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
+/** `heads` and `states` answer one call each, and `jobs` too for each run. The last answer repeats.
+ * `since` changed after the list, and `attempts` answers one call each. */
+function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], since = {}, attempts = [], cancelError, rerunError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
   const calls = [];
   const next = list => list.length > 1 ? list.shift() : list[0];
   const live = new Map(runs.map(item => [item.id, { ...item, ...since }]));
@@ -30,7 +31,7 @@ function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], 
     getWorkflowRun: async ({ run_id }) => {
       const item = live.get(run_id);
       if (item.cancelled && !ignoresCancel) finish(run_id);
-      return { data: { ...item } };
+      return { data: { ...item, ...(attempts.length > 0 && { run_attempt: next(attempts) }) } };
     },
     cancelWorkflowRun: async ({ run_id }) => {
       calls.push(['cancel', run_id]);
@@ -128,6 +129,24 @@ test('the newest change of a CI label counts, and other labels do not', async ()
   const jobs = { 1: [changes('completed', at(30))] };
   assert.deepEqual(await outcome({ jobs, events: [label('labeled', 'ci:full', 0), label('labeled', 'bug', 60)] }), ['current', []]);
   assert.deepEqual(await outcome({ jobs, events: [label('labeled', 'ci:full', 0), label('unlabeled', 'ci:full', 60)] }), RESTARTED);
+});
+
+test('a run from before a new target branch is not started again', async () => {
+  for (const event of ['base_ref_changed', 'automatic_base_change_succeeded']) {
+    // The run is from 600 seconds before the label.
+    for (const seconds of [-600, -300]) {
+      const it = world({ events: [{ event, created_at: at(seconds) }] });
+      await assert.rejects(it.apply(), /target branch changed after run 1 .* Push a commit/);
+      assert.deepEqual(it.acted(), []);
+    }
+    assert.deepEqual(await outcome({ events: [{ event, created_at: at(-601) }] }), RESTARTED);
+  }
+  assert.deepEqual(await outcome({ events: [{ event: 'base_ref_force_pushed', created_at: at(-300) }] }), RESTARTED);
+});
+
+test('an attempt that somebody else started in between is not cancelled', async () => {
+  assert.deepEqual(await outcome({ attempts: [1, 2] }), ['current', []]);
+  assert.deepEqual(await outcome({ attempts: [2, 2] }), RESTARTED);
 });
 
 test('only the newest run of this pull request counts', async () => {

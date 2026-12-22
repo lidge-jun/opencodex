@@ -24,6 +24,8 @@ const FORCE_CANCEL_AFTER = 6;
 // GitHub runs a run again only within 30 days and at most 50 times. An hour is left for this job itself.
 const RERUN_AGE_MS = (30 * 24 - 1) * 60 * 60 * 1000;
 const RERUN_ATTEMPTS = 50;
+// By hand, and by GitHub when the parent of a stacked pull request lands.
+const RETARGETED = new Set(['base_ref_changed', 'automatic_base_change_succeeded']);
 
 async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)) }) {
   const params = { owner, repo };
@@ -114,19 +116,31 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
   // For example a pull request with conflicts. The next run reads the labels itself.
   if (!run) return done('no-run', `No ${WORKFLOW} run for ${sha}. The next run will read the labels.`, 'warning');
 
+  // Started again, a run tests the merge it was created for. After a new target branch that says nothing.
+  const retargeted = events.filter(event => RETARGETED.has(event.event)).map(event => Date.parse(event.created_at));
+  if (retargeted.some(time => !(time < Date.parse(run.created_at)))) {
+    throw new Error('the target branch changed after run ' + run.id + ' was created, and that run would test the old one again. Push a commit to start a new run');
+  }
+
+  const { run_attempt: seen } = await getRun(run.id);
   const read = await labelsRead(run.id, changed);
   if (read === 'after') return done('current', `Run ${run.id} reads the labels after this change.`);
   if (read === 'unapproved') return done('unapproved', `Run ${run.id} needs a maintainer's approval. It reads the labels when it starts.`, 'warning');
 
   const isLive = live => live.state === 'open' && live.head.sha === sha;
-  if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
-  // Asked right before the cancel, because somebody may have run it again by hand since. A run that cannot
-  // start again is not stopped.
+  const moved = live => done('head-moved', live.state === 'open' ? 'The pull request has a newer head, ' + live.head.sha + '.' : 'The pull request is closed.');
+  const before = await livePull();
+  if (!isLive(before)) return moved(before);
+  // Asked right before the cancel, to keep the time short in which somebody can start it again by hand. A
+  // run that cannot start again is not stopped. An attempt that began since then reads the labels itself,
+  // and its ci job compares them at the end.
   const { created_at: created, run_attempt: attempts } = await getRun(run.id);
+  if (attempts !== seen) return done('current', 'Run ' + run.id + ' was started again by somebody else.');
   if (!(now() - Date.parse(created) <= RERUN_AGE_MS && attempts < RERUN_ATTEMPTS)) throw tooOld(run.id);
   await stop(run.id);
 
-  if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
+  const stopped = await livePull();
+  if (!isLive(stopped)) return moved(stopped);
   await rerun(run.id);
   await sleep(POLL_MS);
   const live = await livePull();
@@ -136,7 +150,7 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
   // new one. That can show up late, so this does not guess: it stops the old run and says what to look at.
   // A cancelled run is never a green 'ci'.
   await stop(run.id);
-  if (live.state !== 'open') return done('head-moved', 'The pull request is closed.');
+  if (live.state !== 'open') return moved(live);
   throw new Error('a push came in while run ' + run.id + ' was starting again. That run is stopped now. If the CI run of ' + live.head.sha + ' was cancelled, run it again by hand');
 }
 
