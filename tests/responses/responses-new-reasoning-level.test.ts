@@ -18,7 +18,8 @@ import { concreteComboRequestBody } from "../../src/combos/request";
 import { parseReasoningArgs } from "../../src/cli/models-custom-input";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import shippedReasoningLists from "../../src/providers/data/shipped-reasoning-lists.json";
-import { addCurrentLists } from "../../scripts/shipped-reasoning-lists";
+import { addCurrentLists, addCurrentSets, reasoningSet, type ShippedSets } from "../../scripts/shipped-reasoning-lists";
+import shippedReasoningSets from "../../src/providers/data/shipped-reasoning-sets.json";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 /** An invented level. A provider can add one at any time. */
@@ -58,6 +59,38 @@ beforeEach(() => {
     return Response.json({ id: "c", object: "chat.completion", model: body.model,
       choices: [{ index: 0, message: { role: "assistant", content: "OK" }, finish_reason: "stop" }], usage: { prompt_tokens: 1, completion_tokens: 1, total_tokens: 2 } });
   } });
+});
+
+test("shipped reasoning sets track the complete current combination with unordered lists and maps", () => {
+  const known = structuredClone(shippedReasoningSets) as ShippedSets;
+  expect(addCurrentSets(known)).toEqual([]);
+  const item = reasoningSet(["high", "low"], { high: "b", low: "a" }, "high");
+  expect(item).toEqual(reasoningSet(["low", "high"], { low: "a", high: "b" }, "high"));
+  expect(() => reasoningSet(["high,low"])).toThrow();
+  const seed = PROVIDER_REGISTRY.find(entry => entry.id === "kimi")!;
+  const model = "k3";
+  const current = reasoningSet(seed.modelReasoningEfforts![model]!, seed.modelReasoningEffortMap![model], seed.modelDefaultReasoningEfforts![model]);
+  for (const replacement of [
+    [current[0], { ...current[1], low: "changed" }, current[2]],
+    [current[0], current[1], "changed"],
+  ]) {
+    const changed = structuredClone(known);
+    changed.kimi![model] = changed.kimi![model]!.filter(value => JSON.stringify(value) !== JSON.stringify(current));
+    changed.kimi![model]!.push(replacement as typeof current);
+    expect(addCurrentSets(changed)).toContain(`kimi/${model}`);
+  }
+  const missingLoginPath = structuredClone(shippedReasoningSets) as ShippedSets;
+  const optionalMap = missingLoginPath["alibaba-token-plan"]!["qwen3.8-max"]!.find(value => value[3] === true)!;
+  delete optionalMap[3];
+  expect(addCurrentSets(missingLoginPath)).toContain("alibaba-token-plan/qwen3.8-max");
+  const missingEmptyList = structuredClone(shippedReasoningSets) as ShippedSets;
+  delete missingEmptyList.cursor!.auto;
+  expect(addCurrentSets(missingEmptyList)).toContain("cursor/auto");
+  const base = PROVIDER_REGISTRY.find(entry => entry.id === "deepseek")!;
+  const orphan = { ...base, modelReasoningEfforts: {}, modelReasoningEffortMap: { "map-only": { low: "high" } }, modelDefaultReasoningEfforts: { "default-only": "low" } };
+  const missingOrphans: ShippedSets = {};
+  expect(addCurrentSets(missingOrphans, [orphan])).toContain("deepseek/map-only");
+  expect(missingOrphans.deepseek!["default-only"]).toEqual([[null, null, "low"]]);
 });
 
 afterEach(async () => {
@@ -385,18 +418,27 @@ describe("a new level in the live list of a model that already has a list", () =
     // An earlier built-in list of commandcode for this model.
     const old = ["low", "medium", "high", "max"];
     const entry = PROVIDER_REGISTRY.find(row => row.id === "commandcode")!;
-    const levelsOf = async (extra: Partial<OcxProviderConfig>) => {
+    const levelsOf = async (extra: Partial<OcxProviderConfig>, id = "Qwen/Qwen3.8-Flash") => {
       const row = { adapter: entry.adapter, baseUrl: entry.baseUrl, authMode: "key", apiKey: "fixture-key", ...extra,
-        fetch: (async () => Response.json({ data: [{ id: "Qwen/Qwen3.8-Flash", reasoning_efforts: ["low", NEW] }] })) as unknown as typeof fetch } as OcxProviderConfig;
+        fetch: (async () => Response.json({ data: [{ id, reasoning_efforts: ["low", NEW] }] })) as unknown as typeof fetch } as OcxProviderConfig;
       clearModelCache("commandcode");
       const models = await fetchAllModels({ port: 0, defaultProvider: "commandcode", providers: { "commandcode": row } } as OcxConfig);
       clearModelCache("commandcode");
-      return models.find(item => item.id === "Qwen/Qwen3.8-Flash")?.reasoningEfforts;
+      return models.find(item => item.id === id)?.reasoningEfforts;
     };
     expect(entry.modelReasoningEfforts!["Qwen/Qwen3.8-Flash"]).not.toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old } })).toEqual([...old, NEW]);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] })).toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, modelReasoningEffortsAuthoritative: true })).toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": ["low"] } })).toEqual(["low"]);
+    // A variant that takes its list from the base model takes the user's mark with it.
+    const variant = "Qwen/Qwen3.8-Flash:free";
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old } }, variant)).toEqual([...old, NEW]);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] }, variant)).toEqual(old);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": ["low"], [variant]: old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] }, variant)).toEqual([...old, NEW]);
+    // The mark belongs to the entry that holds the list: in any case, and not to an id without a list.
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["qwen/qwen3.8-flash"] }, variant)).toEqual(old);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: [variant] }, variant)).toEqual([...old, NEW]);
   });
 
   test("every built-in list is on record, so that a saved copy is recognized later", () => {

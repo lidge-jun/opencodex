@@ -219,7 +219,8 @@ export function attachLinkPeers(dto: LinkStatusDto, local: LinkLocalPeer, observ
 export interface LinkChildOpsStatus {
   homeVersion: string; runningVersion: string | null; installedVersion: string | null; installKind: InstallKind | null;
   versionSkew: "same" | "behind" | "ahead" | "unknown";
-  update: { route: UpdateRoute | null; reason: string | null; observedAt: string | null };
+  /** mode is present only as "manual": the policy says auto-when-idle, but this Windows Child is updated by hand (#9981). */
+  update: { route: UpdateRoute | null; reason: string | null; observedAt: string | null; mode?: "manual" };
   catalog: { state: CatalogState; pulledAt: number | null; homeChangedAt: number | null };
   codex: null;
   activity: { idle: boolean; inFlight: number; lastDataEndAt: number | null };
@@ -236,6 +237,8 @@ export interface LinkChildOpsSources {
   revision: CatalogRevision | null; activeJob(linkId: string): LinkChildOpsStatus["activeJob"];
   /** Optional: a Home without link WebSocket holds omits the key on every row. */
   holds?(linkId: string): LinkHoldsSummary | null;
+  /** childUpdateMode for this Child is "manual"; absent reads as no. */
+  manualUpdatesOnly?(linkId: string): boolean;
 }
 
 function versionSkew(version: string | null, homeVersion: string): LinkChildOpsStatus["versionSkew"] {
@@ -287,6 +290,7 @@ export function attachLinkChildOps(dto: LinkStatusDto, sources: LinkChildOpsSour
       lastOperation: cached?.lastOperation ?? null,
       ...(held ? { holds: held } : {}),
     };
+    if (sources.manualUpdatesOnly?.(link.id)) link.child.update.mode = "manual";
   }
   return dto;
 }

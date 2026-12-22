@@ -417,6 +417,13 @@
       "documents": ["src/protocols/forced-tool-choice.ts", "src/server/responses/mandatory-tool-choice.ts"]
     },
     {
+      "path": "data-planes/policy-task-recovery.md",
+      "tier": 4,
+      "title": "Encrypted Task Recovery Across Policy Candidates",
+      "scope": "How a routing profile reads an encrypted agent task once per request and passes no ChatGPT login to its candidates.",
+      "documents": ["src/server/responses/agent-task-recovery.ts"]
+    },
+    {
       "path": "data-planes/protocol-paths.md",
       "tier": 3,
       "title": "Protocol Paths",

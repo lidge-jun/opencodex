@@ -51,9 +51,10 @@ type Rec = Record<string, unknown>;
 const isRec = (value: unknown): value is Rec => !!value && typeof value === "object" && !Array.isArray(value);
 const isClientTool = (entry: unknown): entry is Rec => isRec(entry) && !HOSTED_TYPES.has(String(entry.type));
 
-/** The name a declared tool is called by. The parser also takes the Chat shape; a namespace is a group and has none. */
+/** The name a declared tool is called by. The parser also takes the Chat shape, unless its name is empty; a namespace is a group and has none. */
 const declaredToolName = (entry: Rec): unknown => entry.type === "namespace" ? undefined
-  : entry.type === "function" && isRec(entry.function) ? entry.function.name : entry.name;
+  : entry.type === "function" && isRec(entry.function) && typeof entry.function.name === "string" && entry.function.name.length > 0
+    ? entry.function.name : entry.name;
 
 const namespaceMembers = (entry: unknown): unknown[] =>
   isRec(entry) && entry.type === "namespace" && Array.isArray(entry.tools) ? entry.tools : [];
