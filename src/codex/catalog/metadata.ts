@@ -32,6 +32,7 @@ import type { NormalizedComboConfig } from "../../combos/types";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { redactSecretString } from "../../lib/redact";
 import { pinnedNativeModelRows } from "./pinned-models";
+import { hasNativeCatalogRowShape, withDerivedBaseInstructions } from "./native-instructions";
 import { isPlainObject } from "../../lib/plain-data";
 
 
@@ -674,27 +675,6 @@ function discoveredNativeCapabilityEntry(row: RawEntry): RawEntry {
   return entry;
 }
 
-/**
- * Backfill `base_instructions` from `model_messages.instructions_template` when upstream ships
- * only the latter.
- *
- * `gpt-6-astra` is the first pinned row to arrive without a top-level `base_instructions`; every
- * other native carries both. That field is not decorative here — `hasNativeCatalogRowShape`,
- * `findNativeTemplate` and `findSupportedNativeTemplate` all test for it, so a row missing it is
- * not recognized as a native catalog row at all. The two fields hold the same prompt upstream, so
- * deriving one from the other preserves upstream's content while keeping this codebase's row
- * shape intact. The pinned JSON is left byte-identical to upstream; only the projection fills in.
- */
-function withDerivedBaseInstructions(entry: RawEntry): RawEntry {
-  if (typeof entry.base_instructions === "string" && entry.base_instructions.length > 0) return entry;
-  const messages = entry.model_messages;
-  const template = messages && typeof messages === "object" && !Array.isArray(messages)
-    ? (messages as Record<string, unknown>).instructions_template
-    : undefined;
-  if (typeof template !== "string" || template.length === 0) return entry;
-  return { ...entry, base_instructions: template };
-}
-
 export const UPSTREAM_NATIVE_ENTRIES: Map<string, RawEntry> = new Map(
   [...NATIVE_OPENAI_MODELS, ...NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS].flatMap(slug => {
     const entry = upstreamNativeEntryForSlug(slug);
@@ -834,38 +814,6 @@ function isAccountBoundOpenAiNativeSlug(slug: string): boolean {
   return !slug.includes("/") && ACCOUNT_BOUND_OPENAI_NATIVE_PREFIX.test(slug);
 }
 
-/**
- * Shape/plausibility filter for a candidate account-native row. **This is not a trust control.**
- *
- * It checks that a row carries the field shape a real Codex catalog row has, which rejects
- * malformed and minimal hand-written rows. It cannot distinguish a genuine upstream observation
- * from a complete row typed by hand into `$CODEX_HOME/models_cache.json`: there is no signature,
- * source identity, or server attestation to check. A full-shape forged row is accepted, and
- * `observedFullShapeRowIsAccepted` in tests/codex-integration/native-model-toggle.test.ts pins that so nobody
- * later mistakes this predicate for a security boundary.
- *
- * That is acceptable here because the file is user-owned and written by Codex itself: anyone
- * able to rewrite it can already edit `config.json` or run `ocx` directly, and `router.ts`
- * accepts any bare `gpt-*` id under an account namespace regardless of this catalog. What the
- * filter buys is that garbage rows do not get advertised through discovery — not that an
- * advertised row is proven genuine.
- */
-function hasNativeCatalogRowShape(entry: RawEntry): boolean {
-  const levels = entry.supported_reasoning_levels;
-  const messages = entry.model_messages;
-  return typeof entry.base_instructions === "string"
-    && entry.base_instructions.length > 0
-    && (typeof entry.comp_hash === "string" || entry.comp_hash === null)
-    && (entry.shell_type === "unified_exec" || entry.shell_type === "shell_command")
-    && Array.isArray(levels)
-    && levels.length > 0
-    && levels.every(level => typeof level === "object" && level !== null
-      && typeof (level as { effort?: unknown }).effort === "string")
-    && typeof messages === "object"
-    && messages !== null
-    && !Array.isArray(messages);
-}
-
 function observedAccountBoundNativeSlug(entry: RawEntry): string | undefined {
   const accountBound = trustedAccountBoundNativeCatalogSlug(entry);
   const slug = accountBound ?? (typeof entry.slug === "string" ? entry.slug : "");
@@ -897,7 +845,7 @@ export function observedReserveCatalogSource(
     && mainSelectors.includes(entry.slug.slice(0, entry.slug.indexOf("/"))));
   const selected = bare ?? qualified;
   if (!selected) return null;
-  const source = structuredClone(selected);
+  const source = withDerivedBaseInstructions(structuredClone(selected));
   if (!bare) {
     const prefix = `${String(source.slug).split("/")[0]} / `;
     if (typeof source.display_name === "string" && source.display_name.startsWith(prefix)) {
@@ -931,7 +879,8 @@ export function observedAccountBoundNativeEntries(
       || SUPPORTED_NATIVE_OPENAI_SLUGS.has(slug)
       || seen.has(slug)) return [];
     seen.add(slug);
-    return [structuredClone(entry)];
+    // The carried row is written back to models_cache.json, which older Codex clients also read.
+    return [withDerivedBaseInstructions(structuredClone(entry))];
   });
 }
 

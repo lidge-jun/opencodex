@@ -214,7 +214,7 @@ describe("start and ensure journal ownership (#1230)", () => {
           readPidFileValue: () => existsSync(${JSON.stringify(fx.pidPath)}) ? Number(readFileSync(${JSON.stringify(fx.pidPath)}, "utf8")) : null,
           readRuntimePort: () => ({ pid: 4242, port: 10100 }),
           removePidIfValueIs: pid => { events.push("pid-remove"); if (pid === 4242) unlinkSync(${JSON.stringify(fx.pidPath)}); },
-          acquireOwnershipMutationLease: () => { leased = true; events.push("lease"); return { release() { leased = false; events.push("release"); } }; },
+          acquireHomeMutationLease: () => { leased = true; events.push("lease"); return { release() { leased = false; events.push("release"); } }; },
           serviceStatePaths: () => ({}),
           serviceChildOwnershipDecisionForClassifiedChild: () => ({ kind: "proceed" }),
           isSupervisedServiceChild: () => scenario === "supervised", serviceStayOutExitCode: () => 0,

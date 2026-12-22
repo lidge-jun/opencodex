@@ -3,9 +3,8 @@ import { isLinkConnection } from "../client/state";
 import { markSiblingStart } from "../codex/sibling-start";
 import { isMissingPathError } from "../config/atomic-write";
 import { getPidPath, getRuntimePortPath } from "../config/process-state";
-import { acquireOwnershipMutationLease } from "../service/ownership-mutation-lease.mjs";
+import { acquireHomeMutationLease } from "../service/home-mutation-lease";
 import { serviceChildOwnershipDecisionForClassifiedChild, type ServiceChildOwnershipDecision } from "../service/service-child-ownership";
-import { serviceStatePaths } from "../service/state";
 import { serviceStayOutExitCode } from "../service/windows-wrapper-exit";
 import { observeProxyLiveness, START_OWNERSHIP_LIVENESS } from "../server/proxy-liveness";
 import type { OcxClientConnectionConfig } from "../types";
@@ -87,7 +86,7 @@ export async function startConnectedClientWithOwnershipFence({
 }): Promise<void> {
   const { startClientRuntime } = await import("../client/runtime");
   await startClientRuntimeUnderOwnershipLease({
-    acquireLease: () => acquireOwnershipMutationLease(serviceStatePaths()),
+    acquireLease: acquireHomeMutationLease,
     decide: () => serviceChildOwnershipDecisionForClassifiedChild(supervisedServiceChild),
     stayOut: refusal => { console.error("❌ " + refusal); process.exit(serviceStayOutExitCode()); },
     start: async afterPublish => {

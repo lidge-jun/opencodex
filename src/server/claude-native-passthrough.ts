@@ -53,7 +53,7 @@ import {
   type PassthroughCloseReason,
 } from "./messages-shared";
 import type { RequestLogContext } from "./request-log";
-import { recordLocalFailureDetail, type FailureDetail } from "./request-log-failure-detail";
+import { recordLocalFailureDetail, recordSyntheticReplayRefusal, type FailureDetail } from "./request-log-failure-detail";
 import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
 import { recordSessionInspectorPayload, wrapSessionInspectorResponse } from "../session-inspector/request-log-hook";
 
@@ -230,12 +230,13 @@ export async function anthropicNativePassthrough(
       payloadSource: "outbound",
     });
   }
+  // Local Anthropic-compatible endpoints (a self-hosted base URL) disable the header deadline
+  // when the operator sets none, so a slow local prefill is not cut before the first header.
+  const headerTimeoutMs = resolveConnectTimeoutMs(config.connectTimeoutMs, { localUpstream: isLocalUpstream(base) });
   const result = await fetchWithHeaderDeadline(
     targetUrl,
     { method: "POST", headers, body: JSON.stringify(auto?.body ?? body) },
-    // Local Anthropic-compatible endpoints (a self-hosted base URL) disable the header deadline
-    // when the operator sets none, so a slow local prefill is not cut before the first header.
-    resolveConnectTimeoutMs(config.connectTimeoutMs, { localUpstream: isLocalUpstream(base) }),
+    headerTimeoutMs,
     req.signal,
     undefined,
     observedFetch,
@@ -245,8 +246,11 @@ export async function anthropicNativePassthrough(
   }
   if (result.kind === "timeout") {
     if (pathname === "/v1/messages") {
-      const refusal = replayRefusalResponse();
-      recordLocalFailureDetail(logCtx, "anthropic passthrough timed out waiting for response headers", { code: "header_timeout" });
+      const detail: FailureDetail = { code: "header_timeout", value: headerTimeoutMs };
+      const refusal = replayRefusalResponse(detail);
+      recordLocalFailureDetail(logCtx, "anthropic passthrough timed out waiting for response headers", detail);
+      // A synthetic refusal is a transport verdict; without this the row reads as a provider rate limit.
+      recordSyntheticReplayRefusal(logCtx, refusal);
       finalize(refusal.status, { closeReason: "non_stream" });
       return translatedMessagesReplayRefusal(refusal, UPSTREAM_RESET_REPLAY_REFUSED_CODE);
     }
