@@ -43,6 +43,8 @@ test("only that answer counts, not another failure of npm", () => {
   for (const [status, stdout] of [[0, ""], [1, ""], [null, ""], [78, ""], [9, "{}"], [1, "ocx-node-unsupported v22.14.0"]] as const) {
     expect(npmNodeUnsupported(status, stdout)).toBeNull();
   }
+  // The output of the installer is not kept.
+  expect([78, 9, 0, 1, null].map(status => npmNodeUnsupported(status, null))).toEqual([{ version: null }, { version: null }, null, null, null]);
 });
 
 test("the version check names an old Node, and a registry failure stays one", async () => {

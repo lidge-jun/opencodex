@@ -234,7 +234,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
       args: windowsNpmExecutionArgs(evidence.npmCli, npmArgs(args, isolation)), cwd: isolation.dir, env, policy: "installer" };
     const window = deps.commitWindow;
     let nativeChild: WindowsCliChild | undefined;
-    let injectedInstall: Promise<{ terminal: boolean; exitCode: number | null; stdout?: string }> | undefined;
+    let injectedInstall: Promise<{ terminal: boolean; exitCode: number | null }> | undefined;
     if (window) {
       installationWindowHeld = window.tryEnter() || await window.waitEnter();
       if (!installationWindowHeld) return finish("refused", cancelled() ? "cancelled" : "installation_busy");
@@ -298,7 +298,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
     }
     if (after.packageVersion === first.packageVersion && after.installContentDigest === first.installContentDigest
       && sameWindowsInstall(original, observed)) return finish("not_applied",
-        installed.stdout !== undefined && npmNodeUnsupported(installed.exitCode, installed.stdout) ? "node_unsupported" : "original_install_unchanged");
+        npmNodeUnsupported(installed.exitCode, null) ? "node_unsupported" : "original_install_unchanged");
     return finish("ambiguous", "installation_readback_unverified");
   } catch (error) {
     if (error instanceof ChildNeverStarted) explain(installerStarted ? "version" : "installer", "recovery_record_failed");

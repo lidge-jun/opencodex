@@ -10,9 +10,11 @@ const NODE_UNSUPPORTED = "ocx-node-unsupported ";
 /**
  * Whether an npm call that was started with the arguments below ended because its Node is too old. npm did
  * not run then. The version is what that Node said about itself, or null if it could not even do that.
+ * Pass null as the output where it was not kept, as for the installer: then the exit code alone decides.
  */
-export function npmNodeUnsupported(exitCode: number | null, stdout: string): { readonly version: string | null } | null {
+export function npmNodeUnsupported(exitCode: number | null, stdout: string | null): { readonly version: string | null } | null {
   if (exitCode === NODE_BAD_OPTION_EXIT && !stdout) return { version: null };
+  if (stdout === null) return exitCode === NODE_UNSUPPORTED_EXIT ? { version: null } : null;
   const version = exitCode === NODE_UNSUPPORTED_EXIT && stdout.startsWith(NODE_UNSUPPORTED) ? stdout.slice(NODE_UNSUPPORTED.length).trim() : null;
   return version === null ? null : { version: /^v\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version) ? version : null };
 }
