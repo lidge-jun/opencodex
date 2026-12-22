@@ -70,8 +70,8 @@ type Origin = Pick<CapturedTurn, "id" | "timestamp" | "payloadSource">;
 export const MAX_SNAPSHOT_SOURCES = 8;
 type RelocatedTurn = CapturedTurn & { priorCaptures?: string[] };
 
-// Pending cleanup lives only as long as the destination turn. Object spreads carry it,
-// JSON serialization does not. Never retire a different incarnation of the same request.
+// Object spreads carry cleanup claims. Serialization keeps only the prior capture tags.
+// A saved destination can hand off verified claims when a turn leaves memory.
 export const movedFrom = Symbol("movedFrom");
 export type Move = Origin & {
   source: string; token?: symbol; tag: string; exact?: boolean; saved: boolean;
@@ -85,13 +85,15 @@ export type MoveProtection = { token: symbol; count: number; abandoned?: Set<str
 export function abandonMoves(
   turn: MovingTurn, guards: ReadonlyMap<string, MoveProtection | null>, limit: number,
 ): void {
-  for (const move of turn[movedFrom] ?? []) {
-    const guard = guards.get(move.source);
-    if (!guard || guard.token !== move.token) continue;
-    guard.count--;
-    const abandoned = guard.abandoned ??= new Set();
-    if (abandoned.size < limit) abandoned.add(move.tag);
-  }
+  for (const move of turn[movedFrom] ?? []) abandonMove(move, guards, limit);
+}
+
+export function abandonMove(move: Move, guards: ReadonlyMap<string, MoveProtection | null>, limit: number): void {
+  const guard = guards.get(move.source);
+  if (!guard || guard.token !== move.token) return;
+  guard.count--;
+  const abandoned = guard.abandoned ??= new Set();
+  if (abandoned.size < limit) abandoned.add(move.tag);
 }
 
 export function rememberLoadedMove(source: string, old: CapturedTurn, destination: MovingTurn, tag: string, token?: symbol): boolean {
@@ -138,7 +140,7 @@ function canRetireCopy(old: CapturedTurn, next: CapturedTurn): boolean {
   // An outbound capture can supersede its fallback. A split copies the
   // same payload, so it must retain the original input and completed data.
   const upgraded = old.payloadSource === "inbound-fallback" && next.payloadSource === "outbound";
-  return !lostRawInput(old, next) && (upgraded || covers(old, next));
+  return !lostRawInput(old, next) && (upgraded ? coversResponse(old, next) : covers(old, next));
 }
 
 export function splitCovered(source: string, originals: CapturedTurn[], destination: CapturedTurn[]): boolean {
@@ -189,7 +191,7 @@ export function settleMoves(
     for (let index = pending.length - 1; index >= 0; index--) {
       const move = pending[index]!;
       if (operation === "save") move.saved = true;
-      else if (!move.exact || !move.saved) continue;
+      else if (!move.saved) continue;
       if (retire(move, turn)) pending.splice(index, 1);
       else if (operation === "delete") return false;
     }
@@ -205,22 +207,30 @@ export class EvictedMoveReceipts {
   private count = 0;
   private overflow = false;
 
+  constructor(private readonly release: (move: Move) => void) {}
+
+  reset(): void {
+    this.pending.clear();
+    this.count = 0;
+    this.overflow = false;
+  }
+
   hold(id: string, turn: MovingTurn): void {
     if (!turn[movedFrom]) return;
     const stem = safeSessionStem(id);
     turn[movedFrom] = turn[movedFrom].filter(move => {
-      if (!move.exact || !move.saved) return true;
+      if (!move.saved) return true;
       const entries = this.pending.get(stem);
-      if (entries === null) return false;
+      if (entries === null) return true;
       if (!entries && this.pending.size >= 1024) {
         this.overflow = true;
-        return false;
+        return true;
       }
       if (this.count >= 1024 || move.source.length + move.id.length > 1024) {
         // Refuse a later ambiguous deletion rather than losing an obligation silently.
-        this.count -= entries?.size ?? 0;
+        this.forget(stem);
         this.pending.set(stem, null);
-        return false;
+        return true;
       }
       const kept = entries ?? new Set<Move>();
       if (!kept.has(move)) this.count++;
@@ -231,7 +241,8 @@ export class EvictedMoveReceipts {
   }
 
   // Forget a claim only after a successful explicit shrink of both encodings.
-  trackTrim(id: string) {
+  trackTrim(id: string, expired: MovingTurn[]) {
+    for (const turn of expired) this.hold(id, turn);
     const stem = safeSessionStem(id);
     const moves = this.pending.get(stem);
     if (!moves) return;
@@ -245,6 +256,7 @@ export class EvictedMoveReceipts {
       commit: () => {
         for (const move of moves) {
           if (removed.has(move.tag) && !retained.has(move.tag)) {
+            this.release(move);
             moves.delete(move);
             this.count--;
           }
@@ -276,7 +288,9 @@ export class EvictedMoveReceipts {
   }
 
   forget(stem: string): void {
-    this.count -= this.pending.get(stem)?.size ?? 0;
+    const moves = this.pending.get(stem);
+    if (moves) for (const move of moves) this.release(move);
+    this.count -= moves?.size ?? 0;
     this.pending.delete(stem);
   }
 }
@@ -366,6 +380,19 @@ export function hasSnapshotSlot(
 
 type MovingSession = { id: string; turns: MovingTurn[] };
 
+/** Consume the same victim during settings preflight and retention. Callers supply newest first. */
+export function takeOldestSession<T extends MovingSession & { lastActivityAt: number }>(
+  ordered: T[], removed?: ReadonlySet<string>, disabling = false,
+): T {
+  const idle = (s: T) => disabling || !s.turns.some(t => t.inFlight);
+  const index = Math.max(0, ordered.findLastIndex(idle));
+  const oldest = ordered[index]!.lastActivityAt;
+  // Follow an explicit disk trim when the host clock cannot distinguish two sessions.
+  const tied = removed?.size ? ordered.findLastIndex(s => s.lastActivityAt === oldest
+    && idle(s) && removed.has(safeSessionStem(s.id))) : -1;
+  return ordered.splice(tied >= 0 ? tied : index, 1)[0]!;
+}
+
 // Inspect persisted completion metadata even for hydrated sessions.
 // Hydration clears inFlight so a loaded turn cannot vouch for the file.
 export function automaticCountPolicy(
@@ -452,15 +479,17 @@ function sameRecord(a: CapturedTurn, b: Origin): boolean {
 // A retry can reuse an ID. A partial retry cannot authorize replacing an
 // already saved answer. Turn numbers and tree positions can change on repair.
 function covers(saved: CapturedTurn, current: CapturedTurn): boolean {
-  if (!sameRecord(saved, current) || saved.settingsFingerprint !== current.settingsFingerprint) return false;
-  for (const key of [
-    "rawBodyJson", "upstreamResponseId", "completedAt", "status", "durationMs", "firstOutputMs",
-  ] as const) {
+  return sameRecord(saved, current) && saved.settingsFingerprint === current.settingsFingerprint
+    && (saved.rawBodyJson === undefined || saved.rawBodyJson === current.rawBodyJson)
+    && Bun.deepEquals(saved.blocks, current.blocks) && coversResponse(saved, current);
+}
+
+function coversResponse(saved: CapturedTurn, current: CapturedTurn): boolean {
+  for (const key of ["upstreamResponseId", "completedAt", "status", "durationMs", "firstOutputMs"] as const) {
     if (saved[key] !== undefined && saved[key] !== current[key]) return false;
   }
   if (saved.responseCaptureOmitted && !current.responseCaptureOmitted && !current.responseBlocks?.length) return false;
-  return Bun.deepEquals(saved.blocks, current.blocks)
-    && (!saved.responseBlocks || Bun.deepEquals(saved.responseBlocks, current.responseBlocks))
+  return (!saved.responseBlocks || Bun.deepEquals(saved.responseBlocks, current.responseBlocks))
     && (!saved.usage || Bun.deepEquals(saved.usage, current.usage));
 }
 
@@ -541,7 +570,7 @@ function mergeSavedTurns(saved: CapturedTurn[], live: CapturedTurn[], source: st
   return { turns, survivors, complete, changed };
 }
 
-export type SavedEdit = "merge" | { move: Move; destination: CapturedTurn };
+export type SavedEdit = "merge" | { move: Move; destination: CapturedTurn; deleting?: boolean };
 
 /** Only an explicit limit reduction may expire records solely by disk order. */
 export function planSavedEdit(
@@ -562,8 +591,14 @@ export function planSavedEdit(
   if (edit !== "merge") {
     const matches = (t: CapturedTurn) => sameRecord(t, edit.move)
       && fingerprint(source, t) === edit.move.tag;
-    if (saved.some(t => matches(t) && lostRawInput(t, edit.destination))) return null;
-    if (edit.move.exact) {
+    // A move tag identifies the original, but does not include its answer or completion.
+    // A live retry may supersede an intermediate answer. Recovered copies need full coverage.
+    for (const turn of saved) {
+      if (!matches(turn)) continue;
+      if (edit.move.exact ? !canRetireCopy(turn, edit.destination) : lostRawInput(turn, edit.destination)) return null;
+      if (edit.deleting && !coversResponse(turn, edit.destination)) return null;
+    }
+    if (edit.move.exact || edit.deleting) {
       const turns = saved.filter(t => !matches(t));
       return {
         turns, changed: turns.length !== saved.length,

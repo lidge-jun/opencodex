@@ -65,7 +65,14 @@ export async function handleSessionInspectorRoutes(ctx: ManagementContext): Prom
     if (Object.keys(patch).length === 0) {
       return jsonResponse({ error: "provide at least one session-inspector setting" }, 400, req, config);
     }
-    return jsonResponse(updateSessionInspectorSettings(patch), 200, req, config);
+    try {
+      return jsonResponse(updateSessionInspectorSettings(patch), 200, req, config);
+    } catch (error) {
+      if (error instanceof SnapshotRemovalUnsupported) {
+        return jsonResponse({ error: "session_count_trim_unsupported" }, 501, req, config);
+      }
+      throw error;
+    }
   }
 
   if (url.pathname === "/api/session-inspector/sessions" && req.method === "GET") {

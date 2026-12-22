@@ -12,6 +12,7 @@ import {
   type CapturedTurn,
 } from "../../src/session-inspector";
 import * as removal from "../../src/session-inspector/snapshot-removal";
+import * as analyzer from "../../src/session-inspector/analyzer";
 import { handleSessionInspectorRoutes } from "../../src/server/management/session-inspector-routes";
 import type { ManagementContext } from "../../src/server/management/context";
 import { expandedRetainedBytes } from "../../src/session-inspector/retained-size";
@@ -1096,4 +1097,146 @@ test("a deferred move retries the legacy copy after the gzip copy has already be
   if (existsSync(legacy)) expect(JSON.parse(readFileSync(legacy, "utf8")).turns).toMatchObject([{ id: "keep" }]);
   capture("A", "later");
   expect(saved("A").session.turns.map(t => t.id)).toEqual(["keep", "later"]);
+});
+
+test("an unsupported count reduction keeps a protected loaded session and the original settings", async () => {
+  let now = 1_780_000_000_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => ++now);
+  try { populate(6); } finally { clock.mockRestore(); }
+  const envelope = saved("session-0");
+  envelope.session.turns[0]!.rawBodyJson = JSON.stringify({ input: "body".repeat(6_000) });
+  const bytes = gzipSync(JSON.stringify(envelope));
+  writeFileSync(file("session-0"), bytes);
+  resetSessionInspectorForTests();
+  setSessionInspectorMemoryLimitsForTests({ maxTurnBytes: 10_000 });
+  expect(getCapturedSessionTurn("session-0", "session-0")?.rawBodyJson).toBeUndefined();
+  const before = getSessionInspectorSettingsState();
+  expect(before.sessionCount).toBe(6);
+  const probe = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+  try {
+    const url = new URL("http://127.0.0.1:10101/api/session-inspector/settings");
+    const req = new Request(url, { method: "PUT", body: JSON.stringify({ maxSessions: 5, persistToDisk: false }) });
+    const response = await handleSessionInspectorRoutes({ url, req, config: { port: 10101, providers: {} } } as ManagementContext);
+    expect(response?.status).toBe(501);
+    expect(await response?.json()).toEqual({ error: "session_count_trim_unsupported" });
+    expect(getSessionInspectorSettingsState().settings).toEqual(before.settings);
+    expect(getCapturedSessionTurn("session-0", "session-0")?.id).toBe("session-0");
+    expect(readFileSync(file("session-0"))).toEqual(bytes);
+    resetSessionInspectorForTests();
+    expect(getSessionInspectorSettingsState().settings).toEqual(before.settings);
+  } finally { probe.mockRestore(); }
+});
+
+test("final tree repair cannot admit an oversized turn after three eviction passes", () => {
+  persist(false);
+  for (const id of ["first", "second", "third", "last"]) {
+    capture("tree", id, id === "first" ? "large".repeat(3_000) : id);
+    finish(id);
+  }
+  // Bound the test to one oversized root per pass. The last repair grows a survivor.
+  const place = analyzer.placeTurnInTree;
+  const repaired: string[] = [];
+  const probe = spyOn(analyzer, "placeTurnInTree").mockImplementation((prior, turn) => {
+    const result = place(prior, turn);
+    if (!prior.length && "id" in turn) {
+      repaired.push(String(turn.id));
+      result.tree.branchId = "root".repeat(4_000);
+    } else result.tree.branchId = "main"; // Do not propagate the synthetic growth to descendants.
+    return result;
+  });
+  try {
+    setSessionInspectorMemoryLimitsForTests({ maxTurnBytes: 10_000 });
+    capture("new", "candidate");
+    expect(repaired).toEqual(["second", "third", "last"]);
+    expect(getCapturedSessionTurn("new", "candidate")).toBeNull();
+    expect(getCapturedSessionTurn("tree", "first")?.id).toBe("first");
+    expect(getCapturedSessionTurn("tree", "last")?.tree.branchId.length).toBeLessThan(10_000);
+  } finally { probe.mockRestore(); }
+});
+
+for (const persistToDisk of [false, true]) {
+  test.skipIf(!removal.supportsSnapshotRemoval())(`a recovered move survives a live turn trim (persistence ${persistToDisk})`, () => {
+    capture("A", "moving", "original", true);
+    const parent = saved("A");
+    Reflect.deleteProperty(parent.session.turns[0]!, "rawBodyJson");
+    capture("B", "moving");
+    finish("moving");
+    for (let i = 0; i < 10; i++) capture("B", "later-" + i);
+    writeFileSync(file("A"), gzipSync(JSON.stringify(parent)));
+    resetSessionInspectorForTests();
+    expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+    expect(getCapturedSessionTurn("B", "moving")?.id).toBe("moving");
+    updateSessionInspectorSettings({ maxTurnsPerSession: 10, persistToDisk });
+    expect(getCapturedSessionTurn("B", "moving")).toBeNull();
+    expect(saved("B").session.turns.some(t => t.id === "moving")).toBe(!persistToDisk);
+    expect(deleteCapturedSession("B")).toBe(true);
+    expect(existsSync(file("B"))).toBe(false);
+    // An explicit durable trim already expired the destination's receipt.
+    expect(existsSync(file("A"))).toBe(persistToDisk);
+    if (!persistToDisk) {
+      resetSessionInspectorForTests();
+      expect(listCapturedSessions()).toHaveLength(0);
+    }
+  });
+}
+
+test.skipIf(!removal.supportsSnapshotRemoval())("a saved deferred move requires successful source cleanup before deletion", async () => {
+  capture("A", "moving", "fallback", true);
+  persist(false);
+  capture("B", "moving");
+  persist(true);
+  const unsupported = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+  try {
+    finish("moving");
+    expect(existsSync(file("A"))).toBe(true);
+    expect(saved("B").session.turns[0]?.status).toBe(200);
+    expect((await deleteRequest("B"))?.status).toBe(501);
+    expect(existsSync(file("B"))).toBe(true);
+  } finally { unsupported.mockRestore(); }
+  expect(deleteCapturedSession("B")).toBe(true);
+  resetSessionInspectorForTests();
+  expect(listCapturedSessions()).toHaveLength(0);
+});
+
+test("a recovered move rechecks response coverage before deleting the source", () => {
+  capture("A", "moving", "fallback", true);
+  const original = saved("A");
+  capture("B", "moving");
+  writeFileSync(file("A"), gzipSync(JSON.stringify(original)));
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+  original.session.turns[0]!.upstreamResponseId = "new-answer";
+  const enriched = gzipSync(JSON.stringify(original));
+  writeFileSync(file("A"), enriched);
+  expect(deleteCapturedSession("B")).toBe(false);
+  expect(readFileSync(file("A"))).toEqual(enriched);
+  expect(existsSync(file("B"))).toBe(true);
+});
+
+test("a startup split keeps an independently reduced parent intact across a child retry", () => {
+  mixedSource(["first", "second"], true);
+  const source = saved("earlier");
+  const raw = JSON.stringify({ input: "retained".repeat(3_000) });
+  source.session.turns[0]!.rawBodyJson = raw;
+  writeFileSync(file("earlier"), gzipSync(JSON.stringify(source)));
+  setSessionInspectorMemoryLimitsForTests({ maxTurnBytes: 10_000 });
+  const originalGzip = Bun.gzipSync;
+  const codec = spyOn(Bun, "gzipSync").mockImplementation((data, options) => {
+    if (JSON.parse(data.toString()).session?.subagentThreadId === "second") throw new Error("unavailable");
+    return originalGzip(data, options);
+  });
+  let children;
+  try { children = listCapturedSessions().filter(s => s.isSubagent); }
+  finally { codec.mockRestore(); }
+  const first = children.find(c => c.subagentThreadId === "first")!;
+  expect(getCapturedSessionTurn("earlier", "parent")?.rawBodyJson).toBeUndefined();
+  expect(existsSync(file(first.id))).toBe(true);
+  expect(saved("earlier").session.turns.map(t => t.id)).toEqual(["parent", "second"]);
+  saveChild("second");
+  expect(saved("earlier").session.turns.map(t => t.id)).toEqual(["parent"]);
+  expect(saved("earlier").session.turns[0]!.rawBodyJson).toBe(raw);
+  expect(deleteCapturedSession(first.id)).toBe(true);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionDetail(first.id)).toBeNull();
+  expect(getCapturedSessionTurn("earlier", "parent")?.rawBodyJson).toBe(raw);
 });

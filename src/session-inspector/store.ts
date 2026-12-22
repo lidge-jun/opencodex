@@ -36,10 +36,10 @@ import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, support
 import { parsePromptPayload } from "./parser";
 import { expandedRetainedBytes, memoryVictims, MEMORY_LIMIT_DEFAULTS } from "./retained-size";
 import {
-  abandonMoves, automaticCountPolicy, EvictedMoveReceipts, fingerprint, hasSnapshotSlot, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES,
-  movedFrom, newestSessionFiles, planSavedEdit, prepareSplit, reconcileLoadedCopies, rememberLoadedMove, safeSessionStem,
-  savedFilesPastLimit, savedRecord, savedTurnsCovered, settleMoves, snapshotBytes, snapshotStem, snapshotStorage, splitLoadedTurns,
-  type Move, type MoveProtection, type MovingTurn, type SavedEdit,
+  abandonMove, abandonMoves, automaticCountPolicy, EvictedMoveReceipts, fingerprint, hasSnapshotSlot, lostRawInput,
+  markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom, newestSessionFiles, planSavedEdit, prepareSplit, reconcileLoadedCopies,
+  rememberLoadedMove, safeSessionStem, savedFilesPastLimit, savedRecord, savedTurnsCovered, settleMoves, snapshotBytes,
+  snapshotStem, snapshotStorage, splitLoadedTurns, takeOldestSession, type Move, type MoveProtection, type MovingTurn, type SavedEdit,
 } from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
@@ -144,7 +144,8 @@ const turnSessionIndex = new Map<string, string>();
 // null protects independent memory loss. Each deferred move owns one release
 // within its source's generation. Removing a file invalidates every old release.
 const memoryDivergedDiskSessions = new Map<string, MoveProtection | null>();
-let evictedReceipts = new EvictedMoveReceipts();
+const evictedReceipts = new EvictedMoveReceipts(move =>
+  abandonMove(move, memoryDivergedDiskSessions, cachedSettings.maxTurnsPerSession));
 let sessionsLoaded = false;
 let retainedTurnBytes = new WeakMap<CapturedTurn, number>();
 let retainedSessionBytes = new WeakMap<StoredSession, number>();
@@ -451,10 +452,10 @@ function repairTurnNumbersAndTree(turns: CapturedTurn[]): boolean {
     }
   }
   let treeChanged = false;
-  for (let i = 0; i < turns.length; i++) {
-    const turn = turns[i]!;
-    const prior = turns.slice(0, i);
+  const prior: CapturedTurn[] = [];
+  for (const turn of turns) {
     const { tree, divergence } = placeTurnInTree(prior, turn);
+    prior.push(turn);
     if (
       turn.tree.parentTurnId !== tree.parentTurnId
       || turn.tree.branchId !== tree.branchId
@@ -555,11 +556,15 @@ function splitMixedSubagentSessionsOnLoad(): void {
   for (const id of adjusted) admission.memoryAdjusted.add(id);
   if (admission.admitted) applyMemoryPlan(admission);
   for (const [source, destinations] of moves) {
-    if (!memoryDivergedDiskSessions.has(source)) {
-      const independent = !admission.admitted || admission.memoryAdjusted.has(source);
-      memoryDivergedDiskSessions.set(source, independent ? null : prepareSplit(source, destinations, sessions));
+    if (!admission.admitted) {
+      memoryDivergedDiskSessions.set(source, null);
+      continue;
     }
-    if (!admission.admitted) continue;
+    // Give each admitted child its own cleanup claim even if the parent must remain protected.
+    const guard = prepareSplit(source, destinations, sessions);
+    if (!memoryDivergedDiskSessions.has(source)) {
+      memoryDivergedDiskSessions.set(source, admission.memoryAdjusted.has(source) ? null : guard);
+    }
     for (const id of destinations.keys()) {
       const target = sessions.get(id);
       if (target && !admission.memoryAdjusted.has(id)) persistSession(target, source);
@@ -576,7 +581,7 @@ function loadSettingsIfNeeded(): void {
   pendingByRequestId.clear();
   turnSessionIndex.clear();
   memoryDivergedDiskSessions.clear();
-  evictedReceipts = new EvictedMoveReceipts();
+  evictedReceipts.reset();
   newSnapshots.clear();
   resetMemoryAccountingCaches();
   sessionsLoaded = false;
@@ -735,8 +740,18 @@ export function getSessionInspectorSettingsState(): SessionInspectorSettingsStat
 export function updateSessionInspectorSettings(patch: Partial<SessionInspectorSettings>): SessionInspectorSettingsState {
   loadFromDiskIfNeeded();
   const previous = cachedSettings;
-  cachedSettings = normalizeSessionInspectorSettings(patch, cachedSettings);
-  if (!cachedSettings.enabled && !isSessionInspectorEnvForced()) {
+  const next = normalizeSessionInspectorSettings(patch, previous);
+  const disabling = !next.enabled && !isSessionInspectorEnvForced();
+  if (next.maxSessions < previous.maxSessions && sessions.size > next.maxSessions && !supportsSnapshotRemoval()) {
+    // A protected snapshot cannot use ordinary loaded-session unlink. Do not hide its only live handle.
+    const ordered = sessionsByActivity();
+    while (ordered.length > next.maxSessions) {
+      const { id } = takeOldestSession(ordered, undefined, disabling);
+      if (memoryDivergedDiskSessions.has(id) && hasSavedFiles(id)) throw new SnapshotRemovalUnsupported();
+    }
+  }
+  cachedSettings = next;
+  if (disabling) {
     for (const { sessionId, turnId } of pendingByRequestId.values()) {
       const turn = sessions.get(sessionId)?.turns.find(t => t.id === turnId);
       if (turn) turn.inFlight = false;
@@ -838,7 +853,8 @@ function editSavedTurns(id: string, budget: ReadBudget, edit?: SavedEdit): boole
     if (!snapshotDirectory(sessionsDir())) return false;
     const guard = memoryDivergedDiskSessions.get(id);
     const retired = new Set(guard?.abandoned);
-    const trim = edit ? undefined : evictedReceipts.trackTrim(id);
+    const trim = edit || !hasSavedFiles(id) ? undefined
+      : evictedReceipts.trackTrim(id, live.slice(0, -cachedSettings.maxTurnsPerSession));
     let reconciled = true;
     for (const path of [sessionGzPath(id), legacySessionJsonPath(id)]) {
       if (!existsSync(path)) continue;
@@ -941,10 +957,7 @@ function persistSession(session: StoredSession, source?: string): boolean {
             name => deserializeSession(readSnapshot(join(dir, name), probes)))) return false;
         }
         atomicWriteGzipJson(gzPath, compressed);
-        if (fresh) {
-          evictedReceipts.forget(safeSessionStem(session.id));
-          newSnapshots.add(safeSessionStem(session.id));
-        }
+        if (fresh) newSnapshots.add(safeSessionStem(session.id));
         break;
       }
       if (trimSessionRawBodies(session, 0)) continue;
@@ -958,6 +971,7 @@ function persistSession(session: StoredSession, source?: string): boolean {
     if (existsSync(legacyPath)) {
       try { unlinkSync(legacyPath); } catch { /* ignore */ }
     }
+    if (!existsSync(legacyPath)) evictedReceipts.forget(safeSessionStem(session.id));
     const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
     settleMoves(session.turns, "save", (move, destination) =>
       editSavedTurns(move.source, budget, { move, destination }));
@@ -988,7 +1002,11 @@ function trimTurns(session: StoredSession, keep: number): void {
   const dropped = session.turns.splice(0, session.turns.length - keep);
   retainedSessionBytes.delete(session);
   const removed = new Set(dropped.map(t => t.id));
-  for (const turn of dropped) forgetTurn(turn);
+  const retained = hasSavedFiles(session.id);
+  for (const turn of dropped) {
+    if (retained) evictedReceipts.hold(session.id, turn);
+    forgetTurn(turn);
+  }
   for (const turn of session.turns) {
     if (turn.tree.parentTurnId && removed.has(turn.tree.parentTurnId)) {
       const root = placeTurnInTree([], turn);
@@ -1137,7 +1155,8 @@ function planMemoryAdmission(
     }
     repairDirty();
     return [...virtual.values()].every(session =>
-      retainedSessionSize(session, memoryLimits.maxSessionBytes) <= memoryLimits.maxSessionBytes);
+      retainedSessionSize(session, memoryLimits.maxSessionBytes) <= memoryLimits.maxSessionBytes
+      && session.turns.every(turn => retainedTurnSize(turn, memoryLimits.maxTurnBytes) <= memoryLimits.maxTurnBytes));
   };
 
   if (!settleSessionLimits()) return { admitted: false, drafts, evicted, memoryAdjusted };
@@ -1174,7 +1193,7 @@ function planMemoryAdmission(
 
 function applyMemoryPlan(plan: MemoryAdmissionPlan): void {
   for (const { id, turn } of plan.discarded ?? []) {
-    evictedReceipts.hold(id, turn);
+    if (hasSavedFiles(id)) evictedReceipts.hold(id, turn);
     abandonMoves(turn, memoryDivergedDiskSessions, cachedSettings.maxTurnsPerSession);
   }
   for (const id of plan.memoryAdjusted) {
@@ -1223,10 +1242,14 @@ function settleSavedCount(): Set<string> | undefined {
   finally { newSnapshots.clear(); }
 }
 
+function sessionsByActivity(): StoredSession[] {
+  return [...sessions.values()].sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+}
+
 function enforceRetention(removed?: ReadonlySet<string>): void {
   removed ??= settleSavedCount();
   const skipped = (id: string) => removed?.has(safeSessionStem(id)) || memoryDivergedDiskSessions.has(id);
-  const ordered = [...sessions.values()].sort((a, b) => b.lastActivityAt - a.lastActivityAt);
+  const ordered = sessionsByActivity();
   // Tier 1: enforce maxTurnsPerSession and keep rawBodyJson only on the latest few turns.
   for (const session of ordered) {
     let dirty = false;
@@ -1242,19 +1265,7 @@ function enforceRetention(removed?: ReadonlySet<string>): void {
 
   // Tier 2: enforce maxSessions (preferring to evict non-inFlight oldest sessions first).
   while (ordered.length > cachedSettings.maxSessions) {
-    let evictIdx = ordered.length - 1;
-    while (evictIdx > 0 && ordered[evictIdx]!.turns.some(t => t.inFlight)) {
-      evictIdx--;
-    }
-    // On an activity tie, follow the disk trim so a saved session keeps its live owner.
-    if (removed?.size) {
-      const oldest = ordered[evictIdx]!.lastActivityAt;
-      const matched = ordered.findLastIndex(s => s.lastActivityAt === oldest
-        && !s.turns.some(t => t.inFlight) && removed.has(safeSessionStem(s.id)));
-      if (matched >= 0) evictIdx = matched;
-    }
-    const [evicted] = ordered.splice(evictIdx, 1);
-    if (!evicted) break;
+    const evicted = takeOldestSession(ordered, removed);
     discardSession(evicted, !supportsSnapshotRemoval() && !memoryDivergedDiskSessions.has(evicted.id));
   }
 
@@ -1313,12 +1324,7 @@ function enforceRetention(removed?: ReadonlySet<string>): void {
 
     // 3d: last resort — evict oldest non-inFlight sessions until within maxDiskMb.
     while (totalBytes > maxBytes && ordered.length > 1) {
-      let evictIdx = ordered.length - 1;
-      while (evictIdx > 0 && ordered[evictIdx]!.turns.some(t => t.inFlight)) {
-        evictIdx--;
-      }
-      const [evicted] = ordered.splice(evictIdx, 1);
-      if (!evicted) break;
+      const evicted = takeOldestSession(ordered);
       // A failed removal cannot free space by dropping its newer in-memory view.
       if (skipped(evicted.id)) continue;
       const size = measureSessionDiskBytes(evicted.id);
@@ -1920,7 +1926,7 @@ export function deleteCapturedSession(sessionId: string): boolean {
   loadFromDiskIfNeeded();
   const session = sessions.get(sessionId);
   const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
-  const retire = (move: Move, destination: CapturedTurn) => editSavedTurns(move.source, budget, { move, destination });
+  const retire = (move: Move, destination: CapturedTurn) => editSavedTurns(move.source, budget, { move, destination, deleting: true });
   if (hasSavedFiles(sessionId) && !evictedReceipts.settle(sessionId, () => {
     if (!supportsSnapshotRemoval() || !snapshotDirectory(sessionsDir())) return null;
     const gz = sessionGzPath(sessionId);
@@ -1971,7 +1977,7 @@ export function clearCapturedSessions(beforeRemove?: (path: string) => void): nu
   newSnapshots.clear();
   resetMemoryAccountingCaches();
   if (!clearStoredSnapshots(stems, beforeRemove)) throw new Error("Could not clear all snapshots");
-  evictedReceipts = new EvictedMoveReceipts();
+  evictedReceipts.reset();
   return stems.size;
 }
 
@@ -1982,7 +1988,7 @@ export function resetSessionInspectorForTests(): void {
   pendingByRequestId.clear();
   turnSessionIndex.clear();
   memoryDivergedDiskSessions.clear();
-  evictedReceipts = new EvictedMoveReceipts();
+  evictedReceipts.reset();
   newSnapshots.clear();
   sessionsLoaded = false;
   cachedSettings = { ...DEFAULT_SESSION_INSPECTOR_SETTINGS };
