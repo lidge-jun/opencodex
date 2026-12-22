@@ -97,9 +97,12 @@ All values above are invented for the example. `gpt-6.4` has no price row on pur
 
 ### Field rules
 
-- Fields are optional except `vendor`, `id`, `source` and `verifiedAt`. A missing field means the next authority answers.
+- In a model row, only `vendor`, `id`, `source` and `verifiedAt` are required. A missing field means the next authority answers. A default reasoning level may come without a list of levels. The client uses it only if the levels it ends up with include it.
+- A price row is complete or it is ignored. It needs all four rates and `effectiveFrom`. Input and output cannot both be zero, because the cost code already reads that as no price.
 - `source` is one of `vendor-docs`, `vendor-api`, `vendor-announcement` or `measured`. The source link lives in the repository's authoring file and is removed when the feed is built, because the feed carries no URLs.
-- `aliases` lists exact extra spellings, such as a dated id. The client never guesses that a dated id equals its base model.
+- `aliases` lists extra spellings, such as a dated id. The client never guesses that a dated id equals its base model.
+- Ids are compared the way existing lookups compare them, ignoring upper and lower case and treating `.` and `-` as equal. Two rows that differ only in that way claim the same model.
+- The payload is compact JSON exactly as the builder writes it. The client writes the parsed value out again and refuses the file if the text differs. This rules out repeated keys, which JSON parsers silently resolve.
 - `successorOf` is information only. The drafting command uses it to prefill a row. The client never follows a chain of successors.
 - The format has no field for a URL, header, credential, code or prompt text. An unknown field makes the client ignore that row.
 
@@ -111,7 +114,7 @@ All values above are invented for the example. `gpt-6.4` has no price row on pur
 | An unknown field, rule name or rule value in a row | Ignores that row and uses the rest |
 | An unknown `schema` version | Refuses the file and keeps its last good copy |
 
-Ignored lists and rows are counted in the status output. The size limits apply to the whole payload, so an unknown list cannot be used to get around them. This behavior ships in step 1, because later lists such as offers depend on it.
+Ignored lists and rows are counted in the status output. An unknown list has no row limit of its own, because the 1 MiB limit on the whole payload already bounds it. This behavior ships in step 1, because later lists such as offers depend on it.
 
 ### Request rules
 
@@ -143,7 +146,7 @@ The first source that has an answer wins. Each field is decided separately.
 1. **Live limits do not simply win today.** `clampObservedModelLimits` takes the lower of the live and built-in limit. Built-in OpenAI models ignore live limits completely, because the live row for GPT-6.1 Sol says 272,000 while OpenAI's published default is 500,000. Letting live values win everywhere would undo that correction. The proposal is to keep both behaviors and let the feed replace the built-in number inside them. The feed can then correct a built-in limit, but it cannot raise a limit above what a provider reports for an account.
 2. **One vendor price cannot override every provider.** Built-in prices are stored per provider, and a reseller, Cursor or a subscription plan can charge differently from the vendor. A feed price therefore applies directly only to the vendor's own provider. For other providers it is used where the vendor's built-in price is used today, after their own price and before models.dev.
 3. **An app update can be newer than the feed.** If the feed always won, an old feed row would hide a price corrected in a later release. The later `verifiedAt` wins, and the feed wins a tie.
-4. **Costs are calculated when they are displayed.** A changed price would rewrite the cost of past usage. `effectiveFrom` keeps earlier requests on the earlier price. The price lookup is cached by provider and model only, so this needs the request time in that lookup.
+4. **Costs are calculated when they are displayed.** A changed price would rewrite the cost of past usage. The feed therefore keeps the full price history. A price change adds a row with a new `effectiveFrom`, and the validator refuses a feed that removes or edits an older price row without a stated correction. A request uses the latest row that was in effect when it was made. A request older than every feed row uses the built-in price. The price lookup is cached by provider and model only, so this needs the request time in that lookup.
 5. **Long-context and Fast surcharges stay in the app.** A feed price replaces only the base price. A new model with its own surcharge is underestimated until the format gains a field for it.
 6. **Providers that refuse online prices** (`skipOnlineCatalog`) also ignore feed prices.
 
@@ -152,8 +155,8 @@ Two limits come from Codex itself. A native GPT model needs a base prompt in its
 ## Client behavior
 
 - **Reading.** Request code reads an in-memory snapshot synchronously. It never waits for a download or a file. `src/router.ts`, `src/server/lifecycle.ts` and `src/server/responses/core.ts` must not import the downloader. The import graph test gains that rule.
-- **Storage.** The last good envelope is kept in the OpenCodex home and verified again when it is loaded.
-- **Refresh.** It runs with the existing catalog refresh, at most once an hour, and uses `If-None-Match`. A failure keeps the last good copy and is recorded.
+- **Storage.** The last good envelope is kept in the OpenCodex home and verified again when it is loaded. The highest accepted revision is stored next to it and survives turning the feed off. If both files are lost, the minimum revision built into the app applies.
+- **Refresh.** It runs with the existing catalog refresh, at most once an hour, and uses `If-None-Match` only while a verified copy is in memory. An unexpected "not modified" answer counts as a failure. A failure keeps the last good copy and is recorded.
 - **Installs that do not manage Codex.** The refresh currently stops early for them. The feed and OpenCodex's own model list are refreshed before that point. `CODEX_HOME` is still written only with opt-in.
 - **Linked machines.** A child asks only its Home, through a read-only route that returns the same envelope. The child verifies the signature itself, so a Home cannot alter the feed. If the Home is too old to have the route, the child keeps what it has.
 - **Hand-picked lists.** The feed never changes `selectedModels` or `disabledModels`. The `admit` policy remains the opt-in.
@@ -208,7 +211,7 @@ The group of each provider follows the comments in the registry. Before publishi
 | Another signed file passed off as a feed | The signed comment must name the feed schema and the same revision |
 | Old feed replayed | The revision can only rise. The same revision with different bytes is refused. The app also carries a minimum revision for new installs |
 | Server withholds updates | Cannot be prevented by a signature. The stale state makes it visible |
-| Oversized or hostile file | 1 MiB payload, 2,000 rows per list, 128 characters per id, 16 aliases per row, fixed number ranges, strict UTF-8 |
+| Oversized or hostile file | 1 MiB payload, 2,000 rows per known list, 128 characters per id, 16 aliases per row, fixed number ranges, strict UTF-8 |
 | Two rows claim the same model | Both rows are ignored for that model |
 | Mistaken or malicious signed data | Worst case is a wrong price, limit or request shape. The format cannot change a destination, credential, prompt or saved model selection |
 | Mistaken or malicious offer | Worst case is an extra model id shown under a built-in provider. A request for it goes to the provider and account the user already set up, and could cost more than expected if the user picks it. Destination matching, the 50 id limit and `newModelPolicy` apply |
