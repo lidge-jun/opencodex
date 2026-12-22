@@ -80,10 +80,14 @@ export {
   buildJevRouteQuestion,
   buildJevState,
   JEV_API_URL,
+  JEV_COST_INSTRUCTION,
   JEV_MODEL,
   JEV_PROVIDER_ID,
+  jevCostClause,
   jevDecisionBackendFor,
   jevDecisionTimeoutMs,
+  jevModelProfiles,
+  jevResolvedModelProfile,
   jevRouteOptions,
   parseJevDecision,
   resolveJevDecision,
@@ -107,3 +111,4 @@ export {
   type JevModelInvokeResult,
 } from "./jev-model-backend";
 export { resolveJevComboDecision, type ResolveJevComboDecisionOptions } from "./jev-dispatch";
+export { assertComboCodexAccountBinding } from "./target-provider";
