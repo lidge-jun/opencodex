@@ -28,6 +28,8 @@ including the write in progress. A row without sends or usage may bring the
 shared queue up to 8 MiB or 3,584 entries. This leaves space for accounting
 rows during a burst of local refusals. Accounting rows can still exhaust
 the queue. A separate slot holds a warning when records are dropped.
+The native ledger writes its own gap markers. Custom `spawn_with_sink`
+callbacks receive only caller records and should check `failures()` for drops.
 
 ## Recovering append capacity
 

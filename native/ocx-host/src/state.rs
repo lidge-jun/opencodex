@@ -277,14 +277,19 @@ impl UsageLogWriter {
         })
     }
 
+    /// An opaque sink receives only admitted caller records. Inspect failures()
+    /// for drops. Only the native ledger owns the gap-marker format.
     pub fn spawn_with_sink<F>(mut sink: F) -> Self
     where
         F: FnMut(&str, &str) -> Result<(), String> + Send + 'static,
     {
-        Self::spawn_with_typed_sink(move |id, line, _| sink(id, line))
+        Self::spawn_with_typed_sink(move |id, line, kind| match kind {
+            UsageKind::Gap => Ok(()),
+            _ => sink(id, line),
+        })
     }
 
-    fn spawn_with_typed_sink<F>(mut sink: F) -> Self
+    pub(crate) fn spawn_with_typed_sink<F>(mut sink: F) -> Self
     where
         F: FnMut(&str, &str, UsageKind) -> Result<(), String> + Send + 'static,
     {

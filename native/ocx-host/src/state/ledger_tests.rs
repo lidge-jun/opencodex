@@ -376,6 +376,33 @@ fn zero_send_refusals_leave_space_for_sends_and_usage() {
 }
 
 #[test]
+fn opaque_sink_gets_only_caller_lines_even_after_refusal_and_failure() {
+    let (send, received) = mpsc::channel();
+    let writer = UsageLogWriter::spawn_with_sink(move |id, line| {
+        send.send((id.to_owned(), line.to_owned())).unwrap();
+        if id == "failed" {
+            return Err("sink failed".into());
+        }
+        Ok(())
+    });
+    writer.enqueue_line("too big".into(), "a".repeat(MAX_RELOAD_LINE_BYTES + 1));
+    writer.enqueue_line("failed".into(), "one".into());
+    // Neither an ID nor a payload with the same spelling is an internal marker.
+    writer.enqueue_line("gap".into(), PERSISTENCE_GAP.into());
+    writer.enqueue_line("last".into(), "two".into());
+    assert!(writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(writer.failures(), 2);
+    assert_eq!(
+        received.try_iter().collect::<Vec<_>>(),
+        [
+            ("failed".to_string(), "one".to_string()),
+            ("gap".to_string(), PERSISTENCE_GAP.to_string()),
+            ("last".to_string(), "two".to_string()),
+        ]
+    );
+}
+
+#[test]
 fn existing_history_over_the_append_limit_keeps_serving_live_usage() {
     let ledger = TestLedger::new();
     let previous = super::tests::row("saved");

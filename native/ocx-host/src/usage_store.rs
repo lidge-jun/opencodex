@@ -501,7 +501,7 @@ mod tests {
 
         let calls = Arc::new(Mutex::new(Vec::new()));
         let observed = Arc::clone(&calls);
-        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |_, line| {
+        let writer = crate::state::UsageLogWriter::spawn_with_typed_sink(move |_, line, _| {
             let mut seen = observed.lock().unwrap();
             seen.push(line.to_owned());
             if seen.len() == 1 {
@@ -538,7 +538,7 @@ mod tests {
 
         let calls = Arc::new(Mutex::new(Vec::new()));
         let seen = Arc::clone(&calls);
-        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |_, line| {
+        let writer = crate::state::UsageLogWriter::spawn_with_typed_sink(move |_, line, _| {
             let mut events = seen.lock().unwrap();
             events.push(line.to_owned());
             if events.len() <= 2 {
@@ -580,7 +580,7 @@ mod tests {
         use std::time::Duration;
 
         let (sent, seen) = mpsc::channel();
-        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |id, _| {
+        let writer = crate::state::UsageLogWriter::spawn_with_typed_sink(move |id, _, _| {
             sent.send(id.to_owned()).unwrap();
             if id == "lost" {
                 return Err("append failed".to_owned());
@@ -603,7 +603,7 @@ mod tests {
 
         let (sent, seen) = mpsc::channel();
         let mut attempts = 0;
-        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |_, line| {
+        let writer = crate::state::UsageLogWriter::spawn_with_typed_sink(move |_, line, _| {
             sent.send(line.to_owned()).unwrap();
             attempts += 1;
             if attempts <= 2 {
@@ -628,7 +628,7 @@ mod tests {
         use std::time::Duration;
 
         let (sent, seen) = mpsc::channel();
-        let writer = crate::state::UsageLogWriter::spawn_with_sink(move |id, _| {
+        let writer = crate::state::UsageLogWriter::spawn_with_typed_sink(move |id, _, _| {
             sent.send(id.to_owned()).unwrap();
             Err("unwritable ledger".to_owned())
         });
