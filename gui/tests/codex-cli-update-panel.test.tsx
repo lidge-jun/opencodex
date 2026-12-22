@@ -213,22 +213,39 @@ test("a permission check that took too long invites another try only when nothin
   }
 });
 
+test("an update that ends with one of these reasons says the same, and shows the command only where it helps", async () => {
+  for (const [reason, shown, command] of [["target_unresolved", "close Codex first", true], ["node_unsupported", "close Codex first", true],
+    ["node_not_trusted", "Codex was not updated", false], ["target_unverified", "Do not install it by hand", false]] as const) {
+    serve((url) => url.endsWith("/plan") ? Response.json(plan())
+      : Response.json({ job: job({ status: "refused", ownerState: "finished", outcome: "refused", reason }) }, { status: 202 }));
+    const host = await mount();
+    await click(button(host, "Check for update"));
+    expect(host.textContent).toContain("npm install -g");
+    await click(checkbox(host));
+    await click(button(host, "Update Codex CLI"));
+    expect(host.textContent).toContain(shown);
+    expect(host.textContent?.includes("npm install -g")).toBe(command);
+    await act(async () => { root!.unmount(); });
+    root = undefined;
+  }
+});
+
 test("an old Node.js is named with the way to update by hand, and no update is offered", async () => {
   const path = "C:\\Program Files\\nodejs\\node.exe";
   serve(() => Response.json(plan({ applicable: false, refusal: "node_unsupported", planId: null, targetVersion: null,
     command: ["npm", "install", "-g", "@openai/codex@latest"], node: { version: "v22.14.0", path } })));
   const host = await mount();
   await click(button(host, "Check for update"));
-  for (const text of ["v22.14.0", path, "npm install -g @openai/codex@latest", "too old for this update"]) expect(host.textContent).toContain(text);
+  for (const text of ["v22.14.0", path, "npm install -g @openai/codex@latest", "too old for this update", "close Codex first"]) expect(host.textContent).toContain(text);
   expect(button(host, "Update Codex CLI")).toBeUndefined();
 });
 
 test("a Node.js that is not started and an entry that is not verified each say what to do", async () => {
   const path = "~\\nvm\\node.exe", command = ["npm", "install", "-g", "@openai/codex@latest"];
   for (const [refusal, extra, shown, hidden] of [
-    ["node_not_trusted", { command, node: { version: null, path, refusedPath: "~" } }, [path, "another account", "npm install -g"], "Unknown · "],
+    ["node_not_trusted", { command: null, node: { version: null, path, refusedPath: "~" } }, [path, "another account", "only you and administrators can change"], "install command"],
     ["target_unverified", { command: null }, ["Do not install it by hand"], "npm install -g"],
-    ["target_unresolved", { command }, ["network and proxy", "npm install -g"], "npm registry."],
+    ["target_unresolved", { command }, ["network and proxy", "npm install -g", "close Codex first"], "npm registry."],
   ] as const) {
     serve(() => Response.json(plan({ applicable: false, refusal, planId: null, targetVersion: null, ...extra })));
     const host = await mount();

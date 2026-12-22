@@ -93,9 +93,9 @@ function installSummary(report: CodexCliInstallReport): string[] {
 }
 
 const REFUSAL_HELP: Partial<Record<CodexCliUpdateRefusal, string>> = {
-  node_unsupported: "this Node.js is too old for the update. Update it to 22.15, 23.5 or newer, or run the command below yourself.",
-  node_not_trusted: "OpenCodex does not start this Node.js, because it cannot rule out that another account changes its files. You can run the command below yourself.",
-  target_unresolved: "the latest version could not be read. Try again. If it stays like this, check your network and proxy, or run the command below yourself.",
+  node_unsupported: "this Node.js is too old for the update. Update it to 22.15, 23.5 or newer. Or close Codex first, then run the command below yourself.",
+  node_not_trusted: "OpenCodex does not start this Node.js, because it cannot rule out that another account changes its files. Codex was not updated. Use a Node.js in a folder that only you and administrators can change, then check again.",
+  target_unresolved: "the latest version could not be read. Try again. If it stays like this, check your network and proxy. Or close Codex first, then run the command below yourself.",
   target_unverified: "the registry entry of the latest version could not be verified. Do not install it by hand. If it stays like this, please report it.",
 };
 

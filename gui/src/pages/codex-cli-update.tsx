@@ -44,6 +44,8 @@ const REFUSAL: Record<string, TKey> = {
 };
 /** Reasons of a job that also say what to do. */
 const REASON_WITH_ADVICE = new Set(["target_unresolved", "target_unverified", "node_unsupported", "node_not_trusted"]);
+/** The install command of the check that came before does not help after these, so it is no longer shown. */
+const REASON_WITHOUT_COMMAND = new Set(["target_unverified", "node_not_trusted"]);
 const JOB_STATUS: Record<CodexCliUpdateJobView["status"], TKey> = {
   queued: "codexCliUpdate.jobQueued",
   running: "codexCliUpdate.jobRunning",
@@ -200,7 +202,7 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
           <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldSession")}</dt><dd>{sessionLabel(plan, t)}</dd></div>
           {plan.location && <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldLocation")}</dt><dd><code style={{ overflowWrap: "anywhere" }}>{plan.location}</code></dd></div>}
           {plan.node && <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldNode")}</dt><dd><code style={{ overflowWrap: "anywhere" }}>{plan.node.version ? plan.node.version + " · " : ""}{plan.node.path}</code></dd></div>}
-          {plan.command && <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldCommand")}</dt><dd><code style={{ overflowWrap: "anywhere" }}>{plan.command.join(" ")}</code></dd></div>}
+          {plan.command && !REASON_WITHOUT_COMMAND.has(job?.reason ?? "") && <div className="acc-desktop__stat"><dt>{t("codexCliUpdate.fieldCommand")}</dt><dd><code style={{ overflowWrap: "anywhere" }}>{plan.command.join(" ")}</code></dd></div>}
         </dl>
       )}
       {plan && plan.refusal && (

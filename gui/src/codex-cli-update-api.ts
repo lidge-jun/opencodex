@@ -19,6 +19,7 @@ export interface CodexCliUpdatePlanView {
   targetVersion: string | null;
   location: string | null;
   session: { state: CodexCliSessionState; matches: number | null };
+  /** The install command. With a refusal only for node_unsupported and target_unresolved. */
   command: readonly string[] | null;
   /** The Node.js that is too old or not started. Only with the refusals node_unsupported and node_not_trusted. */
   node: { version: string | null; path: string } | null;

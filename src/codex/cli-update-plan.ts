@@ -121,7 +121,7 @@ export interface CodexCliUpdatePlan {
    * re-observe before it can rely on the same bytes.
    */
   readonly installContentDigest: string | null;
-  /** With a refusal, the way to update by hand where that is safe. Otherwise the indicative install argv for the operator to read; the apply phase this plan precedes verifies a packed tarball against the bound sha512 rather than trusting a moving spec. */
+  /** With a refusal, the way to update by hand: only for node_unsupported and target_unresolved, and only with Codex closed. Otherwise the indicative install argv for the operator to read; the apply phase this plan precedes verifies a packed tarball against the bound sha512 rather than trusting a moving spec. */
   readonly command: readonly string[] | null;
   /** Only with the refusals node_unsupported and node_not_trusted. */
   readonly node?: CodexCliUpdateNode;
@@ -649,7 +649,7 @@ function refusedPlan(
   channel: CodexCliUpdateChannel,
   target: CodexCliUpdateTarget | null,
   session: CodexCliUpdateSession,
-  byHand: { readonly node?: CodexCliUpdateNode } | null = null,
+  help: { readonly node?: CodexCliUpdateNode; readonly command: boolean } = { command: false },
 ): CodexCliUpdatePlan {
   return Object.freeze({
     schemaVersion: CODEX_CLI_UPDATE_SCHEMA_VERSION,
@@ -667,8 +667,8 @@ function refusedPlan(
     targetIntegrity: target?.kind === "resolved" ? target.integrity : null,
     session,
     installContentDigest: report.installContentDigest,
-    command: byHand ? codexCliUpdateCommand(channel) : null,
-    ...(byHand?.node ? { node: byHand.node } : {}),
+    command: help.command ? codexCliUpdateCommand(channel) : null,
+    ...(help.node ? { node: help.node } : {}),
   });
 }
 
@@ -739,16 +739,17 @@ async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdateP
       ?? Object.freeze({ kind: "unresolved" as const, reason: "Windows toolchain identity changed" })
     : await resolveTarget(channel);
   if (target.kind !== "resolved") {
-    if (target.node) return refusedPlan("node_unsupported", report, channel, target, NOT_EVALUATED, { node: target.node });
+    if (target.node) return refusedPlan("node_unsupported", report, channel, target, NOT_EVALUATED, { node: target.node, command: true });
     if (windowsEvidence && refusedPath) {
       const shown = (path: string) => shownNodePath(path, deps.inspectionDeps?.env);
+      // No command: in the shell of the user it would start the same Node.js that is refused here.
       return refusedPlan("node_not_trusted", report, channel, target, NOT_EVALUATED,
-        { node: Object.freeze({ version: null, path: shown(windowsEvidence.node), refusedPath: shown(refusedPath) }) });
+        { command: false, node: Object.freeze({ version: null, path: shown(windowsEvidence.node), refusedPath: shown(refusedPath) }) });
     }
     // No command here: what was not accepted must not be installed by hand instead.
     if (target.unverified) return refusedPlan("target_unverified", report, channel, target, NOT_EVALUATED);
     const refusal = orTimeout("target_unresolved");
-    return refusedPlan(refusal, report, channel, target, NOT_EVALUATED, refusal === "target_unresolved" ? {} : null);
+    return refusedPlan(refusal, report, channel, target, NOT_EVALUATED, { command: refusal === "target_unresolved" });
   }
   // Raw equality is not the gate: a resolved target must advance the installed
   // version by semver precedence. Equal versions are already current and lower

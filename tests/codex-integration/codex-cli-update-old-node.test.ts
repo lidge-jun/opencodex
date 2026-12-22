@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { handleCodexCliUpdateCommand } from "../../src/cli/codex-cli-update";
 import { createCodexCliUpdatePlan, resolveCodexCliUpdateArtifactTarget, spawnCodexCliUpdateMetadata, type CodexCliUpdateSpawn } from "../../src/codex/cli-update-plan";
+import * as provenance from "../../src/codex/cli-windows-plan-provenance";
 import { startWindowsCliChild } from "../../src/codex/windows-cli-child";
 import { npmNodeUnsupported, windowsNpmExecutionArgs } from "../../src/codex/windows-npm-execution";
 import { createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS } from "../helpers/codex-cli-windows-apply-fixture";
@@ -79,8 +80,8 @@ test("the path of that Node does not show the name of the user", async () => {
 
 const at = { version: "v22.14.0", path: "C:\\Program Files\\nodejs\\node.exe" };
 for (const [name, target, refusal, command, help] of [
-  ["an old Node", { node: at }, "node_unsupported", manual, "too old for the update"],
-  ["no answer of the registry", {}, "target_unresolved", manual, "check your network and proxy"],
+  ["an old Node", { node: at }, "node_unsupported", manual, "close Codex first"],
+  ["no answer of the registry", {}, "target_unresolved", manual, "close Codex first"],
   ["an entry without a valid checksum", { unverified: true }, "target_unverified", null, "Do not install it by hand"],
 ] as const) test("a plan with " + name + " says so, with the way to update by hand only where that is safe", async () => {
   const planDeps = { platform: "linux" as const,
@@ -98,6 +99,23 @@ for (const [name, target, refusal, command, help] of [
   expect(text).not.toContain("indicative");
 });
 
+test("a plan for a Node that is not started has no command, because it would start the same Node", async () => {
+  const mocks = [spyOn(provenance, "windowsCodexCliPlanEvidence").mockReturnValue({ node: at.path } as never),
+    spyOn(provenance, "withWindowsCodexCliPlanToolchain").mockImplementation(async (_report, _run, refused) => { refused?.("C:\\Program Files\\nodejs"); return null; })];
+  let plan: Awaited<ReturnType<typeof createCodexCliUpdatePlan>>;
+  try {
+    plan = await createCodexCliUpdatePlan({ platform: "win32", resolveTarget: () => { throw new Error("must not start"); },
+      inspect: async () => ({ schemaVersion: 1, managed: true, reason: "managed_npm_global", provenance: "npm-global", packageVersion: "1.0.0",
+        versionEvidence: { kind: "package-manifest" }, installContentDigest: "a".repeat(64), location: "codex", shim: { status: "none" } }) as never });
+  } finally { for (const mock of mocks) mock.mockRestore(); }
+  expect(plan).toMatchObject({ applicable: false, planId: null, refusal: "node_not_trusted", command: null,
+    node: { version: null, path: at.path, refusedPath: "C:\\Program Files\\nodejs" } });
+  const lines: string[] = [], log = spyOn(console, "log").mockImplementation((...args) => { lines.push(args.join(" ")); });
+  try { await handleCodexCliUpdateCommand(["plan"], { createPlan: async () => plan }); } finally { log.mockRestore(); }
+  for (const text of ["not-accepted: C:\\Program Files\\nodejs", "Codex was not updated", "only you and administrators can change"]) expect(lines.join("\n")).toContain(text);
+  expect(lines.join("\n")).not.toMatch(/npm install|command/);
+});
+
 native("a Node that others may change or that a link leads to is not started, and the plan names it", async () => {
   for (const [what, change] of [
     ["permissions", (folder: string) => Bun.spawnSync(["icacls", folder, "/grant", "*S-1-1-0:(OI)(CI)M"])],
@@ -111,7 +129,7 @@ native("a Node that others may change or that a link leads to is not started, an
     expect(started).toBe(1);
     change(folder);
     const refused = await plan();
-    expect(refused, what).toMatchObject({ applicable: false, refusal: "node_not_trusted", command: manual, node: { version: null } });
+    expect(refused, what).toMatchObject({ applicable: false, refusal: "node_not_trusted", command: null, node: { version: null } });
     expect(refused.node!.path.toLowerCase().endsWith("node.exe")).toBe(true);
     expect(refused.node!.refusedPath, what).toEndWith({ permissions: basename(folder), "a second name": "package.json",
       "a link further up": [basename(dirname(folder)), "node_modules"].join("\\") }[what]);

@@ -917,9 +917,10 @@ comprobar los permisos, el plan y la aplicación informan `permission_check_time
 equipo esté menos ocupado. En Windows, el Node.js que usa npm debe ser 22.15, 23.5 o posterior. Con uno más
 antiguo, el plan y la aplicación informan `node_unsupported`. El resto de OpenCodex funciona con versiones
 anteriores. Informan `node_not_trusted`, sin iniciar ese Node.js, cuando otra cuenta puede cambiar sus archivos o una
-carpeta superior, o cuando un enlace lleva a ellos. En ambos casos el plan indica cuál es ese Node.js y el comando npm
-para actualizar Codex por tu cuenta. `target_unresolved` significa que no se pudo leer la última versión: inténtalo de
-nuevo y comprueba la red y el proxy. `target_unverified` significa que la entrada del registro no tiene una suma de
+carpeta superior, o cuando un enlace lleva a ellos. Usa un Node.js en una carpeta que solo tú y los administradores
+podáis cambiar y vuelve a comprobar. En ambos casos el plan indica cuál es ese Node.js. `target_unresolved` significa que
+no se pudo leer la última versión: inténtalo de nuevo y comprueba la red y el proxy. Con `node_unsupported` y
+`target_unresolved`, el plan también muestra el comando npm para actualizar Codex por tu cuenta. Cierra antes Codex. `target_unverified` significa que la entrada del registro no tiene una suma de
 comprobación válida o una dirección oficial. No instales esa versión a mano. Un rechazo termina con 0:
 inspecciona `applicable` y `refusal`. Los argumentos de instalación mostrados son orientativos.
 Este comando no instala nada, no cambia el estado de la aplicación ni envía señales a las sesiones.
