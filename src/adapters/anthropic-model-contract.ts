@@ -102,11 +102,12 @@ export function supportsExplicitThinkingDisable(modelId: string): boolean {
 /**
  * Forced `tool_choice` (`any` / `tool`) 400s on Opus 5.5, Fable 5.1 and Sonnet 5.5 and later
  * ("tool_choice: type \"tool\" and \"any\" are not supported for this model."). Opus 5, Fable 5
- * and Sonnet 5 still accept it (live, 2026-09-29).
+ * and Sonnet 5 still accept it (live, 2026-09-29). Opus 5.6 also 400s only when a forced choice is
+ * present (#10009), so Opus follows the same "5.5 and later" rule as the other families.
  */
 export function rejectsForcedToolChoice(modelId: string): boolean {
   const parsed = claudeFamilyVersion(modelId);
-  if (parsed?.family === "opus") return parsed.major === 5 && parsed.minor === 5;
+  if (parsed?.family === "opus") return atLeast(parsed, [5, 5]);
   if (parsed?.family === "fable") return atLeast(parsed, [5, 1]);
   return parsed?.family === "sonnet" && atLeast(parsed, [5, 5]);
 }
