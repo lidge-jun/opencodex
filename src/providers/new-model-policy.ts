@@ -7,6 +7,10 @@ import {
 
 export const MODEL_REMOVAL_GRACE_FETCHES = 3;
 export const MAX_KNOWN_MODELS_PER_PROVIDER = 2_000;
+/**
+ * Removed history has its own bound, so accumulated history can never stop a live roster from being
+ * tracked. `removed` is kept in removal order and the oldest ids are dropped first.
+ */
 export const MAX_REMOVED_MODELS_PER_PROVIDER = 2_000;
 export const MAX_RECENT_ARRIVALS_PER_PROVIDER = 50;
 
@@ -69,6 +73,10 @@ export function applyNewModelPolicy(options: {
   hasSelectedModels?: boolean;
   /** A non-empty selection that is not preset-derived; the only kind `admit` widens. */
   customSelection?: boolean;
+  /**
+   * The user's current disables. An unknown id already listed here (its removed history was dropped,
+   * or it was disabled by hand) is absorbed silently: it is neither announced nor admitted.
+   */
   disabledModels?: readonly string[];
   now: string;
   /** See {@link NewModelPolicyMode}; defaults to `converge`. */
