@@ -340,11 +340,19 @@ function entryMatchesPolicy(parsed: ParsedEntry | null, entry: WindowsAclEntry, 
   }
 }
 
+let timeouts = 0;
+/** How many checks of this realm did not finish in time. A refusal alone does not say that. */
+export const windowsOwnerAclTimeouts = (): number => timeouts;
+function noted(result: WindowsOwnerAclResult): WindowsOwnerAclResult {
+  if (result.timedOut) timeouts++;
+  return result;
+}
+
 /** Fresh, read-only verification; runner failures never disclose paths, SIDs or ACL output. */
 export function verifyWindowsPrivateEntries(entries: readonly WindowsPrivateEntry[], timeoutMs: number): boolean {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
   try {
-    const result = ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs)))));
     return result.success && !result.timedOut && windowsPrivateEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
 }
@@ -405,7 +413,7 @@ export function setWindowsOwnerAclAsyncRunnerForTests(runner: WindowsOwnerAclAsy
 export async function verifyWindowsEntriesAclAsync(entries: readonly WindowsAclEntry[], timeoutMs: number): Promise<boolean> {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
   try {
-    const result = await ownerAclAsyncRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(await ownerAclAsyncRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs)))));
     return result.success && !result.timedOut && windowsEntriesAclMatches(result.stdout, entries);
   } catch { return false; }
 }
@@ -423,7 +431,7 @@ export function verifyWindowsEntriesAcl(entries: readonly WindowsAclEntry[], tim
 export function refusedWindowsEntry(entries: readonly WindowsAclEntry[], timeoutMs: number): number | null | undefined {
   if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return undefined;
   try {
-    const result = ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
+    const result = noted(ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs)))));
     return result.success && !result.timedOut ? firstRefusedWindowsEntry(result.stdout, entries) : undefined;
   } catch { return undefined; }
 }

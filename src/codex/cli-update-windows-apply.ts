@@ -7,6 +7,7 @@ import type { CodexCliUpdateCommitWindow } from "./cli-update-selection-gate";
 import { inspectCodexCliInstall, observeCodexCliSelectedCommand } from "./cli-install-provenance";
 import { holdWindowsCodexCliPlanToolchain, windowsCodexCliPlanEvidence, windowsCodexCliSelectionMatches } from "./cli-windows-plan-provenance";
 import { openWindowsCliApplyAuthority, WindowsCliToolchainCleanupError, type WindowsApplyAcquisition } from "./cli-update-job-store-windows";
+import { windowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../lib/windows-secret-acl";
 import { verifyWindowsCodexCliLayout, matchesWindowsCodexCliLayout } from "./cli-update-windows-layout";
 import { observeWindowsInstall, sameWindowsInstall, sameWindowsPreservedEntries, windowsCodexOwnedPath,
@@ -25,6 +26,8 @@ interface Owner { retention?: { release(): void }; authority: Authority; staging
 const retained = new Set<Owner>();
 /** Durable arming failed, so no process was created. Nothing is uncertain and nothing has to stay locked. */
 class ChildNeverStarted extends Error {}
+/** Reasons that only say that some check failed. */
+const UNSPECIFIC_REASONS = new Set(["preparation_failed", "installation_prefix_unsupported", "installer_or_readback_error"]);
 const STAGING_REMOVAL_ATTEMPTS = 3, STAGING_REMOVAL_PAUSE_MS = 1_000;
 /** Explicit same-process reconciliation, using only the retained original native
  * process/Job handles. Never retry installation or infer termination from a PID.
@@ -62,8 +65,12 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
   let recoveryAllowed = false;
   let installedVersion: string | null = null, targetVersion: string | null = null, exitCode: number | null = null;
   let verificationPid: number | null = null, output: CodexCliApplyResult | undefined;
+  const timeouts = windowsOwnerAclTimeouts();
   const finish = (outcome: CodexCliApplyResult["outcome"], reason: string): CodexCliApplyResult => output = {
-    outcome, reason, planId, installedVersion, targetVersion, installerExitCode: exitCode,
+    // While something is retained, its state decides what the user reads. Otherwise a timeout is the better answer.
+    outcome, reason: UNSPECIFIC_REASONS.has(reason) && !uncertain && !cleanupPending && !ownerRegistrationPending
+      && windowsOwnerAclTimeouts() > timeouts ? "permission_check_timeout" : reason,
+    planId, installedVersion, targetVersion, installerExitCode: exitCode,
     leaseRetained: uncertain || cleanupPending || ownerRegistrationPending, verificationPid, cleanupErrors: cleanupPending ? ["child_cleanup_failed"] : [],
   };
   const inspection = () => {
@@ -89,7 +96,10 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
     }
     const result = await child.wait();
     explain(step, result.observerFailure);
-    if (result.failed || (!result.terminal && !result.observerFailure)) explain(step, result.reason ?? "state_unknown");
+    // A recovery that worked would only repeat the reason that was logged when it occurred.
+    if ((result.failed && !(step === "recovery" && result.cleanupComplete)) || (!result.terminal && !result.observerFailure)) {
+      explain(step, result.reason ?? "state_unknown");
+    }
     uncertain = !result.terminal;
     cleanupPending = result.terminal && !result.cleanupComplete;
     if (result.terminal && result.cleanupComplete) owner.child = undefined;
@@ -272,6 +282,7 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
       verificationPid = version.terminal ? null : owner.child?.pid ?? null;
       if (!version.terminal) return finish("ambiguous", "version_process_state_unknown");
       if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
+      if (!version.failed && version.exitCode !== 0) explain("version", "version_exit_" + version.exitCode);
       if (version.failed || version.overflow || version.exitCode !== 0 || version.stdout.trim() !== `codex-cli ${targetVersion}`) {
         return finish("ambiguous", "version_readback_unverified");
       }
@@ -287,6 +298,7 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
     return finish("ambiguous", "installation_readback_unverified");
   } catch (error) {
     if (error instanceof ChildNeverStarted) explain(installerStarted ? "version" : "installer", "recovery_record_failed");
+    else if (installerStarted) explain("readback", error instanceof Error ? error.message : null);
     if (error instanceof WindowsCliToolchainCleanupError) {
       deps.retainExecution?.(error.acquisition);
       ownerRegistrationPending = true; cleanupPending = true;

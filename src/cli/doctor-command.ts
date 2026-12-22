@@ -10,6 +10,7 @@ import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { getConfigDir, readConfigDiagnostics } from "../config";
 import { checkPrivateFiles } from "./doctor-private-files";
+import { checkCodexUpdateLeftovers } from "./doctor-codex-update";
 import { readPid } from "../config/process-state";
 import { inspectDesktopSupervision } from "../service/desktop-supervision.mjs";
 import {
@@ -210,6 +211,13 @@ export async function runDoctor(args: string[] = []): Promise<void> {
     console.log("\nPrivate files");
     for (const line of privateFiles.lines) console.log(line);
     if (privateFiles.failed) recordDoctorFailure();
+  }
+
+  const codexUpdate = checkCodexUpdateLeftovers(getConfigDir(), [process.env.CODEX_CLI_PATH, findFirstCodexOnPath()?.path]);
+  if (codexUpdate) {
+    console.log("\nCodex CLI update");
+    for (const line of codexUpdate.lines) console.log(line);
+    if (codexUpdate.failed) recordDoctorFailure();
   }
 
   console.log("\nocx command selection");

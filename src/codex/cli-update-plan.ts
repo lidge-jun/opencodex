@@ -1,4 +1,5 @@
 import { execFile, type ExecFileException } from "node:child_process";
+import { windowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -54,6 +55,7 @@ export type CodexCliUpdateChannel = "latest";
 
 export type CodexCliUpdateRefusal =
   | "windows_inspection_deferred"
+  | "permission_check_timeout"
   | "windows_apply_disabled"
   | "not_managed"
   | "installed_version_unverified"
@@ -642,6 +644,10 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
   const channel: CodexCliUpdateChannel = deps.channel ?? "latest";
   const platform = deps.platform ?? process.platform;
   const inspect = deps.inspect ?? inspectCodexCliInstall;
+  // A check that ran out of time is refused like any other, but the user can try again. Say which it was.
+  const timeouts = windowsOwnerAclTimeouts();
+  const orTimeout = (refusal: CodexCliUpdateRefusal): CodexCliUpdateRefusal =>
+    platform === "win32" && windowsOwnerAclTimeouts() > timeouts ? "permission_check_timeout" : refusal;
   // The planId binds the observed file set, so the plan is the one caller that
   // pays the bounded content read; a bare ownership check leaves it unobserved.
   const report = await inspect({ ...(deps.inspectionDeps ?? {}), observeInstallContent: true });
@@ -653,7 +659,7 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
   const windowsStandalone = platform === "win32" && report.reason === "unverified_standalone";
   if ((platform === "win32" && !windowsEvidence && !windowsStandalone)
     || report.reason === "windows_inspection_deferred") {
-    return refusedPlan("windows_inspection_deferred", report, channel, null, NOT_EVALUATED);
+    return refusedPlan(orTimeout("windows_inspection_deferred"), report, channel, null, NOT_EVALUATED);
   }
   if (!report.managed || report.provenance !== "npm-global") {
     return refusedPlan("not_managed", report, channel, null, NOT_EVALUATED);
@@ -686,7 +692,7 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
       ?? Object.freeze({ kind: "unresolved" as const, reason: "Windows toolchain identity changed" })
     : await resolveTarget(channel);
   if (target.kind !== "resolved") {
-    return refusedPlan("target_unresolved", report, channel, target, NOT_EVALUATED);
+    return refusedPlan(orTimeout("target_unresolved"), report, channel, target, NOT_EVALUATED);
   }
   // Raw equality is not the gate: a resolved target must advance the installed
   // version by semver precedence. Equal versions are already current and lower
@@ -731,7 +737,7 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
     package: CODEX_CLI_PACKAGE,
     channel,
     applicable,
-    refusal: applicable ? null : "windows_apply_disabled",
+    refusal: applicable ? null : orTimeout("windows_apply_disabled"),
     planId: codexCliUpdatePlanId({
       platform,
       provenance: report.provenance,

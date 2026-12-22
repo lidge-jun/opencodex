@@ -6,6 +6,7 @@ import { existsSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import * as fs from "node:fs";
 import { tmpdir } from "node:os";
 import { delimiter, dirname, join } from "node:path";
+import { setWindowsOwnerAclAsyncRunnerForTests, verifyWindowsEntriesAclAsync } from "../../src/lib/windows-owner-acl";
 import { npmInvocation } from "../../src/update/npm-invocation.mjs";
 
 import { scanCodexAppServerProcesses } from "../../src/codex/app-server-processes";
@@ -137,6 +138,18 @@ describe("Codex CLI update dry-run plan", () => {
     expect(queries).toBe(0);
     expect(scans).toBe(0);
     expect(plan.session.state).toBe("not-evaluated");
+  });
+
+  test("a Windows permission check that ran out of time is refused as that, and only in that plan", async () => {
+    const plan = (timedOut: boolean) => createCodexCliUpdatePlan(planDeps({ platform: "win32",
+      inspect: async () => {
+        setWindowsOwnerAclAsyncRunnerForTests(async () => ({ success: false, timedOut, stdout: "" }));
+        try { expect(await verifyWindowsEntriesAclAsync([{ path: "C:\\npm", directory: true, policy: "private" }], 5_000)).toBe(false); }
+        finally { setWindowsOwnerAclAsyncRunnerForTests(null); }
+        return report({ reason: "windows_inspection_deferred", managed: false, provenance: "unknown" });
+      } }));
+    expect((await plan(true)).refusal).toBe("permission_check_timeout");
+    expect((await plan(false)).refusal).toBe("windows_inspection_deferred");
   });
 
   test("a Windows standalone installer refuses as not managed and reports its version", async () => {

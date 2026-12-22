@@ -29,6 +29,7 @@ const PROVENANCE: Record<CodexCliUpdatePlanView["provenance"], TKey> = {
 const REFUSAL: Record<string, TKey> = {
   windows_inspection_deferred: "codexCliUpdate.refusalWindowsInspectionDeferred",
   windows_apply_disabled: "codexCliUpdate.refusalWindowsApplyDisabled",
+  permission_check_timeout: "codexCliUpdate.refusalPermissionCheckTimeout",
   not_managed: "codexCliUpdate.refusalNotManaged",
   installed_version_unverified: "codexCliUpdate.refusalInstalledVersionUnverified",
   install_content_unverified: "codexCliUpdate.refusalInstallContentUnverified",
@@ -240,6 +241,7 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
         <InlineBanner tone={job.status === "applied" && settled ? "ok" : settled ? "warn" : "info"} role="status">
           <p className="m-0">{t(JOB_STATUS[settled ? job.status : job.status === "queued" ? "queued" : "running"])}</p>
           {settled && job.reason === "owner_state_unknown" && <p className="m-0">{t("codexCliUpdate.reasonOwnerStateUnknown")}</p>}
+          {settled && job.reason === "permission_check_timeout" && <p className="m-0">{t("codexCliUpdate.refusalPermissionCheckTimeout")}</p>}
           {settled && job.reason && <p className="m-0 text-[12px] text-fg-muted">{t("codexCliUpdate.reasonLabel")}: <code>{job.reason}</code></p>}
         </InlineBanner>
       )}

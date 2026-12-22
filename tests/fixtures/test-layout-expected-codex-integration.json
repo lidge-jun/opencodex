@@ -365,6 +365,7 @@
   "custom-model-catalog-migration.test.ts": "codex-integration",
   "deferred-collab-surface.test.ts": "codex-integration",
   "discovered-native-models.test.ts": "codex-integration",
+  "doctor-codex-update.test.ts": "codex-integration",
   "doctor.test.ts": "codex-integration",
   "effort-policy.test.ts": "codex-integration",
   "exec-boundary-launch.test.ts": "codex-integration",

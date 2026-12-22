@@ -877,6 +877,7 @@
     "docs-remote-hub-claims.test.ts": "ci-workflows",
     "doctor-codex-envkey-readiness.test.ts": "service", "doctor-bun-install.test.ts": "service",
     "doctor-oauth.test.ts": "service",
+    "doctor-codex-update.test.ts": "codex-integration",
     "doctor-provider-apikey.test.ts": "service",
     "doctor-service-memory-contract.test.ts": "service",
     "doctor.test.ts": "codex-integration",
