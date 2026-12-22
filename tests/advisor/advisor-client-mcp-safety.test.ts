@@ -442,6 +442,73 @@ describe("Advisor client MCP safety", () => {
     expect(readFileSync(path, "utf8")).toBe(edited);
   });
 
+  test("Codex deselection after CODEX_HOME moves cleans the recorded file and leaves other clients alone", () => {
+    const homeDir = tempHome("ocx-advisor-codex-moved-");
+    const configDir = join(homeDir, ".opencodex");
+    const oldHome = join(homeDir, "old");
+    const newHome = join(homeDir, "new");
+    mkdirSync(oldHome);
+    mkdirSync(newHome);
+    const oldPath = join(oldHome, "config.toml");
+    const newPath = join(newHome, "config.toml");
+    const original = '# operator config\r\nmodel = "fixture"';
+    const foreign = '[mcp_servers."opencodex-advisor"]\ncommand = "operator"\n';
+    writeFileSync(oldPath, original);
+    writeFileSync(newPath, foreign);
+    const at = (CODEX_HOME: string) => ({ homeDir, configDir, env: { CODEX_HOME } });
+    const advisor = { enabled: true, model: "expert/m", contextSharingConsent: "v1" };
+    const records = () => JSON.parse(readFileSync(join(configDir, "advisor-mcp-entries.json"), "utf8"));
+    expect(syncAdvisorMcpClients({ advisor: { ...advisor, mcpClients: ["codex", "commandcode"] } }, at(oldHome)).errors).toEqual([]);
+    const before = records();
+    expect(before.codex).toEqual({ configPath: realpathSync.native(oldPath), entry: expect.stringMatching(/^[a-f0-9]{64}$/) });
+    const other = readFileSync(before.commandcode.configPath, "utf8");
+    expect(mountAdvisorMcpForClient("codex", at(newHome)).ok).toBe(false);
+    expect(records()).toEqual(before);
+    expect(syncAdvisorMcpClients({ advisor: { ...advisor, mcpClients: ["commandcode"] } }, at(newHome)))
+      .toMatchObject({ errors: [], unmounted: ["codex"] });
+    expect(readFileSync(oldPath, "utf8")).toBe(original);
+    expect(readFileSync(newPath, "utf8")).toBe(foreign);
+    expect(readFileSync(before.commandcode.configPath, "utf8")).toBe(other);
+    expect(records()).toEqual({ commandcode: before.commandcode });
+  });
+
+  test("Codex remount moves ownership but preserves an operator edit in the previous home", () => {
+    const homeDir = tempHome("ocx-advisor-codex-remount-");
+    const oldHome = join(homeDir, "old");
+    const newHome = join(homeDir, "new");
+    mkdirSync(oldHome);
+    mkdirSync(newHome);
+    const oldPath = join(oldHome, "config.toml");
+    const at = (CODEX_HOME: string) => ({ homeDir, env: { CODEX_HOME } });
+    expect(mountAdvisorMcpForClient("codex", at(oldHome)).ok).toBe(true);
+    const edited = readFileSync(oldPath, "utf8").replace(/^command = .*$/m, 'command = "operator"');
+    writeFileSync(oldPath, edited);
+    expect(mountAdvisorMcpForClient("codex", at(newHome)).ok).toBe(true);
+    expect(unmountAdvisorMcpForClient("codex", at(oldHome))).toEqual({ ok: true, changed: true });
+    expect(readFileSync(oldPath, "utf8")).toBe(edited);
+    expect(readFileSync(join(newHome, "config.toml"), "utf8")).toBe("");
+  });
+
+  test("Codex retries failed cleanup of a previous home without a mount in the current home", () => {
+    const homeDir = tempHome("ocx-advisor-codex-retry-");
+    const oldHome = join(homeDir, "old");
+    mkdirSync(oldHome);
+    const path = join(oldHome, "config.toml");
+    const queue = () => JSON.parse(readFileSync(join(homeDir, ".opencodex", "advisor-pending-cleanup.json"), "utf8"));
+    expect(mountAdvisorMcpForClient("codex", { homeDir, env: { CODEX_HOME: oldHome } }).ok).toBe(true);
+    const managed = readFileSync(path, "utf8");
+    writeFileSync(path, managed + "invalid = [");
+    expect(syncAdvisorMcpClients({}, { homeDir })).toMatchObject({
+      errors: [{ clientId: "codex", message: expect.stringContaining("verify Advisor cleanup") }], unmounted: [],
+    });
+    expect(queue()).toMatchObject([{ kind: "mcp", clientId: "codex", configPath: realpathSync.native(path) }]);
+    expect(readFileSync(path, "utf8")).toBe(managed + "invalid = [");
+    writeFileSync(path, managed);
+    expect(syncAdvisorMcpClients({}, { homeDir })).toMatchObject({ errors: [], unmounted: ["codex"] });
+    expect(readFileSync(path, "utf8")).toBe("");
+    expect(queue()).toEqual([]);
+  });
+
   test("Codex refuses invalid TOML and respects the shared config writer lock", () => {
     const home = tempHome("ocx-advisor-codex-lock-");
     const codexHome = join(home, ".codex");

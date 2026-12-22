@@ -21,7 +21,8 @@ import { isPlainObject } from "../lib/plain-data";
 type Toml = Record<string, unknown>;
 type Registration = { command: string; args: string[]; env: Record<string, string> };
 type ManagedRegistration = Registration & { cwd: string };
-type EditResult = { ok: true; changed: boolean } | { ok: false; changed: boolean; error: string };
+type ManagedRecord = { configPath: string; entry: string };
+type EditResult = ({ ok: true } | { ok: false; error: string }) & { changed: boolean; record?: ManagedRecord };
 
 const MARKER = "# ocx-managed:advisor-codex-mcp:v1";
 const MAX_CONFIG_BYTES = 1024 * 1024;
@@ -64,6 +65,7 @@ export function inspectCodexAdvisorRegistration(configPath: string, name: string
   mounted: boolean;
   unreadable: boolean;
   registrationOwner?: "opencodex" | "operator";
+  record?: ManagedRecord;
 } {
   try {
     const content = readConfig(configPath);
@@ -71,7 +73,9 @@ export function inspectCodexAdvisorRegistration(configPath: string, name: string
     const entry = serverEntry(parse(content), name);
     if (!table(entry)) return { mounted: false, unreadable: entry !== undefined };
     const managed = ownedBlock(content, realpathSync.native(configPath), owner, name, entry);
-    return { mounted: true, unreadable: false, registrationOwner: managed ? "opencodex" : "operator" };
+    return managed
+      ? { mounted: true, unreadable: false, registrationOwner: "opencodex", record: managed.record }
+      : { mounted: true, unreadable: false, registrationOwner: "operator" };
   } catch {
     return { mounted: false, unreadable: true };
   }
@@ -102,6 +106,7 @@ function ownedBlock(content: string, configPath: string, owner: string, name: st
   if (!isDeepStrictEqual(serverEntry(parse(body), name), entry)) return undefined;
   const prefix = content.slice(0, start);
   return {
+    record: { configPath, entry: hash },
     start,
     end,
     separator,
@@ -126,11 +131,15 @@ function makeBlock(name: string, registration: ManagedRegistration, eol: string,
     `env = { ${env.join(", ")} }`,
     "",
   ].join(eol);
-  return `${MARKER} ${separator} ${digest(configPath, owner, separator, body)}${eol}${body}${MARKER} end${eol}`;
+  const entry = digest(configPath, owner, separator, body);
+  return { record: { configPath, entry }, text: `${MARKER} ${separator} ${entry}${eol}${body}${MARKER} end${eol}` };
 }
 
-export function syncCodexAdvisorRegistration(configPath: string, name: string, owner: string, launcher?: Registration): EditResult {
+export function syncCodexAdvisorRegistration(
+  configPath: string, name: string, owner: string, launcher?: Registration, cleanupDigest?: string,
+): EditResult {
   let published = false;
+  let publishedRecord: ManagedRecord | undefined;
   try {
     const locked = withConfigWriteLock(configPath, (held): EditResult => {
       const canonical = assertConfigWriteDestination(configPath, held);
@@ -139,6 +148,12 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
       const before = parse(content);
       const current = serverEntry(before, name);
       const owned = current === undefined ? undefined : ownedBlock(content, canonical, owner, name, current);
+      // A queued cleanup belongs to one specific publication, even if a symlink was
+      // redirected or another managed registration has since taken its place.
+      if (cleanupDigest !== undefined) {
+        if (current !== undefined && !table(current)) throw new Error("Invalid Codex Advisor registration.");
+        if (configPath !== canonical || owned?.record.entry !== cleanupDigest) return { ok: true, changed: false };
+      }
       // Dotfiles-managed configs may live outside the client home. Bind the edit
       // to the canonical file, but launch the helper in the canonical Codex home.
       const registration = launcher && { ...launcher, cwd: realpathSync.native(dirname(configPath)) };
@@ -148,7 +163,9 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
           ? { ok: true, changed: false }
           : { ok: false, changed: false, error: "Codex already has an operator-owned opencodex-advisor registration. Review it with codex mcp get opencodex-advisor." };
       }
-      if (registration && owned && isDeepStrictEqual(current, registration)) return { ok: true, changed: false };
+      if (registration && owned && isDeepStrictEqual(current, registration)) {
+        return { ok: true, changed: false, record: owned.record };
+      }
 
       // A root inline table is closed in TOML. Adding a separate child header
       // would redefine it, and expanding it would rewrite operator-owned text.
@@ -162,10 +179,11 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
       const eol = dominantEol(content);
       const alreadyTerminated = content === "" || content === "\ufeff" || content.endsWith("\n");
       const separator = owned?.separator ?? !alreadyTerminated;
-      const next = registration
+      const block = registration && makeBlock(name, registration, eol, canonical, owner, separator ? "1" : "0");
+      const next = block
         ? content.slice(0, owned?.start ?? content.length)
           + (!owned && separator ? eol : "")
-          + makeBlock(name, registration, eol, canonical, owner, separator ? "1" : "0")
+          + block.text
           + (owned ? content.slice(owned.end) : "")
         : content.slice(0, owned!.removalStart) + content.slice(owned!.end);
       if (Buffer.byteLength(next) > MAX_CONFIG_BYTES) throw new Error("Codex config.toml would exceed its safe size");
@@ -182,13 +200,14 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
         },
         afterRename: (path) => {
           published = true;
+          publishedRecord = block?.record;
           hooks.afterRename?.(path);
         },
       }));
       if (readConfig(canonical) !== next) {
         throw new Error("Readback differs from the requested Advisor configuration");
       }
-      return { ok: true, changed: true };
+      return { ok: true, changed: true, ...(block && { record: block.record }) };
     });
     if (!locked.ok) {
       if (!launcher && locked.error === "missing-parent") return { ok: true, changed: false };
@@ -197,6 +216,7 @@ export function syncCodexAdvisorRegistration(configPath: string, name: string, o
     return locked.value;
   } catch (error) {
     const message = error instanceof Error ? error.message : String(error);
-    return { ok: false, changed: published, error: published ? `Codex config.toml was written, but verification failed. ${message}` : message };
+    return { ok: false, changed: published, ...(publishedRecord && { record: publishedRecord }),
+      error: published ? `Codex config.toml was written, but verification failed. ${message}` : message };
   }
 }

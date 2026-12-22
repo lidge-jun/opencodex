@@ -883,6 +883,12 @@ function reconcilePendingCleanup(
       // Another client still records this exact entry in this file: it is in use, not left over.
       if (Object.values(mcpRecords).some(record => canonicalClientPath(record.configPath) === target && record.entry === item.entry)) return;
       if (protectedPaths?.mcpPaths.has(target)) { keep.push(item); return; }
+      if (clientId === "codex") {
+        const result = syncCodexAdvisorRegistration(item.configPath, ADVISOR_MCP_SERVER_NAME, configDir, undefined, item.entry);
+        changed ||= result.changed;
+        if (!result.ok) throw new Error(`Could not verify Advisor cleanup in Codex config.toml. ${result.error}`);
+        return;
+      }
       if (!existsSync(item.configPath)) return;
       const read = readJsonObject(item.configPath);
       if (read.parseError || !read.doc) {
@@ -1204,7 +1210,7 @@ export function listAdvisorMcpClientStatuses(
 const ADVISOR_MCP_OWNERSHIP_FILE = "advisor-mcp-entries.json";
 type OwnedAdvisorEntries = Record<string, { configPath: string; entry: string }>;
 
-/** The exact `opencodex-advisor` entries this computer wrote, so an entry a user created under that name is never replaced or removed. */
+/** Store the exact JSON entry, or the path- and owner-bound digest of the managed Codex TOML block. */
 function readOwnedAdvisorEntries(configDir: string): OwnedAdvisorEntries {
   try {
     const parsed = JSON.parse(readFileSync(join(configDir, ADVISOR_MCP_OWNERSHIP_FILE), "utf8")) as unknown;
@@ -1257,10 +1263,31 @@ export function mountAdvisorMcpForClient(
   const paths = spec.resolvePaths(home, env, explicitHome);
 
   if (clientId === "codex") {
-    const result = syncCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir, advisorCommandArgs(configDir, options));
-    return result.ok || result.changed
-      ? { ...result, status: inspectAdvisorMcpClientStatus(clientId, {}, options) }
-      : result;
+    const { record, ...result } = syncCodexAdvisorRegistration(
+      paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir, advisorCommandArgs(configDir, options),
+    );
+    if (!result.ok && !result.changed) return result;
+    const status = inspectAdvisorMcpClientStatus(clientId, {}, options);
+    if (!result.ok && status.registrationOwner !== "opencodex") return { ...result, status };
+    try {
+      // Only hand off a previous home after the new destination accepted the registration.
+      // An equivalent operator entry is usable but must never acquire an ownership record.
+      queueRecordedArtifacts(spec, paths, configDir, !!record);
+      if (record) {
+        const owned = readOwnedAdvisorEntries(configDir);
+        if (owned.codex?.configPath !== record.configPath || owned.codex.entry !== record.entry) {
+          writeOwnedAdvisorEntries(configDir, { ...owned, codex: record });
+        }
+      }
+      if (!result.ok) return { ...result, status };
+      const protection = cleanupProtection ?? collectProtectedPaths([clientId], home, env, explicitHome);
+      const cleanup = reconcilePendingCleanup(configDir, protection, clientId);
+      const changed = result.changed || cleanup.changed;
+      if (cleanup.errors.length) return { ok: false, changed, error: cleanup.errors[0]!.message, status };
+      return { ok: true, changed, status };
+    } catch (error) {
+      return { ok: false, changed: result.changed, error: error instanceof Error ? error.message : String(error), status };
+    }
   }
 
   const read = readJsonObject(paths.mcpConfigPath);
@@ -1361,14 +1388,17 @@ export function unmountAdvisorMcpForClient(
   const configDir = resolveOpencodeConfigDir(options);
   const paths = spec.resolvePaths(home, env, options?.homeDir !== undefined);
 
-  if (clientId === "codex") {
-    if (protectedPaths?.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath))) return { ok: true, changed: false };
+  // Older installations have only the ownership marker in the current file.
+  if (clientId === "codex" && !readOwnedAdvisorEntries(configDir).codex
+    && !readPendingCleanup(configDir).some(item => item.clientId === clientId)
+    && !protectedPaths?.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath))) {
     const registration = inspectCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir);
     if (registration.unreadable) {
       return { ok: false, changed: false, error: "Could not verify Advisor cleanup in Codex config.toml. Check the file and retry MCP sync." };
     }
-    if (registration.registrationOwner !== "opencodex") return { ok: true, changed: false };
-    return syncCodexAdvisorRegistration(paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir);
+    if (registration.record) {
+      queuePendingCleanup(configDir, [{ kind: "mcp", clientId, container: spec.mcpContainer, ...registration.record }]);
+    }
   }
 
   // Everything this client recorded, wherever it was recorded, goes through the cleanup queue; nothing unrecorded does.
@@ -1509,10 +1539,11 @@ export function syncAdvisorMcpClients(
         || (!!artifactRecord.hookConfigPath && !protectedPaths.hookConfigPaths.has(canonicalClientPath(artifactRecord.hookConfigPath)))
         || (!!artifactRecord.hookScriptPath && !protectedPaths.hookScriptPaths.has(canonicalClientPath(artifactRecord.hookScriptPath)))
         || (!!artifactRecord.skillPath && !protectedPaths.skillPaths.has(canonicalClientPath(artifactRecord.skillPath)));
-      // Codex keeps ownership in the table itself. An unreadable file still needs a cleanup result.
+      // Retry old Codex homes even when the currently selected home has no registration.
       const verifyCodexEntry = id === "codex" && status.trustStatus === "action_required";
       const needsCleanup =
         recordedUnprotected
+        || (id === "codex" && readPendingCleanup(configDir).some(item => item.clientId === id))
         || ((status.mounted || verifyCodexEntry) && !protectedPaths.mcpPaths.has(canonicalClientPath(paths.mcpConfigPath)))
         || (status.hooksMounted && (!paths.hookConfigPath || !protectedPaths.hookConfigPaths.has(canonicalClientPath(paths.hookConfigPath))))
         || (status.skillMounted && (!paths.skillPath || !protectedPaths.skillPaths.has(canonicalClientPath(paths.skillPath))));
