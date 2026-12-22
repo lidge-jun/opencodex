@@ -69,6 +69,7 @@
   "pi-sync-owner.test.ts": "clients",
   "aside-profiles.test.ts": "clients",
   "aside-profiles-catalog-refresh.test.ts": "clients",
+  "client-catalog-adjustment.test.ts": "clients",
   "client-catalog-compatibility.test.ts": "clients",
   "opencode-kilo-refresh.test.ts": "clients",
   "hermes-catalog-refresh.test.ts": "clients",
