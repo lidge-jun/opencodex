@@ -2,8 +2,8 @@ import type { CapturedTurn } from "./types";
 
 type Origin = Pick<CapturedTurn, "id" | "timestamp" | "payloadSource">;
 
-// Keep only bounded fingerprints in the snapshot. They can disambiguate
-// two loaded captures after an interruption, never authorize a disk write.
+// A receipt alone is insufficient. Only matching loaded copies can establish
+// a pending cleanup, which must recheck the source before writing.
 export const MAX_SNAPSHOT_SOURCES = 8;
 type RelocatedTurn = CapturedTurn & { priorCaptures?: string[] };
 
@@ -13,7 +13,7 @@ function history(turn: RelocatedTurn): string[] {
     && values.every(v => typeof v === "string" && /^[0-9a-f]{64}$/.test(v)) ? values : [];
 }
 
-function fingerprint(session: string, turn: RelocatedTurn): string {
+export function fingerprint(session: string, turn: RelocatedTurn): string {
   return Bun.CryptoHasher.hash("sha256", JSON.stringify([
     session, turn.id, turn.timestamp, turn.payloadSource, history(turn),
   ]), "hex");
@@ -27,6 +27,7 @@ export function markRelocation(next: RelocatedTurn, previous: CapturedTurn, sour
 
 export function reconcileLoadedCopies<T extends { id: string; turns: CapturedTurn[] }>(
   sessions: Map<string, T>, repair: (session: T) => void,
+  remember: (source: string, old: CapturedTurn, destination: CapturedTurn, tag: string) => boolean,
 ): void {
   const receipts = new Map<string, { id: string; turn: CapturedTurn }>();
   const moved = new Set<string>();
@@ -42,9 +43,21 @@ export function reconcileLoadedCopies<T extends { id: string; turns: CapturedTur
   for (const session of sessions.values()) {
     const retained = session.turns.filter(turn => {
       if (!moved.has(turn.id)) return true;
-      const receipt = receipts.get(fingerprint(session.id, turn));
-      return !receipt || receipt.id === session.id || receipt.turn.id !== turn.id
-        || receipt.turn.timestamp !== turn.timestamp;
+      const tag = fingerprint(session.id, turn);
+      const receipt = receipts.get(tag);
+      if (!receipt || receipt.id === session.id || receipt.turn.id !== turn.id
+        || receipt.turn.timestamp !== turn.timestamp) return true;
+      // In a chain the intermediate copy may itself be retired. Do not attach
+      // the obligation to a turn which will disappear in this same pass.
+      let target = receipt;
+      for (let step = 0; step < MAX_SNAPSHOT_SOURCES; step++) {
+        const next = receipts.get(fingerprint(target.id, target.turn));
+        if (!next || next.id === target.id || next.turn.id !== turn.id || next.turn.timestamp !== turn.timestamp) {
+          return target.id === session.id || !remember(session.id, turn, target.turn, tag);
+        }
+        target = next;
+      }
+      return true;
     });
     if (retained.length === session.turns.length) continue;
     if (!retained.length) sessions.delete(session.id);
@@ -79,8 +92,23 @@ function covers(saved: CapturedTurn, current: CapturedTurn): boolean {
     && (!saved.usage || Bun.deepEquals(saved.usage, current.usage));
 }
 
+function returned(saved: CapturedTurn, current: CapturedTurn, source: string): boolean {
+  return current.id === saved.id && current.timestamp === saved.timestamp
+    && saved.completedAt === undefined && saved.status === undefined && !saved.responseBlocks?.length
+    && !saved.upstreamResponseId && !saved.usage && !lostRawInput(saved, current)
+    && history(current).includes(fingerprint(source, saved));
+}
+
+export function savedTurnsCovered(saved: CapturedTurn[], live: CapturedTurn[], source: string): boolean {
+  const available = new Map(live.map(t => [t.id, t]));
+  return saved.every(previous => {
+    const current = available.get(previous.id);
+    return !!current && (covers(previous, current) || returned(previous, current, source));
+  });
+}
+
 /** Reconcile against the actual file on every attempt, including a partial prior cleanup. */
-export function retireSavedTurn(saved: CapturedTurn[], live: CapturedTurn[], move: Origin) {
+export function retireSavedTurn(saved: CapturedTurn[], live: CapturedTurn[], move: Origin & { source: string }) {
   const available = new Map(live.map(turn => [turn.id, turn]));
   const turns: CapturedTurn[] = [];
   let complete = true;
@@ -92,7 +120,7 @@ export function retireSavedTurn(saved: CapturedTurn[], live: CapturedTurn[], mov
     }
     const current = available.get(previous.id);
     available.delete(previous.id);
-    if (!current || !covers(previous, current)) {
+    if (!current || (!covers(previous, current) && !returned(previous, current, move.source))) {
       // Another pending move, an independently evicted turn or an incomplete retry.
       turns.push(previous);
       complete = false;

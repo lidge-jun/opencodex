@@ -35,7 +35,7 @@ import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString } from "../l
 import { computeCacheCutoff, placeTurnInTree } from "./analyzer";
 import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, supportsSnapshotRemoval } from "./snapshot-removal";
 import { parsePromptPayload } from "./parser";
-import { lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, reconcileLoadedCopies, retireSavedTurn } from "./snapshot-reconcile";
+import { fingerprint, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, reconcileLoadedCopies, retireSavedTurn, savedTurnsCovered } from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
 import {
@@ -190,9 +190,10 @@ let cachedSettings: SessionInspectorSettings = { ...DEFAULT_SESSION_INSPECTOR_SE
 const sessions = new Map<string, StoredSession>();
 const pendingByRequestId = new Map<string, PendingTurnCapture>();
 const turnSessionIndex = new Map<string, string>();
-// Only the move that established protection may release it. A separate eviction
-// clears that ownership without adding a second index.
-const memoryDivergedDiskSessions = new Map<string, symbol | null>();
+// null protects independent memory loss. Each deferred move owns one release
+// within its source's generation. Removing a file invalidates every old release.
+type MoveProtection = { token: symbol; count: number };
+const memoryDivergedDiskSessions = new Map<string, MoveProtection | null>();
 let sessionsLoaded = false;
 let retainedTurnBytes = new WeakMap<CapturedTurn, number>();
 let retainedSessionBytes = new WeakMap<StoredSession, number>();
@@ -744,7 +745,10 @@ function loadFromDiskIfNeeded(): void {
         }
       }
 
-      reconcileLoadedCopies(sessions, repairMemoryDraft);
+      reconcileLoadedCopies(sessions, session => {
+        repairMemoryDraft(session);
+        session.lastActivityAt = session.turns.reduce((last, t) => Math.max(last, t.completedAt ?? t.timestamp), 0);
+      }, rememberLoadedMove);
       splitMixedSubagentSessionsOnLoad();
     }
   } catch {
@@ -843,7 +847,7 @@ export function updateSessionInspectorSettings(patch: Partial<SessionInspectorSe
 }
 
 // An explicit count reduction applies to the disk's own ordering, including unloaded files.
-function trimSavedSessionCount(): Set<string> | undefined {
+function trimSavedSessionCount(onCreation = false): Set<string> | undefined {
   // Without directory-bound bulk removal, keep the normal loaded-session eviction path.
   if (!supportsSnapshotRemoval()) return;
   const removed = new Set<string>();
@@ -862,7 +866,15 @@ function trimSavedSessionCount(): Set<string> | undefined {
         entry.names.push(name);
         files.set(stem, entry);
       }
-      const oldest = [...files.values()].sort((a, b) => b.time - a.time).slice(cachedSettings.maxSessions);
+      // A partial live view cannot replace its saved source. Prefer that file
+      // on automatic admission. Explicit settings always use the disk's order.
+      const protect = new Set<string>();
+      if (onCreation) for (const id of memoryDivergedDiskSessions.keys()) {
+        if (sessions.has(id)) protect.add(safeSessionStem(id));
+      }
+      const oldest = [...files].sort(([a, x], [b, y]) =>
+        Number(protect.has(b)) - Number(protect.has(a)) || y.time - x.time)
+        .slice(cachedSettings.maxSessions).map(([, entry]) => entry);
       for (const entry of oldest) for (const name of entry.names) {
         try {
           remove(name);
@@ -896,21 +908,57 @@ function readSavedPayload(path: string, id: string, budget: ReadBudget): unknown
 // Pending cleanup lives only as long as the destination turn. Object spreads carry it,
 // JSON serialization does not. Never retire a different incarnation of the same request.
 const movedFrom = Symbol("movedFrom");
-type Move = Pick<CapturedTurn, "id" | "timestamp" | "payloadSource"> & { source: string; token: symbol };
+type Move = Pick<CapturedTurn, "id" | "timestamp" | "payloadSource"> & {
+  source: string; token?: symbol; recovered?: string;
+};
 type MovingTurn = CapturedTurn & { [movedFrom]?: Move[] };
+
+function rememberLoadedMove(source: string, old: CapturedTurn, destination: MovingTurn, tag: string): boolean {
+  // Only two matching loaded sessions qualify. A receipt alone never authorizes a disk edit.
+  const moves = destination[movedFrom] ??= [];
+  if (moves.length >= MAX_SNAPSHOT_SOURCES) return false;
+  moves.push({ source, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource, recovered: tag });
+  return true;
+}
+
+function returningSourceCovered(id: string): boolean {
+  try {
+    const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
+    const live = sessions.get(id)?.turns ?? [];
+    for (const path of [sessionGzPath(id), legacySessionJsonPath(id)]) {
+      if (!existsSync(path)) continue;
+      const saved = deserializeSession(readSavedPayload(path, id, budget));
+      if (!saved || !savedTurnsCovered(saved.turns, live, id)) return false;
+    }
+    return true;
+  } catch { return false; }
+}
+
+function releaseMove(move: Move, complete: boolean): void {
+  const guard = memoryDivergedDiskSessions.get(move.source);
+  if (!guard || guard.token !== move.token || --guard.count > 0) return;
+  if (complete) memoryDivergedDiskSessions.delete(move.source);
+  else memoryDivergedDiskSessions.set(move.source, null);
+}
 
 function editSavedTurns(id: string, budget: ReadBudget, move?: Move): boolean {
   try {
     if (!snapshotDirectory(sessionsDir())) return false;
-    let reconciled = !!move && memoryDivergedDiskSessions.get(id) === move.token;
+    let reconciled = true;
     for (const path of [sessionGzPath(id), legacySessionJsonPath(id)]) {
       if (!existsSync(path)) continue;
       const saved = deserializeSession(readSavedPayload(path, id, budget));
       if (!saved || saved.id !== id) return false;
-      const result = move && retireSavedTurn(saved.turns, sessions.get(id)?.turns ?? [], move);
-      if (result && !result.complete) reconciled = false;
-      const turns = result?.turns ?? saved.turns.slice(-cachedSettings.maxTurnsPerSession);
-      if (result ? !result.changed : turns.length === saved.turns.length) continue;
+      // On recovery only the exact old incarnation qualifies. Preserve all disk siblings.
+      const result = move && !move.recovered && retireSavedTurn(saved.turns, sessions.get(id)?.turns ?? [], move);
+      const combined = move?.recovered
+        ? saved.turns.filter(t => t.id !== move.id || fingerprint(id, t) !== move.recovered)
+        : result ? result.turns : saved.turns;
+      const turns = combined.slice(-cachedSettings.maxTurnsPerSession);
+      if (result && !result.complete && !savedTurnsCovered(turns, sessions.get(id)?.turns ?? [], id)) {
+        reconciled = false;
+      }
+      if ((!result || !result.changed) && turns.length === saved.turns.length) continue;
       if (!turns.length) {
         if (!deleteSavedSession(id, path)) return false;
         continue;
@@ -926,7 +974,7 @@ function editSavedTurns(id: string, budget: ReadBudget, move?: Move): boolean {
         atomicWriteGzipJson(path, Bun.gzipSync(Buffer.from(JSON.stringify(serializeSessionV2(saved)))));
       } else atomicWriteJson(path, saved);
     }
-    if (reconciled) memoryDivergedDiskSessions.delete(id);
+    if (move) releaseMove(move, reconciled);
     return true;
   } catch { return false; }
 }
@@ -972,6 +1020,8 @@ function persistSession(session: StoredSession): boolean {
   try {
     ensureDirs();
     const gzPath = sessionGzPath(session.id);
+    const recheck = session[recheckCount] || (memoryDivergedDiskSessions.size > 0
+      && !existsSync(gzPath) && !existsSync(legacySessionJsonPath(session.id)));
     const maxBytes = cachedSettings.maxDiskMb * 1024 * 1024;
     // A single large capture must not evict every other session, nor can the
     // last remaining session be allowed to exceed the budget on its own.
@@ -992,8 +1042,8 @@ function persistSession(session: StoredSession): boolean {
     if (existsSync(legacyPath)) {
       try { unlinkSync(legacyPath); } catch { /* ignore */ }
     }
-    if (session[recheckCount]) {
-      const dropped = trimSavedSessionCount();
+    if (recheck) {
+      const dropped = trimSavedSessionCount(true);
       if (dropped?.has(safeSessionStem(session.id))) return false;
       if (dropped) {
         delete session[recheckCount];
@@ -1630,7 +1680,8 @@ export function captureSessionTurn(input: CaptureTurnInput): void {
       ...(rawSerialized.truncated ? { rawBodyTruncated: true } : {}),
     };
 
-    const pending = (old as MovingTurn | undefined)?.[movedFrom]?.filter(move => move.source !== sessionId);
+    const origins = (old as MovingTurn | undefined)?.[movedFrom];
+    const pending = origins?.filter(move => move.source !== sessionId);
     if (pending?.length) {
       if (!replacing && pending.length >= MAX_SNAPSHOT_SOURCES) return;
       (turn as MovingTurn)[movedFrom] = pending;
@@ -1673,8 +1724,17 @@ export function captureSessionTurn(input: CaptureTurnInput): void {
 
     const admission = planMemoryAdmission(logicalDrafts, new Set([turn.id]));
     if (!admission.admitted) return;
-    if (replacing && old && lostRawInput(old, turn)) admission.memoryAdjusted.add(sessionId);
+    const rawLost = !!old && lostRawInput(old, turn);
+    if (rawLost && !replacing) return; // Decline the move without disturbing the richer source.
+    if (rawLost) admission.memoryAdjusted.add(sessionId);
     applyMemoryPlan(admission);
+    for (const move of origins ?? []) {
+      if (move.source !== sessionId) continue;
+      const guard = memoryDivergedDiskSessions.get(sessionId);
+      if (guard && guard.token === move.token) {
+        releaseMove(move, guard.count > 1 || returningSourceCovered(sessionId));
+      }
+    }
     const destination = sessions.get(sessionId);
     const saved = !!destination && !admission.memoryAdjusted.has(sessionId) && persistSession(destination)
       && destination.turns.some(candidate => candidate.id === turn.id);
@@ -1684,9 +1744,13 @@ export function captureSessionTurn(input: CaptureTurnInput): void {
       if (memoryDivergedDiskSessions.has(previous.id)) {
         const moved = destination?.turns.find(t => t.id === turn.id) as MovingTurn | undefined;
         if (moved) {
-          const token = memoryDivergedDiskSessions.get(previous.id) ?? Symbol();
-          const move = { source: previous.id, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource, token };
-          if (!alreadyProtected) memoryDivergedDiskSessions.set(previous.id, move.token);
+          if (!alreadyProtected && !admission.memoryAdjusted.has(previous.id)) {
+            memoryDivergedDiskSessions.set(previous.id, { token: Symbol(), count: 0 });
+          }
+          const guard = memoryDivergedDiskSessions.get(previous.id);
+          if (guard) guard.count++;
+          const move: Move = { source: previous.id, id: old.id, timestamp: old.timestamp,
+            payloadSource: old.payloadSource, token: guard?.token };
           if (!saved || !editSavedTurns(previous.id, { remaining: loadLimits.maxTotalDecompressedBytes }, move)) {
             moved[movedFrom] = [...(moved[movedFrom] ?? []), move];
           }
@@ -1927,6 +1991,14 @@ export function deleteCapturedSession(sessionId: string): boolean {
   loadFromDiskIfNeeded();
   const session = sessions.get(sessionId);
   if (!session) return deleteSavedSession(sessionId);
+  // Keep the receipt until the exact interrupted source copy is gone. An
+  // ordinary unsaved move has no such authority over its only durable copy.
+  const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
+  for (const turn of session.turns as MovingTurn[]) {
+    for (const move of turn[movedFrom] ?? []) {
+      if (move.recovered && !editSavedTurns(move.source, budget, move)) return false;
+    }
+  }
   discardSession(session);
   return true;
 }

@@ -5,6 +5,7 @@ import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
   attachSessionTurnResponse, captureSessionTurn, finalizeSessionTurn, getCapturedSessionTurn,
+  deleteCapturedSession, getCapturedSessionDetail,
   getSessionInspectorMemoryUsageForTests, resetSessionInspectorForTests,
   setSessionInspectorLoadLimitsForTests, setSessionInspectorMemoryLimitsForTests, updateSessionInspectorSettings,
   type CapturedTurn,
@@ -135,7 +136,13 @@ test("reload resolves a move interrupted after destination persistence without h
   finish("stay-A");
   capture("B", "stay-B");
   finish("stay-B");
-  capture("A", "moving", "fallback", true);
+  const last = getCapturedSessionTurn("A", "stay-A")!.completedAt!;
+  const clock = spyOn(Date, "now").mockReturnValue(last + 5_000);
+  try {
+    capture("A", "moving", "fallback", true);
+  } finally {
+    clock.mockRestore();
+  }
   const before = readFileSync(file("A"));
   capture("B", "moving", "wire");
   expect(saved("B").session.turns.map(t => t.id)).toContain("moving");
@@ -146,6 +153,87 @@ test("reload resolves a move interrupted after destination persistence without h
   expect(getCapturedSessionTurn("B", "moving")?.blocks[0]?.text).toBe("wire");
   expect(getCapturedSessionTurn("A", "stay-A")?.status).toBe(200);
   expect(getCapturedSessionTurn("B", "stay-B")?.status).toBe(200);
+  expect(getCapturedSessionDetail("A")?.summary.lastActivityAt).toBe(last);
+  expect(deleteCapturedSession("B")).toBe(true);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+  expect(getCapturedSessionTurn("A", "stay-A")?.status).toBe(200);
+});
+
+test.each([true, false])("a return to the source resumes durable writes, siblings %s", siblings => {
+  if (siblings) capture("A", "sibling");
+  capture("A", "roundtrip", "original", true);
+  persist(false);
+  capture("B", "roundtrip", "second");
+  capture("A", "roundtrip", "back");
+  expect(saved("A").session.turns.at(-1)?.payloadSource).toBe("inbound-fallback");
+  persist(true);
+  finish("roundtrip");
+  capture("A", "later");
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "roundtrip")?.blocks[0]?.text).toBe("back");
+  expect(getCapturedSessionTurn("A", "later")?.id).toBe("later");
+  if (siblings) expect(getCapturedSessionTurn("A", "sibling")?.id).toBe("sibling");
+});
+
+test("returning one capture does not release a different pending move", () => {
+  capture("A", "first", "old", true);
+  capture("A", "second", "saved", true);
+  persist(false);
+  capture("B", "first");
+  capture("C", "second");
+  capture("A", "first", "back");
+  persist(true);
+  finish("first");
+  expect(saved("A").session.turns.map(t => t.id)).toContain("second");
+  finish("second");
+  capture("A", "later");
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "later")?.id).toBe("later");
+  expect(getCapturedSessionTurn("A", "first")?.blocks[0]?.text).toBe("back");
+  expect(getCapturedSessionTurn("C", "second")?.status).toBe(200);
+});
+
+test("a move that would discard saved raw input leaves the source intact", () => {
+  const text = "sample".repeat(2_000);
+  capture("A", "moving", text, true);
+  const raw = saved("A").session.turns[0]?.rawBodyJson;
+  expect(raw).toBeDefined();
+  setSessionInspectorMemoryLimitsForTests({
+    maxTurnBytes: getSessionInspectorMemoryUsageForTests().sessionBytes.A! - 4_000,
+  });
+  capture("B", "moving", text);
+  output("moving");
+  finish("moving");
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "moving")?.rawBodyJson).toBe(raw);
+  expect(getCapturedSessionTurn("B", "moving")).toBeNull();
+});
+
+test("a deferred merge applies the reduced turn limit to both views together", () => {
+  for (let i = 0; i < 10; i++) capture("A", "old-" + i);
+  capture("A", "moving", "initial", true);
+  persist(false);
+  capture("B", "moving");
+  const recent = Array.from({ length: 10 }, (_, i) => "recent-" + i);
+  for (const id of recent) capture("A", id);
+  updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
+  persist(true);
+  finish("moving");
+  expect(saved("A").session.turns.map(t => t.id)).toEqual(recent);
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("a new file respects the count after a memory-only eviction", () => {
+  const paths = populate(6);
+  reduceCount();
+  const total = getSessionInspectorMemoryUsageForTests().totalBytes;
+  setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: total - 1 });
+  updateSessionInspectorSettings({ enabled: true });
+  setSessionInspectorMemoryLimitsForTests(null);
+  expect(paths.filter(existsSync)).toHaveLength(5);
+  capture("fresh", "more");
+  expect(existsSync(file("fresh"))).toBe(true);
+  expect(paths.filter(existsSync)).toHaveLength(4);
 });
 
 test("a second deferred move retires the intermediate copy despite unresolved first-source cleanup", () => {
@@ -196,6 +284,39 @@ test("two deferred moves preserve sibling completion and release source persiste
   expect(getCapturedSessionTurn("A", "later")?.id).toBe("later");
   expect(getCapturedSessionTurn("B", "first")?.status).toBe(200);
   expect(getCapturedSessionTurn("C", "second")?.status).toBe(200);
+});
+
+test("a return cannot overwrite a sibling completed only in the saved source", () => {
+  capture("A", "sibling");
+  capture("A", "moving", "fallback", true);
+  const envelope = saved("A");
+  const first = envelope.session.turns[0]!;
+  Object.assign(first, { status: 200, inFlight: false, completedAt: first.timestamp + 10 });
+  writeFileSync(file("A"), gzipSync(JSON.stringify(envelope)));
+  persist(false);
+  capture("B", "moving", "second");
+  capture("A", "moving", "back");
+  persist(true);
+  finish("moving");
+  capture("A", "later");
+  expect(saved("A").session.turns[0]?.status).toBe(200);
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("deleting a recovered destination retries an unreadable sole source", () => {
+  capture("A", "moving", "fallback", true);
+  const original = readFileSync(file("A"));
+  capture("B", "moving", "wire");
+  writeFileSync(file("A"), original);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+  setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1 });
+  expect(deleteCapturedSession("B")).toBe(false);
+  expect(existsSync(file("B"))).toBe(true);
+  setSessionInspectorLoadLimitsForTests(null);
+  expect(deleteCapturedSession("B")).toBe(true);
+  expect(existsSync(file("A"))).toBe(false);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "moving")).toBeNull();
 });
 
 test("a retry without completion metadata cannot downgrade a durable sibling during reconciliation", () => {
