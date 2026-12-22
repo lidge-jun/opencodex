@@ -235,6 +235,25 @@ describe("Codex quota window auto refresh", () => {
     expect(calls).toEqual({ warm: 0, refresh: 0 });
   });
 
+  test("a current pool absence suppresses only the retained short deadline", async () => {
+    const { cfg, now, week, publish } = idleFixture({ weekly: true, fiveHour: true });
+    const row = cfg.codexQuotaAutoRefresh!["pool-a"]!;
+    row.nextFiveHourResetAt = now - 2_000;
+    row.nextWeeklyResetAt = now - 1_000;
+    publish(now, { weeklyPercent: 1, weeklyResetAt: now + week, shortWindowAbsent: true });
+    const quota = getAccountQuota("pool-a")!;
+    expect(quota.shortWindowAbsent).toBe(true);
+    const due = (sample: StoredAccountQuota) => dueCodexQuotaAutoRefreshWindows(cfg, "pool-a", sample, now);
+    expect(due(quota)).toEqual({ weekly: now - 1_000 });
+    // Copying a display flag does not copy evidence of the account that reported it.
+    expect(due({ ...quota })?.fiveHour).toBe(now - 2_000);
+    const record = readCodexAccountRecord("pool-a")!;
+    expect(saveCodexAccountCredentialIfGeneration("pool-a", record.generation, {
+      ...record.credential!, chatgptAccountId: "other-owner",
+    })).toBe(true);
+    expect(due(quota)?.fiveHour).toBe(now - 2_000);
+  });
+
   test("a fixed zero-percent clock does not establish idle quota", async () => {
     const {cfg, now, first, publish, zero, calls, deps} = idleFixture();
     publish(first, zero(first));

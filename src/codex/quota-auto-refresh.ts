@@ -17,7 +17,10 @@ import { tryAcquireNativeMainProfileClaim } from "./native-main-admission";
 import { withNativeMainSharedClaim } from "./native-main-claim";
 import { resolveNativeProfileContext } from "./native-profile-store";
 import { getMainQuotaCredentialGeneration, observeMainQuotaCredential } from "./main-account-cache";
-import { applyAccountQuotaFromUpstreamHeaders, getAccountQuota, recentPoolActivationSamples, type StoredAccountQuota } from "./quota";
+import {
+  applyAccountQuotaFromUpstreamHeaders, getAccountQuota, hasCurrentMainShortWindowAbsence,
+  hasCurrentPoolShortWindowAbsence, recentPoolActivationSamples, type StoredAccountQuota,
+} from "./quota";
 import { activationWindows, adoptActivationSchedule, observedActivation, preparePoolStart, restoreRejectedStart } from "./quota-idle-activation";
 import { CodexWarmupError, codexWarmupFailureReason, warmCodexAccount } from "./warmup";
 import { codexAccountFetch, CodexAccountRouteUnavailableError } from "./account-egress-runtime";
@@ -101,10 +104,18 @@ function deferRetry(
 }
 
 /** Every enabled window needs a retained, uncompleted deadline, not fresh usage percentages. */
-function hasScheduledWindows(config: OcxConfig, accountId: string): boolean {
+/** Keep the saved deadline, but a current credential-bound absence takes precedence. */
+function shortWindowAbsent(accountId: string, quota: StoredAccountQuota | null): boolean {
+  if (!quota?.shortWindowAbsent) return false;
+  return accountId === MAIN_CODEX_ACCOUNT_ID
+    ? hasCurrentMainShortWindowAbsence()
+    : hasCurrentPoolShortWindowAbsence(quota, readCodexAccountRecord(accountId));
+}
+
+function hasScheduledWindows(config: OcxConfig, accountId: string, quota: StoredAccountQuota | null): boolean {
   const setting = config.codexQuotaAutoRefresh?.[accountId];
   const scheduled = scheduledByAccount.get(accountId);
-  return (!setting?.fiveHour || scheduled?.fiveHour !== undefined)
+  return (!setting?.fiveHour || scheduled?.fiveHour !== undefined || shortWindowAbsent(accountId, quota))
     && (!setting?.weekly || scheduled?.weekly !== undefined);
 }
 
@@ -142,6 +153,7 @@ export function dueCodexQuotaAutoRefreshWindows(
   const shortResetAt = normalizeResetAt(scheduled ? scheduled.fiveHour : quota?.shortResetAt);
   const weeklyResetAt = normalizeResetAt(scheduled ? scheduled.weekly : quota?.weeklyResetAt);
   if (saved?.fiveHour === true
+    && !shortWindowAbsent(accountId, quota)
     && (holds?.fiveHour ?? 0) <= now
     && (scheduled?.fiveHour !== undefined || saved.nextFiveHourResetAt !== undefined
       || quota?.shortWindowSeconds === FIVE_HOUR_WINDOW_SECONDS)
@@ -397,7 +409,7 @@ export async function runCodexQuotaAutoRefresh(
         const quota = quotaFor(accountId);
         // A known deadline remains actionable even when its usage snapshot is old.
         // Only discover missing windows; never poll merely to keep percentages fresh.
-        if (hasScheduledWindows(config, accountId)) {
+        if (hasScheduledWindows(config, accountId, quota)) {
           quotaRefreshAfterByAccount.delete(accountId);
         } else if ((!quota || now - quota.updatedAt >= RETRY_MS)
           && (liveRetry(quotaRefreshAfterByAccount, accountId, credentialGeneration(accountId))?.after ?? 0) <= now) {

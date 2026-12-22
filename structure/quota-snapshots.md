@@ -13,6 +13,9 @@ repeat an early start. The lock verifies the observer's history identity before 
 the deadline. If SQLite refuses the claim, recovery reacquires the lock and reverts
 only unchanged, unclaimed windows for the same owner. A committed claim survives a
 lost acknowledgement. Ordinary due windows remain independent of this extra check.
+Fresh evidence that the current credential has no short window suspends its saved
+five-hour deadline without erasing it or blocking weekly activation. A copied pool
+display flag, expired evidence or an observation from another owner cannot do this.
 Codex reset timestamps retain their seconds-or-milliseconds representation only when normalization
 lands inside JavaScript Date's supported range. Ingestion and hydration discard an unrepresentable
 reset as unknown while preserving the associated percentage and policy decision.
