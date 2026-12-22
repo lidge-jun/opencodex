@@ -12,7 +12,8 @@ when it names an unknown field or feature. Invalid rules, malformed requirements
 conflicts drop only the affected rows. No ignored value or field name reaches output or logs. Successful output owns frozen copies; `findModel` resolves IDs and aliases and
 `pricesFor` returns prices ordered by effective date. Comparisons fold case and dots to hyphens
 without removing prefixes or suffixes. Vendor names are lowercase lookup keys with letters, digits and hyphens, starting with a letter.
-New well-formed reasoning level names are accepted alongside known levels. IDs, aliases and
+New well-formed reasoning level names are accepted alongside known levels. An input modality this client
+does not know is left out of the row, and an unknown source label becomes `other`. Both are counted. IDs, aliases and
 successor IDs cannot be URLs.
 
 `src/model-feed/envelope.ts` owns the separate `ocx.model-feed.envelope/1` boundary. It checks the

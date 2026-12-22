@@ -113,6 +113,7 @@ All values above are invented for the example. `gpt-6.4` has no price row on pur
 | --- | --- |
 | An unknown top-level list | Ignores that list and uses the rest |
 | An unknown field in a row | Counts and discards the field, keeping the rest of the row |
+| An unknown input modality or source label | Leaves the modality out, or reads the source as `other`, and keeps the row |
 | An unknown required field or feature, rule name or rule value in a row | Ignores that row and uses the rest |
 | An unknown `schema` version | Refuses the file and keeps its last good copy |
 

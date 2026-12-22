@@ -93,6 +93,21 @@ describe("model feed payload parser", () => {
     }
   });
 
+  test("a word that is new to this client costs that value and not the row", () => {
+    const result = parsed({ ...base(),
+      models: [model({ inputModalities: ["text", "hologram"], source: "vendor-forum" }), model({ id: "only-new", inputModalities: ["hologram"] }),
+        model({ id: "low-end", reasoningEfforts: ["none", "minimal", "low"], defaultReasoningEffort: "minimal" })],
+      prices: [price({ source: "vendor-forum" })] });
+    expect(result.feed.models.map(row => [row.inputModalities, row.source])).toEqual([
+      [["text"], "other"], [undefined, "vendor-docs"], [undefined, "vendor-docs"]]);
+    expect(result.feed.models[2]!.reasoningEfforts).toEqual(["none", "minimal", "low"]);
+    expect(result.feed.prices[0]!.source).toBe("other");
+    expect(result.ignored).toEqual({ "model-unknown-modality": 2, "model-unknown-source": 1, "price-unknown-source": 1 });
+    expect(JSON.stringify([result.feed, result.ignored])).not.toMatch(/hologram|vendor-forum/);
+    const malformed = parsed({ ...base(), models: [model({ inputModalities: ["Not a word"] }), model({ source: "https://x.test" })], prices: [price({ source: "Not a word" })] });
+    expect([malformed.feed.models, malformed.feed.prices]).toEqual([[], []]);
+  });
+
   test("accepts both worked examples and keeps maxInputTokens above contextWindow", () => {
     const result = parsed({
       ...base(),
@@ -172,7 +187,7 @@ describe("model feed payload parser", () => {
         model({ requestRules: { thinking: "unknown" } }),
         model({ id: 7 }),
         model({ contextWindow: MODEL_FEED_MAX_TOKEN_LIMIT + 1 }),
-        model({ inputModalities: ["text", "telepathy"] }),
+        model({ inputModalities: ["text", "Not a word"] }),
         model({ reasoningEfforts: ["low", "low"] }),
         model({ defaultReasoningEffort: "Bad" }),
         model({ verifiedAt: "2027-02-29" }),

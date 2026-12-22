@@ -13,7 +13,7 @@ export const MODEL_FEED_MAX_ID_LENGTH = 128;
 /** Token limits are positive safe integers no greater than one billion. */
 export const MODEL_FEED_MAX_TOKEN_LIMIT = 1_000_000_000;
 /** Authoring sources accepted by model and price rows. */
-export const MODEL_FEED_SOURCES = Object.freeze(["vendor-docs", "vendor-api", "vendor-announcement", "measured"] as const);
+export const MODEL_FEED_SOURCES = Object.freeze(["vendor-docs", "vendor-api", "vendor-announcement", "measured", "other"] as const);
 /** Input modalities accepted by the existing provider capability contract. */
 export const MODEL_FEED_INPUT_MODALITIES = Object.freeze(["text", "image", "audio", "video"] as const);
 /** Fixed request-rule values from the feed design. */
@@ -27,7 +27,8 @@ export const MODEL_FEED_RULE_VALUES = Object.freeze({
 export type ModelFeedVendor = string;
 export type ModelFeedSource = typeof MODEL_FEED_SOURCES[number];
 export type ModelFeedInputModality = typeof MODEL_FEED_INPUT_MODALITIES[number];
-export type ModelFeedReasoningEffort = typeof CODEX_REASONING_LEVELS[number]["effort"];
+/** A known level, or a well-formed name that this client has no rank for. */
+export type ModelFeedReasoningEffort = string;
 export type ModelFeedRequestRuleName = keyof typeof MODEL_FEED_RULE_VALUES;
 export type ModelFeedRequestRuleValue = (typeof MODEL_FEED_RULE_VALUES)[ModelFeedRequestRuleName][number];
 
@@ -78,6 +79,8 @@ export type ModelFeedIgnoredReason =
   | "unknown-top-level-list"
   | "model-unknown-field"
   | "model-unknown-requirement"
+  | "model-unknown-modality"
+  | "model-unknown-source"
   | "model-unknown-rule-name"
   | "model-unknown-rule-value"
   | "model-invalid-type"
@@ -85,6 +88,7 @@ export type ModelFeedIgnoredReason =
   | "model-invalid-value"
   | "price-unknown-field"
   | "price-unknown-requirement"
+  | "price-unknown-source"
   | "price-invalid-type"
   | "price-invalid-number"
   | "price-invalid-value"
@@ -119,7 +123,16 @@ const RULE_VALUES = new Map<string, ReadonlySet<string>>(
 const validVendor = (value: unknown): value is string => typeof value === "string" && /^[a-z][a-z0-9-]{0,63}$/.test(value);
 const SOURCES = new Set<string>(MODEL_FEED_SOURCES);
 const MODALITIES = new Set<string>(MODEL_FEED_INPUT_MODALITIES);
-const REASONING_EFFORTS = new Set<string>(CODEX_REASONING_LEVELS.map(level => level.effort));
+const REASONING_EFFORTS = new Set<string>(["none", "minimal", ...CODEX_REASONING_LEVELS.map(level => level.effort)]);
+/** Labels can gain words after this client was released. A new one costs that value, not the row. */
+const LABEL = /^[a-z][a-z0-9-]{0,31}$/;
+
+function feedSource(value: string, kind: "model" | "price", counts: Map<ModelFeedIgnoredReason, number>): ModelFeedSource {
+  if (SOURCES.has(value)) return value as ModelFeedSource;
+  increment(counts, `${kind}-unknown-source`);
+  return "other";
+}
+
 function plainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -179,7 +192,7 @@ function parseModelRow(value: unknown, counts: Map<ModelFeedIgnoredReason, numbe
   if (unknown) return { reason: unknown };
   if (typeof value.vendor !== "string" || typeof value.id !== "string" || typeof value.source !== "string"
     || typeof value.verifiedAt !== "string") return { reason: "model-invalid-type" };
-  if (!validVendor(value.vendor) || !validId(value.id) || !SOURCES.has(value.source)
+  if (!validVendor(value.vendor) || !validId(value.id) || !LABEL.test(value.source)
     || !validDate(value.verifiedAt)) return { reason: "model-invalid-value" };
   if (value.aliases !== undefined) {
     if (!Array.isArray(value.aliases) || !value.aliases.every(item => typeof item === "string")) return { reason: "model-invalid-type" };
@@ -196,7 +209,7 @@ function parseModelRow(value: unknown, counts: Map<ModelFeedIgnoredReason, numbe
   }
   if (value.inputModalities !== undefined) {
     if (!Array.isArray(value.inputModalities) || !value.inputModalities.every(item => typeof item === "string")) return { reason: "model-invalid-type" };
-    if (value.inputModalities.length === 0 || !value.inputModalities.every(item => MODALITIES.has(item))
+    if (value.inputModalities.length === 0 || !value.inputModalities.every(item => LABEL.test(item))
       || !isUniqueStrings(value.inputModalities)) return { reason: "model-invalid-value" };
   }
   if (value.reasoningEfforts !== undefined) {
@@ -219,6 +232,9 @@ function parseModelRow(value: unknown, counts: Map<ModelFeedIgnoredReason, numbe
     }
     requestRules = Object.freeze(parsedRules) as ModelFeedRequestRules;
   }
+  const listed = value.inputModalities as string[] | undefined;
+  const inputModalities = listed?.filter((item): item is ModelFeedInputModality => MODALITIES.has(item)) ?? [];
+  for (let unknown = (listed?.length ?? 0) - inputModalities.length; unknown > 0; unknown--) increment(counts, "model-unknown-modality");
   const row: ModelFeedModel = {
     vendor: value.vendor as ModelFeedVendor,
     id: value.id,
@@ -227,11 +243,11 @@ function parseModelRow(value: unknown, counts: Map<ModelFeedIgnoredReason, numbe
     ...(value.contextWindow === undefined ? {} : { contextWindow: value.contextWindow as number }),
     ...(value.maxInputTokens === undefined ? {} : { maxInputTokens: value.maxInputTokens as number }),
     ...(value.maxOutputTokens === undefined ? {} : { maxOutputTokens: value.maxOutputTokens as number }),
-    ...(value.inputModalities === undefined ? {} : { inputModalities: Object.freeze([...(value.inputModalities as ModelFeedInputModality[])]) }),
+    ...(inputModalities.length === 0 ? {} : { inputModalities: Object.freeze(inputModalities) }),
     ...(value.reasoningEfforts === undefined ? {} : { reasoningEfforts: Object.freeze([...(value.reasoningEfforts as ModelFeedReasoningEffort[])]) }),
     ...(value.defaultReasoningEffort === undefined ? {} : { defaultReasoningEffort: value.defaultReasoningEffort as ModelFeedReasoningEffort }),
     ...(requestRules === undefined ? {} : { requestRules }),
-    source: value.source as ModelFeedSource,
+    source: feedSource(value.source, "model", counts),
     verifiedAt: value.verifiedAt,
   };
   return { row: Object.freeze(row) };
@@ -242,7 +258,7 @@ function parsePriceRow(value: unknown, counts: Map<ModelFeedIgnoredReason, numbe
   const unknown = checkRowFields(value, PRICE_FIELDS, "price", counts);
   if (unknown) return { reason: unknown };
   if (!validVendor(value.vendor) || !validId(value.id)
-    || !validDate(value.effectiveFrom) || typeof value.source !== "string" || !SOURCES.has(value.source)
+    || !validDate(value.effectiveFrom) || typeof value.source !== "string" || !LABEL.test(value.source)
     || !validDate(value.verifiedAt)) return { reason: "price-invalid-value" };
   if (!plainObject(value.usdPerMillion)) return { reason: "price-invalid-type" };
   for (const key of Object.keys(value.usdPerMillion)) {
@@ -264,7 +280,7 @@ function parsePriceRow(value: unknown, counts: Map<ModelFeedIgnoredReason, numbe
       cacheWrite: ratesOnly.cacheWrite,
     }),
     effectiveFrom: value.effectiveFrom,
-    source: value.source as ModelFeedSource,
+    source: feedSource(value.source, "price", counts),
     verifiedAt: value.verifiedAt,
   });
   return { row };
