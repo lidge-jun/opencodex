@@ -10,15 +10,15 @@ const LABELED = '2026-12-22T10:00:00Z';
 const at = seconds => new Date(Date.parse(LABELED) + seconds * 1000).toISOString();
 const pull = { number: 7, updated_at: LABELED, base: { repo: { id: 1 } }, head: { sha: HEAD, ref: 'feature', label: 'o:feature', repo: { id: 1 } } };
 const forkPull = { ...pull, head: { ...pull.head, repo: { id: 2 } } };
-const run = (id, over = {}) => ({ id, status: 'in_progress', conclusion: null, head_sha: HEAD, head_branch: 'feature', head_repository: { id: 1 }, display_title: 'ocx pr=7', ...over });
+const run = (id, over = {}) => ({ id, status: 'in_progress', conclusion: null, head_sha: HEAD, head_branch: 'feature', head_repository: { id: 1 }, display_title: 'ocx pr=7', created_at: at(-600), run_attempt: 1, ...over });
 const forkRun = over => run(1, { status: 'completed', head_repository: { id: 2 }, ...over });
 const changes = (status, labelsAt) => [{ name: 'gates', status: 'queued' }, { name: CHANGES_JOB, status, steps: labelsAt === undefined ? [] : [{ name: LABELS_STEP, started_at: labelsAt }] }];
 
-/** `heads` answers one call each, and `jobs` too for each run. The last answer repeats. */
-function world({ runs = [run(1)], jobs = {}, heads = [HEAD], state = 'open', cancelError, rerunError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
+/** `heads` and `states` answer one call each, and `jobs` too for each run. The last answer repeats. `since` changed after the list. */
+function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], since = {}, cancelError, rerunError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
   const calls = [];
   const next = list => list.length > 1 ? list.shift() : list[0];
-  const live = new Map(runs.map(item => [item.id, { ...item }]));
+  const live = new Map(runs.map(item => [item.id, { ...item, ...since }]));
   let clock = Date.parse(LABELED) + elapsed * 1000;
   const finish = id => Object.assign(live.get(id), { status: 'completed', conclusion: 'cancelled' });
   const actions = {
@@ -62,7 +62,7 @@ function world({ runs = [run(1)], jobs = {}, heads = [HEAD], state = 'open', can
           finish(run_id);
         },
         rest: { actions, issues: { listEvents: 'events' }, pulls: {
-          get: async () => ({ data: { state, head: { sha: next(heads) } } }),
+          get: async () => ({ data: { state: next(states), head: { sha: next(heads) } } }),
           list: async options => { assert.equal(options.head, 'o:feature'); assert.equal(options.state, 'open'); return { data: open.map(number => ({ number })) }; },
         } },
       },
@@ -100,8 +100,9 @@ test('a finished run, green or cancelled before it read any label, runs again wi
 
 test('a run that GitHub does not start again fails with the way out, and is not cancelled', async () => {
   const day = 24 * 60 * 60;
-  for (const over of [{ created_at: at(-30 * day) }, { run_attempt: 50 }]) {
-    const it = world({ runs: [run(1, over)] });
+  // Also when the list still had an older attempt, and when the answer lacks the values.
+  for (const options of [{ runs: [run(1, { created_at: at(-30 * day) })] }, { since: { run_attempt: 50 } }, { since: { created_at: undefined } }, { since: { run_attempt: undefined } }]) {
+    const it = world(options);
     await assert.rejects(it.apply(), /Push a commit to start a new run/);
     assert.deepEqual(it.acted(), []);
   }
@@ -150,28 +151,19 @@ test('a run from before the number was part of the name counts only without a se
 
 test('a newer head or a closed pull request is left alone, also when it changes during the cancel', async () => {
   assert.deepEqual(await outcome({ heads: [NEWER] }), ['head-moved', []]);
-  assert.deepEqual(await outcome({ state: 'closed' }), ['head-moved', []]);
+  assert.deepEqual(await outcome({ states: ['closed'] }), ['head-moved', []]);
   assert.deepEqual(await outcome({ heads: [HEAD, NEWER] }), ['head-moved', [['cancel', 1]]]);
 });
 
-test('a push right at the restart gets its own run back when the old one cancelled it', async () => {
-  const heads = [HEAD, HEAD, NEWER];
+test('a push right at the restart stops the old run and says which run to look at', async () => {
   const old = [['cancel', 1], ['rerun', 1], ['cancel', 1]];
-  const newer = over => [run(1), run(2, { head_sha: NEWER, ...over })];
-  assert.deepEqual(await outcome({ heads: [...heads], runs: newer({ status: 'completed', conclusion: 'cancelled' }) }), ['restarted', [...old, ['rerun', 2]]]);
-  // Still on its way down: one job is cancelled, and the run has not ended.
-  const falling = { 2: [[{ name: 'gates', status: 'completed', conclusion: 'cancelled' }]] };
-  assert.deepEqual(await outcome({ heads: [...heads], runs: newer(), jobs: falling }), ['restarted', [...old, ['cancel', 2], ['rerun', 2]]]);
-  // The run of the newer head is asked the same question first, and is not cancelled for nothing.
-  for (const over of [{ run_attempt: 50 }, { created_at: at(-31 * 24 * 60 * 60) }]) {
-    const it = world({ heads: [...heads], runs: newer(over), jobs: { 2: [[{ name: 'gates', status: 'completed', conclusion: 'cancelled' }]] } });
-    await assert.rejects(it.apply(), /run 2 again .*Push a commit to start a new run/);
+  // Whatever the API says about the run of the newer head by then: it is never touched.
+  for (const over of [{}, { status: 'completed', conclusion: 'cancelled' }]) {
+    const it = world({ heads: [HEAD, HEAD, NEWER], runs: [run(1), run(2, { head_sha: NEWER, ...over })] });
+    await assert.rejects(it.apply(), new RegExp('push came in while run 1 .* stopped now.* CI run of ' + NEWER + ' was cancelled, run it again'));
     assert.deepEqual(it.acted(), old);
   }
-  assert.deepEqual(await outcome({ heads: [...heads], runs: newer() }), ['head-moved', old]);
-  assert.deepEqual(await outcome({ heads: [...heads], runs: [run(1)] }), ['head-moved', old]);
-  const fork = [forkRun({ status: 'in_progress' }), forkRun({ id: 2, head_sha: NEWER, conclusion: 'action_required' })];
-  assert.deepEqual(await outcome({ on: forkPull, heads: [...heads], runs: fork, jobs: { 2: [[]] } }), ['unapproved', old]);
+  assert.deepEqual(await outcome({ states: ['open', 'open', 'closed'] }), ['head-moved', old]);
 });
 
 test('a run that does not stop is forced to, and a run that has just finished is no error', async () => {

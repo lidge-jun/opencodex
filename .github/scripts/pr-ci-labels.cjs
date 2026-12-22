@@ -21,7 +21,6 @@ const POLL_MS = 5000;
 const LABELS_STEP_TRIES = 72;
 const CANCEL_TRIES = 48;
 const FORCE_CANCEL_AFTER = 6;
-const HEAD_TRIES = 3;
 // GitHub runs a run again only within 30 days and at most 50 times. An hour is left for this job itself.
 const RERUN_AGE_MS = (30 * 24 - 1) * 60 * 60 * 1000;
 const RERUN_ATTEMPTS = 50;
@@ -91,11 +90,6 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
 
   // This job is a check of the pull request. When it fails, an older green 'ci' does not stand alone.
   const tooOld = id => new Error('GitHub does not start run ' + id + ' again (older than 30 days, or run too often), so the changed label has no effect yet. Push a commit to start a new run');
-  // Asked before every cancel, so that a run which cannot start again is not lost as well.
-  const stopToRestart = async target => {
-    if (now() - Date.parse(target.created_at) > RERUN_AGE_MS || target.run_attempt >= RERUN_ATTEMPTS) throw tooOld(target.id);
-    await stop(target.id);
-  };
   const rerun = async id => {
     try {
       await github.rest.actions.reRunWorkflow({ ...params, run_id: id });
@@ -111,7 +105,7 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
     .map(event => Date.parse(event.created_at)));
   if (!Number.isFinite(changed)) throw new Error('the label change has no valid time');
 
-  let sha = pull.head.sha;
+  const sha = pull.head.sha;
   let run = await findRun(sha);
   for (let attempt = 0; !run && attempt < 6; attempt++) {
     await sleep(POLL_MS);
@@ -126,31 +120,24 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
 
   const isLive = live => live.state === 'open' && live.head.sha === sha;
   if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
-  await stopToRestart(run);
+  // Asked right before the cancel, because somebody may have run it again by hand since. A run that cannot
+  // start again is not stopped.
+  const { created_at: created, run_attempt: attempts } = await getRun(run.id);
+  if (!(now() - Date.parse(created) <= RERUN_AGE_MS && attempts < RERUN_ATTEMPTS)) throw tooOld(run.id);
+  await stop(run.id);
 
-  for (let attempt = 0; attempt < HEAD_TRIES; attempt++) {
-    if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
-    await rerun(run.id);
-    await sleep(POLL_MS);
-    const live = await livePull();
-    if (isLive(live)) return done('restarted', `Run ${run.id} starts again with the changed label.`, 'notice');
+  if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
+  await rerun(run.id);
+  await sleep(POLL_MS);
+  const live = await livePull();
+  if (isLive(live)) return done('restarted', 'Run ' + run.id + ' starts again with the changed label.', 'notice');
 
-    // A push came in between. Both runs share a concurrency group, so the old one may have cancelled
-    // the new one. Stop the old one, and start the new one again only if it was cancelled.
-    await stop(run.id);
-    if (live.state !== 'open') return done('head-moved', 'The pull request is closed.');
-    sha = live.head.sha;
-    run = await findRun(sha);
-    if (!run) return done('head-moved', `No ${WORKFLOW} run for ${sha} yet. It will read the labels.`);
-    const jobs = await getJobs(run.id);
-    run = await getRun(run.id);
-    if (unapproved(run, jobs)) return done('unapproved', `Run ${run.id} needs a maintainer's approval.`, 'warning');
-    if (run.conclusion !== 'cancelled' && !jobs.some(job => job.conclusion === 'cancelled')) {
-      return done('head-moved', `Run ${run.id} of the newer head is not affected.`);
-    }
-    await stopToRestart(run);
-  }
-  throw new Error('the pull request head kept changing');
+  // A push came in between. Both runs share a concurrency group, so the old one may have cancelled the
+  // new one. That can show up late, so this does not guess: it stops the old run and says what to look at.
+  // A cancelled run is never a green 'ci'.
+  await stop(run.id);
+  if (live.state !== 'open') return done('head-moved', 'The pull request is closed.');
+  throw new Error('a push came in while run ' + run.id + ' was starting again. That run is stopped now. If the CI run of ' + live.head.sha + ' was cancelled, run it again by hand');
 }
 
 module.exports = { applyCiLabels, WORKFLOW, CHANGES_JOB, LABELS_STEP };
