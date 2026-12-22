@@ -30,6 +30,8 @@ rows during a burst of local refusals. Accounting rows can still exhaust
 the queue. A separate slot holds a warning when records are dropped.
 The native ledger writes its own gap markers. Custom `spawn_with_sink`
 callbacks receive only caller records and should check `failures()` for drops.
+Their payloads use the queue's count and byte limits, including the allocated
+capacity of the ID and line. The 4 MiB replay limit applies only to native rows.
 
 ## Recovering append capacity
 

@@ -385,7 +385,10 @@ fn opaque_sink_gets_only_caller_lines_even_after_refusal_and_failure() {
         }
         Ok(())
     });
-    writer.enqueue_line("too big".into(), "a".repeat(MAX_RELOAD_LINE_BYTES + 1));
+    writer.enqueue_line(
+        "too big".into(),
+        String::with_capacity(MAX_PENDING_LOG_BYTES),
+    );
     writer.enqueue_line("failed".into(), "one".into());
     // Neither an ID nor a payload with the same spelling is an internal marker.
     writer.enqueue_line("gap".into(), PERSISTENCE_GAP.into());
@@ -400,6 +403,20 @@ fn opaque_sink_gets_only_caller_lines_even_after_refusal_and_failure() {
             ("last".to_string(), "two".to_string()),
         ]
     );
+}
+
+#[test]
+fn opaque_records_can_exceed_the_native_replay_limit_within_the_pending_budget() {
+    let (send, received) = mpsc::channel();
+    let writer = UsageLogWriter::spawn_with_sink(move |_, line| {
+        send.send(line.len()).unwrap();
+        Ok(())
+    });
+    let len = MAX_RELOAD_LINE_BYTES + 1;
+    writer.enqueue_line("custom".into(), "a".repeat(len));
+    assert!(writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(received.try_iter().collect::<Vec<_>>(), [len]);
+    assert_eq!(writer.failures(), 0);
 }
 
 #[test]

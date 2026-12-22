@@ -196,6 +196,7 @@ impl UsageWriterShared {
 pub struct UsageLogWriter {
     shared: Arc<UsageWriterShared>,
     worker: Mutex<Option<JoinHandle<()>>>,
+    max_line_bytes: usize,
 }
 
 // A second instance can briefly hold the file lock. Back off only on contention and
@@ -283,10 +284,14 @@ impl UsageLogWriter {
     where
         F: FnMut(&str, &str) -> Result<(), String> + Send + 'static,
     {
-        Self::spawn_with_typed_sink(move |id, line, kind| match kind {
+        let mut writer = Self::spawn_with_typed_sink(move |id, line, kind| match kind {
             UsageKind::Gap => Ok(()),
             _ => sink(id, line),
-        })
+        });
+        // Caller-defined records are never replayed by the native reader.
+        // The pending byte budget still charges the line and the request ID.
+        writer.max_line_bytes = MAX_PENDING_LOG_BYTES;
+        writer
     }
 
     pub(crate) fn spawn_with_typed_sink<F>(mut sink: F) -> Self
@@ -359,6 +364,7 @@ impl UsageLogWriter {
         Self {
             shared,
             worker: Mutex::new(handle),
+            max_line_bytes: MAX_RELOAD_LINE_BYTES,
         }
     }
 
@@ -382,7 +388,7 @@ impl UsageLogWriter {
             let active = !q.shutdown && !q.retired && !q.worker_exited;
             if active
                 && let UsageLine::Request(id, line, kind) = &item
-                && line.len() <= MAX_RELOAD_LINE_BYTES
+                && line.len() <= self.max_line_bytes
                 && q.has_room(*kind, id.capacity().saturating_add(line.capacity()))
             {
                 q.pending_requests += 1;
