@@ -113,7 +113,8 @@ function isValidRecord(value: unknown): value is ServedRuntimeRecord {
 /**
  * The census for a decision that every listed install has to survive: null when it is missing, unreadable or
  * has an entry nobody can interpret. An install could then have served this home without being listed.
- * `incompleteSince` says when such a file was written again, which forgot the entries it had.
+ * `incompleteSince` says until when an install may have served this home that is not listed: such a file was
+ * written again then, which forgot its entries, or a full list dropped an install that last served then.
  */
 export function readCompleteServingRuntimes(dir: string = getConfigDir()): { runtimes: ServedRuntimeRecord[]; incompleteSince?: string } | null {
   try {
@@ -163,7 +164,9 @@ export function recordServingRuntime(
           const key = servingRuntimeCommandKey(record.command);
           const merged = [record, ...readServingRuntimes(dir).filter(entry => servingRuntimeCommandKey(entry.command) !== key)];
           const known = existsSync(servingRuntimesPath(dir)) ? readCompleteServingRuntimes(dir) : { incompleteSince: undefined };
-          const incompleteSince = known ? known.incompleteSince : new Date().toISOString();
+          const forgotten = merged.slice(MAX_SERVING_RUNTIME_RECORDS).filter(entry => entry.readsCompressedUsage !== true).map(entry => entry.servedAt);
+          const incompleteSince = [known ? known.incompleteSince : new Date().toISOString(), ...forgotten]
+            .flatMap(date => date !== undefined && Number.isFinite(Date.parse(date)) ? [date] : []).toSorted((a, b) => Date.parse(a) - Date.parse(b)).at(-1);
           atomicWriteFile(servingRuntimesPath(dir), JSON.stringify({ runtimes: merged.slice(0, MAX_SERVING_RUNTIME_RECORDS), incompleteSince }, null, 2) + "\n");
         }, dir);
         break;

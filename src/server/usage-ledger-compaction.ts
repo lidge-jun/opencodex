@@ -128,7 +128,7 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
       throw new Error(`${servingRuntimesPath(home)} is missing or damaged, so OpenCodex cannot tell whether an older version also uses this folder. ${FORGET_INSTALLS}`);
     }
     if (served.incompleteSince !== undefined && Date.now() - Date.parse(served.incompleteSince) < OLDER_INSTALL_DAYS * DAY_MS) {
-      throw new Error(`${servingRuntimesPath(home)} was damaged and written again on ${served.incompleteSince.slice(0, 10)}, so an older version that also uses this folder may be missing in it. Compression waits ${OLDER_INSTALL_DAYS} days from then. To start earlier: ${FORGET_INSTALLS}`);
+      throw new Error(`${servingRuntimesPath(home)} lost entries (up to ${served.incompleteSince.slice(0, 10)}), because it was damaged or too long. An older version that also uses this folder may be missing in it. Compression waits ${OLDER_INSTALL_DAYS} days from then. To start earlier: ${FORGET_INSTALLS}`);
     }
     const older = olderInstallOnHome(served.runtimes, Date.now());
     if (older) {

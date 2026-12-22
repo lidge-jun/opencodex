@@ -79,6 +79,23 @@ describe("serving runtime census", () => {
     expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: [old, current], incompleteSince });
   });
 
+  test("a full list notes when it forgets an install that cannot read compressed history", () => {
+    const dir = freshDir();
+    const at = (minute: number) => new Date(Date.UTC(2026, 11, 22, 10, minute)).toISOString();
+    const readsCompressedUsage = true as const;
+    const old = { ...record([fakeBinary(dir, "old")], "2.67.0"), servedAt: at(0) };
+    const newer = Array.from({ length: 17 }, (_, index) => ({ ...record([fakeBinary(dir, "new" + index)], "2.68.0"), servedAt: at(index + 1), readsCompressedUsage }));
+    recordServingRuntime(old, dir);
+    for (const runtime of newer.slice(0, 15)) recordServingRuntime(runtime, dir);
+    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: [...newer.slice(0, 15).reverse(), old] });
+    recordServingRuntime(newer[15]!, dir);
+    // It counts for as long as it would have if it were still listed.
+    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: newer.slice(0, 16).reverse(), incompleteSince: old.servedAt });
+    // Forgetting one that can read it changes nothing.
+    recordServingRuntime(newer[16]!, dir);
+    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: newer.slice(1).reverse(), incompleteSince: old.servedAt });
+  });
+
   test("a later publication wins even when it occurs after an older ownership check", () => {
     const dir = freshDir();
     const a = record([fakeBinary(dir, "a")], "2.67.0");
