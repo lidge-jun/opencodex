@@ -1,4 +1,6 @@
-import { useRef, useState } from "react";
+import { usageSessionSnapshot } from "../api";
+import { homeSessionCurrent } from "../home-session-cache";
+import { useMemo, useRef, useState } from "react";
 import { useKeyedClientResource } from "../client-resource";
 import { useT, getActiveLocale } from "../i18n/shared";
 import type { Page } from "../app-routing";
@@ -8,10 +10,27 @@ import { cn } from "@/lib/utils";
 import { recentFailures, type HomeLogRow } from "./home-failures";
 import { startupChecklistStep } from "../startup-health-ui";
 import { useStartupChecklist } from "../hooks/useStartupChecklist";
+import { useHomeConfigSummary } from "../hooks/useHomeConfigSummary";
 import { TelemetryProfileCard } from "../components/telemetry-profile-card";
-import { readManagementHealth } from "../lib/proxy-health";
+import { proxyHealthOnline, readManagementHealth } from "../lib/proxy-health";
 import { isDesktopShell } from "../lib/desktop-shell";
 import { useGettingStartedHidden } from "../getting-started-visibility";
+import {
+  HOME_DAY_MS,
+  clearHomeFailuresCache,
+  clearHomeHealthCache,
+  clearHomeUsageCache,
+  isResourceColdPending,
+  readHomeFailuresCache,
+  readHomeHealthCache,
+  readHomeUsageCache,
+  toHomeFailureSummaries,
+  writeHomeFailuresCache,
+  writeHomeHealthCache,
+  writeHomeUsageCache,
+  type HomeFailureRowSummary,
+  type HomeUsageSummary,
+} from "../home-session-cache";
 
 /*
  * Design system v2 landing page. It answers the two questions people open the dashboard
@@ -27,17 +46,18 @@ interface HomeProps {
   reloadingCodex: boolean;
 }
 
-interface UsageDay { requests?: number; totalTokens?: number }
-interface UsageBody { summary?: { requests?: number; totalTokens?: number }; days?: UsageDay[] }
-interface ConfigBody { providers?: Record<string, unknown> }
+interface UsageBody { summary?: { requests?: number; totalTokens?: number } }
 interface LogRow extends HomeLogRow { model?: string; provider?: string; errorCode?: string; upstreamError?: string }
 
-const DAY_MS = 24 * 60 * 60 * 1000;
-
-async function getJson<T>(url: string, signal: AbortSignal): Promise<T | null> {
-  const res = await fetch(url, { signal });
-  if (!res.ok) return null;
-  return (await res.json()) as T;
+function normalizeUsageSummary(body: UsageBody | null): HomeUsageSummary {
+  const requests = body?.summary?.requests;
+  const totalTokens = body?.summary?.totalTokens;
+  return {
+    summary: {
+      requests: typeof requests === "number" && Number.isFinite(requests) && requests >= 0 ? requests : 0,
+      totalTokens: typeof totalTokens === "number" && Number.isFinite(totalTokens) && totalTokens >= 0 ? totalTokens : 0,
+    },
+  };
 }
 
 export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex }: HomeProps) {
@@ -45,37 +65,79 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
   const locale = getActiveLocale();
   const number = new Intl.NumberFormat(locale);
   const compact = new Intl.NumberFormat(locale, { notation: "compact", maximumFractionDigits: 1 });
-
-  // The authenticated management health route: a hub's management ingress denies /healthz (#8506).
-  const health = useKeyedClientResource(`home-health:${apiBase}`, [apiBase],
-    signal => readManagementHealth(apiBase, "/api/system/health", signal), { pollMs: 30_000 });
-  const usage = useKeyedClientResource(`home-usage:${apiBase}`, [apiBase],
-    signal => getJson<UsageBody>(`${apiBase}/api/usage?range=7d`, signal), { pollMs: 60_000 });
-  const config = useKeyedClientResource(`home-config:${apiBase}`, [apiBase],
-    signal => getJson<ConfigBody>(`${apiBase}/api/config`, signal));
-  const startup = useStartupChecklist(apiBase);
-  // The 24-hour window is cut when the rows arrive, so render never reads the clock.
-  const failureRead = useKeyedClientResource(`home-failures:${apiBase}`, [apiBase],
-    async signal => {
-      const response = await fetch(`${apiBase}/api/logs?limit=500`, { signal });
-      if (!response.ok) throw new Error("logs unavailable");
-      const body: unknown = await response.json();
-      if (!body || typeof body !== "object" || !("logs" in body) || !Array.isArray(body.logs)) throw new Error("logs unavailable");
-      return recentFailures(body.logs as LogRow[], Date.now() - DAY_MS);
-    },
-    { pollMs: 30_000 });
-  const failuresKnown = failureRead.error == null && failureRead.data !== undefined;
-  const failures = failuresKnown ? failureRead.data ?? [] : [];
-
-  const online = health.data != null;
-  const providerCount = Object.keys(config.data?.providers ?? {}).length;
-  const requests7d = usage.data?.summary?.requests ?? 0;
-  const tokens7d = usage.data?.summary?.totalTokens ?? 0;
-  const uptime = health.data?.uptime ?? null;
-  const autostart = startupChecklistStep(startup.data);
   // The desktop app turns Start at Login on when it is installed and first opened
   // (desktop/src-tauri/src/first_run.rs), so its checklist has no such step.
   const desktopShell = isDesktopShell();
+
+  const cachedHealth = useMemo(() => readHomeHealthCache(apiBase), [apiBase]);
+  const cachedUsage = useMemo(() => readHomeUsageCache(apiBase), [apiBase]);
+  const cachedFailures = useMemo(() => readHomeFailuresCache(apiBase), [apiBase]);
+
+  // The authenticated management health route: a hub's management ingress denies /healthz (#8506).
+  const health = useKeyedClientResource(`home-health:${apiBase}`, [apiBase],
+    async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
+      try {
+        const next = await readManagementHealth(apiBase, "/api/system/health", signal);
+        if (next && (next.version !== null || next.uptime !== null)) {
+          if (!signal.aborted && homeSessionCurrent(sessionGeneration)) writeHomeHealthCache(apiBase, next);
+        } else if (!signal.aborted && homeSessionCurrent(sessionGeneration)) {
+          clearHomeHealthCache(apiBase);
+        }
+        return next;
+      } catch (error) {
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearHomeHealthCache(apiBase);
+        throw error;
+      }
+    },
+    { pollMs: 30_000, ...(cachedHealth ? { initialData: cachedHealth } : {}) });
+  const usage = useKeyedClientResource<HomeUsageSummary | null>(`home-usage:${apiBase}`, [apiBase],
+    async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
+      const res = await fetch(`${apiBase}/api/usage?range=7d`, { signal });
+      if (!res.ok) {
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearHomeUsageCache(apiBase);
+        return null;
+      }
+      const body = (await res.json()) as UsageBody | null;
+      const next = normalizeUsageSummary(body);
+      if (!signal.aborted && homeSessionCurrent(sessionGeneration) && body && typeof body === "object" && "summary" in body && body.summary != null) {
+        writeHomeUsageCache(apiBase, next);
+      }
+      return next;
+    },
+    { pollMs: 60_000, ...(cachedUsage ? { initialData: cachedUsage } : {}) });
+  const config = useHomeConfigSummary(apiBase);
+  const startup = useStartupChecklist(apiBase, { enabled: !desktopShell });
+  // The 24-hour window is cut when the rows arrive, so render never reads the clock.
+  const failureRead = useKeyedClientResource<HomeFailureRowSummary[]>(`home-failures:${apiBase}`, [apiBase],
+    async (signal) => {
+      const sessionGeneration = usageSessionSnapshot().generation;
+      try {
+        const response = await fetch(`${apiBase}/api/logs?limit=500`, { signal });
+        if (!response.ok) throw new Error("logs unavailable");
+        const body: unknown = await response.json();
+        if (!body || typeof body !== "object" || !("logs" in body) || !Array.isArray(body.logs)) throw new Error("logs unavailable");
+        const summary = toHomeFailureSummaries(recentFailures(body.logs as LogRow[], Date.now() - HOME_DAY_MS));
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) writeHomeFailuresCache(apiBase, summary);
+        return summary;
+      } catch (error) {
+        if (!signal.aborted && homeSessionCurrent(sessionGeneration)) clearHomeFailuresCache(apiBase);
+        throw error;
+      }
+    },
+    { pollMs: 30_000, ...(cachedFailures ? { initialData: cachedFailures } : {}) });
+  const healthPending = isResourceColdPending(health);
+  const failuresPending = isResourceColdPending(failureRead);
+  const statusPending = healthPending || failuresPending;
+  const failuresKnown = failureRead.error == null && failureRead.data !== undefined;
+  const failures = failuresKnown ? failureRead.data ?? [] : [];
+
+  const online = proxyHealthOnline(health.data, health.error);
+  const providersDone = config.data ? config.data.providerCount > 0 : undefined;
+  const requestedDone = usage.data ? usage.data.summary.requests > 0 : undefined;
+  const uptime = online ? health.data?.uptime ?? null : null;
+  const autostart = startupChecklistStep(desktopShell ? undefined : startup.data);
   const gettingStarted = useGettingStartedHidden();
   // "Undo" only follows a click on Hide in this visit; a card hidden earlier stays quiet.
   const [justHid, setJustHid] = useState(false);
@@ -92,8 +154,8 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
   const restorePlace = `${t("nav.connect")} → ${t("shellV2.pageChecklist")}`;
 
   const steps = [
-    { key: "provider", done: providerCount > 0, title: t("shellV2.stepProvider"), hint: t("shellV2.stepProviderHint"), showHint: false, go: () => navigate("providers") },
-    { key: "request", done: requests7d > 0, title: t("shellV2.stepFirstRequest"), hint: t("shellV2.stepFirstRequestHint"), showHint: false, go: () => navigate("integrations") },
+    { key: "provider", done: providersDone, title: t("shellV2.stepProvider"), hint: t("shellV2.stepProviderHint"), showHint: false, go: () => navigate("providers") },
+    { key: "request", done: requestedDone, title: t("shellV2.stepFirstRequest"), hint: t("shellV2.stepFirstRequestHint"), showHint: false, go: () => navigate("integrations") },
     ...(desktopShell ? [] : [{
       key: "autostart",
       done: autostart.done,
@@ -103,10 +165,16 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
       go: () => autostart.subPath ? navigate("startup", autostart.subPath) : navigate("startup"),
     }]),
   ];
-  const doneCount = steps.filter(step => step.done).length;
-  const allDone = doneCount === steps.length;
+  const checklistPending = isResourceColdPending(config)
+    || isResourceColdPending(usage)
+    || (!desktopShell && isResourceColdPending(startup));
+  const doneCount = steps.filter(step => step.done === true).length;
+  const hasTodoStep = steps.some(step => step.done === false);
+  const allDone = !checklistPending && doneCount === steps.length;
+  const checklistSettling = checklistPending && !hasTodoStep;
 
   const headline = !online ? t("shellV2.homeDown")
+    : statusPending ? t("common.loading")
     : !failuresKnown ? t("shellV2.homeErrorsUnavailable")
     : failures.length > 0 ? t("shellV2.homeErrorsToday", { count: number.format(failures.length) })
     : t("shellV2.homeOk");
@@ -116,7 +184,13 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
       <header className="flex flex-wrap items-center justify-between gap-4">
         <div className="flex min-w-0 items-center gap-3">
           <span className="relative inline-flex size-3 shrink-0" aria-hidden>
-            <span className={cn("relative size-3 rounded-full", !online ? "bg-danger" : !failuresKnown || failures.length ? "bg-warning" : "bg-success")} />
+            <span className={cn(
+              "relative size-3 rounded-full",
+              !online ? "bg-danger"
+                : statusPending ? "bg-surface-2"
+                : !failuresKnown || failures.length ? "bg-warning"
+                : "bg-success",
+            )} />
           </span>
           <h1 className="m-0 text-title font-semibold tracking-[-0.025em] text-balance">{headline}</h1>
         </div>
@@ -132,8 +206,8 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
       <section className="grid grid-cols-2 gap-3 md:grid-cols-4">
         <Stat label={t("shellV2.tileVersion")} value={health.data?.version ? `v${health.data.version}` : "—"} />
         <Stat label={t("shellV2.tileUptime")} value={online && uptime !== null ? t("shellV2.uptimeValue", { h: String(Math.floor(uptime / 3600)), m: String(Math.floor((uptime % 3600) / 60)) }) : "—"} />
-        <Stat label={t("shellV2.tileRequests")} value={number.format(requests7d)} />
-        <Stat label={t("shellV2.tileTokens")} value={compact.format(tokens7d)} />
+        <Stat label={t("shellV2.tileRequests")} value={usage.data ? number.format(usage.data.summary.requests) : "—"} />
+        <Stat label={t("shellV2.tileTokens")} value={usage.data ? compact.format(usage.data.summary.totalTokens) : "—"} />
       </section>
 
       <TelemetryProfileCard apiBase={apiBase} />
@@ -151,18 +225,26 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
           <div className="flex items-baseline justify-between gap-3">
             <h2 className="m-0 text-[15px] font-semibold">{t("shellV2.checklistTitle")}</h2>
             <div className="flex items-baseline gap-3">
-              <span className="text-[13px] text-fg-muted tabular-nums">{t("shellV2.checklistProgress", { done: String(doneCount), total: String(steps.length) })}</span>
+              {checklistPending ? (
+                <span aria-hidden className="inline-block h-3.5 w-16 rounded-full bg-surface-2" />
+              ) : (
+                <span className="text-[13px] text-fg-muted tabular-nums">{t("shellV2.checklistProgress", { done: String(doneCount), total: String(steps.length) })}</span>
+              )}
               <button type="button" ref={focusWhenMounted("hide")} onClick={hideChecklist}
                 aria-label={t("gettingStarted.hideLabel")} title={t("gettingStarted.hideHint", { place: restorePlace })}
                 className="cursor-pointer text-[13px] font-medium text-fg-muted hover:text-fg hover:underline">{t("gettingStarted.hide")}</button>
             </div>
           </div>
           <div className="h-1.5 overflow-hidden rounded-full bg-surface-2" aria-hidden>
-            <div className="h-full origin-left rounded-full bg-accent transition-transform duration-[600ms] ease-soft"
-              style={{ transform: `scaleX(${doneCount / steps.length})` }} />
+            {!checklistPending && (
+              <div className="h-full origin-left rounded-full bg-accent transition-transform duration-[600ms] ease-soft"
+                style={{ transform: `scaleX(${doneCount / steps.length})` }} />
+            )}
           </div>
           {allDone ? (
             <p className="m-0 text-[14px] text-fg-muted">{t("shellV2.checklistAllDone")}</p>
+          ) : checklistSettling ? (
+            <div aria-hidden className="h-5 w-52 rounded-control bg-surface-2" />
           ) : (
             <ol className="m-0 flex list-none flex-col gap-1 p-0">
               {steps.map((step, index) => {
@@ -197,7 +279,9 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
             <button type="button" onClick={() => navigate("logs")}
               className="cursor-pointer text-[13px] font-medium text-highlight hover:underline">{t("shellV2.viewAll")}</button>
           </div>
-          {!failuresKnown ? (
+          {failuresPending ? (
+            <p className="m-0 text-[14px] text-fg-muted">{t("common.loading")}</p>
+          ) : !failuresKnown ? (
             <p className="m-0 text-[14px] text-fg-muted">{t("shellV2.homeErrorsUnavailable")}</p>
           ) : failures.length === 0 ? (
             <p className="m-0 text-[14px] text-fg-muted">{t("shellV2.noErrors")}</p>
@@ -215,7 +299,7 @@ export default function Home({ apiBase, navigate, onReloadCodex, reloadingCodex 
             </ul>
           )}
           <div className="mt-auto flex items-center justify-between gap-3 border-t border-line pt-3 text-[13px] text-fg-muted">
-            <span>{t("shellV2.tileProviders")} <b className="font-semibold text-fg tabular-nums">{number.format(providerCount)}</b></span>
+            <span>{t("shellV2.tileProviders")} <b className="font-semibold text-fg tabular-nums">{config.data ? number.format(config.data.providerCount) : "—"}</b></span>
             <button type="button" onClick={() => navigate("dashboard", "update")}
               className="cursor-pointer font-medium text-highlight hover:underline">{t("shellV2.checkUpdate")}</button>
           </div>

@@ -10,6 +10,8 @@ opencodex는 Codex App을 직접 고치지 않습니다. Codex CLI/TUI와 같은
 allowlist를 적용해 routed row를 picker에서 제거할 수 있습니다. 명시적 `nativeAlias: true` combo가
 이 업스트림 버그를 위한 호환 모드입니다.
 
+Pool 계정 또는 저장된 Direct 로그인을 바꾼 뒤 카탈로그를 다시 만들 때, opencodex는 로그인 변경이 확인되면 이전 로그인의 계정 제한 모델 캐시를 사용하지 않습니다. 카탈로그를 새로 고치기 전까지는 이전 항목이 보일 수 있습니다. 다시 만들려면 `ocx sync`를 실행하세요. 현재 로그인을 읽을 수 없으면 캐시가 만료될 때까지 항목이 남을 수 있습니다. 선택기에 표시된다고 해서 접근 권한이 있는 것은 아니며, 요청 시 검사 방식은 바뀌지 않습니다.
+
 OpenAI 항목에는 네이티브 Codex 로그인과 네임스페이스가 붙은 `openai-apikey/<model>` API key
 경로라는 두 가지 credential 경로가 있습니다. `codexAccountMode`만 Pool과 Direct 사이에서 바꾸는 것은
 선택기 id를 바꾸지 않습니다. 하지만 `codexAccountPickerEnabled`로 계정 한정 선택기 행이 활성화되어 있고
@@ -22,7 +24,7 @@ opencodex는 매핑된 계정별로 `<selector>/<native-openai-model>` 행을 �
 
 계정 한정 행에서 `gpt-daybreak-blue-latest`는 계정 카탈로그에 관측됐을 때만 보존되며 bare native
 allowlist에는 추가되지 않습니다. 이와 별개로 canonical Codex 로그인 forward provider에 다음과 같은
-명시적 `customModels` 항목을 두면 같은 wire id를 `openai/gpt-daybreak-blue-latest`로 노출할 수 있습니다.
+명시적 `customModels` 항목을 두면 같은 모델을 선택 목록에 `openai/gpt-daybreak-blue-latest`로 노출할 수 있습니다.
 
 ```json
 {
@@ -37,17 +39,21 @@ allowlist에는 추가되지 않습니다. 이와 별개로 canonical Codex 로�
 ```
 
 정확히 이 provider, endpoint, model id 조합만 고정된 Sol capability snapshot을 상속합니다. 컨텍스트는
-922,000, 자동 압축점은 922,000이며 native reasoning ladder와 Codex tool metadata도 보존됩니다. 요청의
-wire id는 계속 `gpt-daybreak-blue-latest`이고 Sol로 다시 쓰지 않으며 bare 행이나 계정 사용 권한을 만들지
-않습니다. 별도 과금 경로인 `openai-apikey/daybreak-blue-latest`의 1,050,000 / 922,000 한도는 Codex 로그인
+기본 272,000토큰, 자동 압축점은 244,800토큰입니다. 모델 창을 872,000으로 설정하면 자동 압축점은 784,800토큰이 됩니다. 기본 추론 단계와 Codex 도구 메타데이터도 상속합니다. OpenCodex는 Codex 로그인 계정에 `gpt-daybreak-blue-latest` 권한이 있는지
+확인한 뒤 같은 계정에서 `daybreak_blue`를 지원하는 최신 모델을 선택합니다. OpenAI(Codex 로그인) 공급자 설정에서 특정 모델을 고정할 수 있습니다. 로그의 `wireModel`은 전송한 모델입니다.
+`servedModel`은 상류 응답에 기록 가능한 모델 ID가 있을 때만 표시됩니다. 선택기에 표시된 이름만으로는
+응답을 제공한 모델이나 Daybreak 권한을 확인할 수 없습니다. 별도 과금 경로인 `openai-apikey/daybreak-blue-latest`의 1,050,000 / 922,000 한도는 Codex 로그인
 행으로 복사되지 않습니다.
+
+공개 Responses API에서 OpenAI는 `gpt-6-sol`과 `access_programs.cyber` 값 `daybreak_blue`를 안내합니다.
+승인된 API 조직의 소유자가 기본 프로젝트 이외의 프로젝트에서 해당 권한을 켜고, 그 프로젝트의 키를 사용해야 합니다. [OpenAI Daybreak API 가이드](https://developers.openai.com/api/docs/guides/daybreak)
 
 `codexAccountNamespaces` map이 비어 있으면 계정 한정 선택기 행은 꺼집니다. 비어 있지 않은 map에서
 `codexAccountPickerEnabled`를 생략하면 이전 버전과의 호환성을 위해 활성화된 것으로 취급됩니다. `false`로
 설정하면 매핑을 삭제하거나 명시적 `<selector>/<native-openai-model>` 라우팅을 비활성화하지 않은 채 생성된
 qualified 행을 숨기고 선택기에 bare native 행을 복원합니다.
 
-API GPT-5.6과 Daybreak 항목은 context 922,000 / max input 922,000을
+API GPT-5.6과 Daybreak 항목은 context 1,050,000 / max input 922,000을
 쓰고, `*-pro` picker id는 로그, 사용량, picker 상태에는 가상 id를 유지한 채 wire에서는 base model과
 `reasoning.mode: "pro"`로 풀립니다. API 카탈로그는 `gpt-5.5`, `gpt-5.6`, Sol/Terra/Luna, 세 개의
 Pro 가상 id, `daybreak-red-latest`, `daybreak-blue-latest`까지 정확히 열 개로 고정되어 있으며,
@@ -61,7 +67,7 @@ Pro 가상 id, `daybreak-red-latest`, `daybreak-blue-latest`까지 정확히 열
 gpt-5.6-sol                         # Pool 또는 Direct를 통한 bare Codex 로그인 경로
 <selector>/gpt-5.6-sol              # 해당 selector에 매핑된 저장된 Codex 계정
 openai-apikey/gpt-5.6-sol           # API key
-openai/gpt-daybreak-blue-latest     # 명시적 Codex-forward custom 행 (922,000)
+openai/gpt-daybreak-blue-latest     # 명시적 Codex-forward custom 행 (기본 272,000, 최대 872,000)
 <selector>/gpt-daybreak-blue-latest # 사용 가능할 때 관측되는 계정 한정 native id
 openai-apikey/daybreak-blue-latest  # 별도 API-key 경로 (1,050,000 / 922,000)
 ```
@@ -106,9 +112,9 @@ GPT-5.6에만 사용합니다. 오래된 템플릿으로 근사하지 않고 모
 
 | 경로 | 선택기 id와 카탈로그 메타데이터 |
 | --- | --- |
-| Codex 로그인(계정 한정 선택기 행 비활성) | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` 같은 bare native id를 표시하고 `codexAccountMode`에 따라 Pool 또는 Direct를 사용합니다. GPT-5.6 행의 카탈로그 창은 922,000토큰입니다. `gpt-6.1-terra`: 기본 500,000 / 장문 872,000. |
+| Codex 로그인(계정 한정 선택기 행 비활성) | `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.6-luna` 같은 bare native id를 표시하고 `codexAccountMode`에 따라 Pool 또는 Direct를 사용합니다. GPT-5.6 행의 기본 창은 272,000토큰이며 872,000까지 확장할 수 있습니다. `gpt-6.1-terra`: 기본 500,000 / 장문 872,000. |
 | Codex 로그인(계정 한정 선택기 행 활성, 유효한 selector 있음) | 유효한 selector와 지원되는 native model의 각 조합마다 `<selector>/<native-openai-model>` 행을 표시합니다. 각 행은 매핑된 계정만 사용하며 bare native 행은 선택기에서 숨깁니다. Native metadata와 context window는 보존됩니다. |
-| Codex 로그인(명시적 Daybreak forward 행) | canonical `openai` provider에 정확한 `customModels` 항목이 있을 때만 `openai/gpt-daybreak-blue-latest`를 표시합니다. Daybreak wire id를 유지하고 고정된 Sol capability snapshot(컨텍스트 922,000; 자동 압축점 922,000)을 사용합니다. |
+| Codex 로그인(명시적 Daybreak forward 행) | canonical `openai` provider에 정확한 `customModels` 항목이 있을 때만 `openai/gpt-daybreak-blue-latest`를 표시합니다. Daybreak 권한 확인 후 선택된 Blue 호환 모델을 보내며 고정된 Sol capability snapshot(기본 창 272,000·자동 압축 244,800, 확장 창 872,000·자동 압축 784,800)을 사용합니다. |
 | OpenAI(API key) | 네임스페이스 모델에는 `gpt-5.5`, `gpt-5.6`, Sol/Terra/Luna, `*-pro` 가상 id, Daybreak 별칭이 포함됩니다(컨텍스트 1,050,000; 최대 입력 922,000). `openai-apikey/gpt-6.1-terra`는 컨텍스트 1,050,000, 최대 출력 128,000입니다. |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` (922,000) |
 | OpenRouter | `openrouter/openai/gpt-6.1-terra` (1,050,000) |
@@ -117,7 +123,7 @@ GPT-5.6에만 사용합니다. 오래된 템플릿으로 근사하지 않고 모
 
 고정된 GPT-5.6 항목은 업스트림 ladder를 그대로 보존합니다. Sol과 Terra는 `low`부터 `ultra`까지 노출하고,
 Luna는 `max`에서 멈춥니다. Sol의 기본값은 `low`이고, Terra와 Luna의 기본값은 `medium`입니다. 명시적
-Codex-forward Daybreak Blue 행도 wire id를 바꾸지 않은 채 Sol의 ladder와 기본값을 상속합니다. `ultra`는
+Codex-forward Daybreak Blue 행은 별도 설정이 없으면 Sol의 추론 단계와 기본값을 상속합니다. `reasoningEfforts: []`로 설정하면 추론 단계와 기본값 모두 표시되지 않습니다. `ultra`는
 최대 reasoning과 선제적 delegation을 묶은 클라이언트 선택지이며 백엔드에는 `max`로 전달됩니다. picker 항목이
 보인다는 것은 카탈로그가 준비됐다는 뜻일 뿐입니다. 연결된 계정이나 API key에 실제 사용 권한이 있어야
 합니다.
@@ -176,6 +182,21 @@ fast_mode = true
 처리 불가능한 곳에 fast 옵션이 노출되지 않으며, 커스텀 게이트웨이는 `true`로 명시적으로 옵트인할 수 있습니다.
 
 ### Codex에서 Flex 선택
+
+공식 OpenAI API 키를 쓰는 경우, 속도 설정을 기본값인 **Auto**로 두고 평소 쓰던 모델의
+속도 메뉴에서 **Flex**를 고르면 됩니다. 프로바이더를 추가하거나 키를 다시 입력할 필요가
+없습니다. OpenCodex의 전역 `fastMode`를 생략해야 하며, `true`이면 `priority`를 보내고
+`false`이면 `service_tier`를 제거합니다. 이때도 선택기에는 Flex가 표시될 수 있습니다.
+`gpt-6-sol`처럼 [공식 Flex 요금표](https://developers.openai.com/api/docs/pricing?latest-pricing=flex)에
+있는 모델에만 표시되고, GPT‑6.2 Astra와 Sol에는 표시되지 않습니다. 선택하지 않으면
+기존 속도가 유지됩니다. Batch는 결과를 나중에 받는 별도 작업이므로 이 메뉴에 없습니다.
+
+**429 Resource Unavailable**은 Flex 처리 용량이 일시적으로 부족하다는 뜻입니다.
+같은 모델에서 나중에 다시 시도하거나, 기다리기 어려우면 직접 Standard를 고르세요.
+직접 연결에서는 이 오류로 키를 돌리거나 Standard로 전환하지 않습니다. 서버가 Flex로
+처리했다고 확인한 요청에는 공개 Flex 요금으로 비용을 추정하지만, 운영자가 지정한 모델
+요금이나 프로바이더 크레딧 청구액이 있으면 이 값이 우선합니다. 공개 Flex 요금을 적용할
+때 캐시 쓰기 기간을 구분할 수 없으면 비용을 추정하지 않습니다.
 
 `service_tier: "flex"` 지원이 확인된 라우팅 프로바이더와 모델에 한해 Flex를
 명시적으로 선언할 수 있습니다. 아래 필드는 **기존** `providers.nanogpt` 설정에
@@ -243,16 +264,16 @@ opencodex의 Fast 모드를 **Auto**로 유지하세요(`fastMode` 생략). Fast
 
 이 선택지를 라우팅 항목에 자동 생성하려면 사용 가능한 `service-tier` 전송 경로와 명시적인
 `ultrafast → ultrafast` 매핑이 있어야 합니다. 일반 Fast 지원이나 GPT와 비슷한 이름만으로는
-추가되지 않습니다. 이 라우팅 매핑은 네이티브·계정별 네이티브 항목이나 combo 별칭에는
-적용되지 않습니다. 매핑을 제거하거나 모델의 service-tier 지원을 끄면 다음 동기화 성공 시
+추가되지 않습니다. 매핑을 제거하거나 모델의 service-tier 지원을 끄면 다음 동기화 성공 시
 카탈로그와 캐시에서 자동 생성된 라우팅 선택지도 제거됩니다.
 Codex가 HTTP로 모델 목록을 불러올 때도 현재 적용 중인 설정의 동일한 선언이 Ultra Fast 선택지를 결정합니다.
 
 라우팅 항목에서는 `ultraFastTier`가 `provider/model` 식별자가 정확히 일치하는 저장된 항목에 사용자가
 별도로 넣은 Ultra Fast tier를 보존합니다. 자동 생성된 라우팅 tier는 사용자 제공 tier로
 취급하지 않습니다. bare native `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra`, `gpt-6.2-sol` 항목과 신뢰된 계정별 복제
-항목에서는 `ultraFastTier`를 켜면 네이티브 기본 tier를 바꾸지 않고 누락된 Ultrafast 선택지도
-생성합니다. 끄면 자동 생성한 것으로 추적되는 네이티브 tier 메타데이터만 제거하며,
+항목에서는 `ultraFastTier`를 켜면 네이티브 기본 tier를 바꾸지 않고 생성된 카탈로그와 실시간
+`/v1/models?client_version=…` 목록 모두에 Ultrafast 선택지가 표시됩니다.
+계정에서 확인된 모델 목록에 해당 모델이 없으면 그 계정 항목의 자동 생성 Ultrafast 선택지는 제거됩니다. 목록을 관찰하지 못한 경우에는 스위치 설정을 따릅니다. 끄면 자동 생성한 것으로 추적되는 네이티브 tier 메타데이터만 제거하며,
 사용자가 별도로 넣거나 수정한 네이티브 tier 항목은 보존합니다.
 
 [OpenAI 속도 안내](https://learn.chatgpt.com/docs/agent-configuration/speed#ultrafast-mode)는 GPT-6.2 Astra와 Sol,

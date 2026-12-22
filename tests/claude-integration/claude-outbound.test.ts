@@ -63,6 +63,17 @@ function unspacedSse(name: string, data: Record<string, unknown>): string {
 
 const DONE_SSE = "data: [DONE]\n\n";
 
+test("a streamed Messages terminal retains the explicit veto on both coded and ordinary failures", async () => {
+  for (const code of ["upstream_reset_replay_refused", "server_error"]) {
+    const response = { status: "failed", error: { code, message: "private fixture diagnostic", retryable: false } };
+    const wire = responsesSseToAnthropicSse(streamFrom(sse("response.failed", { type: "response.failed", response })), "fixture");
+    const text = await new Response(wire).text();
+    expect(text).not.toContain("private fixture diagnostic");
+    const data = text.split("\n").find(line => line.startsWith("data: "))!;
+    expect(JSON.parse(data.slice(6))).toMatchObject({ type: "error", retryable: false });
+  }
+});
+
 function streamFrom(text: string): ReadableStream<Uint8Array> {
   const encoder = new TextEncoder();
   return new ReadableStream({

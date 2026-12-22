@@ -235,6 +235,26 @@ describe("meta-muse plan refusal: client message", () => {
     const response = formatPassthroughUpstreamError(403, other);
     expect(await response.text()).toBe(other);
   });
+
+  // #9443: from late October Meta tags the same sentence with `client_attestation_denied`.
+  test("the client_attestation_denied refusal gets the plan-restriction body on both paths", async () => {
+    const attested = JSON.stringify({ error: { message: REFUSAL_SENTENCE, type: "permission_error", code: "client_attestation_denied", param: null } });
+    const passthrough = await bodyOf(formatPassthroughUpstreamError(403, attested));
+    expect(passthrough.code).toBe("subscription_required");
+    expect(passthrough.message).toBe(META_MUSE_PLAN_REFUSAL_MESSAGE);
+    const adapter = await bodyOf(formatErrorResponse(403, "upstream_error", `Provider error 403: ${attested}`));
+    expect(adapter.code).toBe("subscription_required");
+    expect(adapter.message).toBe(META_MUSE_PLAN_REFUSAL_MESSAGE);
+    const logCtx: { causeHint?: RequestFailureCause } = {};
+    expect(stampMetaMusePlanRefusal(logCtx, 403, attested)).toBe(META_MUSE_PLAN_REFUSAL_MESSAGE);
+    expect(logCtx.causeHint).toBe("quota-exhausted");
+  });
+
+  test("an unrelated 403 with the attestation code keeps its own body", async () => {
+    const other = JSON.stringify({ error: { message: "Client attestation failed.", type: "permission_error", code: "client_attestation_denied" } });
+    const response = formatPassthroughUpstreamError(403, other);
+    expect(await response.text()).toBe(other);
+  });
 });
 
 describe("meta-muse plan refusal: bounded match", () => {
@@ -246,6 +266,7 @@ describe("meta-muse plan refusal: bounded match", () => {
     expect(isMetaMusePlanRefusal(403, envelope())).toBe(true);
     expect(isMetaMusePlanRefusal(403, envelope({ code: undefined }))).toBe(true);
     expect(isMetaMusePlanRefusal(403, envelope({ type: "invalid_request_error" }))).toBe(true);
+    expect(isMetaMusePlanRefusal(403, envelope({ code: "client_attestation_denied", param: null }))).toBe(true);
   });
 
   test("another status, envelope or sentence is not", () => {
@@ -261,6 +282,7 @@ describe("meta-muse plan refusal: bounded match", () => {
 
   test("the framed and bare forms both match", () => {
     expect(isMetaMusePlanFailure(403, `Provider error 403: ${REFUSAL_BODY}`)).toBe(true);
+    expect(isMetaMusePlanFailure(403, `Provider error 403: ${JSON.stringify(envelope({ code: "client_attestation_denied" }))}`)).toBe(true);
     expect(isMetaMusePlanFailure(403, REFUSAL_SENTENCE)).toBe(true);
     expect(isMetaMusePlanFailure(401, REFUSAL_BODY)).toBe(false);
     expect(isMetaMusePlanFailure(403, JSON.stringify({ error: { message: "Forbidden", type: "permission_error" } }))).toBe(false);

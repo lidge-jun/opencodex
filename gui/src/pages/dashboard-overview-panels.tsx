@@ -1,4 +1,5 @@
 import CompactionRoutingPanel from "../components/CompactionRoutingPanel";
+import CompactionRecoveryPanel from "../components/CompactionRecoveryPanel";
 import ReasoningRetentionPanel from "../components/ReasoningRetentionPanel";
 import MemoryObservabilityCard from "../components/MemoryObservabilityCard";
 import MemoryModelsPanel from "../components/MemoryModelsPanel";
@@ -25,6 +26,7 @@ export function DashboardOverviewPanels({ readOnly = false, ...props }: Dash & {
       {/* The panels below own their own load/save; the section frame only groups them. */}
       <SettingsSection id="proxy-compaction" title={t("proxyV2.secCompaction")} lede={t("proxyV2.secCompactionLede")}>
         <CompactionRoutingPanel apiBase={props.apiBase} models={props.models} providers={props.providers} />
+        <CompactionRecoveryPanel apiBase={props.apiBase} models={props.models} providers={props.providers} readOnly={readOnly} />
         <NativeReasoningRetentionPanel apiBase={props.apiBase} />
         <ReasoningRetentionPanel apiBase={props.apiBase} />
       </SettingsSection>

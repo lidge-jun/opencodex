@@ -1,6 +1,7 @@
 import { createHash } from "node:crypto";
 import type { OcxContentPart, OcxParsedRequest } from "../types";
 import { antigravityCliUserAgent, antigravityUserAgent } from "./client-fingerprint";
+export { ensureAntigravityClaudeToolCallIds } from "./google-antigravity-tool-ids";
 
 /**
  * Antigravity request User-Agent. Mirrors the real Antigravity IDE UA

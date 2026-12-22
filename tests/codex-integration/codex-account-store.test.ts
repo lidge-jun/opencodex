@@ -170,6 +170,69 @@ describe("codex-account-store CRUD", () => {
     expect(store.getCodexAccountCredential("alias")).toEqual(credential);
   });
 
+  test("joined refresh isolates workspaces, blocks replaying rotated grants, and hands off same-workspace joins", async () => {
+    const store = await import("../../src/codex/account-store");
+    const now = Date.now();
+    const origFetch = globalThis.fetch;
+    const runJoin = async (
+      otherWs: string, rotate: boolean,
+      onDone: (calls: number, handoffs: [string, number, number][], ownerRes: Awaited<ReturnType<typeof store.getValidCodexToken>>, otherRes: PromiseSettledResult<Awaited<ReturnType<typeof store.getValidCodexToken>>>) => void,
+    ) => {
+      const rt = `shared-${otherWs}-${rotate}`;
+      store.saveCodexAccountCredential("owner", { accessToken: "owner-old", refreshToken: rt, expiresAt: now - 1_000, chatgptAccountId: "acct-owner" });
+      store.saveCodexAccountCredential("other", { accessToken: "other-old", refreshToken: rt, expiresAt: now - 1_000, chatgptAccountId: otherWs });
+      const handoffs: [string, number, number][] = [];
+      const unregister = store.registerCodexRefreshGenerationHandoff((a, f, t) => { handoffs.push([a, f, t]); });
+      let entered = () => {}, calls = 0;
+      const firstEntered = new Promise<void>(r => { entered = r; });
+      globalThis.fetch = (async () => {
+        calls += 1;
+        if (calls === 1) { entered(); await new Promise(r => setTimeout(r, 40)); }
+        return Response.json({
+          access_token: calls === 1 ? "owner-new" : "other-new",
+          refresh_token: rotate ? `rotated-${calls}` : rt,
+          expires_in: 3600,
+        });
+      }) as typeof fetch;
+      try {
+        const ownerP = store.getValidCodexToken("owner");
+        await firstEntered;
+        const otherRes = await Promise.allSettled([store.getValidCodexToken("other")]);
+        onDone(calls, handoffs, await ownerP, otherRes[0]!);
+      } finally { unregister(); globalThis.fetch = origFetch; }
+    };
+    // 1) Different workspace + rotated grant: never adopt wrong workspace or resend rotated token.
+    await runJoin("acct-other", true, (calls, _h, owner, other) => {
+      expect(calls).toBe(1);
+      expect(owner).toMatchObject({ chatgptAccountId: "acct-owner", accessToken: "owner-new" });
+      expect(other.status).toBe("rejected");
+      const reason = other.status === "rejected" ? other.reason : null;
+      expect(reason).toBeInstanceOf(store.TokenRefreshError);
+      expect(reason).toMatchObject({ reason: "revoked", code: "refresh_token_reused" });
+      expect(store.isTerminalCodexPoolRefreshFailure(reason)).toBe(true);
+      expect(store.getCodexAccountCredential("other")).toMatchObject({ chatgptAccountId: "acct-other", accessToken: "other-old" });
+    });
+    // 2) Different workspace + non-rotated grant: joiner retries safely on its own workspace.
+    await runJoin("acct-other-nr", false, (calls, handoffs, owner, other) => {
+      expect(calls).toBe(2);
+      expect(owner.chatgptAccountId).toBe("acct-owner");
+      expect(other.status).toBe("fulfilled");
+      if (other.status === "fulfilled") expect(other.value).toMatchObject({ chatgptAccountId: "acct-other-nr", accessToken: "other-new" });
+      expect(store.getCodexAccountCredential("other")).toMatchObject({ chatgptAccountId: "acct-other-nr", accessToken: "other-new" });
+      expect(handoffs.some(([id]) => id === "other")).toBe(true);
+    });
+    // 3) Same workspace + different old access token (alias propagation skipped): joined CAS dispatches exact handoff.
+    const prevOtherGen = store.readCodexAccountRecord("other")!.generation;
+    await runJoin("acct-owner", true, (calls, handoffs, owner, other) => {
+      expect(calls).toBe(1);
+      expect(owner.chatgptAccountId).toBe("acct-owner");
+      expect(other.status).toBe("fulfilled");
+      const joinedFrom = prevOtherGen + 1; // saveCodexAccountCredential bumped prevOtherGen -> prevOtherGen + 1
+      expect(handoffs).toContainEqual(["other", joinedFrom, joinedFrom + 1]);
+      expect(store.getCodexAccountCredential("other")).toMatchObject({ chatgptAccountId: "acct-owner", accessToken: "owner-new" });
+    });
+  });
+
   test("save and load credential round-trip", async () => {
     const { saveCodexAccountCredential, getCodexAccountCredential } = await import("../../src/codex/account-store");
     const cred = { accessToken: "tk_a", refreshToken: "rf_a", expiresAt: Date.now() + 3600_000, chatgptAccountId: "acc_a" };

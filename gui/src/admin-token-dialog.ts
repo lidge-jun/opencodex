@@ -1,4 +1,5 @@
-import { DICTS, getActiveLocale, type Locale } from "./i18n/shared";
+import { getActiveLocale, type Locale } from "./i18n/shared";
+import { getCatalogOrFallback, getLoadedCatalog, loadLocaleCatalog } from "./i18n/loader";
 
 const ADMIN_TOKEN_DIALOG_ID = "opencodex-admin-token-dialog";
 const ADMIN_TOKEN_USERNAME = "OpenCodex";
@@ -11,13 +12,18 @@ export type AdminTokenVerifier = (token: string, rememberDevice?: boolean) => Pr
  * Ask for the management credential with a real sign-in form so browsers and
  * password managers can offer save/autofill. OpenCodex itself still keeps the
  * submitted token in memory only; Remember requests an HttpOnly server session.
+ *
+ * Mounts synchronously using the in-memory locale catalog (falling back to English if
+ * the locale has not been loaded yet); non-English callers outside `LanguageProvider`
+ * should preload via `loadLocaleCatalog(locale)` beforehand.
  */
 export function promptForAdminToken(
   verifyToken: AdminTokenVerifier,
   locale: Locale = getActiveLocale(),
   rememberAllowed = true,
 ): Promise<string | null> {
-  const messages = DICTS[locale];
+  if (!getLoadedCatalog(locale)) void loadLocaleCatalog(locale).catch(() => {});
+  const messages = getCatalogOrFallback(locale);
   const titleText = messages["auth.adminTokenTitle"];
   let canRemember = rememberAllowed;
 

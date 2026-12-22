@@ -11,7 +11,7 @@ description: 独立专家咨询，支持 manual、preflight 与基于证据的 a
 
 `autoMountMcp` 默认是 `false`。通过 `ocx advisor set --auto-mount-mcp on` 跟随兼容路由，或用 `--mcp-clients <ids>` 指定客户端。`auto` 清除显式列表，`none` 不选择客户端。外部客户端可通过 `ocx advisor mcp` 使用 `consult_advisor`，或用 `ocx advisor consult --question "..."` 发起并用 `ocx advisor consult --consultation-id <id>` 查询。需要当前版本的同意。
 
-`context` 共享受限上下文；`question-only` 只发送问题并暂停自动咨询；`full` 扩大限制，并可在提供会话、任务 ID 或允许的路径时附加匹配的本地记录。记录和工具结果可能发送给顾问提供商，不能保证找到记录。
+`context` 共享受限上下文。`question-only` 只发送问题，并暂停自动咨询。`full` 放宽上下文限制。只有在 `full` 模式下，操作员才能附加匹配的本地记录。可通过 CLI 的 `--task-id` 指定记录，也可在管理 API 中提供 `sessionId`、`taskId`，或通过 `transcriptPath` 指定允许的路径。MCP 会话和任务 ID 仅用于统计自适应策略下的咨询次数。通过 MCP 咨询时，请在 `question-only` 模式下将所需资料写入 `question` 字段，在 `context` 或 `full` 模式下写入 `context` 字段。若找到记录，其内容和工具结果可能会发送给顾问提供商。
 
 `timeoutMs` 是无数据超时，收到数据会重置计时器。总上限为 `max(4 × timeoutMs, 600000 ms)`；默认 600000 ms，可配置最大值 1800000 ms。
 
@@ -59,7 +59,7 @@ ocx advisor set --context-mode question-only
 ## 策略
 
 - **`manual`** — 仅当 Worker 显式调用合成的 `advisor` 工具时咨询。该调用由代理拦截，客户端不可见，也不会作为本地工具执行。
-- **`preflight`** — OpenCodex 会在每个任务自动尝试一次额外咨询。失败的咨询不会被当作建议：任务会在失败账本条目过期后重试。当 Worker 产出第一份方向性证据（最新用户消息之后的助手工具调用或工具结果）时，代理会咨询顾问并在 Worker 下一回合之前注入建议 —— 即使 Worker 从不调用该工具。触发条件是确定性的、有文档的近似规则，不是语义级"模型卡住了"检测器。
+- **`preflight`** — OpenCodex 会在每个任务自动尝试一次额外咨询。咨询失败时，Worker 会继续执行任务。何时可以重试取决于失败原因。当 Worker 产出第一份方向性证据（最新用户消息之后的助手工具调用或工具结果）时，代理会咨询顾问并在 Worker 下一回合之前注入建议 —— 即使 Worker 从不调用该工具。触发条件是确定性的、有文档的近似规则，不是语义级"模型卡住了"检测器。
 
 ## 同意
 
@@ -79,7 +79,7 @@ ocx advisor set --context-mode question-only
 
 所配置的顾问 provider 可能与 Worker 的 provider 不同。
 
-咨询同时遵守调用方捕获的 API key 模型范围、付费 combo 同意和设备 fallback 限制，以及 Advisor 自身准入密钥的主机限制：设置时为 `OPENCODEX_API_AUTH_TOKEN` 或本代理接受的服务 token 文件，否则为第一个配置的 API key。只有在最后这种情况下密钥顺序才有影响：请把能访问 Advisor 模型的密钥放在第一位，否则每次咨询都不可用。设置了环境或服务 token 时，由该 token 决定咨询。这些规则同样适用于 combo 选择、嵌套决策模型和重试。无法满足这些规则的咨询会向 worker 返回不可用通知。
+咨询同时遵守调用方捕获的 API key 模型范围、付费 combo 同意和设备 fallback 限制，以及 Advisor 自身准入密钥的主机限制：设置时为 `OPENCODEX_API_AUTH_TOKEN` 或本代理接受的服务 token 文件，否则为第一个配置的 API key。只有在最后这种情况下密钥顺序才有影响：请把能访问 Advisor 模型的密钥放在第一位，否则每次咨询都不可用。设置了环境或服务 token 时，由该 token 决定咨询。这些规则同样适用于 combo 选择、嵌套决策模型和重试。如果这些规则阻止咨询，Worker 会在没有建议的情况下继续执行任务。
 
 例如，`allowMeteredComboTargets: false` 的 `laptop` 密钥无法通过 Advisor 在计费 combo 目标上花费，`fallback.devices.laptop.provider: false` 也会阻止 Advisor 的 provider fallback 跳转。没有密钥的 loopback 调用方仍需要 combo 的 `allowMeteredTargets: true` 选择加入。当两个密钥都设置 `allowMeteredComboTargets: true` 且 combo 设置 `allowMeteredTargets: true` 时，即使经由公共绑定的 loopback 监听器，Advisor 也可以使用计费目标。服务器在验证请求时捕获调用方策略，早于等待正文容量或读取正文；之后的密钥或 fallback 编辑无法扩大该次咨询。这也覆盖路由的视觉辅助、compact 请求及其决策模型，以及 WebSocket 轮次内的每次候选重试。每个新的 WebSocket 轮次会捕获自己的策略。
 
@@ -105,7 +105,7 @@ OpenCodex 不会把 provider API key、Authorization 头、OAuth token、仅后�
 
 ## 失败行为
 
-Advisor 失败是 fail-open 的：已经发出的咨询若失败（模型不可用、配置错误、超时），Worker 会收到简短、无误导性的"advisor 不可用"通知（preflight 为 `<opencodex_advisor_unavailable>` 消息，manual 为错误工具结果）并继续任务；只有咨询被取消时才什么都不注入，而计划根本未发起咨询（未启用、未配置模型、或缺少当前上下文共享同意）时也不会发送 preflight 通知。没有当前同意时，手动 `advisor()` 调用返回 consent-required 工具结果，且不外发。Advisor 失败不会让编码请求失败，咨询也不会切换会话的主模型。
+遇到限流、访问被拒或模型被拒时，OpenCodex 会暂停同一任务和配置下的自动咨询与合成 Advisor 工具调用至少一小时。如果 `Retry-After` 要求等待更久，则采用更长的期限。Worker 继续执行任务，不会反复收到自动失败通知。已请求的工具调用会收到简短结果。没有稳定任务标识时，暂停仅在当前请求内生效。更改设置后可以重试，也可以通过 CLI 或 MCP 显式咨询。超时等其他故障仍会返回不可用通知。取消、禁用、未配置模型或缺少当前有效同意时，不会添加自动通知。未经同意的手动调用会提示需要同意，不会发送上下文。会话继续使用原来的主模型。
 
 ## PR1 限制
 

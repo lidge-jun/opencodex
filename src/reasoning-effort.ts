@@ -33,6 +33,31 @@ export function isReasoningEffortOmitted(wireEffort: string | undefined): boolea
   return wireEffort === REASONING_EFFORT_OMIT_SENTINEL;
 }
 
+/**
+ * Codex Persistent mode. The catalog and Codex config call it `persistent`; Codex sends it to the
+ * Responses API as `reasoning.effort: "disabled"`, both at the top level and inside
+ * `configuration_update` input items. Neither value is a ladder rung: Persistent has no rank and
+ * never takes part in ladder ordering, defaults, or at-or-below clamping.
+ */
+export const PERSISTENT_REASONING_EFFORT = "persistent";
+export const PERSISTENT_WIRE_EFFORT = "disabled";
+
+/** True for either spelling of Codex Persistent mode (`persistent` or its wire value `disabled`). */
+export function isPersistentReasoningEffort(effort: unknown): effort is "persistent" | "disabled" {
+  return effort === PERSISTENT_REASONING_EFFORT || effort === PERSISTENT_WIRE_EFFORT;
+}
+
+/**
+ * True when the operator lists Persistent in this routed model's own ladder
+ * (`modelReasoningEfforts[modelId]`). This is the only routed opt-in: a provider-wide ladder or a
+ * model name never implies Persistent support (#9689).
+ */
+export function configuredPersistentReasoning(provider: OcxProviderConfig, modelId: string): boolean {
+  if (modelInList(provider.noReasoningModels, modelId)) return false;
+  const ladder = modelRecordValue(provider.modelReasoningEfforts, modelId);
+  return Array.isArray(ladder) && ladder.includes(PERSISTENT_REASONING_EFFORT);
+}
+
 /** True when `effort` is a member of the Codex reasoning ladder (low..ultra). */
 export function isCodexReasoningEffort(effort: string): boolean {
   return CODEX_REASONING_SET.has(effort);
@@ -247,7 +272,15 @@ export function mapReasoningEffort(provider: OcxProviderConfig, modelId: string,
   // Upstream codex-rs converts ultra -> max before ANY provider request (core/src/client.rs
   // `reasoning_effort_for_request`), so "ultra" must never influence the provider wire — not even
   // through a raw alias. Apply the boundary before alias/clamp resolution.
-  const boundary = requested === "ultra" ? "max" : requested;
+  let boundary = requested === "ultra" ? "max" : requested;
+
+  // Codex Persistent is resolved before any alias lookup: an opted-in route always receives Codex's
+  // wire spelling, and any other route receives its top standard rung (including that rung's
+  // alias), never a Persistent spelling an alias map might produce.
+  if (isPersistentReasoningEffort(boundary)) {
+    if (configuredPersistentReasoning(provider, modelId)) return PERSISTENT_WIRE_EFFORT;
+    boundary = "max";
+  }
 
   const wireMap = reasoningEffortMapFor(provider, modelId);
   if (wireMap && Object.prototype.hasOwnProperty.call(wireMap, boundary)) {

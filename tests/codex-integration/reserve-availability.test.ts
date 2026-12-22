@@ -239,6 +239,157 @@ describe("owned main Reserve capability", () => {
       expect(observed).toBe(0);
     } finally { timer.mockRestore(); response.resolve(Response.json(grant())); }
   });
+
+  test("a Team reserve read fills a missing workspace balance before ordinary quota is published", async () => {
+    const input = owned();
+    const paths: string[] = [];
+    globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      paths.push(path);
+      if (path.endsWith("/remaining_balance")) {
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer " + input.token.accessToken);
+        expect(new Headers(init?.headers).get("chatgpt-account-id")).toBe(input.token.chatgptAccountId);
+        expect(init?.redirect).toBe("error");
+        return Response.json({ balance: "18.25" });
+      }
+      return Response.json({
+        ...grant(), plan_type: "team", account_id: input.token.chatgptAccountId,
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+      });
+    }, { preconnect: originalFetch.preconnect });
+    let observed: WhamUsageResponse | undefined;
+    const authorization = await getMainReserveAuthorization({
+      ...input, observeOrdinaryQuota(usage) { observed = usage; },
+    });
+    expect(authorization).toBeDefined();
+    expect(paths.filter(path => path.endsWith("/wham/usage"))).toHaveLength(1);
+    expect(paths.filter(path => path.endsWith("/remaining_balance"))).toHaveLength(1);
+    expect(observed?.credits).toMatchObject({ has_credits: true, balance: "18.25" });
+  });
+
+  test("a JWT plan fallback only enables the Team balance lookup without mutating parsed WHAM usage", async () => {
+    for (const tokenPlan of ["team", "free"] as const) {
+      clearMainAccountInfoCache();
+      const account = `fixture-reserve-${tokenPlan}`;
+      const accessToken = `fixture.${Buffer.from(JSON.stringify({
+        nonce: ++serial,
+        "https://api.openai.com/auth": { chatgpt_user_id: "fixture-user-a", chatgpt_account_id: account, chatgpt_plan_type: tokenPlan },
+      })).toString("base64url")}.signature`;
+      observeMainQuotaIdentity(account);
+      const writer = observeMainQuotaCredential(accessToken, account);
+      if (!writer) throw new Error("Expected fixture-owned writer");
+      const paths: string[] = [];
+      globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0]) => {
+        const path = new URL(String(url)).pathname;
+        paths.push(path);
+        if (path.endsWith("/remaining_balance")) return Response.json({ balance: "12.50" });
+        return Response.json({
+          ...grant(), account_id: account,
+          credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+        });
+      }, { preconnect: originalFetch.preconnect });
+      let observed: WhamUsageResponse | undefined;
+      const authorization = await getMainReserveAuthorization({
+        token: { accessToken, chatgptAccountId: account }, writer,
+        observeOrdinaryQuota(usage) { observed = usage; },
+      });
+      expect(authorization).toBeDefined();
+      expect(observed?.plan_type).toBeUndefined();
+      expect(paths.filter(path => path.endsWith("/remaining_balance"))).toHaveLength(tokenPlan === "team" ? 1 : 0);
+      expect(observed?.credits).toMatchObject({ has_credits: true, balance: tokenPlan === "team" ? "12.50" : null });
+    }
+  });
+
+  test("an explicit non-Team WHAM plan_type wins over a Team JWT claim", async () => {
+    const account = "fixture-reserve-plus";
+    const accessToken = `fixture.${Buffer.from(JSON.stringify({
+      nonce: ++serial,
+      "https://api.openai.com/auth": { chatgpt_user_id: "fixture-user-a", chatgpt_account_id: account, chatgpt_plan_type: "team" },
+    })).toString("base64url")}.signature`;
+    observeMainQuotaIdentity(account);
+    const writer = observeMainQuotaCredential(accessToken, account);
+    if (!writer) throw new Error("Expected fixture-owned writer");
+    const paths: string[] = [];
+    globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0]) => {
+      const path = new URL(String(url)).pathname;
+      paths.push(path);
+      return Response.json({
+        ...grant(), plan_type: "plus", account_id: account,
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+      });
+    }, { preconnect: originalFetch.preconnect });
+    let observed: WhamUsageResponse | undefined;
+    const authorization = await getMainReserveAuthorization({
+      token: { accessToken, chatgptAccountId: account }, writer,
+      observeOrdinaryQuota(usage) { observed = usage; },
+    });
+    expect(authorization).toBeDefined();
+    expect(paths.filter(path => path.endsWith("/remaining_balance"))).toHaveLength(0);
+    expect(observed?.plan_type).toBe("plus");
+    expect(observed?.credits).toMatchObject({ has_credits: true, balance: null });
+  });
+
+  test("a stalled Team balance lookup still publishes the WHAM body and authorizes Reserve", async () => {
+    const input = owned();
+    const realTimeout = globalThis.setTimeout;
+    const timer = spyOn(globalThis, "setTimeout").mockImplementation(((...args: Parameters<typeof setTimeout>) => {
+      const [callback, ms, ...rest] = args;
+      return realTimeout(callback, ms === 2_000 ? 5 : ms, ...rest);
+    }) as typeof setTimeout);
+    globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/remaining_balance")) {
+        await new Promise((_resolve, reject) => {
+          const fail = () => reject(new DOMException("The operation was aborted", "AbortError"));
+          if (init?.signal?.aborted) fail();
+          else init?.signal?.addEventListener("abort", fail, { once: true });
+        });
+        return Response.json({ balance: "1" });
+      }
+      return Response.json({
+        ...grant(), plan_type: "team", account_id: input.token.chatgptAccountId,
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+      });
+    }, { preconnect: originalFetch.preconnect });
+    let observed: WhamUsageResponse | undefined;
+    try {
+      const authorization = await getMainReserveAuthorization({
+        ...input, observeOrdinaryQuota(usage) { observed = usage; },
+      });
+      expect(authorization).toBeDefined();
+      expect(observed?.credits).toMatchObject({ has_credits: true, balance: null });
+      expect(isMainReserveAuthorizationLive(authorization, input.token)).toBe(true);
+    } finally { timer.mockRestore(); }
+  });
+
+  test("revocation during a Team balance lookup publishes nothing", async () => {
+    const input = owned();
+    const started = deferred<void>();
+    globalThis.fetch = Object.assign(async (url: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      const path = new URL(String(url)).pathname;
+      if (path.endsWith("/remaining_balance")) {
+        started.resolve();
+        await new Promise((_resolve, reject) => {
+          const fail = () => reject(new DOMException("The operation was aborted", "AbortError"));
+          if (init?.signal?.aborted) fail();
+          else init?.signal?.addEventListener("abort", fail, { once: true });
+        });
+        return Response.json({ balance: "1" });
+      }
+      return Response.json({
+        ...grant(), plan_type: "team", account_id: input.token.chatgptAccountId,
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+      });
+    }, { preconnect: originalFetch.preconnect });
+    let observed = 0;
+    const pending = getMainReserveAuthorization({
+      ...input, observeOrdinaryQuota() { observed++; },
+    });
+    await started.promise;
+    observeMainReserveRevocation({ rate_limit: { allowed: true } }, input.writer);
+    expect(await pending).toBeUndefined();
+    expect(observed).toBe(0);
+  });
 });
 
 describe("native user identity claims", () => {

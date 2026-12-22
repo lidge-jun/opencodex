@@ -100,11 +100,26 @@ describe("combo partial update and decision selector CLI", () => {
     expect(r.body()?.combo.targets).toEqual(original.targets);
   });
 
-  test("partial rename fetches the source and preserves targets", async () => {
+  test("partial rename checks the source revision and preserves targets", async () => {
+    quiet();
+    const r = runtime({ ...original, revision: "saved-revision" });
+    expect(await handleComboCommand(["set", "auto2", "--rename-from", " auto ", "--decision-model", "a/m1"], r.deps)).toBe(0);
+    expect(r.body()).toMatchObject({ id: "auto2", renameFrom: "auto", ifRevision: "saved-revision", combo: { targets: original.targets } });
+    expect(r.body()?.combo).not.toHaveProperty("revision");
+  });
+
+  test("a blank rename source fails before writing", async () => {
     quiet();
     const r = runtime();
-    expect(await handleComboCommand(["set", "auto2", "--rename-from", "auto", "--decision-model", "a/m1"], r.deps)).toBe(0);
-    expect(r.body()).toMatchObject({ id: "auto2", renameFrom: "auto", combo: { targets: original.targets } });
+    expect(await handleComboCommand(["set", "new", "--rename-from", " ", "--targets", "a/m1"], r.deps)).toBe(2);
+    expect(r.requests).toEqual([]);
+  });
+
+  test("a malformed revision fails before writing", async () => {
+    quiet();
+    const r = runtime({ ...original, revision: 42 });
+    expect(await handleComboCommand(["set", "auto", "--description", "new"], r.deps)).toBe(1);
+    expect(r.requests.map(request => request.method)).toEqual(["GET"]);
   });
 
   test("creating still requires targets and explicit empty targets reject", async () => {

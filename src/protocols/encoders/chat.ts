@@ -32,6 +32,7 @@ import {
 import {
   encodeAdapterEventStream,
   type AdapterEventEncodeOptions,
+  encoderOriginalErrorEvidence,
   type ClientFrameSink,
   type ClientWireWriter,
 } from "./adapter-events";
@@ -170,7 +171,7 @@ function createChatCompletionWriter(sink: ClientFrameSink, model: string, failur
     try {
       if (bounded) sink.emitBounded(dataFrame(payload));
       else sink.emit(dataFrame(payload), { terminal: true });
-      if (failureVerdictSink) { failureVerdictSink.verdict = verdict; failureVerdictSink.contract = details?.contract; failureVerdictSink.proxyAuthored = details?.proxyAuthored; }
+      if (failureVerdictSink) { failureVerdictSink.verdict = verdict; failureVerdictSink.contract = details?.contract; failureVerdictSink.proxyAuthored = details?.proxyAuthored; failureVerdictSink.replayVeto = details?.replayVeto; }
     } catch {
       /* the converter drops an unadmittable error frame the same way */
     }
@@ -255,12 +256,20 @@ function createChatCompletionWriter(sink: ClientFrameSink, model: string, failur
         if ("finishReason" in outcome) {
           finish(outcome.finishReason, terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
         } else {
-          fail(outcome.originalFailMessage, { contract: "stream_incomplete",
-            proxyAuthored: isProxyError(terminal) }, terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
+          const explicitVeto = terminal.incomplete?.retryable === false || terminal.retryable === false;
+          fail(outcome.originalFailMessage, {
+            contract: outcome.contract ?? "stream_incomplete",
+            ...(outcome.code ? { code: outcome.code } : {}),
+            ...(outcome.type ? { type: outcome.type } : {}),
+            ...(outcome.status ? { status: outcome.status } : {}),
+            ...(explicitVeto ? { replayVeto: "preserve_error" as const } : {}),
+            proxyAuthored: isProxyError(terminal),
+          }, terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
         }
         return;
       }
-      const failure = chatCompletionsFailedResponse((terminal.error ?? {}) as unknown as Rec);
+      const failure = chatCompletionsFailedResponse((terminal.error ?? {}) as unknown as Rec, terminal.retryable,
+        encoderOriginalErrorEvidence(terminal)?.status, proxyErrorContext);
       fail(failure.message, { ...failure.details, proxyAuthored: hasProxyErrorMessage(proxyErrorContext, failure.message, failure.details) },
         terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
     },
@@ -303,7 +312,7 @@ export async function collectChatCompletionResponse(
     });
   } catch (err) {
     if (isChatCompletionsStreamError(err)) {
-      return ownedChatErrorResponse(err.status, err.message, err.type, err.code, failureVerdictSink?.contract, failureVerdictSink?.proxyAuthored);
+      return ownedChatErrorResponse(err.status, err.message, err.type, err.code, failureVerdictSink?.contract, failureVerdictSink?.proxyAuthored, failureVerdictSink?.replayVeto);
     }
     return ownedChatErrorResponse(502, err instanceof Error ? err.message : String(err), "server_error");
   }

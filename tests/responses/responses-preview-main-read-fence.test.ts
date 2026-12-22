@@ -5,7 +5,8 @@ import { mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
+import { reconcileMainCodexAccountRuntimeState, resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
+import { recordObservedCodexModelDenial } from "../../src/codex/observed-model-denials";
 import {
   resolveCodexAuthContext,
   type CodexAuthContext,
@@ -26,6 +27,7 @@ import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex
 import {
   noteSubagentModelFailure,
   resetSubagentModelFallbackStateForTests,
+  setSubagentQuotaPrimeForTests,
 } from "../../src/codex/subagent-model-fallback";
 import { clearComboTargetCooldowns } from "../../src/combos/failover";
 import { clearComboSelectionState } from "../../src/combos/resolve";
@@ -289,6 +291,30 @@ afterEach(() => {
 });
 
 describe("preview and final authentication agree on the native-main read fence", () => {
+  test("an external main identity switch retires refusal evidence before preview", async () => {
+    const routing = await import("../../src/codex/routing");
+    const config = providerConfig({ activeCodexAccountId: MAIN_CODEX_ACCOUNT_ID });
+    setSubagentQuotaPrimeForTests(async () => {});
+    reconcileMainCodexAccountRuntimeState();
+    recordObservedCodexModelDenial(MAIN_CODEX_ACCOUNT_ID, PREFERRED_MODEL, undefined);
+    writeFileSync(join(testDir, "auth.json"), JSON.stringify({ tokens: {
+      access_token: "new-main-token", refresh_token: "new-main-refresh", account_id: "new-main-account",
+    } }));
+    const observed: Array<string | null> = [];
+    const original = routing.previewCodexAccountForRequest;
+    const preview = spyOn(routing, "previewCodexAccountForRequest").mockImplementation((...args) => {
+      const selected = original(...args); observed.push(selected); return selected;
+    });
+    globalThis.fetch = (async () => completedCanonicalSse()) as typeof fetch;
+    let finalAuth: CodexAuthContext | undefined;
+    try {
+      const response = await postSpawn(config, { onCodexAuthContextResolved: context => { finalAuth = context; } }, new Headers());
+      expect(response.status).toBe(200);
+      expect(observed[0]).toBe(MAIN_CODEX_ACCOUNT_ID);
+      expect(finalAuth).toMatchObject({ kind: "main-pool", accountId: MAIN_CODEX_ACCOUNT_ID });
+    } finally { preview.mockRestore(); }
+  });
+
   test("final authentication validates request ownership against the bearer before fencing main", async () => {
     seedMainDenial();
     calibrateMainReadCounter();

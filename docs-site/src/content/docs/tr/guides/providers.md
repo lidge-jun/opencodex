@@ -342,8 +342,8 @@ olmayan bir makineden oturum açmak bundan etkilenmez.
 
 ## 3. API anahtarı kataloğu
 
-opencodex 115 yerleşik önayar ile birlikte gelir: 92 anahtar tabanlı, 19
-OAuth, üç yerel ve bir varsayılan ChatGPT iletme önayarı. Kontrol panelinin
+opencodex 127 yerleşik önayar ile birlikte gelir: 102 anahtar tabanlı, 19
+OAuth, beş yerel ve bir varsayılan ChatGPT iletme önayarı. Kontrol panelinin
 **Sağlayıcı ekle** seçicisi bir anahtar sağlayıcısının kontrol panelini açar,
 anahtarı doğrular ve saklar; doğrulama sağlayıcıya özgüdür. Dikkate değer
 girdiler:
@@ -513,7 +513,7 @@ anahtarı gönderir: çoğu model kimliği Bearer başlığıyla Chat Completion
 bu modelleri yalnızca `/provider/v1/messages` üzerinden sunar. `commandcode` adını
 başka bir uç nokta için yeniden kullanan sağlayıcı kendi iletişim biçimini korur.
 OAuth önayarı (`command-code`), kimlik doğrulamalı keşif için kayıtlı hesap Bearer
-belirtecini kullanır ve `/alpha/generate` üzerinden NDJSON biçiminde akışlı çıktı
+belirtecini kullanır ve `/v1/generate` üzerinden NDJSON biçiminde akışlı çıktı
 üretir. Ağ geçidinin metin olarak yinelediği MiMo araç çağrısı işaretlemesi, gerçek
 bir çağrıyı yineliyorsa kaldırılır. MiMo modellerinde, yerel bir karşılığı olmayan
 tamamlanmış bir bildirilmiş araç çağrısı yalnızca akış sorunsuz bittiğinde geri yüklenir;
@@ -521,7 +521,7 @@ kesintiye uğrayan veya filtrelenen turlarda işaretleme metin olarak kalır.
 Provider API anahtarlarını [Command Code Studio](https://commandcode.ai/studio/)
 üzerinden oluşturun.
 
-**Command Code kotası.** Pano ve `ocx account refresh`, kanonik `https://api.commandcode.ai` ana bilgisayarında `/alpha/billing/credits` pencerelerini (5 saat ve haftalık) sorgular. OAuth önayarı (`command-code`) kayıtlı hesap bearer'ını kullanır; Provider-API anahtar önayarı (`commandcode`) etkin yapılandırılmış anahtarı kullanır. Kullanıcının değiştirdiği benzer bir temel URL asla sorgulanmaz. Command Code dönem harcamasını da bildirirse kalan monthly / purchased / free credits USD penceresi olarak gösterilir.
+**Command Code kotası.** Pano ve `ocx account refresh`, kanonik `https://api.commandcode.ai` ana bilgisayarında `/v1/billing/credits` pencerelerini (5 saat ve haftalık) sorgular. OAuth önayarı (`command-code`) kayıtlı hesap bearer'ını kullanır; Provider-API anahtar önayarı (`commandcode`) etkin yapılandırılmış anahtarı kullanır. Kullanıcının değiştirdiği benzer bir temel URL asla sorgulanmaz. Command Code dönem harcamasını da bildirirse kalan monthly / purchased / free credits USD penceresi olarak gösterilir.
 
 OrcaRouter tarayıcı oturum açma akışında (`ocx login orcarouter-oauth`), anahtar değişimi isteğinin
 başarılı yanıt gövdesi en fazla 64 KiB boyutunda geçerli UTF-8 JSON olmalıdır. Bu isteğin mevcut
@@ -666,7 +666,7 @@ tohumlanmıştır:
 
 | Codex rotası | Tohumlanan model kimlikleri | Codex tarafından görülebilen bağlam |
 | --- | --- | --- |
-| Codex girişi (Pool veya Direct) | `gpt-5.6-*` | 922.000 |
+| Codex girişi (Pool veya Direct) | `gpt-5.6-*` | 272.000 / 872.000 |
 | OpenAI (API anahtarı) | `openai-apikey/gpt-5.6-*` artı `*-pro` | 922.000 (922.000 maksimum girdi) |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`, `openrouter/openai/gpt-5.6-terra`, `openrouter/openai/gpt-5.6-luna` | 922.000 |
 | Codex | `gpt-6.1-terra` | 500,000 / 872,000 |
@@ -698,7 +698,7 @@ Copilot karma hatlı bir katalog sunar: modeller (`gpt-5.3-codex`, `gpt-5.4`,
 `gpt-5.4-mini`, `gpt-5.5`, `gpt-5.6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-astra`, `grok-4.5`, `grok-4.6`, `mai-code-1.1-flash`, `mai-code-1-flash-picker`) ajan
 trafiği için `/chat/completions`'ı reddeder, bu nedenle opencodex yerleşik
 varsayılan olarak bu modelleri Responses API üzerinden yönlendirirken diğer tüm
-Copilot modelleri sohbet tamamlamalarında kalır. `gpt-6-sol`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra` da önleyici yerleşik varsayılan olarak Responses kullanır; bunlar için ret gözlemlenmedi ve GPT-6.2 modellerinin Copilot'ta listelenmesi doğrulanmadı. Öncelik sırası: sabit hat
+Copilot modelleri sohbet tamamlamalarında kalır. `gpt-6-sol`, `gpt-6-luna`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.3-astra` da önleyici yerleşik varsayılan olarak Responses kullanır; bunlar için ret gözlemlenmedi ve GPT-6.2/6.3 modellerinin Copilot'ta listelenmesi doğrulanmadı. Öncelik sırası: sabit hat
 sabitlemesi → açık [`modelAdapters`](/tr/reference/configuration/providers/)
 girdiniz → kayıt defteri varsayılanı → sağlayıcı genelinde adaptör. Yerleşik
 varsayılanı olmayan bir modeli (örneğin `gpt-5.4-nano`) Responses'a dahil etmek
@@ -765,6 +765,16 @@ anahtarla:
 | Ollama (yerel) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1` (Responses API, önayar mesaj fazı çıkarımını açar) |
+| Rapid-MLX | `http://localhost:8000/v1` |
+
+Yerleşik `vllm` sağlayıcısı, `adapter: "openai-responses"` kaydedilse bile varsayılan olarak Chat Completions kullanır.
+Pano bu birleşimi kaydetmeden önce onay ister ve sağlayıcı ayarlarında nedenini açıklar.
+Tek model için `providers.vllm` alanına `"modelAdapters": { "org/model": "openai-responses" }` ekleyin.
+`org/model` yerine üst sunucunun model listesindeki (genellikle `/v1/models`) kimliği aynen yazın.
+Responses’ı varsayılan yapmak için `vllm-res` gibi farklı bir kimlikle özel sağlayıcı oluşturup `openai-responses` seçin.
+Özel kimlik, yerel sağlayıcının ağ izinlerini devralmaz. Bu sağlayıcıda `"allowPrivateNetwork": true` ayarını
+yalnızca güvendiğiniz yerel veya özel ağdaki bir sunucuya bağlanıyorsanız kullanın.
 
 ## Herhangi bir OpenAI uyumlu uç nokta
 

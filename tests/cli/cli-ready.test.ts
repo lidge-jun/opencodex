@@ -19,6 +19,8 @@ import {
   type ReadyLive,
   type ReadyProbe,
 } from "../../src/cli/ready";
+import { getConfigDir } from "../../src/config";
+import { windowsStopCanonicalPaths } from "../../src/service/windows-checked-stop-live";
 import { repoPath } from "../helpers/repo-root";
 
 // ── parseReadyArgs ────────────────────────────────────────────────────────────
@@ -885,19 +887,14 @@ describe("handleStart OCX_SERVICE exit guard (source-level)", () => {
   });
 
   test("wrapper kill matches the canonical paths of THIS installation, not bare filenames", () => {
-    // Review follow-up: matching by bare filename would force-terminate a
-    // wrapper from another OpenCodex home (or any process whose command line
-    // merely contains the name). The kill must target the exact canonical
-    // paths windowsServiceScriptPath()/windowsLauncherVbsPath() produce.
-    // Since #7771 the stop binds wrappers through the checked stop's binding rule, whose
-    // path set is exactly these canonical paths (tests/windows/windows-stop-binding.test.ts
-    // covers other homes, substrings and image names).
-    const live = readFileSync(repoPath("src/service/windows-checked-stop-live.ts"), "utf8");
-    const paths = live.match(/export function windowsStopCanonicalPaths\(\)[\s\S]*?\n}/);
-    expect(paths, "windowsStopCanonicalPaths body must exist").not.toBeNull();
-    expect(paths![0]).toContain("return [windowsLauncherVbsPath(), windowsServiceScriptPath()];");
-    // Bare wrapper filenames must NOT be the match target.
-    expect(live).not.toMatch(/\$pats = @\('opencodex-service\.cmd'\)/);
+    // A stop must never bind by basename or reach a different OpenCodex home.
+    // Keep both launcher generations so existing tasks remain identifiable after an upgrade.
+    const home = getConfigDir();
+    expect(windowsStopCanonicalPaths().sort()).toEqual([
+      join(home, "opencodex-service-launcher.vbs"),
+      join(home, "opencodex-service-launcher.js"),
+      join(home, "opencodex-service.cmd"),
+    ].sort());
   });
 
   test("wrapper kill requires the canonical path as a complete command-line token", () => {

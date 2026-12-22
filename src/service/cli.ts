@@ -15,7 +15,7 @@ import { collectServiceStatusJson } from "./status-json";
 import { assertServiceAuthEnvironment } from "./auth-preflight";
 import { assertServiceEnvironmentMatchesInstall } from "./guards";
 import { resolveServiceListenPort } from "./definition";
-import { reportServiceServing, servingRuntimePid } from "./health";
+import { markServiceLog, reportServiceServing, servingRuntimePid } from "./health";
 import { platformOps, proxyStillLiveAfterStop, stopTrackedProxyForServiceCommand, installServiceSafely, installFreshWindowsSchedulerSafely, removeServiceInstallState, isServiceInstalled } from "./orchestration";
 import { repairService } from "./repair";
 import type { ServiceRepairVerb } from "./repair";
@@ -25,6 +25,7 @@ import { foreignServiceOwnerRefusal, unknownServiceOwnerRefusal } from "./repair
 import type { ServiceBackend } from "./state";
 import { unitPath } from "./systemd";
 import { inspectWindowsSchedulerServiceStatus, schtasksErrorDetail, probeWindowsSchedulerTask, startWindowsSchedulerService, windowsSchedulerStartRecovery } from "./windows-scheduler";
+import { assertHeadlessSchedulerReinstallAllowed } from "./windows-ops";
 import type { WindowsSchedulerTaskProbe } from "./windows-scheduler";
 import { win32 } from "node:path";
 import { serviceDiagnosticsSummary } from "./diagnostics";
@@ -57,6 +58,7 @@ export interface ParsedServiceArgs {
   invalid: string[];
   /** `--json`: accepted for `status` only; planServiceCommand rejects it elsewhere. */
   json: boolean;
+  allowUac?: boolean;
 }
 
 export type ServiceInstallationState = "installed" | "absent" | "unknown";
@@ -140,7 +142,7 @@ export type ServiceCommandPlan =
 
 export function planServiceCommand(
   args: string[],
-  options: { platform?: NodeJS.Platform; probeInstallation?: () => ServiceInstallationProbe } = {},
+  options: { platform?: NodeJS.Platform; probeInstallation?: () => ServiceInstallationProbe; readBackend?: () => ServiceBackend } = {},
 ): ServiceCommandPlan {
   const parsed = parseServiceArgs(args);
   if (parsed.invalid.length > 0) {
@@ -157,6 +159,13 @@ export function planServiceCommand(
   }
 
   const hasExplicitSubcommand = args.some(arg => !arg.startsWith("--"));
+  if (parsed.allowUac) {
+    if (!hasExplicitSubcommand || parsed.sub !== "install" || (options.platform ?? process.platform) !== "win32"
+      || (parsed.backend ?? (options.readBackend ?? readServiceBackend)()) !== "scheduler") {
+      return { ok: false, message: "--allow-uac requires an explicit Windows service install using the Task Scheduler backend." };
+    }
+    parsed.backend = "scheduler";
+  }
   let installed = false;
   if (!hasExplicitSubcommand && parsed.backend === null) {
     const probe = (options.probeInstallation ?? probeServiceInstallation)();
@@ -184,9 +193,11 @@ export function parseServiceArgs(args: string[]): ParsedServiceArgs {
   let sub: string | undefined;
   let backend: ServiceBackend | null = null;
   let json = false;
+  let allowUac = false;
   const invalid: string[] = [];
   for (const arg of args) {
     if (arg === "--json") json = true;
+    else if (arg === "--allow-uac") allowUac = true;
     else if (arg === "--native") {
       if (backend === "scheduler") { invalid.push("--native (conflicts with --scheduler)"); continue; }
       backend = "native";
@@ -199,7 +210,7 @@ export function parseServiceArgs(args: string[]): ParsedServiceArgs {
     else if (sub === undefined) sub = arg;
     else invalid.push(arg);
   }
-  return { sub: normalizeServiceSubcommand(sub), backend, invalid, json };
+  return { sub: normalizeServiceSubcommand(sub), backend, invalid, json, ...(allowUac ? { allowUac } : {}) };
 }
 
 /** Remove the service credential only when no client connection can own it. */
@@ -248,6 +259,8 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
       process.exit(1);
     }
     const { parsed, command } = plan;
+    // Before any manager action: a refusal from the first start must land after this mark (#9230).
+    const logMark = markServiceLog();
     const refusal = desktopServiceCommandRefusal(command, undefined, supervisionLatch);
     if (refusal) {
       console.error(refusal);
@@ -292,7 +305,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
     // defect class this unit exists to close. Windows bakes its port into the
     // scheduler wrapper or the WinSW XML, both of which installedServiceListenPort()
     // now reads.
-    await reportServiceServing(verb === "restart" ? "restarted" : "repaired", { replacing }, repairError);
+    await reportServiceServing(verb === "restart" ? "restarted" : "repaired", { replacing, logMark }, repairError);
     if (repairError !== undefined) process.exitCode = 1;
     return;
   }
@@ -329,8 +342,11 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
             throw new Error(`Task Scheduler state could not be verified before install: ${scheduler.detail}`);
           }
           if (scheduler.status === "absent") {
-            await installFreshWindowsSchedulerSafely({ supervisionLatch });
+            await installFreshWindowsSchedulerSafely({ supervisionLatch, allowUac: parsed.allowUac });
           } else {
+            // A headless (S4U, at-startup) task is kept headless, which only an administrator can
+            // register; refuse a non-elevated reinstall before preparation stops the proxy.
+            assertHeadlessSchedulerReinstallAllowed();
             await installServiceSafely(backend, ops.install, { supervisionLatch });
           }
         } else {
@@ -361,7 +377,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
       // The wrapper was written moments ago in this process, so the configured port
       // and the baked one cannot have diverged yet — unlike `start`, which reads the
       // installed artifact instead.
-      await reportServiceServing("installed", { port: resolveServiceListenPort() });
+      await reportServiceServing("installed", { port: resolveServiceListenPort(), logMark });
       if (process.platform === "linux") console.log(linuxServiceBootHint());
       // Service users never reach the `ocx start` prompt: the proxy they run is the
       // supervised child, which always carries OCX_SERVICE=1. This command, though, is
@@ -401,7 +417,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
         process.exitCode = 1;
         break;
       }
-      await reportServiceServing("started");
+      await reportServiceServing("started", { logMark });
       break;
     }
     case "stop": {
@@ -436,7 +452,7 @@ export async function serviceCommand(...args: (string | undefined)[]): Promise<v
           process.exitCode = 1;
           break;
         }
-        const restore = await restoreNativeCodexAsync();
+        const restore = await restoreNativeCodexAsync({ stopping: true });
         if (restore.success) {
           console.log("✅ service stopped + native Codex restored.");
           // Success is not the whole answer when routing came down but the provider table

@@ -1,3 +1,4 @@
+import { hasNativeReplay, markNativeReplay } from "../claude/native-replay-budget";
 /**
  * The Antigravity direct lane for the Messages ingress (`protocols.rollout.antigravityDirect`).
  *
@@ -74,6 +75,7 @@ function recordingBudget(budget: TranslatorBudget): { budget: TranslatorBudget; 
     observeAcceptedRequestCopy: bytes => budget.observeAcceptedRequestCopy(bytes),
     observeExternallyCapped: (kind, bytes) => budget.observeExternallyCapped(kind, bytes),
     snapshot: () => budget.snapshot(),
+    availableTurnBytes: () => budget.availableTurnBytes(),
     dispose: () => budget.dispose(),
   };
   return {
@@ -117,8 +119,10 @@ export function planMessagesAntigravityDirect(
       recorded.release();
       return undefined;
     }
+    if (hasNativeReplay(recorded.budget)) markNativeReplay(budget);
     throw err;
   }
+  if (hasNativeReplay(recorded.budget)) markNativeReplay(budget);
   return {
     providerName: route.providerName,
     modelId: route.modelId,

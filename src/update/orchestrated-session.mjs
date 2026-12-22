@@ -3,8 +3,9 @@ import { closeSync, constants, fstatSync, fsyncSync, ftruncateSync, lstatSync, m
   renameSync, rmdirSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, isAbsolute, join } from "node:path";
-import { inspectUpdateMarker, tryAcquireUpdateSyncMutex } from "./sync-update-mutex.mjs";
+import { inspectUpdateMarker, pathStatMatchesDescriptor, tryAcquireUpdateSyncMutex } from "./sync-update-mutex.mjs";
 import { assertNotRealHomeUnderTest } from "./test-home-guard.mjs";
+import { selfHolderIdentity } from "../lib/process-holder.mjs";
 
 function atomicJson(path, value) {
   const temp = join(dirname(path), `.${basename(path)}.${process.pid}.${randomUUID()}.tmp`);
@@ -79,7 +80,8 @@ export function createOrchestratedResultChannel() {
       let readFd;
       try {
         const before = lstatSync(resultPath, EXACT);
-        if (!before.isFile() || before.isSymbolicLink() || !sameIdentity(before, fileStat)) return null;
+        // fileStat is the creating descriptor's fstat; before is path-based (see pathStatMatchesDescriptor).
+        if (!before.isFile() || before.isSymbolicLink() || !pathStatMatchesDescriptor(before, fileStat)) return null;
         readFd = openSync(resultPath, constants.O_RDONLY | NOFOLLOW);
         const opened = fstatSync(readFd, EXACT);
         if (!sameIdentity(opened, fileStat) || opened.size > BigInt(MAX_RESULT_BYTES)) return null;
@@ -121,7 +123,7 @@ function openResultDestination(resultPath, capability) {
     const opened = fstatSync(fd, EXACT);
     const expected = capabilityDocument(capability);
     // Size first: nothing is read from a file that cannot be the capability document.
-    if (!sameIdentity(opened, file) || opened.size !== file.size || opened.nlink !== 1n || opened.size !== BigInt(Buffer.byteLength(expected))) throw invalidDestination();
+    if (!pathStatMatchesDescriptor(file, opened) || opened.size !== file.size || opened.nlink !== 1n || opened.size !== BigInt(Buffer.byteLength(expected))) throw invalidDestination();
     if (readAll(fd, Number(opened.size)) !== expected) throw invalidDestination();
     return fd;
   } catch {
@@ -171,7 +173,7 @@ export function decodeOrchestratedExpect(encoded) {
   return validateExpect(parsed);
 }
 
-export function createOrchestratedChildSession({ home, resultPath, resultCapability, expect, notAfter, now = Date.now, pid = process.pid, verifyIdentity }) {
+export function createOrchestratedChildSession({ home, resultPath, resultCapability, expect, notAfter, now = Date.now, pid = process.pid, verifyIdentity, holder }) {
   if (expect !== undefined) validateExpect(expect);
   if ((expect !== undefined && expect.home !== home)
     || (notAfter !== undefined && (!Number.isSafeInteger(notAfter) || notAfter <= 0))
@@ -185,6 +187,11 @@ export function createOrchestratedChildSession({ home, resultPath, resultCapabil
   const result = value => { if (resultFd !== undefined) publishResult(resultFd, value); };
   const closeResult = () => { if (resultFd !== undefined) { const fd = resultFd; resultFd = undefined; closeSync(fd); } };
   let state = "new", mutex, startedAt, untrackedPending = false, retainFence = false;
+  // The worker's own creation identity and scope, so a later reader tells this worker apart from a
+  // process that is given its PID afterwards (src/lib/process-holder.mjs). A worker recorded under
+  // another PID than this process's carries the scope only.
+  const selfIdentity = selfHolderIdentity(holder);
+  const ownIdentity = pid === process.pid ? selfIdentity : { ownerScope: selfIdentity.ownerScope };
   const marker = (phase, preserveInstaller = false, terminationUnconfirmed = false, retainFence = false, dropWindowsWitness = false) => {
     let installer = {};
     if (preserveInstaller) {
@@ -194,10 +201,11 @@ export function createOrchestratedChildSession({ home, resultPath, resultCapabil
       // once its exit is confirmed it is dropped so a later run in this session can record its own.
       if (current.installerPid !== undefined && !(dropWindowsWitness && current.installerPgid === undefined)) {
         installer.installerPid = current.installerPid;
+        if (current.installerStartTime !== undefined) installer.installerStartTime = current.installerStartTime;
       }
       if (current.installerPgid !== undefined) installer.installerPgid = current.installerPgid;
     }
-    atomicJson(markerPath, { pid, phase, startedAt, ...installer,
+    atomicJson(markerPath, { pid, phase, startedAt, ...ownIdentity, ...installer,
       ...((phase === "mutating" || retainFence) ? { fenceUntil: startedAt + 900000 } : {}),
       ...(terminationUnconfirmed ? { terminationUnconfirmed: true } : {}) });
   };
@@ -228,6 +236,12 @@ export function createOrchestratedChildSession({ home, resultPath, resultCapabil
       if (state !== "preflight") return;
       marker("failed");
       mutex.release(); mutex = undefined; state = "finished"; closeResult();
+    },
+    refuse(error) {
+      if (state !== "preflight") return;
+      marker("refused");
+      result({ phase: "refused", error });
+      mutex.release(); mutex = undefined; state = "refused"; closeResult();
     },
     async enterMutation() {
       if (state !== "preflight") throw new Error("orchestrated session is not in preflight");

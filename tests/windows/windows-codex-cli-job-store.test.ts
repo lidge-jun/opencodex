@@ -151,6 +151,64 @@ describe("windows owner ACL mixed policies", () => {
     expect(windowsEntriesAclMatches(nullDacl, entries)).toBe(false);
   });
 
+  test("machine policies admit only machine owners and writers", () => {
+    for (const policy of ["machine-trusted-ancestry", "machine-write-private"] as const) {
+      const entries: WindowsAclEntry[] = [{ path: "C:\\fixture", directory: true, policy }];
+      const trustedSids = [ADMIN_SID, SYSTEM_SID, TRUSTED_INSTALLER_SID];
+      for (const owner of trustedSids) {
+        const aces = [...trustedSids.map(sid => allow(FULL_CONTROL, sid)), allow(READ_ONLY_MASK, USER_SID)];
+        expect(windowsEntriesAclMatches(userRun([{ owner, aces }]), entries)).toBe(true);
+      }
+      expect(windowsEntriesAclMatches(userRun([{ owner: USER_SID, aces: [allow(FULL_CONTROL, SYSTEM_SID)] }]), entries)).toBe(false);
+      const userWritable = [{ owner: ADMIN_SID, aces: [allow(FULL_CONTROL, USER_SID)] }];
+      expect(windowsEntriesAclMatches(userRun(userWritable, USER_SID, ADMIN_SID, true), entries)).toBe(false);
+      const systemWritable = [{ owner: SYSTEM_SID, aces: [allow(FULL_CONTROL, SYSTEM_SID)] }];
+      expect(windowsEntriesAclMatches(userRun(systemWritable, SYSTEM_SID, SYSTEM_SID), entries)).toBe(true);
+    }
+  });
+
+  test("machine ancestry rejects untrusted child creation in roots and nested directories", () => {
+    const ancestor = { path: "C:\\", directory: true, policy: "machine-trusted-ancestry" } as const;
+    const parent = { path: "C:\\fixture", directory: true, policy: "machine-write-private" } as const;
+    const inheritOnly = 0x1 | 0x2 | 0x8;
+    const rootAcl = { owner: ADMIN_SID, aces: [allow(CREATE_ONLY_MASK, FOREIGN_SID),
+      allow(FULL_CONTROL, FOREIGN_SID, inheritOnly)] };
+    const parentAcl = { owner: SYSTEM_SID, aces: [allow(FULL_CONTROL, SYSTEM_SID),
+      allow(FULL_CONTROL, "S-1-3-0", inheritOnly), deny(FULL_CONTROL, FOREIGN_SID)] };
+    const entries = [ancestor, parent];
+    expect(windowsEntriesAclMatches(userRun([rootAcl, parentAcl]), entries)).toBe(false);
+    const readOnlyRoot = { owner: ADMIN_SID, aces: [allow(1, FOREIGN_SID)] };
+    expect(windowsEntriesAclMatches(userRun([readOnlyRoot, parentAcl]), entries)).toBe(true);
+    const nestedAncestor = { ...ancestor, path: "C:\\fixture" };
+    const inheritableCreate = { ...rootAcl, aces: [allow(CREATE_ONLY_MASK, FOREIGN_SID, 0x2)] };
+    expect(windowsEntriesAclMatches(userRun([inheritableCreate]), [nestedAncestor])).toBe(false);
+    expect(windowsEntriesAclMatches(userRun([rootAcl]), [{ ...ancestor, directory: false }])).toBe(false);
+    expect(windowsEntriesAclMatches(userRun([{ ...rootAcl, aces: [allow(CREATE_ONLY_MASK, USER_SID)] }]), [ancestor])).toBe(false);
+    expect(windowsEntriesAclMatches(userRun([{ ...rootAcl, aces: [allow(WRITE_BITS, FOREIGN_SID)] }]), [ancestor])).toBe(false);
+    const inheritedCallerWrite = { ...parentAcl, aces: [...parentAcl.aces, allow(FULL_CONTROL, USER_SID, inheritOnly)] };
+    expect(windowsEntriesAclMatches(userRun([readOnlyRoot, inheritedCallerWrite]), entries)).toBe(false);
+    expect(windowsEntriesAclMatches(userRun([rootAcl]), [parent])).toBe(false);
+  });
+
+  test("machine policies refuse unknown policies and malformed or unsupported ACL records", () => {
+    const entry: WindowsAclEntry = { path: "C:\\fixture", directory: true, policy: "machine-write-private" };
+    const trustedAcl = { owner: ADMIN_SID, aces: [allow(FULL_CONTROL, SYSTEM_SID)] };
+    expect(windowsEntriesAclMatches(userRun([trustedAcl]), [{ ...entry, policy: "unknown" } as unknown as WindowsAclEntry])).toBe(false);
+    const badAces = [
+      allow(0x100000000, FOREIGN_SID), allow(FULL_CONTROL, SYSTEM_SID, 0x100), deny(-0x80000001, FOREIGN_SID),
+      allow(1, "invalid-sid"), "9|0|1|S-1-5-11|True", opaqueAce(), "2|0|1|S-1-5-11|False",
+    ];
+    for (const policy of ["machine-write-private", "machine-trusted-ancestry"] as const) {
+      const entries = [{ ...entry, policy }];
+      for (const ace of badAces) {
+        expect(windowsEntriesAclMatches(userRun([{ ...trustedAcl, aces: [ace] }]), entries)).toBe(false);
+      }
+      expect(windowsEntriesAclMatches(userRun([{ ...trustedAcl, flags: 0x10004 }]), entries)).toBe(false);
+      const nullDacl = [`U|${USER_SID}|${USER_SID}|False`, `E|0|${ADMIN_SID}|4|-1`, "END"].join("\n");
+      expect(windowsEntriesAclMatches(nullDacl, entries)).toBe(false);
+    }
+  });
+
   test("a mixed batch evaluates ancestry, parent and store policies in one protocol run", () => {
     const entries: WindowsAclEntry[] = [
       { path: "C:\\", directory: true, policy: "trusted-ancestry" },

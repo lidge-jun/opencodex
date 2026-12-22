@@ -166,3 +166,84 @@ test('unmounting during an account switch aborts the request and starts no refre
   await settle(5);
   expect(requests.length).toBe(settled);
 });
+
+test('hiding the tray mid-refresh clears the spinner and chart skeleton, sets data-host-hidden, and resumes on show (#9596)', async () => {
+  const base = 'https://hub.example.test';
+  const pendingTimeline = deferred<Response>();
+  let timelineCalls = 0;
+  const reads = stubFetch(base);
+  const trayRoutes: Record<string, unknown> = {
+    ...routes,
+    '/api/companion/settings': {
+      settings: {
+        hiddenProviders: [],
+        models: null,
+        showChart: true,
+        chartStyle: 'line',
+        chartHours: 24,
+        showToday: true,
+        showAccounts: true,
+        showModels: false,
+        showCost: false,
+      },
+    },
+  };
+  Object.defineProperty(globalThis, 'fetch', {
+    configurable: true,
+    writable: true,
+    value: async (input: RequestInfo | URL, init?: RequestInit) => {
+      const url = input instanceof Request ? input.url : String(input);
+      const path = url.startsWith(base) ? url.slice(base.length) : url;
+      requests.push({ url, method: (init?.method ?? 'GET').toUpperCase() });
+      if (path === '/api/companion/settings') return Response.json(trayRoutes[path]);
+      if (path.startsWith('/api/usage/timeline')) {
+        timelineCalls += 1;
+        if (timelineCalls === 1) {
+          return new Promise<Response>((resolve, reject) => {
+            init?.signal?.addEventListener('abort', () => reject(new DOMException('aborted', 'AbortError')), { once: true });
+            pendingTimeline.promise.then(resolve, reject);
+          });
+        }
+        return Response.json({
+          start: 1_700_000_000,
+          buckets: 4,
+          bucketSeconds: 3600,
+          series: [{ id: 'openai/gpt-5', total: 100, points: [10, 20, 30, 40] }],
+          availableModels: ['openai/gpt-5'],
+          truncated: false,
+        });
+      }
+      return reads(input, init);
+    },
+  });
+
+  root = createRoot(container);
+  act(() => root!.render(<LanguageProvider><Tray resolveApiBase={async () => base} /></LanguageProvider>));
+  await settle(15);
+
+  // While the first timeline fetch is in flight, the refresh icon spins and the chart skeleton is visible.
+  expect(container.querySelector('.tray-spin')).not.toBeNull();
+  expect(container.querySelector('.usage-companion-chart-skeleton')).not.toBeNull();
+  expect(testWindow.document.documentElement.hasAttribute('data-host-hidden')).toBe(false);
+
+  // Hide the tray window mid-refresh (WebView2 keeps document.hidden === false).
+  await act(async () => {
+    testWindow.dispatchEvent(new testWindow.CustomEvent('opencodex:tray-visibility', { detail: false }));
+  });
+  await settle(10);
+
+  expect(testWindow.document.documentElement.hasAttribute('data-host-hidden')).toBe(true);
+  expect(container.querySelector('.tray-spin')).toBeNull();
+  expect(container.querySelector('.usage-companion-chart-skeleton')).toBeNull();
+
+  // Showing the tray again removes data-host-hidden and resumes fetching fresh data.
+  await act(async () => {
+    testWindow.dispatchEvent(new testWindow.CustomEvent('opencodex:tray-visibility', { detail: true }));
+  });
+  await settle(20);
+
+  expect(testWindow.document.documentElement.hasAttribute('data-host-hidden')).toBe(false);
+  expect(timelineCalls).toBeGreaterThanOrEqual(2);
+  expect(container.querySelector('.tray-spin')).toBeNull();
+  expect(container.querySelector('.usage-companion-chart')).not.toBeNull();
+});

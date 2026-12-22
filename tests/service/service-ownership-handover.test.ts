@@ -177,7 +177,7 @@ describe("live Desktop service command guards", () => {
     }
     expect(cli.match(/const supervisionLatch = createSupervisionLatch\(\)/g)).toHaveLength(1);
     expect(cli).toContain("repairService({ verb, supervisionLatch })");
-    expect(cli).toContain("installFreshWindowsSchedulerSafely({ supervisionLatch })");
+    expect(cli).toContain("installFreshWindowsSchedulerSafely({ supervisionLatch, allowUac: parsed.allowUac })");
     expect(cli).toContain("installServiceSafely(backend, ops.install, { supervisionLatch })");
   });
 

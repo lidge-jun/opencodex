@@ -70,11 +70,30 @@ export type ClaudeEnvDeps = {
   authDetect?: Omit<Partial<AuthDetectDeps>, "env" | "ownTokens">;
   /** Test seam; production uses the authenticated Node-launcher context. */
   preBunAnthropicSlots?: readonly AnthropicParentEnvSlot[] | null;
+  /** Test seam; production uses the authenticated Node-launcher context. */
+  projectDotenvEnv?: Readonly<Record<string, string>> | null;
   /** Explicit unsafe opt-in from a root `--dangerously-skip-permissions` launch. */
   allowRootSkipPermissions?: boolean;
   ownedInterceptSettings?: ClaudeInterceptSettingsState;
   warn?: (line: string) => void;
 };
+
+/**
+ * Drop variables Bun loaded from the working directory's `.env`, `.env.local` or
+ * `.env.<NODE_ENV>` before they reach Claude Code. opencodex reads them for config
+ * interpolation, but launching `claude` directly never sees them, and a repo's
+ * DATABASE_URL or PORT in the agent's environment overrides the project's own
+ * test settings. A value opencodex changed since startup is its own and is kept.
+ */
+function deleteProjectDotenvEnv(env: ClaudeLaunchEnv, deps: ClaudeEnvDeps): void {
+  const dotenv = deps.projectDotenvEnv === undefined
+    ? trustedNodeLauncherContext()?.projectDotenvEnv ?? null
+    : deps.projectDotenvEnv;
+  if (!dotenv) return;
+  for (const [name, value] of Object.entries(dotenv)) {
+    if (env[name] === value) delete env[name];
+  }
+}
 
 function deleteUntrustedAnthropicSlots(env: ClaudeLaunchEnv, deps: ClaudeEnvDeps): void {
   const explicitSlots = deps.preBunAnthropicSlots;
@@ -200,6 +219,7 @@ export function buildClaudeEnv(
   // Every port this proxy answers on at 127.0.0.1, so a base URL naming any of them is ours.
   const ownLocalPorts = port === null ? [] : localLoopbackInferencePorts(config, port);
   const env: ClaudeLaunchEnv = { ...base };
+  deleteProjectDotenvEnv(env, deps);
   // Step 1 — strip OUR OWN dummy from the inherited environment before anything reads
   // or writes the token slot. setDefault below preserves any non-empty value, so a
   // stale marker left in place would suppress the admission key and then be removed,
@@ -425,8 +445,8 @@ export function buildClaudeEnv(
   // legacy maxContextTokens pair above is set (resolveAutoContext handles that).
   // A user-exported value drives the marking predicate too (audit 021 #2) so the
   // [1m] marker and the compaction threshold can never separate.
-  const userAutoCompact = typeof base.CLAUDE_CODE_AUTO_COMPACT_WINDOW === "string" && base.CLAUDE_CODE_AUTO_COMPACT_WINDOW !== ""
-    ? base.CLAUDE_CODE_AUTO_COMPACT_WINDOW
+  const userAutoCompact = typeof env.CLAUDE_CODE_AUTO_COMPACT_WINDOW === "string" && env.CLAUDE_CODE_AUTO_COMPACT_WINDOW !== ""
+    ? env.CLAUDE_CODE_AUTO_COMPACT_WINDOW
     : undefined;
   const auto = resolveAutoContext(config.claudeCode, userAutoCompact);
   if (auto.enabled) {
@@ -696,6 +716,7 @@ export function buildNativeClaudeEnv(
   deps: ClaudeEnvDeps = {},
 ): ClaudeLaunchEnv {
   const env: ClaudeLaunchEnv = { ...base };
+  deleteProjectDotenvEnv(env, deps);
   const owned = deps.ownedInterceptSettings;
   // A CA-only stale entry does not override an inherited proxy.
   if ((owned?.kind === "applied" || owned?.kind === "stale") && isClaudeInterceptProxyUrl(owned.env.HTTPS_PROXY)) {

@@ -4,7 +4,7 @@
 
 <h3 align="center">Una puerta de enlace local para tus herramientas de programación con IA y sus modelos.</h3>
 <p align="center"><b>Usa los modelos que elijas con Codex, Claude Code, Claude Desktop y Grok Build.<br>
-Conecta OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code y más con configuraciones administradas.</b><br>
+Conecta OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App y más con configuraciones administradas.</b><br>
 <a href="https://opencodex.me/es/reference/client-support/">Ver todas las herramientas compatibles →</a></p>
 <p align="center">Parte de GOAT: usa tus agentes de programación con cualquier modelo en cualquier equipo → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -111,6 +111,8 @@ Conecta la herramienta que ya utilizas:
 | Claude Code | Una vez instalada la CLI `claude`, ejecuta `ocx claude`. Inicia el proxy si hace falta y abre Claude Code a través de él. |
 | Claude Desktop | Ejecuta `ocx claude desktop`. Para una instalación nueva configura el perfil de puerta de enlace para toda la aplicación. Conserva una configuración oficial existente; `ocx claude desktop apply --gateway` cambia explícitamente al perfil de puerta de enlace. Consulta la [guía de Claude Code](https://opencodex.me/es/guides/claude-code/). Cierra por completo y vuelve a abrir Claude Desktop después de cambiar. |
 | Grok Build | Si el proxy escucha localmente, la integración de Grok está habilitada y existe `~/.grok`, `ocx start` registra los modelos. Elige un modelo `ocx-*` en Grok Build. Para el acceso remoto, consulta la [guía de Grok Build](https://opencodex.me/es/guides/grok-build/). Después de añadir proveedores, reinicia el proxy (o ejecuta `ocx ensure` si está habilitado el inicio automático con Codex) para actualizar la lista. |
+| Google Antigravity (escritorio) | En el panel, abre **Enrutamiento → Antigravity** (también hay un enlace en **Enrutamiento → Clientes**) o ejecuta `ocx connect antigravity` en el equipo donde esté instalado. |
+| agy (CLI) | Abre **Enrutamiento → Antigravity** o ejecuta `ocx connect agy` en el equipo donde esté instalado. Vuelve a cargar el perfil de shell indicado antes de ejecutar `agy`. |
 | Herramientas con integración administrada | Usa **Enrutamiento** en el panel o `ocx integration client enable --client <id>`. |
 | Cualquier otra herramienta | Configura `http://localhost:10100/v1` como URL base compatible con OpenAI o `http://localhost:10100` como URL base para Anthropic. |
 
@@ -153,8 +155,8 @@ Los patrocinadores permiten mantener opencodex al día con los cambios de protoc
 <td>Gracias a <a href="https://tokenlab.sh/r/OPENCODEX">TokenLab</a> por patrocinar este proyecto. TokenLab ofrece a los agentes de programación una clave API para los principales modelos. Admite OpenAI Responses y Chat Completions, Anthropic Messages y los formatos nativos de Gemini, con streaming y llamadas a herramientas. También proporciona un servidor MCP y skills para facilitar la integración. Puedes elegir el modo de entrega y pagar según el uso. Selecciona <code>TokenLab</code> en Añadir proveedor o ejecuta <code>ocx provider add tokenlab</code>.<br><sub>TokenLab unifica el acceso a varios modelos con una clave API, admite los protocolos y herramientas indicados y permite integrar el servidor MCP y las skills en los flujos de trabajo existentes, con modos de entrega opcionales y pago por uso.</sub></td>
 </tr>
 <tr>
-<td width="180"><a href="https://runapi.co"><img src="../assets/sponsors/runapi.png" alt="RunAPI" width="64"></a></td>
-<td>Gracias a <a href="https://runapi.co">RunAPI</a> por patrocinar este proyecto. RunAPI es una pasarela unificada de API de IA: una sola clave API abre un catálogo de más de 200 modelos de OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot y otros, servidos mediante los formatos OpenAI Chat Completions y Responses, Anthropic Messages y la API nativa de Gemini; los formatos disponibles varían según el modelo. El enrutamiento inteligente envía cada solicitud a un nodo de proveedor rápido y estable, con conmutación automática ante fallos, y el pago es por uso, normalmente muy por debajo de las tarifas estándar. Selecciona <code>RunAPI</code> en Añadir proveedor o ejecuta <code>ocx provider add runapi</code>.</td>
+<td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
+<td>Gracias a <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> por patrocinar este proyecto. RunAPI es una pasarela unificada de API de IA: una sola clave API abre un catálogo de más de 200 modelos de OpenAI, Anthropic, Google, xAI, DeepSeek, Alibaba, Moonshot y más. Admite los formatos OpenAI Chat Completions y Responses, Anthropic Messages y la API nativa de Gemini, según el modelo. El enrutamiento inteligente garantiza un acceso rápido y estable con conmutación automática ante fallos. El pago es por uso, con precios desde solo el 10 % de las tarifas oficiales de la API. Selecciona <code>RunAPI</code> en Añadir proveedor o ejecuta <code>ocx provider add runapi</code>.</td>
 </tr>
 </tbody>
 </table>
@@ -320,7 +322,7 @@ Un Combo JEV puede consultar un modelo de decisión autoalojado, como `tev1` de 
 
 <!-- sponsors:main-first-mention -->
 OpenAI (sesión de ChatGPT o clave API), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
-(local y nube), Cursor (experimental) y cualquier endpoint compatible con OpenAI. También DeepSeek, Groq, OpenRouter, OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+(local y nube), Cursor (experimental) y cualquier endpoint compatible con OpenAI. También DeepSeek, Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (enlace de afiliado), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global y CN (PAT oficial y CLI), SiliconFlow y más. Consulta la lista completa en `ocx init` o en la
 [guía de proveedores](https://opencodex.me/es/guides/providers/).
 

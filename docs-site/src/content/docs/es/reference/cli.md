@@ -61,6 +61,8 @@ La CLI Bun rechaza una raíz desconocida antes de restaurar automáticamente el 
 
 ### `ocx provider`
 
+Usa `ocx provider daybreak-models` para listar los modelos concretos con acceso confirmado a Daybreak Blue en las cuentas de Codex elegibles. Añade `--json` para obtener los identificadores del proxy en ejecución como `{"models":[...]}`.
+
 `ocx provider`, `ocx help provider`, `ocx provider help`, `ocx provider --help` y `ocx provider -h` muestran la misma ayuda: sintaxis, ejemplos, orientación sobre proveedores predefinidos o personalizados y enlaces a los temas declarados. La ayuda correcta se imprime en stdout y termina con código 0. Ejecutar solo `ocx provider` conserva las comprobaciones previas normales; las formas explícitas de ayuda inicial terminan antes de ellas. Una acción desconocida escribe el diagnóstico y la ayuda en stderr, deja stdout vacío y termina con código 1.
 
 ### `ocx alias`
@@ -239,3 +241,5 @@ Cuando la configuración guardada no es válida o ilegible, `ocx config`, `ocx c
 
 
 `ocx alias template set <provider> <template>`, `ocx alias template rm <provider>` y `ocx alias template show [<provider>]` administran plantillas opcionales por proveedor; consulta [plantillas de alias](/es/guides/model-routing/#model-alias-templates). La pestaña **Codex → Codex CLI** usa el mismo plan y trabajo de actualización: [guía del dashboard](/es/guides/web-dashboard/#applying-a-codex-cli-update-from-the-dashboard).
+
+Para los permisos de actualización en Windows, la reparación sin supervisión y las advertencias de PATH, consulta [solución de problemas de actualización](/es/troubleshooting/update-failed/).

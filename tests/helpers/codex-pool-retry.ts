@@ -9,6 +9,7 @@ import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex
 import { resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { clearRequestLogsForTests } from "../../src/server/request-log";
 import { startServer } from "../../src/server";
+import { ownedServiceHomeInspection } from "./owned-service-home-inspection";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 export const POOL_RETRY_MODEL = "gpt-5.5";
@@ -67,9 +68,13 @@ export function createPoolRetryHarness(context: {
   async function startPoolRetryHarness(
     reply: (accountId: string, request: Request) => Response | Promise<Response>,
     options: {
+      /** Only for in-process fixtures with both Codex homes isolated. */
+      ownedServiceHome?: boolean;
       secondAccount?: boolean;
       streamMode?: "legacy-tee" | "eager-relay";
       accountMode?: "direct" | "pool";
+      codexDaybreakModel?: string;
+      apiKeys?: OcxConfig["apiKeys"];
       activeAccountId?: string;
       accountNamespaces?: Record<string, string>;
       noVisionModels?: string[];
@@ -80,7 +85,7 @@ export function createPoolRetryHarness(context: {
       reauthAccountIds?: string[];
       omitCredentialAccountIds?: string[];
       combos?: OcxConfig["combos"];
-      modelRosterByAccount?: Record<string, string[]>;
+      modelRosterByAccount?: Record<string, Array<string | { slug: string; available_access_programs: { cyber: string[] } }>>;
       transientRetryAttempts?: number;
     } = {},
   ): Promise<PoolRetryHarness> {
@@ -108,8 +113,8 @@ export function createPoolRetryHarness(context: {
         const accountId = request.headers.get("chatgpt-account-id") ?? "missing";
         if (new URL(request.url).pathname === "/models") {
           return Response.json({
-            models: (options.modelRosterByAccount?.[accountId] ?? []).map(slug => ({
-              slug,
+            models: (options.modelRosterByAccount?.[accountId] ?? []).map(row => ({
+              ...(typeof row === "string" ? { slug: row } : row),
               supported_in_api: true,
               visibility: "list",
             })),
@@ -127,10 +132,12 @@ export function createPoolRetryHarness(context: {
       port: 0,
       defaultProvider: "openai",
       openaiProviderTierVersion: 2,
+      ...(options.apiKeys && { apiKeys: options.apiKeys }),
       providers: {
         openai: {
           ...canonicalDirect,
           codexAccountMode: options.accountMode ?? "pool",
+          ...(options.codexDaybreakModel && { codexDaybreakModel: options.codexDaybreakModel }),
           ...(options.transientRetryAttempts === undefined ? {} : {
             transientRetryOn5xx: { attempts: options.transientRetryAttempts },
           }),
@@ -176,7 +183,9 @@ export function createPoolRetryHarness(context: {
     }
     for (const accountId of options.reauthAccountIds ?? []) markAccountNeedsReauth(accountId);
 
-    const server = startServer(0);
+    const server = startServer(0, options.ownedServiceHome
+      ? { inspectNativeCodexOwnership: ownedServiceHomeInspection("pool retry fixture") }
+      : undefined);
     return {
       config,
       dispatches,

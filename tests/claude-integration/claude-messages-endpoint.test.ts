@@ -627,11 +627,10 @@ test("endpoint wiring: configured bodyStallSec bounds a stalled native passthrou
 }, { timeout: SERVER_BUDGET_MS });
 
 for (const [model, prependSystem, withSystem] of [
-  ["gpt-6.2-sol", true, true],
-  ["gpt-6.2-astra", true, true],
+  ["gpt-6.2-sol", true, true], ["gpt-6.2-astra", true, true], ["gpt-6.3-astra", true, true],
   ["gpt-6.1-sol", false, true],
   // No top-level system prompt: nothing is prepended and the late system message keeps its place.
-  ["gpt-6.2-sol", false, false],
+  ["gpt-6.2-sol", false, false], ["gpt-6.3-astra", false, false],
 ] as const) {
   test(`native openai-responses route carries cache affinity and system placement for ${model}${withSystem ? "" : " without a system prompt"}`, async () => {
     const capture: { headers?: Record<string, string>; body?: Record<string, any> } = {};

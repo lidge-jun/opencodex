@@ -28,6 +28,7 @@ import {
   terminateWindowsProcessBound,
   windowsProcessSnapshot,
   type WindowsEvidenceCommand,
+  type WindowsEvidenceRunner,
 } from "../../src/service/windows-process-evidence";
 
 afterEach(() => {
@@ -306,6 +307,31 @@ describe("Windows process evidence: facades", () => {
       .toBeGreaterThan(script.indexOf("-MethodName GetOwnerSid"));
     expect(snapshot?.map(row => [row.pid, row.startTime])).toEqual([[20, cim], [4, null]]);
     expect(await windowsProcessSnapshot({ timeoutMs: 5_000, run: async () => { throw new Error("timeout"); } })).toBeNull();
+  });
+
+  test("checked reads distinguish an explicit Windows denial from timed-out or unreadable output", async () => {
+    const read = (run: WindowsEvidenceRunner) => windowsProcessSnapshot({ timeoutMs: 5000, run, reportFailure: true });
+    await expect(read(async () => "OCX_PROCESS_ACCESS_DENIED\r\n")).rejects.toMatchObject({ reason: "denied" });
+    await expect(read(async () => { throw Object.assign(new Error(), { code: "ETIMEDOUT" }); })).rejects.toMatchObject({ reason: "timeout" });
+    for (const incomplete of ["", "{}", "OCX_PROCESS_SNAPSHOT []", 'OCX_PROCESS_SNAPSHOT [{"ProcessId":']) {
+      expect(await read(async () => incomplete)).toBeNull();
+    }
+    expect(await read(async () => 'OCX_PROCESS_SNAPSHOT [{"ProcessId":42}]\r\nOCX_PROCESS_SNAPSHOT [')).toHaveLength(1);
+    expect(await windowsProcessSnapshot({ timeoutMs: 5000, run: async () => "OCX_PROCESS_ACCESS_DENIED" })).toBeNull();
+  });
+
+  test("a failed helper preserves a complete baseline or reports the original failure", async () => {
+    setWindowsProcessPlatformForTests("win32");
+    const partial = 'OCX_PROCESS_SNAPSHOT [{"ProcessId":';
+    const complete = 'OCX_PROCESS_SNAPSHOT [{"ProcessId":42}]\r\n';
+    const read = (code: string, stdout: string, timeoutMs = 5000) => windowsProcessSnapshot({
+      timeoutMs, reportFailure: true,
+      run: async () => { throw Object.assign(new Error("helper failed"), { code, stdout, killed: true }); },
+    });
+    await expect(read("ETIMEDOUT", partial)).rejects.toMatchObject({ reason: "timeout" });
+    expect(await read("ETIMEDOUT", complete + partial)).toMatchObject([{ pid: 42 }]);
+    // The callback can run after the deadline even though the output cap killed the child.
+    expect(await read("ERR_CHILD_PROCESS_STDIO_MAXBUFFER", partial, 0)).toBeNull();
   });
 
   test("the Schedule PID prefers the SCM read and falls back to sc.exe queryex", async () => {

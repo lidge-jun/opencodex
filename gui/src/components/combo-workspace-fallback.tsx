@@ -1,6 +1,6 @@
 import { useEffect, useId, useState, type ReactNode } from "react";
 import {
-  COMBO_STRATEGY_HINT_KEYS, COMBO_TARGETS_HINT_KEYS,
+  COMBO_STRATEGY_HINT_KEYS, COMBO_TARGETS_HINT_KEYS, withTargetSpeedRules,
   type ComboItem, type ComboTarget, type ProviderQuotaStates,
 } from "../combo-workspace-data";
 import { IconAlert, IconLock, IconRoute } from "../icons";
@@ -196,7 +196,10 @@ export function ComboRoutingEditor({ apiBase, draft, providers, models, capabili
             <h3>{t("cws.targets")}</h3>
             {includedTargets && includedTargets.length > 0 && includedTargets.length < draft.targets.length && (
               <button type="button" className="btn btn-ghost btn-sm" disabled={disabled}
-                onClick={() => onChange({ targets: includedTargets, allowMeteredTargets: false })}>
+                onClick={() => onChange({
+                  targets: withTargetSpeedRules(includedTargets, draft.targets.some(target => target.speedTiers !== undefined)),
+                  allowMeteredTargets: false,
+                })}>
                 {t("cws.preview.subscriptionsOnly")}
               </button>
             )}

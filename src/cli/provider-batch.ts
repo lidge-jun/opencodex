@@ -1,4 +1,5 @@
 import { parseProviderEditorConfigDTO } from "../server/auth-cors";
+import { withoutProviderConfigDtoDerivedFields } from "../lib/provider-editor-dto-fields";
 import { readJsonInput, serializeManagementJson } from "./json-input";
 import { printProviderReceipt, runProviderAction } from "./provider-result";
 import {
@@ -24,10 +25,9 @@ async function snapshot(wantsJson: boolean, deps: RuntimeApiDeps): Promise<numbe
   if (!record(fetched) || !record(fetched.providers)) throw new Error("Invalid provider snapshot response.");
   const entries = Object.entries(fetched.providers).map(([name, provider]) => {
     if (!record(provider)) throw new Error("Invalid provider snapshot response.");
-    // These are the four dashboard decorations, not editor fields. Any other
+    // The shared list names every display-only field /api/config adds. Any other
     // unexpected field must reach the canonical parser and fail closed.
-    const { hasApiKey, hasHeaders, xaiResponsesOptInState, initialModelSelection, ...editable } = provider;
-    return [name, editable] as const;
+    return [name, withoutProviderConfigDtoDerivedFields(provider)] as const;
   });
   const parsed = parseProviderEditorConfigDTO({
     defaultProvider: fetched.defaultProvider,

@@ -1,7 +1,8 @@
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { existsSync } from "node:fs";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearAccountNeedsReauth, clearAccountQuota } from "../../src/codex/auth-api";
+import { clearAccountNeedsReauth, clearAccountQuota, getAccountQuota, isAccountNeedsReauth } from "../../src/codex/auth-api";
+import { loadConfig } from "../../src/config";
 import { resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexUpstreamHealth } from "../../src/codex/routing";
 import { resetDebugLogBufferForTests } from "../../src/lib/debug-log-buffer";
@@ -9,6 +10,7 @@ import { resetDebugSettingsForTests } from "../../src/lib/debug-settings";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { createPoolRetryHarness } from "../helpers/codex-pool-retry";
+import { daybreakBlueRow } from "../helpers/codex-daybreak-roster";
 import {
   POOL_RETRY_TEST_DIR,
   canonicalDirect,
@@ -21,9 +23,45 @@ const previousApiToken = process.env.OPENCODEX_API_AUTH_TOKEN;
 const previousOpencodexHome = process.env.OPENCODEX_HOME;
 const originalGlobalFetch = globalThis.fetch;
 const originalGlobalWebSocket = globalThis.WebSocket;
+import { handleResponses } from "../../src/server/responses";
+import { resolveCodexModelEntitlements } from "../../src/codex/model-entitlements";
+
 const { startPoolRetryHarness, stopPoolRetryHarness } = createPoolRetryHarness({
   testDir: POOL_RETRY_TEST_DIR, originalFetch: originalGlobalFetch,
   redirectCanonicalCodexTo, canonicalDirect,
+});
+
+test("Daybreak requires key scope for both its alias and the selected concrete model", async () => {
+  const alias = "gpt-daybreak-blue-latest", selected = "gpt-6-sol";
+  const key = (id: string, allowedModels?: string[]) => ({ id, name: id, key: "fixture-scope-" + id, createdAt: "2026-01-01", allowedModels });
+  const cases = [key("alias", [alias, "gpt-5.6-sol"]), key("both", [alias, selected]), key("unrestricted")];
+  const harness = await startPoolRetryHarness(() => Response.json({ id: "scope-ok", status: "completed", output: [] }), {
+    apiKeys: cases, secondAccount: false, modelRosterByAccount: { "acct-pool-a": [alias, { slug: selected, available_access_programs: { cyber: ["daybreak_blue"] } }] },
+  });
+  try {
+    for (const [index, entry] of cases.entries()) {
+      const request = new Request("http://localhost/v1/responses", { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: alias, stream: false, input: "scope fixture" }) });
+      const response = await handleResponses(request, harness.config, {} as never, { admission: { kind: "configured", source: "dedicated", keyId: entry.id } });
+      expect(response.status).toBe(index === 0 ? 403 : 200);
+      await response.text();
+      expect(harness.dispatches.length).toBe(index);
+    }
+    const request = new Request("http://localhost/v1/responses", { method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: alias, stream: false, input: "updated scope fixture" }) });
+    const narrowed = await handleResponses(request, harness.config, {} as never, {
+      admission: { kind: "configured", source: "dedicated", keyId: "both" },
+      resolveCodexModelEntitlements: async (config, options) => {
+        harness.config.apiKeys = cases.map(entry => entry.id === "both" ? { ...entry, allowedModels: [alias] } : entry);
+        return resolveCodexModelEntitlements(config, options);
+      },
+    });
+    expect(narrowed.status).toBe(403);
+    await narrowed.text();
+    expect(harness.dispatches.length).toBe(2);
+  } finally {
+    await stopPoolRetryHarness(harness);
+  }
 });
 let isolatedCodexHome: IsolatedCodexHome | null = null;
 
@@ -52,6 +90,21 @@ afterEach(() => {
 });
 
 describe("server local API auth", () => {
+  test("strong-session 403 is returned without rotating or marking pool accounts", async () => {
+    const body = JSON.stringify({ error: { code: "daybreak_red_strong_session_required" } });
+    const harness = await startPoolRetryHarness(() => new Response(body, { status: 403, headers: { "content-type": "application/json" } }));
+    try {
+      const before = structuredClone(getAccountQuota("pool-a"));
+      const response = await harness.request();
+      expect(response.status).toBe(403);
+      expect(await response.text()).toBe(body);
+      expect(harness.dispatches).toEqual(["acct-pool-a"]);
+      expect(getCodexUpstreamHealth("pool-a")).toBeNull();
+      expect(getAccountQuota("pool-a")).toEqual(before);
+      expect(isAccountNeedsReauth("pool-a")).toBe(false);
+      expect(loadConfig().pausedCodexAccountIds ?? []).not.toContain("pool-a");
+    } finally { await stopPoolRetryHarness(harness); }
+  });
   test.each([429, 402] as const)(
     "a same-workspace caller main is bound by its workspace id and never sees a %i scoped refusal",
     async rejection => {
@@ -69,7 +122,7 @@ describe("server local API auth", () => {
         { status: rejection, headers: { "content-type": "application/json", "retry-after": "60" } },
       ), {
         secondAccount: false,
-        modelRosterByAccount: { "acct-pool-a": [model] },
+        modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
       });
       try {
         const response = await harness.request({
@@ -97,7 +150,7 @@ describe("server local API auth", () => {
       { status: 429, headers: { "content-type": "application/json", "retry-after": "60" } },
     ), {
       secondAccount: false,
-      modelRosterByAccount: { "acct-pool-a": [model] },
+      modelRosterByAccount: { "acct-pool-a": [model, daybreakBlueRow] },
     });
     try {
       const response = await harness.request({

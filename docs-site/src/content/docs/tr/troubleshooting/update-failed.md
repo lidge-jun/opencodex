@@ -30,8 +30,10 @@ ocx --version
 ocx status
 ```
 
-Kurulum çıktısı yerel yollar içerebildiği için pano işi yalnızca çıkış durumunu
-kaydeder. Terminalde `ocx update` çalıştırmak başarısız adımı ve sonraki işlemi gösterir.
+Windows'ta npm veya pnpm ile kurulum yapıldıysa pano, paket değiştirilmeden önce güncellemenin neden durduğunu gösterebilir. Hizmet durdurulurken erişim reddedilmiş, hizmet veya işlem durumu okunamamış, sarmalayıcı işlemin sahipliği doğrulanamamış ya da durdurmayı doğrulamak için yeterli süre kalmamış olabilir. Aynı Windows hesabında `ocx stop` çalıştırın. Hizmetin durduğu doğrulandıktan sonra `ocx update` çalıştırın.
+Diğer hatalarda ayrıntıları görmek için terminalde `ocx update` çalıştırın. Kurulum çıktısı yerel yollar içerebildiğinden pano ham çıktıyı göstermez.
+
+npm veya pnpm güncellemesi, Windows Görev Zamanlayıcı'da kayıtlı bir görev için güncel işlem listesine ihtiyaç duyduğunda listeyi bir kez okur. Görevi durdurmak ve sonucu doğrulamak için yeterli süre kalıyorsa bu okumanın normalde beş saniye olan sınırı on saniyeye kadar çıkabilir. `ocx stop` doğrudan çalıştırıldığında sınır beş saniyedir.
 
 ## Güncellemeyi tamamlama
 
@@ -91,6 +93,9 @@ denetlenemez ve hiçbir zaman kendiliğinden temizlenmez. Neden buysa, terminald
 Pano, Desktop ve Remote Link yalnızca `update-in-flight` bildirir; yönergeyi görmek için
 `ocx update` komutunu bir terminalde çalıştırın.
 
+Windows'ta OpenCodex 2.100.17 ve öncesi, `ocx` komutunu çalıştıran Node.js nedeniyle de reddedebilir. libuv 1.49 veya 1.50 içeren Node derlemeleri (`node -p process.versions.uv` ile kontrol edin) işaret dosyası için açık dosyadan farklı bir dosya kimliği bildirir; bu yüzden tamamlanmış bir güncellemenin işaret dosyası bile süren bir güncelleme gibi görünür ve yeniden adlandırma yönergesi yazdırılmaz. Sonraki sürümler bu dosyayı kabul eder. Etkilenen bir sürümde, yeniden denemeden önce Node.js'i libuv 1.51 veya sonrasını içeren bir derlemeye güncelleyin. Desktop ve Remote Link güncellemeleri bu Node.js güncellemesini gerektirir, çünkü aynı uyumsuzluk işaret dosyası denetiminden sonra onları da durdurur. Node.js'i henüz güncelleyemiyorsanız, dosyayı aşağıda anlatıldığı gibi yeniden adlandırmak terminalde `ocx update` komutunun veya pano güncellemesinin çalışmasını sağlar.
+
+
 Dosyayı yeniden adlandırmadan önce hiçbir güncellemenin çalışmadığından emin olun:
 
 1. Başka bir pencerede `ocx update` veya pano güncellemesi sürmüyor.
@@ -126,6 +131,11 @@ devredin, ardından `ocx status` kontrolü yapın.
 Panodan başlayan güncelleme de aynı sırayı izler. Yalnızca doğrudan başlatma
 başarılıysa yeni sürüm yanıtlıyor olsa bile pano aynı uyarıyla başarısızlık
 gösterir. Aynı onarım komutu bunu giderir.
+
+Windows'ta npm güncelleyicisi ikinci bir proxy başlatılmadığını bildirirse
+`ocx service status --json` komutuyla durumu kontrol edin. İleti, ilk bağlantı noktasında
+OpenCodex'in mi yoksa başka bir HTTP hizmetinin mi yanıt verdiğini veya bağlantı noktasının
+kontrol edilemediğini belirtir. Hizmetin proxy'yi denetleyip denetlemediği henüz doğrulanmamıştır.
 
 ## Elle kurulumdan sonra proxy 503 döndürüyorsa
 

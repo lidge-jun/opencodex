@@ -2,8 +2,9 @@ import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { APPLY_GRACE_MS, APPLY_MUTATION_BOUND_MAX_MS, CLOCK_SKEW_HINT, LAUNCHER_HINT, POST_UPDATE_SYNC_RETRY_MS, postUpdateSyncHint, runObserveItem, syncSkipHint, runRestartCodexItem, runSyncItem, runUpdateItem,
+import { APPLY_GRACE_MS, APPLY_MUTATION_BOUND_MAX_MS, CLOCK_SKEW_HINT, LAUNCHER_HINT, POST_UPDATE_SYNC_RETRY_MS, postUpdateSyncHint, runObserveItem, syncSkipHint, runRestartCodexItem, runSyncItem, runUpdateItem, syncOutcome,
   UNCERTAIN_RECOVERY_WINDOW_MS } from "../../src/link/child-ops-runners";
+import { debChildUpdateHint } from "../../src/update/deb-ownership";
 import type { ChildOpsEnv, ChildRestart, ChildTrigger, ItemRunner } from "../../src/link/child-ops-types";
 import type { ChildObservation } from "../../src/link/child-observations";
 import type { ObserveOutcome } from "../../src/link/child-observe";
@@ -226,6 +227,21 @@ describe("restart guard (A2, M8)", () => {
     expect(ssh.kinds()).toEqual(["sync"]);
   });
 
+  test("a Child whose SSH Codex app-server is not idle withholds the restart and the sync still succeeds", async () => {
+    // The Child's restarting pinned sync exits 0 and names the idle refusal with one exact line (no signal was sent).
+    const withheld: SshRunResult = { ...SYNCED, stderr: "ocx-fanout:selected:2.98.0\nThe SSH Codex app-server could not be confirmed idle. No stop was requested for it.\nocx-fanout:restart-withheld:codex-busy\n" };
+    const auto = fakeSsh({ sync: [SYNCED], restart: [withheld] });
+    expect(await run(runSyncItem, record(), job("sync", "app-server", "auto"), makeEnv(auto).env))
+      .toEqual({ state: "succeeded", reason: "restart-skipped:child-busy", sync: { state: "synced", reason: null }, restart: { requested: "app-server", outcome: "skipped" } });
+    expect(auto.kinds()).toEqual(["sync", "restart"]);
+    const manual = fakeSsh({ sync: [SYNCED], restart: [withheld] });
+    expect(await run(runRestartCodexItem, record(), job("restart-codex", "app-server"), makeEnv(manual).env))
+      .toMatchObject({ state: "busy", reason: "restart-skipped:child-busy", sync: { state: "synced" }, restart: { outcome: "skipped" } });
+    // Only a restarting sync may carry the line; on a plain sync it is noise and the restart still counts as requested.
+    const plainLine = fakeSsh({ sync: [withheld], restart: [SYNCED] });
+    expect(await run(runSyncItem, record(), job("sync", "app-server"), makeEnv(plainLine).env)).toMatchObject({ state: "succeeded", reason: null, restart: { outcome: "requested" } });
+  });
+
   test("restart-codex on a busy link sends nothing", async () => {
     const ssh = fakeSsh({ sync: [SYNCED], restart: [SYNCED] });
     expect(await run(runRestartCodexItem, record(), job("restart-codex", "app-server"), makeEnv(ssh, { activity: () => ({ idle: false, inFlight: 2 }) }).env))
@@ -308,9 +324,10 @@ describe("update runner", () => {
     makeEnv(ssh, { observe: async () => outcome, ...overrides });
   const ok = () => fakeSsh({ sync: [SYNCED], apply: [applied(0)] });
 
-  test("an ephemeral record is unsupported with no SSH", async () => {
+  // A manual update of an ephemeral record replants (tests/clients/link-child-fleet-recognition.test.ts); the sweep never does.
+  test("an automatic update of an ephemeral record is unsupported with no SSH", async () => {
     const ssh = fakeSsh();
-    expect(await run(runUpdateItem, record({ childKind: "ephemeral" }), job("update"), makeEnv(ssh).env)).toEqual({ state: "unsupported", reason: "ephemeral" });
+    expect(await run(runUpdateItem, record({ childKind: "ephemeral" }), job("update", "none", "auto"), makeEnv(ssh).env)).toEqual({ state: "unsupported", reason: "ephemeral" });
     expect(ssh.calls).toEqual([]);
   });
 
@@ -340,7 +357,8 @@ describe("update runner", () => {
     ["GOAT", plan({ installKind: "goat", updateRoute: "owner-action", updateReason: "goat" }), { state: "owner-action", reason: "goat" }],
     ["launcher-node-missing", plan({ installKind: "npm", updateRoute: "owner-action", updateReason: "launcher-node-missing" }),
       { state: "owner-action", reason: "launcher-node-missing", hint: LAUNCHER_HINT }],
-    ["desktop request", plan({ installKind: "desktop-app", updateRoute: "desktop-request", updateReason: "desktop-app-owned" }), { state: "owner-action", reason: "desktop-app" }],
+    ["deb-managed", plan({ installKind: "standalone", updateRoute: "owner-action", updateReason: "deb-managed" }),
+      { state: "owner-action", reason: "deb-managed", hint: debChildUpdateHint("2.100.0") }],
     ["update in flight", plan({ updateInFlight: true }), { state: "busy", reason: "update-in-flight" }],
   ] as const)("%s sends no apply", async (_name, classification, expected) => {
     const ssh = ok();
@@ -583,3 +601,14 @@ describe("automatic restart needs the idle window (050 Revision 6)", () => {
     expect(autoIdle.kinds()).toEqual(["sync", "restart"]);
   });
 });
+
+describe("optional client warnings", () => {
+  test("a synced pinned sync with optional client warnings succeeds with that reason and a bounded hint", () => {
+    const outcome = syncOutcome({ state: "synced", reason: "optional-client-warnings" });
+    expect(outcome).toMatchObject({ state: "succeeded", reason: "optional-client-warnings" });
+    expect(outcome.hint).toContain("ocx route to status");
+    expect(outcome.hint!.length).toBeLessThanOrEqual(256);
+    expect(syncOutcome({ state: "synced", reason: null })).toMatchObject({ state: "succeeded", reason: null });
+  });
+});
+

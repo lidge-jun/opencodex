@@ -17,6 +17,16 @@ import { getTokenForAccountQuotaProbe } from "./account-cache";
 import type { AccountQuotaMode, ProviderQuota, ProviderQuotaCreditsUsd } from "../quota-types";
 import { markDisplayOnlyQuota } from "../quota-types";
 import type { OcxProviderConfig } from "../../types";
+import { volcengineArkPlanForBaseUrl } from "../volcengine-ark-plan";
+import {
+  COMMAND_CODE_BASE_URL,
+  COMMAND_CODE_CREDITS_URL,
+  COMMAND_CODE_SUBSCRIPTIONS_URL,
+  COMMAND_CODE_USAGE_URL,
+  COMMAND_CODE_WHOAMI_URL,
+  commandCodeClientHeaders,
+} from "../command-code-client";
+import { probeVolcenginePlanQuota } from "./volcengine";
 
 // A quota probe must use the provider's inference route so it neither reports a false healthy path nor leaks a key through another exit.
 async function quotaFetch(providerName: string, config: OcxProviderConfig, url: string, init: RequestInit): Promise<Response> {
@@ -32,11 +42,6 @@ const KIMI_CODE_BASE_URL = "https://api.kimi.com/coding/v1";
  * stay on the kimi.com origin they were issued for.
  */
 const KIMI_CODE_REGIONAL_BASE_URL = "https://api.kimi.ai/coding/v1";
-const COMMAND_CODE_BASE_URL = "https://api.commandcode.ai";
-const COMMAND_CODE_WHOAMI_URL = `${COMMAND_CODE_BASE_URL}/alpha/whoami`;
-const COMMAND_CODE_CREDITS_URL = `${COMMAND_CODE_BASE_URL}/alpha/billing/credits`;
-const COMMAND_CODE_SUBSCRIPTIONS_URL = `${COMMAND_CODE_BASE_URL}/alpha/billing/subscriptions`;
-const COMMAND_CODE_USAGE_URL = `${COMMAND_CODE_BASE_URL}/alpha/usage/summary`;
 const A6API_BASE_URL = "https://api.a6api.com";
 const OPENCODE_GO_BASE_URL = "https://opencode.ai/zen/go/v1";
 const OPENCODE_GO_USAGE_URL = `${OPENCODE_GO_BASE_URL}/usage`;
@@ -57,6 +62,8 @@ const DEEPINFRA_BASE_URL = "https://api.deepinfra.com";
 const NEURALWATT_BASE_URL = "https://api.neuralwatt.com/v1";
 const ABLITERATION_BASE_URL = "https://api.abliteration.ai";
 const ABLITERATION_CREDITS_URL = `${ABLITERATION_BASE_URL}/v1/credits`;
+const BF16_BASE_URL = "https://api.bf16.ai";
+const BF16_ME_URL = `${BF16_BASE_URL}/v1/me`;
 
 
 function isCanonicalA6apiBaseUrl(baseUrl: string): boolean {
@@ -213,6 +220,11 @@ function isCanonicalNeuralwattBaseUrl(baseUrl: string): boolean {
 function isCanonicalAbliterationBaseUrl(baseUrl: string): boolean {
   const normalized = normalizedBaseUrl(baseUrl);
   return normalized === ABLITERATION_BASE_URL || normalized === `${ABLITERATION_BASE_URL}/v1`;
+}
+
+function isCanonicalBf16BaseUrl(baseUrl: string): boolean {
+  const normalized = normalizedBaseUrl(baseUrl);
+  return normalized === BF16_BASE_URL || normalized === `${BF16_BASE_URL}/v1`;
 }
 
 function a6apiPayload(value: unknown): Record<string, unknown> | null {
@@ -965,41 +977,79 @@ async function fetchMoonshotQuota(provider: string, config: OcxProviderConfig): 
  * Venice `GET /api/v1/billing/balance` — DIEM (native credits) or USD balance.
  * Shows the remaining balance; epoch allocation progress when present.
  */
+function veniceBalanceWindows(data: Record<string, unknown>): Array<{ label: string; percent: number }> | null {
+  const balances = asRecord(data.balances);
+  const diemBalance =
+    toFiniteNumber(data.balance) ??
+    toFiniteNumber(balances?.DIEM) ??
+    toFiniteNumber(balances?.diem);
+  const usdBalance =
+    toFiniteNumber(data.balance_usd) ??
+    toFiniteNumber(balances?.USD) ??
+    toFiniteNumber(balances?.usd);
+  if (diemBalance === undefined && usdBalance === undefined) return null;
+  const epochUsed = toFiniteNumber(data.diem_epoch_used);
+  const epochAllocated = toFiniteNumber(data.diem_epoch_allocated);
+  let diemPercent = 0;
+  if (epochAllocated !== undefined && epochAllocated > 0 && epochUsed !== undefined) {
+    const normalized = normalizePercent((epochUsed / epochAllocated) * 100);
+    if (normalized === undefined) return null;
+    diemPercent = normalized;
+  }
+  const windows: Array<{ label: string; percent: number }> = [];
+  if (diemBalance !== undefined) {
+    windows.push({ label: `DIEM balance (${diemBalance.toFixed(2)})`, percent: diemPercent });
+  }
+  if (usdBalance !== undefined) {
+    windows.push({ label: `USD balance ($${usdBalance.toFixed(2)})`, percent: 0 });
+  }
+  return windows;
+}
+
+/**
+ * Venice `GET /billing/balance` (Admin key) with fallback to
+ * `GET /api_keys/rate_limits` (Inference or Admin key).
+ */
 async function fetchVeniceQuota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
   if (!isCanonicalVeniceBaseUrl(config.baseUrl)) return null;
   const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
   if (!apiKey) return null;
-  const response = await quotaFetch(provider, config, `${VENICE_BASE_URL}/billing/balance`, {
-    headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
+  const headers = { Accept: "application/json", Authorization: `Bearer ${apiKey}` };
+  const billingResponse = await quotaFetch(provider, config, `${VENICE_BASE_URL}/billing/balance`, {
+    headers,
+    redirect: "error",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  }).catch(() => null);
+  if (billingResponse?.ok) {
+    const body = asRecord(await readQuotaJson(billingResponse));
+    const data = asRecord(body?.data) ?? body;
+    const windows = data ? veniceBalanceWindows(data) : null;
+    if (windows) {
+      return report(provider, "venice:billing-balance", {
+        customWindows: windows,
+        updatedAt: Date.now(),
+      });
+    }
+  }
+  const rateLimitsResponse = await quotaFetch(provider, config, `${VENICE_BASE_URL}/api_keys/rate_limits`, {
+    headers,
     redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
-  if (!response.ok) {
-    return response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
+  if (!rateLimitsResponse.ok) {
+    return rateLimitsResponse.status >= 400 &&
+      rateLimitsResponse.status < 500 &&
+      rateLimitsResponse.status !== 408 &&
+      rateLimitsResponse.status !== 429
       ? TERMINAL_QUOTA_FAILURE
       : null;
   }
-  const body = asRecord(await readQuotaJson(response));
-  const data = asRecord(body?.data) ?? body;
-  if (!data) return null;
-  const diemBalance = toFiniteNumber(data.balance);
-  const usdBalance = toFiniteNumber(data.balance_usd);
-  const epochUsed = toFiniteNumber(data.diem_epoch_used);
-  const epochAllocated = toFiniteNumber(data.diem_epoch_allocated);
-  if (diemBalance === undefined && usdBalance === undefined) return null;
-  const label = diemBalance !== undefined
-    ? `DIEM balance (${Math.round(diemBalance)})`
-    : `USD balance ($${usdBalance?.toFixed(2) ?? "?"})`;
-  if (epochAllocated !== undefined && epochAllocated > 0 && epochUsed !== undefined) {
-    const percent = normalizePercent((epochUsed / epochAllocated) * 100);
-    if (percent === undefined) return null;
-    return report(provider, "venice:billing-balance", {
-      customWindows: [{ label, percent }],
-      updatedAt: Date.now(),
-    });
-  }
-  return report(provider, "venice:billing-balance", {
-    customWindows: [{ label, percent: 0 }],
+  const rateLimitsBody = asRecord(await readQuotaJson(rateLimitsResponse));
+  const rateLimitsData = asRecord(rateLimitsBody?.data) ?? rateLimitsBody;
+  const rateLimitWindows = rateLimitsData ? veniceBalanceWindows(rateLimitsData) : null;
+  if (!rateLimitWindows) return null;
+  return report(provider, "venice:rate-limits", {
+    customWindows: rateLimitWindows,
     updatedAt: Date.now(),
   });
 }
@@ -1193,6 +1243,61 @@ async function fetchAbliterationQuota(provider: string, config: OcxProviderConfi
   const quota = parseAbliterationCredits(asRecord(raw));
   if (quota === null || quota === AUTHORITATIVE_EMPTY_QUOTA) return quota;
   return keyReport(provider, "abliteration:credits", quota, config, apiKey, quota);
+}
+
+/**
+ * Parse bf16.ai `GET /v1/me` body: `{ balance: { available_usd }, concurrency?: { in_use, limit } }`.
+ * Returns display-only custom windows for the USD balance and optional live concurrency usage.
+ * A malformed reply returns null so the caller preserves the last-good row.
+ */
+export function parseBf16AccountMe(
+  body: Record<string, unknown> | null,
+): Array<{ label: string; percent: number }> | null {
+  const balance = asRecord(body?.balance);
+  const availableUsd = toFiniteNumber(balance?.available_usd);
+  if (availableUsd === undefined || availableUsd < 0) return null;
+  const windows: Array<{ label: string; percent: number }> = [
+    { label: `USD balance ($${availableUsd.toFixed(2)})`, percent: 0 },
+  ];
+  const concurrency = asRecord(body?.concurrency);
+  const inUse = toFiniteNumber(concurrency?.in_use);
+  const limit = toFiniteNumber(concurrency?.limit);
+  if (inUse !== undefined && Number.isSafeInteger(inUse) && inUse >= 0
+    && limit !== undefined && Number.isSafeInteger(limit) && limit > 0) {
+    const percent = normalizePercent((inUse / limit) * 100);
+    if (percent !== undefined) {
+      windows.push({ label: `Concurrency (${inUse}/${limit})`, percent });
+    }
+  }
+  return windows;
+}
+
+/**
+ * bf16.ai `GET /v1/me` — prepaid USD balance and active concurrency window for the configured key.
+ * Non-retryable 4xx (except 408/429) clears the last-good row; transient failures keep it.
+ */
+async function fetchBf16Quota(provider: string, config: OcxProviderConfig): Promise<ProviderQuotaProbeResult> {
+  // Never send a configured API key to a lookalike host or through a redirect.
+  if (!isCanonicalBf16BaseUrl(config.baseUrl)) return null;
+  const apiKey = resolveProviderApiKey(config.apiKey)?.trim();
+  if (!apiKey) return null;
+  const response = await quotaFetch(provider, config, BF16_ME_URL, {
+    headers: { Accept: "application/json", Authorization: `Bearer ${apiKey}` },
+    redirect: "error",
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+  });
+  if (!response.ok) {
+    return response.status >= 400 && response.status < 500 && response.status !== 408 && response.status !== 429
+      ? TERMINAL_QUOTA_FAILURE
+      : null;
+  }
+  const raw = await readQuotaJson(response);
+  if (raw === QUOTA_JSON_READ_FAILURE) return null;
+  const windows = parseBf16AccountMe(asRecord(raw));
+  if (!windows) return null;
+  // Bind the reading to its key without supplying an inference quota.
+  const quota = markDisplayOnlyQuota({ customWindows: windows, updatedAt: Date.now() });
+  return keyReport(provider, "bf16:account-me", quota, config, apiKey, undefined, { bindCredential: true });
 }
 
 
@@ -1391,7 +1496,7 @@ export async function fetchKimiQuota(provider: string, config: OcxProviderConfig
 }
 
 /**
- * Command Code rolling window: `{ cap, used, resetAt }` off /alpha/billing/credits,
+ * Command Code rolling window: `{ cap, used, resetAt }` off /v1/billing/credits,
  * normalized to a percent with an optional reset timestamp.
  */
 function parseCommandCodeWindow(value: unknown): { percent: number; resetAt?: number } | null {
@@ -1415,7 +1520,7 @@ async function fetchCommandCodeJson(
 ): Promise<Record<string, unknown> | null> {
   try {
     const response = await quotaFetch(provider, config, url, {
-      headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` },
+      headers: { ...commandCodeClientHeaders(config.commandCodeVersion), Accept: "application/json", Authorization: `Bearer ${bearer}` },
       redirect: "error",
       signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     });
@@ -1490,7 +1595,7 @@ async function resolveCommandCodeQuotaBearer(config: OcxProviderConfig, accountI
 }
 
 /**
- * Command Code `GET /alpha/billing/credits` — the same Bearer surface the CLI's
+ * Command Code `GET /v1/billing/credits` — the same Bearer surface the CLI's
  * usage view uses (windowLimits.fiveHour / windowLimits.weekly), plus soft
  * whoami (team orgId scoping) and subscription-scoped spend for creditsUsd.
  */
@@ -1504,7 +1609,7 @@ export async function fetchCommandCodeQuota(provider: string, config: OcxProvide
   const orgId = typeof org?.id === "string" && org.id.trim() ? org.id.trim() : null;
   const orgQuery = orgId ? `?orgId=${encodeURIComponent(orgId)}` : "";
   const response = await quotaFetch(provider, config, `${COMMAND_CODE_CREDITS_URL}${orgQuery}`, {
-    headers: { Accept: "application/json", Authorization: `Bearer ${bearer}` },
+    headers: { ...commandCodeClientHeaders(config.commandCodeVersion), Accept: "application/json", Authorization: `Bearer ${bearer}` },
     redirect: "error",
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
   });
@@ -1549,7 +1654,9 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
       return bearer ? fetchKimiQuota(id, config, bearer) : null;
     };
   }
-  if (name === "commandcode" && isCanonicalCommandCodeBaseUrl(provider.baseUrl)) {
+  // The canonical-URL guard alone decides eligibility: a key-auth provider registered under any
+  // name (e.g. a second Command Code account) still probes, and a lookalike host dispatches nothing.
+  if (isCanonicalCommandCodeBaseUrl(provider.baseUrl)) {
     return async (id, config) => {
       const bearer = await resolveCommandCodeQuotaBearer(config);
       return bearer ? fetchCommandCodeQuota(id, config, bearer) : null;
@@ -1571,13 +1678,24 @@ export function keyQuotaReaderForProvider(name: string, provider: OcxProviderCon
   if (["zai", "glm", "glm-cn", "zhipu-bigmodel-coding", "zhipu-bigmodel-responses"].includes(name) && isCanonicalZaiBaseUrl(provider.baseUrl)) return fetchZaiQuota;
   if (["minimax", "minimax-cn"].includes(name) && isCanonicalMinimaxBaseUrl(provider.baseUrl)) return fetchMinimaxQuota;
   if (name === "moonshot" && isCanonicalMoonshotBaseUrl(provider.baseUrl)) return fetchMoonshotQuota;
-  if (name === "venice" && isCanonicalVeniceBaseUrl(provider.baseUrl)) return fetchVeniceQuota;
+  // The canonical-URL guard alone decides eligibility so custom Venice aliases also probe.
+  if (isCanonicalVeniceBaseUrl(provider.baseUrl)) return fetchVeniceQuota;
   if (name === "synthetic" && isCanonicalSyntheticBaseUrl(provider.baseUrl)) return fetchSyntheticQuota;
   if (name === "deepinfra" && isCanonicalDeepInfraBaseUrl(provider.baseUrl)) return fetchDeepInfraQuota;
   if (name === "neuralwatt" && isCanonicalNeuralwattBaseUrl(provider.baseUrl)) return fetchNeuralwattQuota;
   // Abliteration has no registry preset, so it is usually a custom provider under any name; the
   // canonical-URL guard alone decides eligibility and keeps the key off lookalike hosts.
   if (isCanonicalAbliterationBaseUrl(provider.baseUrl)) return fetchAbliterationQuota;
+  // bf16.ai has no registry preset either; match strictly on the canonical api.bf16.ai origin.
+  if (isCanonicalBf16BaseUrl(provider.baseUrl)) return fetchBf16Quota;
+  if (volcengineArkPlanForBaseUrl(provider.baseUrl) !== null) {
+    return async (id, config) => {
+      const outcome = await probeVolcenginePlanQuota(id, config);
+      if (outcome.kind === "terminal") return TERMINAL_QUOTA_FAILURE;
+      if (outcome.kind === "unavailable") return null;
+      return keyReport(id, outcome.source, outcome.quota, config, outcome.credentialId);
+    };
+  }
   return null;
 }
 

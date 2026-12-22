@@ -1,5 +1,8 @@
 # Codex Round-Robin Placement
 
+Exact model refusals and the current request's visited accounts are eligibility exclusions before
+the ring, priority tier or headroom preference. An empty automatic candidate set stays empty.
+
 `accountPoolStrategy: "round-robin"` uses the effective per-account `autoSwitchThreshold` only when it
 places a conversation that has no live binding. The threshold resolution itself is described under
 [per-account auto-switch thresholds](openai-accounts.md#per-account-auto-switch-thresholds).
@@ -36,11 +39,13 @@ shared active cursor (`manualPreferenceBlocks`).
 
 ## What does not move
 
-Bound conversations never reach the narrowing. Round-robin reuses a live binding past the threshold
-(`reevaluateAffinityQuota` in `src/codex/routing.ts` re-scores only `quota` and `reset-first`) and releases
-it only on cooldown, quota refusal, failover, pause or another selectability guard; the re-placement that
-follows goes through the same narrowing. Failover alternates (`pickAlternateCodexAccount` and its peek)
-keep plain ring order, because leaving a failing account is not a placement. Idle-window steering and the
+Bound conversations never reach the round-robin narrowing. Round-robin normally reuses a live binding
+past the threshold and releases it on cooldown, quota refusal, failover, pause or another selectability
+guard. The re-placement that follows goes through the same narrowing. With
+[`codexPool.creditsLast`](../config.md#codex-pool-low-quota-protection) enabled, a conversation can also
+move between turns when its bound account reaches the included usage limit. Failover alternates
+(`pickAlternateCodexAccount` and its peek) keep plain ring order, because leaving a failing account is
+not a placement. Idle-window steering and the
 lineage first-placement hint run before the strategy: idle-window steering already requires headroom,
 and a child of a live conversation starts on the account its parent is being served from.
 

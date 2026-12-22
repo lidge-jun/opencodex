@@ -44,12 +44,21 @@ const ACTIVE_KEY: Record<ChildOp, TKey> = {
 const OWNER_ACTION_KEYS: Record<string, TKey> = {
   "legacy-ocx": "remoteLink.child.ownerAction.legacy-ocx",
   "desktop-app-owned": "remoteLink.child.ownerAction.desktop-app-owned",
+  // #9395: a Desktop Child the Home cannot update; the app's own Check for Updates is the way.
+  "desktop-headless-unsupported": "remoteLink.child.ownerAction.desktop-app-owned",
+  "desktop-elevation-required": "remoteLink.child.ownerAction.desktop-app-owned",
+  "desktop-check-failed": "remoteLink.child.ownerAction.desktop-app-owned",
+  "desktop-swap-unsupported": "remoteLink.child.ownerAction.desktop-app-owned",
+  // Installed, but the running OpenCodex is still the old version or is not running.
+  "desktop-runtime-stale": "remoteLink.child.ownerAction.desktop-runtime-stale",
+  "desktop-runtime-not-running": "remoteLink.child.ownerAction.desktop-runtime-stale",
   goat: "remoteLink.child.ownerAction.goat",
   "launcher-node-missing": "remoteLink.child.ownerAction.launcher-node-missing",
   "launcher-bypassed": "remoteLink.child.ownerAction.launcher-bypassed",
   "mise-managed": "remoteLink.child.ownerAction.mise-managed",
   "source-checkout": "remoteLink.child.ownerAction.source-checkout",
   "installer-unknown": "remoteLink.child.ownerAction.installer-unknown",
+  "standalone-binary": "remoteLink.child.ownerAction.standalone-binary",
   // #9172: the Home never applies an orchestrated update on Windows; the Child updates locally.
   "windows-apply": "remoteLink.child.ownerAction.windows-apply",
   // A route cached before the Home recorded the Child's platform; a fresh check decides it.

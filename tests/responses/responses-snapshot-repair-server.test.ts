@@ -74,6 +74,8 @@ const GROK_CONTROL_FRAME_EVENTS = [
     rate_limits: { primary: { used_percent: 12, window_minutes: 60, reset_at: 123 } },
   },
   { type: "codex.response.metadata", headers: { "x-models-etag": "fixture" } },
+  { type: "response.metadata", metadata: { type: "safety_buffering" } },
+  { type: "keepalive" },
   { type: "response.created", response: { id: "resp_control" } },
   { type: "response.completed", response: { id: "resp_control", status: "completed", output: [] } },
 ];
@@ -133,7 +135,7 @@ afterEach(async () => {
   removeTreeWithRetry(TEST_DIR);
 });
 
-for (const controlType of ["codex.rate_limits", "codex.response.metadata"]) {
+for (const controlType of ["codex.rate_limits", "codex.response.metadata", "response.metadata", "keepalive"]) {
   describe(`Grok control frame ${controlType}`, () => {
     test.each(["{}", "not-json"])("filters an event-only discriminator with payload %s", payload => {
       const rewrite = createGrokResponsesControlFrameBlockRewrite();
@@ -467,7 +469,7 @@ describe("responsesSnapshotRepair through /v1/responses", () => {
       await server.stop(true);
     }
   });
-  test.each([true, false])("the Grok marker filters Codex control frames at the client boundary (event names: %s)", async includeEventNames => {
+  test.each([true, false])("the Grok marker filters unsupported control frames at the client boundary (event names: %s)", async includeEventNames => {
     const gateway = "https://grok-control-frame.example.test";
     const floatTimestampEvent = '{"type":"response.created","response":{"id":"resp_float_timestamp","created_at":1789740485.0}}';
     stubSparseGateway(gateway, [
@@ -503,7 +505,11 @@ describe("responsesSnapshotRepair through /v1/responses", () => {
       expect(grokResponse.status).toBe(200);
       const grokText = await grokResponse.text();
       expect(grokText).not.toContain("codex.rate_limits");
-      expect(grokText).not.toContain("codex.response.metadata");
+      expect(grokText).not.toContain('"type":"codex.response.metadata"');
+      expect(grokText).not.toContain('"type":"response.metadata"');
+      expect(grokText).not.toContain('"type":"keepalive"');
+      expect(grokText).not.toContain("event: response.metadata");
+      expect(grokText).not.toContain("event: keepalive");
       expect(grokText).toContain('"type":"response.completed"');
       expect(grokText).toContain('"created_at":1789740485}');
 
@@ -511,7 +517,9 @@ describe("responsesSnapshotRepair through /v1/responses", () => {
       expect(ordinaryResponse.status).toBe(200);
       const ordinaryText = await ordinaryResponse.text();
       expect(ordinaryText).toContain("codex.rate_limits");
-      expect(ordinaryText).toContain("codex.response.metadata");
+      expect(ordinaryText).toContain('"type":"codex.response.metadata"');
+      expect(ordinaryText).toContain('"type":"response.metadata"');
+      expect(ordinaryText).toContain('"type":"keepalive"');
       expect(ordinaryText).toContain('"created_at":1789740485.0}');
     } finally {
       await server.stop(true);

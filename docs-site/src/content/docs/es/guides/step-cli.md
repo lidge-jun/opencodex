@@ -29,12 +29,16 @@ aprobarlas y ejecutarlas:
 - **Herramientas.** Las herramientas se declaran a través del SDK de StepCode. El adaptador recibe
   sus llamadas por stdio y el cliente se encarga de aprobarlas y ejecutarlas. OpenCodex no monta un
   servidor MCP para esta ruta ni guarda los resultados de herramientas por su cuenta.
-- **Un proceso por conversación.** StepCode conserva el contexto dentro de su proceso. OpenCodex
-  asocia ese proceso a la identidad autenticada, el proveedor y el hilo. Si la solicitud carece de
-  credenciales, se abre un proceso por solicitud y las llamadas a herramientas no se pueden
-  continuar entre solicitudes. Mantenga el catálogo de herramientas al devolver un resultado
-  pendiente. Si el proceso termina, OpenCodex informa del error. Los resultados ya entregados no
-  se pueden reproducir por esta ruta.
+- **Un proceso por conversación.** StepCode conserva la conversación en el proceso que la atiende.
+  Para devolver el resultado de una herramienta, use la misma identidad autenticada, el mismo
+  proveedor y el mismo catálogo de herramientas. Envíe el mismo `thread-id` no vacío en cada
+  turno o, si lo omite, el mismo `session_id`. Si OpenCodex obtiene el ID de sesión de Responses
+  de un `prompt_cache_key` del cuerpo, mantenga esa clave. Si OpenCodex no puede identificar al
+  cliente o la conversación, el proceso es exclusivo de esa solicitud. Esto incluye las solicitudes
+  de Responses que identifican la conversación solo mediante `x-session-affinity`. Una solicitud
+  posterior que contenga solo el resultado de una herramienta no podrá reanudar la llamada
+  pendiente. Si el proceso termina de forma inesperada, OpenCodex informa del fallo porque los
+  resultados ya entregados no se pueden reproducir.
 - **Apagado ordenado.** El proxy espera a que terminen los procesos de StepCode dentro de su plazo
   de apagado e informa de un error si no puede confirmarlo. En macOS y Linux, esto puede ocurrir si
   el líder del grupo de procesos sale antes de que termine el grupo. Algunos procesos descendientes
@@ -56,10 +60,16 @@ aprobarlas y ejecutarlas:
   notificación de salida. Si el lanzador ya ha salido o la limpieza sigue sin confirmarse después
   de que la utilidad haya podido ejecutarse, OpenCodex pone la sesión en cuarentena, registra una
   advertencia fija e informa de que la limpieza quedó incompleta.
-- **Capacidad de conversaciones.** Cada proxy admite ocho sesiones de StepCode por directorio de OpenCodex.
-  Si las ocho plazas están ocupadas, las conversaciones existentes pueden continuar. Una nueva
-  recibe el error `step_cli_pool_full` y puede reintentarse cuando se libere una plaza.
-  Las sesiones inactivas siguen contando hasta que termina su cierre tras diez minutos de inactividad.
+- **Capacidad de conversaciones.** Hay ocho plazas de StepCode por directorio de OpenCodex.
+  Un cliente que está solo en el grupo puede usar las ocho. Cuando otro cliente mantiene una
+  sesión, cada cliente identificado queda limitado a cuatro en total entre todos sus hilos y
+  proveedores configurados, y las solicitudes sin cliente identificado comparten un límite de
+  cuatro plazas. Las sesiones que ya superan esa parte siguen activas hasta que se cierran.
+  Si se alcanza cualquiera de los límites, una solicitud puede
+  continuar su propia conversación, incluso si aún se está abriendo. Abrir otra devuelve
+  `step_cli_pool_full` y puede reintentarse cuando se libere una plaza. Las sesiones en apertura
+  y en cuarentena cuentan para ambos límites. Las sesiones inactivas se cierran tras diez minutos
+  y su plaza se libera cuando se confirma el cierre.
   Para iniciar una conversación, envía texto de usuario. Un resultado de herramienta por sí solo
   puede reanudar la llamada correspondiente en una conversación existente.
   Un mensaje en blanco o que contenga solo historial restaurado devuelve `step_cli_no_user_text` y permite reanudar la llamada de herramienta pendiente.

@@ -18,12 +18,14 @@ import type { ManagementContext } from "./context";
 import { readManagementJsonBodyOr } from "./body";
 import { fail, exactBody, port, isRecord, runnerFor, readStoreFor, writeStoreFor, knownHostsFile, putConfirmedKnownHost, issueKey, compensateNewLink, keyCleanupFailed, revokeKeyIdempotent, type LinkRouteState } from "./link-route-state";
 import { identityFileRefusal, routeFields, routeMismatch, routeOf, sameRouteRequest, splitRouteRequest } from "./link-route-request";
-import { enrollOperationDigest, journalInUse, journalOpenFailure, NO_ENROLL_JOURNAL, openEnrollJournal, openEnrollmentConflict, replayOperation, underAliasLock, type EnrollJournal } from "./link-operation";
+import { enrollOperationDigest, journalInUse, journalOpenFailure, NO_ENROLL_JOURNAL, openEnrollJournal, openEnrollmentConflict, recordFullChildResidual, replayOperation, underAliasLock, type EnrollJournal } from "./link-operation";
 import { tombstoneNamesAlias } from "../../link/tombstones";
 import { isOperationId } from "../../link/operations-journal";
-import { CHILD_CONFIG_TOO_LARGE_HINT, CHILD_CONFIG_TOO_LARGE_MESSAGE, CHILD_CONFIG_VALIDATE_MAX_OUTPUT_BYTES, CHILD_PREFLIGHT_MAX_OUTPUT_BYTES, childConfigFailureReason, childHealthRefusalHint, childRoleRefusalHint } from "./link-child-preflight";
+import { CHILD_CONFIG_TOO_LARGE_HINT, CHILD_CONFIG_TOO_LARGE_MESSAGE, CHILD_CONFIG_VALIDATE_MAX_OUTPUT_BYTES, CHILD_PREFLIGHT_MAX_OUTPUT_BYTES, childConfigFailureReason, childHealthRefusalHint, childHealthVersion, childRoleRefusalHint, childRuntimeMismatchHint, sameChildRelease } from "./link-child-preflight";
 
 const PROBE_TTL_MS = 5 * 60_000;
+/** Leads the hint of a failed add whose Child was disconnected from the attempt (#9359): both sides hold no link now. */
+export const CHILD_ROLLED_BACK_HINT = "Home undid this add and disconnected the Child. Restart the Child (see ocx status there), then add it again.";
 const MIN_REMOTE_OCX = [2, 66, 0] as const;
 const REMOTE_OCX_VERSION = /^opencodex (\d{1,9})\.(\d{1,9})\.(\d{1,9})(-[0-9A-Za-z.-]{1,64})?(\+[0-9A-Za-z.-]{1,64})?(?=\s|$)/;
 
@@ -268,8 +270,8 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
   if (body.operationId !== undefined && typeof body.fingerprint !== "string") return fail("invalid_body", "operationId requires fingerprint.", 400);
   const resolveBinary = ctx.deps.resolveChildBinarySource ?? resolveChildBinarySource;
   // ocx link add --operation-id (structure/remote-link.md, "Operation journal"): replay, recovery and the reserved ids.
-  const operation = typeof body.operationId === "string" ? { id: body.operationId, digest: enrollOperationDigest({ alias,
-    ...(typeof body.fingerprint === "string" ? { fingerprint: body.fingerprint } : {}), route: wanted, requireEphemeral: body.requireEphemeral === true }) } : null;
+  const digestFor = (fingerprint: string) => enrollOperationDigest({ alias, fingerprint, route: wanted, requireEphemeral: body.requireEphemeral === true });
+  const operation = typeof body.operationId === "string" && typeof body.fingerprint === "string" ? { id: body.operationId, digest: digestFor(body.fingerprint) } : null;
   // A tombstone for this alias means recover can run against the machine; it holds the alias lock, so this does too.
   return underAliasLock(ctx, alias, operation !== null || journalInUse(ctx) || tombstoneNamesAlias(alias), async () => {
   if (operation) {
@@ -322,6 +324,9 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
       return confirmedLineTrust(knownHostsFile(ctx), alias, confirmed.knownHostLine);
     };
     let ephemeralChild = confirmed.runtimeKind === "ephemeral", plantedFreshBinary = false, purgeRollbackFailed = false, remoteMayBeConnected = false, phase = "remote_port";
+    // True while a command that changes the Child's link state (connect, restart) has not returned: one that
+    // timed out or threw may still be running there, so the Child's state is not settled enough to undo.
+    let childCommandInFlight = false;
     const failed = async (response: Response): Promise<Response> => {
       const own = record;
       let compensation = own ? await compensateNewLink(ctx, state, own, current => linkCheck(current, own.id) === "trusted") : null;
@@ -344,10 +349,41 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
           purgeRollbackFailed = true;
         }
       }
+      // #9359: the Home has undone its side (key revoked, link removed). A full Child that connected to this attempt
+      // is disconnected with the same link-bound step revoke uses, over the attempt's pinned route, so both sides end
+      // with no link. Only a confirmed disconnect (exit 0: the Child was on exactly this link and removed it) settles
+      // it. A refusal, an older ocx without --expect-link, a failure, a timeout, a Home that kept its link or key, or a
+      // Child command still in flight keeps the residual answer and its recovery. Never an unbound disconnect.
+      let childDisconnected = false;
+      if (remoteMayBeConnected && compensation === null && !childCommandInFlight && !ephemeralChild && !purgeRollbackFailed) {
+        try {
+          const detached = await run(ocx(["disconnect", "--expect-link", attemptLinkId]));
+          if (detached.code === 0) { remoteMayBeConnected = false; childDisconnected = true; }
+        } catch { /* unknown outcome: the residual answer below keeps the Child's recovery */ }
+      }
       const outcome = compensation ?? response;
-      if (!remoteMayBeConnected) return outcome;
+      if (!remoteMayBeConnected) {
+        if (!childDisconnected) return outcome;
+        // The dashboard and the CLI both show only the bounded hint, so the rollback and the next step lead it;
+        // the Child's own reason for the failure follows, cut at the hint cap if it must be.
+        const body = await outcome.json() as Record<string, unknown>;
+        const error = isRecord(body.error) ? body.error : {};
+        const reason = typeof error.hint === "string" ? " Child said: " + error.hint : "";
+        const hint = boundHint(CHILD_ROLLED_BACK_HINT + reason);
+        return Response.json({ ...body, error: { ...error, ...(hint ? { hint } : {}) }, childDisconnected: true }, { status: outcome.status, headers: outcome.headers });
+      }
       const payload = await outcome.json() as Record<string, unknown>;
       const residual = liveResidual(purgeRollbackFailed ? "plant" : ephemeralChild ? "ephemeral" : "full", knownPlatform(), attemptLinkId);
+      if (!operation && own && residual.residualInstall === "full") {
+        const initial = compensation ? await response.json() as Record<string, unknown> : payload;
+        const code = isRecord(initial.error) && typeof initial.error.code === "string" && /^[a-z][a-z0-9_]{0,63}$/.test(initial.error.code) ? initial.error.code : "apply_failed";
+        const operationId = recordFullChildResidual(ctx, own, digestFor(confirmed.fingerprint), { code, status: response.status }, compensation ? "unknown" : "residual");
+        const error = isRecord(payload.error) ? payload.error : {};
+        const note = operationId ? "Check ocx link operations --json on the Home." : "Home could not save the recovery record. Keep this link ID.";
+        const hint = boundHint([code + ".", note, typeof error.hint === "string" ? error.hint : ""].join(" "));
+        return Response.json({ ...payload, error: { ...error, hint }, residual: true, ...residual,
+          ...(operationId ? { operationId } : { recoveryRecorded: false }) }, { status: outcome.status, headers: outcome.headers });
+      }
       return Response.json({ ...payload, residual: true, ...residual }, { status: outcome.status });
     };
     try {
@@ -414,6 +450,19 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
         let beforeHealth: unknown = null;
         try { if (before.code === 0) beforeHealth = parseChildHttp(before.stdout); } catch { /* reported as nothing answering */ }
         if (!isChildHealth(beforeHealth, "standalone", childPort)) return await failed(fail("child_restart_unsupported", "The Child must run a standalone OpenCodex with bound restart support; update or disconnect it before linking.", 409, childHealthRefusalHint(beforeHealth, childPort)));
+        // The installed ocx is read now, not taken from the probe: the Child may have changed since.
+        // Missing or unreadable evidence on either side keeps the enrollment this Home always did.
+        const runningVersion = childHealthVersion(beforeHealth);
+        if (runningVersion !== null) {
+          let installed: ReturnType<typeof parseVersion> = null;
+          try {
+            const installedRun = await run(ocx(["--version"]));
+            installed = installedRun.code === 0 ? parseVersion(installedRun.stdout) : null;
+          } catch { /* a read that throws (timeout, output limit, spawn) is unreadable evidence too */ }
+          if (installed && !sameChildRelease(runningVersion, installed.version)) {
+            return await failed(fail("child_runtime_version_mismatch", "The Child's running OpenCodex is not its installed ocx; restart it on the Child before linking. No link key was issued.", 409, childRuntimeMismatchHint(runningVersion, installed.version)));
+          }
+        }
       }
       state.confirmedHosts?.delete(alias);
       phase = "home_setup";
@@ -469,7 +518,9 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
       input = new TextEncoder().encode(JSON.stringify({ apiKeyId: issued.id, key: issued.key }));
       journal.intent("child_enrolled");
       remoteMayBeConnected = true;
+      childCommandInFlight = true;
       const connected = await runner.run(buildExecArgv({ alias, argv: ocx(["connect", "--link", "--key-stdin", "--tunnel-port", String(remotePort), "--link-id", id]), knownHostsFile: knownHosts, route }), { stdin: input, timeoutMs: budget });
+      childCommandInFlight = false;
       if (connected.code !== 0) {
         const conflict = classifyChildAttachConflict(connected.stderr);
         if (conflict === "child_port_busy") {
@@ -487,7 +538,9 @@ export async function apply(ctx: ManagementContext, state: LinkRouteState): Prom
       journal.done("child_enrolled");
       journal.intent("relay_verified");
       phase = "child_restart";
+      childCommandInFlight = true;
       const restarted = await run(ocx(["restart"]), linkRestartBudget(confirmed.sshLatencyMs));
+      childCommandInFlight = false;
       if (restarted.code !== 0) return await failed(fail("child_restart_failed", "The Child restart could not be verified.", 502, sshFailureHint(restarted.stderr)));
       phase = "child_relay";
       const deadline = now() + linkRelayBudget(confirmed.sshLatencyMs), remaining = () => Math.max(1, deadline - now());

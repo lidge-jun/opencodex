@@ -16,8 +16,11 @@ import type { ProviderModelDiscoverySpec } from "./types";
 // per platform.claude.com Haiku 5.5 overview, migration guide and pricing page.
 // 261110 Claude Fable 5.2 (`claude-fable-5-2`, released 2026-11-09): 1M / 128K, adaptive thinking
 // always on, effort low..max (default high), per the Fable 5.2 overview, what's-new and pricing pages.
-export const ANTHROPIC_MODELS = ["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"];
-export const ANTHROPIC_MODEL_CONTEXT_WINDOWS: Record<string, number> = { "claude-fable-5-2": 1_000_000, "claude-fable-5-1": 1_000_000, "claude-sonnet-5-5": 1_000_000, "claude-sonnet-5": 1_000_000, "claude-fable-5": 1_000_000, "claude-opus-5-5": 1_000_000, "claude-opus-5": 1_000_000, "claude-opus-4-8": 1_000_000, "claude-opus-4-7": 1_000_000, "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000, "claude-haiku-5-5": 1_000_000, "claude-haiku-4-5": 200_000 };
+// 261222 Claude Opus 5.6 and Sonnet 5.6 (released 2026-12-21): 1M / 128K, adaptive thinking always
+// on with no off switch, effort low..max (default medium), at their 5.5 prices, per the overview,
+// migration guide and pricing pages (platform.claude.com).
+export const ANTHROPIC_MODELS = ["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"];
+export const ANTHROPIC_MODEL_CONTEXT_WINDOWS: Record<string, number> = { "claude-fable-5-2": 1_000_000, "claude-fable-5-1": 1_000_000, "claude-sonnet-5-6": 1_000_000, "claude-sonnet-5-5": 1_000_000, "claude-sonnet-5": 1_000_000, "claude-fable-5": 1_000_000, "claude-opus-5-6": 1_000_000, "claude-opus-5-5": 1_000_000, "claude-opus-5": 1_000_000, "claude-opus-4-8": 1_000_000, "claude-opus-4-7": 1_000_000, "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000, "claude-haiku-5-5": 1_000_000, "claude-haiku-4-5": 200_000 };
 // All seeded Claude models support vision: https://platform.claude.com/docs/en/models/overview
 export const ANTHROPIC_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
   ANTHROPIC_MODELS.map(id => [id, ["text", "image"]]),
@@ -48,8 +51,10 @@ export const ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
   "claude-fable-5-2": 128_000,
   "claude-fable-5-1": 128_000,
   "claude-fable-5": 128_000,
+  "claude-sonnet-5-6": 128_000,
   "claude-sonnet-5-5": 128_000,
   "claude-sonnet-5": 128_000,
+  "claude-opus-5-6": 128_000,
   "claude-opus-5-5": 128_000,
   "claude-opus-5": 128_000,
   "claude-opus-4-8": 128_000,
@@ -116,8 +121,8 @@ export const ZAI_GLM_5X_NATIVE_VISION_MODELS = ["glm-5.3-flash", ...ZAI_GLM_54_M
 export const ZAI_CODING_PLAN_MODELS = [...ZAI_GLM_54_MODELS, "glm-5.3", "glm-5.3[1m]", "glm-5.3-flash", "glm-5.2", "glm-5.2[1m]", "glm-5.1", "glm-5", "glm-4.6"];
 /** Static roster of the BigModel Coding Plan Responses row. */
 export const BIGMODEL_RESPONSES_MODELS = ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5-turbo"];
-/** Static Gemini API (AI Studio) roster; see the google entry for the 2026-11-26 sources. */
-export const GOOGLE_GEMINI_API_MODELS = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"];
+/** Static Gemini API (AI Studio) roster; Argon is retained in metadata for saved-request compatibility. */
+export const GOOGLE_GEMINI_API_MODELS = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"];
 /**
  * The 5.x rows whose images the PROXY has to describe, which is NOT the same set as
  * the 5.x rows themselves.
@@ -176,35 +181,49 @@ export const ZAI_GLM_5X_REASONING_EFFORTS: Record<string, string[]> = {
 // 261021 MiniMax-M3.1-Flash: current global/CN text route, 1M context, thinking always on
 // (effort none or thinking disabled answers 400), omitted effort = max. It returns thinking as
 // reasoning_content and ignores reasoning_split. The live /v1/models roster may omit it.
+export const MINIMAX_M4 = "MiniMax-M4";
 export const MINIMAX_M31_FLASH = "MiniMax-M3.1-Flash";
 /** The preview id MiniMax retired when M3.1-Flash went GA (2026-10-19); see MODEL_RENAMES. */
 export const MINIMAX_M31_FLASH_PREVIEW_RETIRED = "MiniMax-M3.1-Flash-Preview";
 /** MiniMax's published M3.1-Flash output ceiling (512K). */
 export const MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS = 524_288;
-export const MINIMAX_MODELS = [
-  MINIMAX_M31_FLASH,
+export const MINIMAX_MODELS_BEFORE_M31 = [
   "MiniMax-M3",
   "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
   "MiniMax-M2.5", "MiniMax-M2.5-highspeed",
   "MiniMax-M2.1", "MiniMax-M2.1-highspeed",
   "MiniMax-M2",
 ];
-/** The eight-id roster every MiniMax preset seeded before Flash landed. */
-export const MINIMAX_MODELS_BEFORE_M31 = MINIMAX_MODELS.filter(id => id !== MINIMAX_M31_FLASH);
+export const MINIMAX_MODELS_BEFORE_M4 = [MINIMAX_M31_FLASH, ...MINIMAX_MODELS_BEFORE_M31];
+/** DeepSeek-Flash, served by MiniMax on the Token Plan / Coding Plan (M Plan). */
+export const MINIMAX_DEEPSEEK_FLASH = "DeepSeek-Flash";
+/** The MiniMax roster before DeepSeek-Flash was added. */
+export const MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH = [MINIMAX_M31_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
+export const MINIMAX_MODELS = [MINIMAX_M31_FLASH, MINIMAX_DEEPSEEK_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
 /** Models that honour reasoning_split and answer with structured reasoning_details. */
 export const MINIMAX_REASONING_SPLIT_MODELS = MINIMAX_MODELS_BEFORE_M31;
 export const MINIMAX_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
-  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH ? 1_000_000 : 204_800]),
+  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH || id === MINIMAX_M4 || id === MINIMAX_DEEPSEEK_FLASH ? 1_000_000 : 204_800]),
 );
 /** MiniMax's OpenAI-compatible M3 endpoints accept image_url; keep video off Codex's input enum. */
 export const MINIMAX_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
   "MiniMax-M3": ["text", "image"],
   [MINIMAX_M31_FLASH]: ["text", "image"],
+  [MINIMAX_M4]: ["text", "image"],
 };
 export const MINIMAX_M3_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 /** Identity efforts on the wire; no map, so none omits the field instead of disabling thinking. */
 export const MINIMAX_M31_REASONING_EFFORTS = ["low", "medium", "high", "xhigh", "max"];
 export const MINIMAX_M31_DEFAULT_REASONING_EFFORT = "max";
+export const MINIMAX_MODEL_MAX_OUTPUT_TOKENS = { [MINIMAX_M31_FLASH]: MINIMAX_M31_FLASH_MAX_OUTPUT_TOKENS, [MINIMAX_M4]: 262_144 };
+export const MINIMAX_MODEL_REASONING_EFFORTS = {
+  "MiniMax-M3": MINIMAX_M3_REASONING_EFFORTS,
+  [MINIMAX_M31_FLASH]: MINIMAX_M31_REASONING_EFFORTS,
+  [MINIMAX_M4]: MINIMAX_M31_REASONING_EFFORTS,
+};
+export const MINIMAX_MODEL_DEFAULT_REASONING_EFFORTS = {
+  "MiniMax-M3": "medium", [MINIMAX_M31_FLASH]: MINIMAX_M31_DEFAULT_REASONING_EFFORT, [MINIMAX_M4]: "max",
+};
 export const MINIMAX_M3_REASONING_EFFORT_MAP: Record<string, string> = {
   none: "disabled",
   minimal: "disabled",
@@ -241,8 +260,8 @@ export const OPENAI_API_GPT56_REASONING_EFFORTS = ["low", "medium", "high", "xhi
  * (https://developers.openai.com/api/docs/models/gpt-6.1-sol, checked 2026-09-30).
  */
 // GPT-6.1 Terra (2026-10-26): same API limits; its none..max ladder is set per model.
-// GPT-6.2 Sol and Astra publish the same API limits and disallow none.
-export const OPENAI_GPT6_MODELS = ["gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"];
+// GPT-6.2 Sol and Astra and GPT-6.3 Astra publish the same API limits and disallow none.
+export const OPENAI_GPT6_MODELS = ["gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6-sol", "gpt-6-luna"];
 /*
  * Meta Model API (https://api.meta.ai/v1) — published ladder, deliberately NOT the
  * house set. dev.meta.ai/docs/reasoning lists "none", "minimal", "low", "medium",
@@ -275,9 +294,12 @@ export const META_MUSE_CODE_REASONING_EFFORTS = [...META_MUSE_REASONING_EFFORTS,
 export const META_MUSE_CODE_REASONING_EFFORT_MAP: Record<string, string> = Object.fromEntries(
   META_MUSE_CODE_REASONING_EFFORTS.map(effort => [effort, effort]),
 );
-/** Both Muse Spark 1.3 tiers publish a 1,048,576-token window (dev.meta.ai/docs/models). */
+/** Muse Ember 1.1 publishes a 1,048,576-token window and a 524,288-token output cap (dev.meta.ai/docs/muse-ember). */
 export const META_MUSE_CONTEXT_WINDOW = 1_048_576;
-export const META_MUSE_MODELS = ["muse-spark-1.3", "muse-spark-1.3-contributor"];
+export const META_MUSE_EMBER_MODEL = "muse-ember-1.1";
+export const META_MUSE_EMBER_MAX_OUTPUT_TOKENS = 524_288;
+export const META_MUSE_MODELS_BEFORE_EMBER = ["muse-spark-1.3", "muse-spark-1.3-contributor"];
+export const META_MUSE_MODELS = [...META_MUSE_MODELS_BEFORE_EMBER, META_MUSE_EMBER_MODEL];
 /*
  * Muse Wonder (preview), announced 2026-10-12 (research.meta.ai/blog/muse-wonder). Per
  * dev.meta.ai/docs/models and dev.meta.ai/docs/pricing-rate-limits, verified 2026-10-13:
@@ -286,15 +308,17 @@ export const META_MUSE_MODELS = ["muse-spark-1.3", "muse-spark-1.3-contributor"]
  * reachable only inside Muse Code subscriptions and has no Model API id, so it is absent.
  */
 export const META_MUSE_WONDER_MODEL = "muse-wonder-1.0";
-/** Roster both direct Meta providers serve: the Spark 1.3 tiers plus Muse Wonder. */
+export const META_MODEL_API_MODELS_BEFORE_EMBER = [...META_MUSE_MODELS_BEFORE_EMBER, META_MUSE_WONDER_MODEL];
+/** Roster both direct Meta providers serve: the Spark 1.3 tiers, Muse Ember and Muse Wonder. */
 export const META_MODEL_API_MODELS = [...META_MUSE_MODELS, META_MUSE_WONDER_MODEL];
-/** Model API ladders: Spark stops at xhigh; Wonder documents minimal..max. */
+/** Model API ladders: Spark stops at xhigh; Ember and Wonder document minimal..max. */
 export const META_MODEL_API_REASONING_EFFORTS: Record<string, string[]> = Object.fromEntries(
-  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL ? META_MUSE_CODE_REASONING_EFFORTS : META_MUSE_REASONING_EFFORTS]),
+  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL || id === META_MUSE_EMBER_MODEL ? META_MUSE_CODE_REASONING_EFFORTS : META_MUSE_REASONING_EFFORTS]),
 );
 export const META_MODEL_API_REASONING_EFFORT_MAPS: Record<string, Record<string, string>> = Object.fromEntries(
-  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL ? META_MUSE_CODE_REASONING_EFFORT_MAP : META_MUSE_REASONING_EFFORT_MAP]),
+  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL || id === META_MUSE_EMBER_MODEL ? META_MUSE_CODE_REASONING_EFFORT_MAP : META_MUSE_REASONING_EFFORT_MAP]),
 );
+export const META_MODEL_API_DEFAULT_REASONING_EFFORTS: Record<string, string> = { [META_MUSE_EMBER_MODEL]: "max" };
 /**
  * Daybreak program aliases. These `-latest` ids are the stable contract: OpenAI repoints
  * them at newer snapshots over time (red -> gpt-5.6-cyber, blue -> gpt-5.6-sol as of
@@ -352,6 +376,7 @@ export const OPENROUTER_GPT56_CONTEXT_WINDOWS = {
   "openai/gpt-6-luna": OPENROUTER_GPT56_CONTEXT_WINDOW,
   // Live /api/v1/models on 2026-09-30: context_length 1,050,000, max_completion_tokens 128,000.
   "openai/gpt-6.1-sol": OPENROUTER_GPT56_CONTEXT_WINDOW,
+  "openai/gpt-6.3-astra": 1_050_000,
   "openai/gpt-6.2-sol": 1_050_000,
   "openai/gpt-6.2-astra": 1_050_000,
   // OpenRouter listing checked 2026-10-27: context_length 1,050,000.
@@ -1215,6 +1240,7 @@ export const ORCAROUTER_MODEL_DISCOVERY: ProviderModelDiscoverySpec = {
 // selectors from the picker. `orcarouter/auto` is intentionally retained here even though the
 // public catalog did not enumerate it at the latest verification (2026-09-07).
 export const ORCAROUTER_MODELS = [
+  "openai/gpt-6.2-sol",
   "openai/gpt-5.5",
   "anthropic/claude-opus-4.8",
   "google/gemini-3.5-flash",
@@ -1268,9 +1294,11 @@ export const CLINE_PASS_MODEL_INPUT_MODALITIES: Record<string, string[]> = Objec
 // vision) read from the same catalogue endpoint the day after Anthropic's release.
 // 261110: `claude-fable-5-2` pool (api.opper.ai/v3/models?q=claude-fable-5-2: pooled, Anthropic US route,
 // 1M / 128K).
+// 261222 preemptive: claude-opus-5-6 mirrors the claude-opus-5-5 pool; the catalogue did not list it yet.
 export const OPPER_MODELS = [
   "claude-sonnet-4-6",
   "claude-fable-5-2",
+  "claude-opus-5-6",
   "claude-opus-5-5",
   "claude-opus-5",
   "gpt-5.5",
@@ -1285,6 +1313,7 @@ export const OPPER_MODELS = [
 export const OPPER_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   "claude-sonnet-4-6": 1_000_000,
   "claude-fable-5-2": 1_000_000,
+  "claude-opus-5-6": 1_000_000,
   "claude-opus-5-5": 1_000_000,
   "claude-opus-5": 1_000_000,
   "gpt-5.5": 1_050_000,
@@ -1297,6 +1326,7 @@ export const OPPER_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
 export const OPPER_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
   "claude-sonnet-4-6": 64_000,
   "claude-fable-5-2": 128_000,
+  "claude-opus-5-6": 128_000,
   "claude-opus-5-5": 128_000,
   "claude-opus-5": 128_000,
   "gpt-5.5": 128_000,
@@ -1482,4 +1512,97 @@ export const ABLITERATEDLLM_MODEL_INPUT_MODALITIES: Record<string, string[]> = O
   ABLITERATEDLLM_MODELS.map(id => [
     id, ABLITERATEDLLM_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"],
   ]),
+);
+
+/*
+ * Nodecode catalog checked 2026-12-10 against GET https://api.nodecode.ai/v1/models and
+ * https://nodecode.ai/docs/cyber. GET /v1/models also lists nodecode-decide-v1 (a 32k classifier)
+ * and nodecode-image-v1 (kind: "image"), so the preset seeds only the coding/chat model
+ * nodecode-cyber-v1 (liveModels: false). Context window (1,048,576) and max output (131,072) come
+ * from GET /v1/models; live probes on 2026-12-10 confirmed vision (image_url), tool calling, and
+ * reasoning_effort across none, minimal, low, medium, high, xhigh, and max.
+ */
+export const NODECODE_MODELS = ["nodecode-cyber-v1"];
+export const NODECODE_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "nodecode-cyber-v1": 1_048_576,
+};
+export const NODECODE_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
+  "nodecode-cyber-v1": 131_072,
+};
+export const NODECODE_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
+  "nodecode-cyber-v1": ["text", "image"],
+};
+
+/*
+ * NodeHelix catalog checked 2026-12-19 against GET https://nodehelix.io/api/v1/models,
+ * https://nodehelix.io/pricing.json, and https://nodehelix.io/api/v1/openapi.json.
+ * GET /api/v1/models is public (no API key required; returns 200 for any Bearer value) and also
+ * lists image (seedream-*) and video (seedance-*) models, so the preset seeds only the 12 LLM
+ * chat models (liveModels: false) and sets apiKeyValidation: "unknown". Context windows,
+ * max output tokens (32,768 across all LLM models, matching the gateway cap in openapi.json),
+ * and input modalities come from pricing.json. deepseek-v4-pro, glm-5.2, and deepseek-v4-flash
+ * are text-only; the other nine models accept text and image input.
+ */
+export const NODEHELIX_MODELS = [
+  "deepseek-v4.1-flash-economy",
+  "deepseek-v4.1-flash",
+  "deepseek-v4-pro",
+  "glm-5.4",
+  "glm-5.3-flash",
+  "glm-5.2",
+  "seed-2.1-turbo",
+  "seed-2.0-pro",
+  "seed-2.0-lite",
+  "seed-2.0-mini",
+  "deepseek-v4-flash",
+  "seed-2.0-code",
+];
+export const NODEHELIX_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "deepseek-v4.1-flash-economy": 1_024_000,
+  "deepseek-v4.1-flash": 1_024_000,
+  "deepseek-v4-pro": 1_024_000,
+  "glm-5.4": 1_024_000,
+  "glm-5.3-flash": 1_024_000,
+  "glm-5.2": 1_024_000,
+  "seed-2.1-turbo": 256_000,
+  "seed-2.0-pro": 256_000,
+  "seed-2.0-lite": 256_000,
+  "seed-2.0-mini": 256_000,
+  "deepseek-v4-flash": 1_048_576,
+  "seed-2.0-code": 262_144,
+};
+export const NODEHELIX_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = Object.fromEntries(
+  NODEHELIX_MODELS.map(id => [id, 32_768]),
+);
+const NODEHELIX_TEXT_ONLY_MODELS = ["deepseek-v4-pro", "glm-5.2", "deepseek-v4-flash"];
+export const NODEHELIX_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  NODEHELIX_MODELS.map(id => [
+    id, NODEHELIX_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"],
+  ]),
+);
+
+/**
+ * NotHoly (https://docs.notholy.com/en/api/models). IDs, windows and modalities are each row's
+ * `id`, `context_length` and `input_modalities` in the public GET https://api.notholy.com/v1/models
+ * (2026-12-16), without the rows whose `status` is `deprecated`. notholy-vector is the catalog
+ * default (`default: true`). Every row lists `max_output_tokens` 131072. A model that does not list
+ * `image` answers an image part with 400, so text-only rows are seeded as text. The preset uses this
+ * seeded list (liveModels: false): the public model list answers without a key and cannot validate one.
+ */
+export const NOTHOLY_MODELS = [
+  "notholy-specter",
+  "notholy-pulse",
+  "notholy-vector",
+  "notholy-wraith",
+  "notholy-shade",
+];
+export const NOTHOLY_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, 1_048_576]),
+);
+export const NOTHOLY_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, 131_072]),
+);
+const NOTHOLY_TEXT_ONLY_MODELS = ["notholy-specter"];
+export const NOTHOLY_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, NOTHOLY_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"]]),
 );

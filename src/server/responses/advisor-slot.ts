@@ -1,4 +1,5 @@
 import { assistantReplayContent } from "../../responses/assistant-replay";
+import { messagesCarryThinkingReplay } from "../../responses/reasoning-envelope";
 /**
  * Core-owned registration slot for the optional advisor subsystem (src/advisor).
  *
@@ -27,6 +28,7 @@ import type {
   OcxMessage,
   OcxParsedRequest,
   OcxTool,
+  OcxToolChoice,
   OcxToolResultMessage,
   OcxUsage,
 } from "../../types";
@@ -39,6 +41,20 @@ import { clipAdvisorQuestion } from "./advisor-question";
 
 export const ADVISOR_TOOL_NAME = "advisor";
 
+/** Strip only complete system blocks registered as runtime Advisor policy; preserve caller text. */
+export function removeAdvisorWorkerSystemNotice(
+  parsed: OcxParsedRequest,
+  messages: readonly OcxMessage[] = parsed.context.messages,
+): void {
+  const { systemPrompt = [], proxySystemPrompt = [] } = parsed.context;
+  const removed = new Set(proxySystemPrompt.filter(part => part.advisorToolName !== undefined
+    && systemPrompt[part.blockIndex] === part.suffix).map(part => part.blockIndex));
+  if (removed.size === 0 || messagesCarryThinkingReplay(messages)) return;
+  parsed.context.systemPrompt = systemPrompt.filter((_, index) => !removed.has(index));
+  parsed.context.proxySystemPrompt = proxySystemPrompt.filter(part => !removed.has(part.blockIndex))
+    .map(part => ({ ...part, blockIndex: part.blockIndex - [...removed].filter(index => index < part.blockIndex).length }));
+}
+
 export function advisorToolAllowed(
   parsed: OcxParsedRequest,
   advisorTool: Pick<OcxTool, "name" | "namespace"> = { name: ADVISOR_TOOL_NAME },
@@ -48,13 +64,25 @@ export function advisorToolAllowed(
   return toolChoiceToolPredicate(toolChoice, [...(parsed.context.tools ?? []), advisorTool])(advisorTool);
 }
 
-type AdvisorCallDisposition = "synthetic" | "refused" | { clientWireName: string } | undefined;
+/** When Advisor leaves the catalog, retain the caller's remaining allowed choices. */
+export function withoutAdvisorChoice(choice: OcxToolChoice | undefined, tools: readonly OcxTool[], coolingDown: boolean): OcxToolChoice | undefined {
+  if (coolingDown && typeof choice === "object" && "allowedTools" in choice && choice.allowedTools.includes(ADVISOR_TOOL_NAME)) {
+    const allowedTools = choice.allowedTools.filter(name => name !== ADVISOR_TOOL_NAME);
+    if (!allowedTools.length) return "none";
+    return { ...choice, allowedTools };
+  }
+  if ((typeof choice === "object" && "name" in choice && choice.name === ADVISOR_TOOL_NAME)
+    || (choice === "required" && !tools.length)) return "auto";
+  return choice;
+}
+
+type AdvisorCallDisposition = "synthetic" | "stale" | "refused" | { clientWireName: string } | undefined;
 const ROOT_ADVISOR_ALIASES = toolChoiceAliases({ namespace: "functions", name: ADVISOR_TOOL_NAME });
 
 /** Resolve provider echoes before interpreting them as synthetic or caller-owned Advisor calls. */
 export function createAdvisorCallResolver(
   parsed: OcxParsedRequest,
-  syntheticAllowed: boolean,
+  synthetic: boolean | "cooldown",
   callerCatalog = parsed.context.tools ?? [],
 ): (name: string) => AdvisorCallDisposition {
   // Keep the original identities recognizable even when a worker leg removes tools.
@@ -65,7 +93,19 @@ export function createAdvisorCallResolver(
     if (!tool.namespace) for (const name of ROOT_ADVISOR_ALIASES) knownAdvisorNames.add(name);
   }
   if (knownAdvisorNames.size === 1) {
-    return name => name === ADVISOR_TOOL_NAME ? (syntheticAllowed ? "synthetic" : "refused") : undefined;
+    // Only an unowned Advisor name can be a stale synthetic echo. A caller's declaration
+    // still needs the authorization and alias checks below, including during a pause.
+    const disposition = synthetic === "cooldown" ? "stale" : synthetic ? "synthetic" : "refused";
+    return name => {
+      if (name === ADVISOR_TOOL_NAME) return disposition;
+      if (synthetic !== "cooldown" || name !== "default.advisor") return undefined;
+      // Keep a caller's literal dotted or flattened identity under the normal tool rules.
+      const callerOwnsWrapper = callerCatalog.some(tool => {
+        const wire = namespacedToolName(tool.namespace, tool.name);
+        return wire === name || wire === "default__advisor";
+      });
+      return callerOwnsWrapper ? undefined : "stale";
+    };
   }
   const { explicitClientToolChoices, toolChoice } = parsed.options;
   const catalog = parsed.context.tools ?? [];
@@ -76,7 +116,7 @@ export function createAdvisorCallResolver(
   const selectedNames = explicitClientToolChoices?.length ? createToolChoiceResolver(callerCatalog) : undefined;
 
   return name => {
-    if (name === ADVISOR_TOOL_NAME && syntheticAllowed) return "synthetic";
+    if (name === ADVISOR_TOOL_NAME && synthetic === true) return "synthetic";
     const emittedName = name.startsWith("default.") && emittedNames.candidateCount(name) === 0
       ? normalizeDeclaredToolName(name, knownAdvisorNames) : name;
     if (!knownAdvisorNames.has(emittedName)) return undefined;
@@ -122,11 +162,13 @@ export interface AdvisorConsultOutcome {
    * Operator config blocked the consultation before any outbound call. Not a provider
    * failure: preflight must release a claim instead of recording a cooldown.
    */
-  blocked?: "consent" | "settings" | "budget" | "limit";
+  blocked?: "consent" | "settings" | "budget" | "limit" | "cooldown";
 }
 
 /** The structural plan the optional advisor subsystem registers per request. */
 export interface AdvisorPlan {
+  /** Live retry-window or task-budget state, including an allowance spent by a successful call. */
+  coolingDown?(parsed: OcxParsedRequest): boolean;
   /** Synchronous admission: invalid question-only calls do not reserve a consultation. */
   shouldCountManualConsultation?(question: string | undefined): boolean;
   /**
@@ -159,10 +201,11 @@ export interface AdvisorSidecarCall {
  * Each leg is reserved before any expert await, while repeated calls receive one bounded limit
  * result instead of starting another consultation. The tool result preserves the worker call id.
  */
-export function createAdvisorSidecarStep(plan: AdvisorPlan) {
+export function createAdvisorSidecarStep(plan: AdvisorPlan, initiallyCoolingDown = false) {
   let consultations = 0;
   let continuations = 0;
   let finalContinuationUsed = false;
+  let coolingDown = initiallyCoolingDown;
   return {
     beginLeg(): Extract<AdapterEvent, { type: "error" }> | undefined {
       const final = consultations >= MAX_ADVISOR_CONSULTATIONS_PER_REQUEST;
@@ -202,15 +245,50 @@ export function createAdvisorSidecarStep(plan: AdvisorPlan) {
           };
         }
       }
-      return { outcome, message: advisorToolResult(call, outcome, Date.now()) };
+      // A successful call may spend the final allowance. Preserve its advice, but withdraw
+      // the tool before the worker continuation using the policy that is live after the await.
+      // A continuation replaying signed thinking keeps its declared catalog (see below).
+      const spent = outcome.blocked === "budget" || plan.coolingDown?.(parsed) === true;
+      coolingDown ||= (outcome.blocked === "cooldown" || spent) && !messagesCarryThinkingReplay(parsed.context.messages);
+      return { outcome, message: advisorToolResult(call.id, outcome) };
     },
+    unavailableCallResult(id: string): OcxToolResultMessage {
+      return advisorToolResult(id, { isError: true, content: plan.formatUnavailable("manual", "Advisor is temporarily unavailable") });
+    },
+    coolingDown: () => coolingDown,
     exhausted(): boolean {
-      return consultations >= MAX_ADVISOR_CONSULTATIONS_PER_REQUEST;
+      return coolingDown || consultations >= MAX_ADVISOR_CONSULTATIONS_PER_REQUEST;
     },
   };
 }
 
 export type AdvisorSidecarStep = ReturnType<typeof createAdvisorSidecarStep>;
+
+/** A worker echo of a withdrawn synthetic tool alone cannot buy another leg. */
+export function createStaleAdvisorFilter(budget: TranslatorBudget | undefined, resolveAdvisorCall: ReturnType<typeof createAdvisorCallResolver>) {
+  let staleCall = false;
+  let sawStale = false;
+  let hasPrimaryOutput = false;
+  return (event: AdapterEvent): AdapterEvent | undefined => {
+    if (event.type === "tool_call_start") {
+      staleCall = resolveAdvisorCall(event.name) === "stale";
+      sawStale ||= staleCall;
+      hasPrimaryOutput ||= !staleCall;
+    }
+    if (staleCall && (event.type === "tool_call_start" || event.type === "tool_call_delta" || event.type === "tool_call_end")) {
+      if (budget) releaseTranslatedEvent(event, budget);
+      if (event.type === "tool_call_end") staleCall = false;
+      return undefined;
+    }
+    if (event.type === "text_delta" && event.phase !== "commentary" && !event.anthropicThinkingSignature && event.text.trim()) hasPrimaryOutput = true;
+    if (event.type === "done" && sawStale && !hasPrimaryOutput && event.stopReason !== "max_tokens" && event.stopReason !== "content_filter") {
+      if (budget) releaseTranslatedEvent(event, budget);
+      return { type: "error", status: 502, errorType: "upstream_error", code: UNDECLARED_TOOL_CALL_ERROR_CODE,
+        message: "routed provider emitted the unavailable Advisor tool without a primary response", usage: event.usage };
+    }
+    return event;
+  };
+}
 
 interface HeldAdvisorCall {
   id: string;
@@ -264,17 +342,16 @@ function assistantMessageFromLeg(
 }
 
 function advisorToolResult(
-  call: AdvisorSidecarCall,
-  outcome: AdvisorConsultOutcome,
-  timestamp: number,
+  id: string,
+  outcome: Pick<AdvisorConsultOutcome, "content" | "isError">,
 ): OcxToolResultMessage {
   return {
     role: "toolResult",
-    toolCallId: call.id,
+    toolCallId: id,
     toolName: ADVISOR_TOOL_NAME,
     content: outcome.content,
     isError: outcome.isError,
-    timestamp,
+    timestamp: Date.now(),
   };
 }
 
@@ -320,6 +397,8 @@ export interface AdvisorGuardOptions {
   heartbeatIntervalMs?: number;
   /** One bounded worker continuation re-dispatch (same machinery as the terminal guard). */
   continuation: (parsed: OcxParsedRequest) => AsyncIterable<AdapterEvent> | Promise<AsyncIterable<AdapterEvent>>;
+  /** Physical sends made by this request's continuations so far; see `GuardedEventStreamOptions`. */
+  continuationSends?: () => number;
 }
 
 /**
@@ -333,19 +412,23 @@ export function createAdvisorStreamGuard(options: AdvisorGuardOptions): AsyncGen
 export function createAdvisorGuard(
   plan: AdvisorPlan,
   heartbeatIntervalMs?: number,
+  syntheticAvailable = true,
 ): NonNullable<OcxParsedRequest["_advisorGuard"]> {
   // Shared across invocations of this request's guard, including an empty-completion retry.
-  const sidecar = createAdvisorSidecarStep(plan);
+  const sidecar = createAdvisorSidecarStep(plan, !syntheticAvailable);
   return async function* guardAdvisorStream(options: Omit<AdvisorGuardOptions, "plan">): AsyncGenerator<AdapterEvent> {
     let parsed = options.parsed;
     const callerCatalog = parsed.context.tools ?? [];
     let accumulatedUsage: OcxUsage | undefined;
     let source: AsyncIterable<AdapterEvent> = options.firstEvents;
     const retention = new AdvisorRetention(options.translatorBudget);
+    let sendsBeforeLeg: number | undefined;
+    const legSent = (): boolean => sendsBeforeLeg === undefined || options.continuationSends === undefined
+      || options.continuationSends() > sendsBeforeLeg;
     try {
     while (true) {
       // A continuation or reused guard may have a narrower choice than the original turn.
-      const resolveAdvisorCall = createAdvisorCallResolver(parsed, advisorToolAllowed(parsed), callerCatalog);
+      const resolveAdvisorCall = createAdvisorCallResolver(parsed, sidecar.coolingDown() ? "cooldown" : advisorToolAllowed(parsed), callerCatalog);
       const held: HeldAdvisorCall[] = [];
       const legEvents: AdapterEvent[] = [];
       let legTextChars = 0;
@@ -360,12 +443,15 @@ export function createAdvisorGuard(
       let terminalEvent: Extract<AdapterEvent, { type: "done" }> | undefined;
       let bufferedRefusal: Extract<AdapterEvent, { type: "error" }> | undefined;
 
-      for await (const event of source) {
+      const filter = sidecar.coolingDown() ? createStaleAdvisorFilter(options.translatorBudget, resolveAdvisorCall) : undefined;
+      for await (const raw of source) {
+        const event = filter ? filter(raw) : raw;
+        if (!event) continue;
         if (bufferedRefusal) {
           // Non-streaming delivery has already parsed the response. Discard its suffix while
           // preserving the reported worker usage; never drain a live stream after a refusal.
           const terminal = event.type === "done" || event.type === "incomplete" || event.type === "error";
-          if (terminal) accumulatedUsage = retention.usage(accumulatedUsage, event.usage);
+          if (terminal) accumulatedUsage = retention.usage(accumulatedUsage, event.usage, legSent());
           if (options.translatorBudget) releaseTranslatedEvent(event, options.translatorBudget);
           if (terminal) {
             yield accumulatedUsage ? { ...bufferedRefusal, usage: accumulatedUsage } : bufferedRefusal;
@@ -433,7 +519,7 @@ export function createAdvisorGuard(
         } else if (event.type === "incomplete" || event.type === "error") {
           // A broken leg cannot safely anchor a continuation: surface the terminal as-is.
           if (pending) { pending = null; }
-          accumulatedUsage = retention.usage(accumulatedUsage, event.usage);
+          accumulatedUsage = retention.usage(accumulatedUsage, event.usage, legSent());
           yield accumulatedUsage ? { ...event, usage: accumulatedUsage } : event;
           return;
         } else {
@@ -466,14 +552,14 @@ export function createAdvisorGuard(
       if (!shouldIntercept) {
         // Plain leg: surface the terminal with merged usage from any earlier intercepted legs.
         if (terminalEvent) {
-          accumulatedUsage = retention.usage(accumulatedUsage, terminalEvent.usage);
+          accumulatedUsage = retention.usage(accumulatedUsage, terminalEvent.usage, legSent());
           yield accumulatedUsage ? { ...terminalEvent, usage: accumulatedUsage } : terminalEvent;
         }
         return;
       }
 
       // Consume this leg's done — the continuation replaces it.
-      accumulatedUsage = retention.usage(accumulatedUsage, terminalEvent?.usage);
+      accumulatedUsage = retention.usage(accumulatedUsage, terminalEvent?.usage, legSent());
       const continuationError = sidecar.beginLeg();
       if (continuationError) {
         yield accumulatedUsage ? { ...continuationError, usage: accumulatedUsage } : continuationError;
@@ -495,7 +581,9 @@ export function createAdvisorGuard(
         messages.push(retention.history(jsonUtf8Bytes(consulted.outcome) + jsonUtf8Bytes(call.id) + 256, () => consulted.message)!);
       }
 
-      const exhausted = sidecar.exhausted();
+      // Signed or redacted thinking binds the declared catalog: keep the tool, and let further
+      // calls receive refusals without a consultation; beginLeg still bounds the continuations.
+      const exhausted = sidecar.exhausted() && !messagesCarryThinkingReplay(messages);
       const tools = exhausted
         ? parsed.context.tools?.filter(tool => !tool.advisor && tool.name !== ADVISOR_TOOL_NAME)
         : parsed.context.tools;
@@ -503,11 +591,9 @@ export function createAdvisorGuard(
       const nextParsed: OcxParsedRequest = {
         ...parsed,
         context: { ...parsed.context, messages, tools },
-        options: exhausted && ((typeof choice === "object" && choice !== null && "name" in choice && choice.name === ADVISOR_TOOL_NAME)
-          || (choice === "required" && !tools?.length))
-          ? { ...parsed.options, toolChoice: "auto" }
-          : parsed.options,
+        options: exhausted ? { ...parsed.options, toolChoice: withoutAdvisorChoice(choice, tools ?? [], sidecar.coolingDown()) } : parsed.options,
       };
+      if (exhausted) removeAdvisorWorkerSystemNotice(nextParsed);
       parsed = nextParsed;
       // All replay owners were admitted while the raw leg was still live.
       held.length = legEvents.length = advisorCalls.length = 0;
@@ -515,6 +601,7 @@ export function createAdvisorGuard(
       terminalEvent = undefined;
       retention.releaseLeg();
       yield { type: "assistant_boundary" };
+      sendsBeforeLeg = options.continuationSends?.();
       try {
         source = await options.continuation(parsed);
       } catch (error) {

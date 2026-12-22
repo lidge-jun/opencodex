@@ -17,9 +17,13 @@ export interface KiroPersistedQuota extends ProviderQuota { identity: string; }
 
 /** Keep only the closed set emitted by the Kiro parser when disk data is rewritten. */
 export function sanitizeKiroQuota(quota: ProviderQuota): ProviderQuota {
-  const trial = quota.customWindows?.find(window => window.label === "Free trial"
+  const windows = (quota.customWindows ?? []).filter(window => (window.label === "Free trial"
+    || window.label === "Bonus credits")
     && typeof window.percent === "number" && Number.isFinite(window.percent)
-    && window.percent >= 0 && window.percent <= 100);
+    && window.percent >= 0 && window.percent <= 100)
+    .map(window => ({ label: window.label, percent: window.percent,
+      ...(window.label === "Bonus credits" && typeof window.resetAt === "number" && Number.isFinite(window.resetAt)
+        ? { resetAt: window.resetAt } : {}) }));
   return {
     monthlyPercent: quota.monthlyPercent,
     ...(typeof quota.kiroCreditsUsed === "number" && Number.isFinite(quota.kiroCreditsUsed)
@@ -29,7 +33,7 @@ export function sanitizeKiroQuota(quota: ProviderQuota): ProviderQuota {
     ...(typeof quota.monthlyResetAt === "number" && Number.isFinite(quota.monthlyResetAt)
       && Number.isFinite(new Date(quota.monthlyResetAt).getTime())
       ? { monthlyResetAt: quota.monthlyResetAt } : {}),
-    ...(trial ? { customWindows: [{ label: "Free trial", percent: trial.percent }] } : {}),
+    ...(windows.length > 0 ? { customWindows: windows } : {}),
     updatedAt: quota.updatedAt,
   };
 }

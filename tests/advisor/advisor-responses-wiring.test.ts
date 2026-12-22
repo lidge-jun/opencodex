@@ -98,7 +98,7 @@ function advisorConfig(advisor: OcxConfig["advisor"], workerFetch: typeof fetch)
   return config;
 }
 
-const advisorCallFramesWith = (args: object) => [
+const advisorCallFramesWith = (args: object, name = "advisor") => [
   { choices: [{ delta: { content: "Let me consult the expert." }, finish_reason: null }] },
   {
     choices: [{
@@ -107,7 +107,7 @@ const advisorCallFramesWith = (args: object) => [
           index: 0,
           id: "call_adv_1",
           type: "function",
-          function: { name: "advisor", arguments: JSON.stringify(args) },
+          function: { name, arguments: JSON.stringify(args) },
         }],
       },
       finish_reason: null,
@@ -180,6 +180,152 @@ function workerRequest(input: unknown, threadId?: string, stream = true, tools?:
 }
 
 describe("advisor responses wiring (end-to-end)", () => {
+  test.each([true, false])("Claude requests preserve growing history (Advisor enabled=%s)", async enabled => {
+    const workerBodies: string[] = [], chatRequests: string[] = [];
+    const config = advisorConfig(
+      { enabled, model: "expert/gpt-6-astra", contextSharingConsent: "v1", policy: "manual" },
+      (async (_url, init) => {
+        workerBodies.push(String(init?.body));
+        return sse([
+          { type: "message_start", message: { id: "msg_fixture", model: "claude-fixture", usage: { input_tokens: 10 } } },
+          { type: "content_block_start", index: 0, content_block: { type: "text", text: "OK" } },
+          { type: "content_block_stop", index: 0 },
+          { type: "message_delta", delta: { stop_reason: "end_turn" }, usage: { output_tokens: 1 } },
+          { type: "message_stop" },
+        ]);
+      }) as typeof fetch,
+    );
+    config.providers.worker!.adapter = "anthropic";
+    config.providers.worker!.baseUrl = "https://api.anthropic.com";
+    config.providers.worker!.models = ["claude-fixture"];
+    config.cacheRetention = "long";
+    loopbackInterceptor(config, { chatRequests });
+    const tools = [{ type: "function", name: "fixture_lookup", description: "Look up fixture", parameters: { type: "object" } }];
+    const input: Record<string, unknown>[] = [
+      { role: "developer", content: "Caller-owned developer policy." },
+      { role: "user", content: "Look up the fixtures." },
+    ];
+    for (let i = 0; i < 4; i++) {
+      input.push({ role: "user", content: `[Turn 1, Step ${i + 1} of this run]` });
+      const response = await handleResponses(new Request("http://localhost/v1/responses", {
+        method: "POST", headers: { "content-type": "application/json", "thread-id": "advisor-cache-fixture" },
+        body: JSON.stringify({ model: "worker/claude-fixture", input, tools, stream: true }),
+      }), config, { model: "", provider: "" });
+      expect(response.status).toBe(200);
+      expect(await response.text()).toContain("response.completed");
+      input.push(
+        { type: "function_call", call_id: `call_fixture_${i}`, name: "fixture_lookup", arguments: "{}" },
+        { type: "function_call_output", call_id: `call_fixture_${i}`, output: "Fixture result" },
+      );
+    }
+    expect(chatRequests).toHaveLength(0);
+    expect(workerBodies).toHaveLength(4);
+    const bodies = workerBodies.map(body => JSON.parse(body));
+    // cache_control moves as normal. Compare the ordered content blocks at both old endpoints.
+    const messages = (body: typeof bodies[number]) => body.messages.map((message: { role: string; content: string | Record<string, unknown>[] }) => ({
+      role: message.role,
+      content: typeof message.content === "string" ? [{ type: "text", text: message.content }]
+        : message.content.map(({ cache_control: _marker, ...block }) => block),
+    }));
+    for (let i = 0; i < bodies.length; i++) {
+      const body = bodies[i];
+      if (i > 0) {
+        const previous = messages(bodies[i - 1]);
+        expect(messages(body).slice(0, previous.length)).toEqual(previous);
+        expect(body.system).toEqual(bodies[i - 1].system);
+        expect(body.tools).toEqual(bodies[i - 1].tools);
+      }
+      const system = JSON.stringify(body.system);
+      expect(system.includes("You have a `advisor` tool")).toBe(enabled);
+      expect(system.includes("After two recent tool errors")).toBe(enabled);
+      expect(JSON.stringify(body.messages)).not.toContain("ocx-advisor-worker-notice");
+      expect(body.cache_control).toEqual({ type: "ephemeral", ttl: "1h" });
+      expect(body.tools.some((tool: { name: string }) => tool.name === "advisor")).toBe(enabled);
+    }
+  });
+
+  test("a rejected optional Advisor lets the worker finish this turn and the next HTTP request", async () => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const workerBodies: string[] = [], chatRequests: string[] = [];
+    const config = advisorConfig({ enabled: true, model: "expert/gpt-6-astra", policy: "manual", contextSharingConsent: "v1" },
+      workerProviderFetch([advisorCallFrames, plainFrames("Worker finished independently."), plainFrames("Worker finished independently."),
+        advisorCallFrames, advisorCallFrames, plainFrames("Finished after required tool result.")], workerBodies));
+    config.providers.expert!.fetch = (async () => Response.json({ error: { type: "rate_limit_error", message: "fixture limit" } },
+      { status: 429 })) as typeof fetch;
+    loopbackInterceptor(config, { chatRequests });
+    for (let i = 0; i < 2; i++) {
+      const response = await handleResponses(workerRequest("Run the worker", "optional-failure"), config, { model: "", provider: "" });
+      const events = await collectSse(response.body!);
+      expect(events.some(frame => frame.event === "response.completed")).toBe(true);
+      expect(JSON.stringify(events)).toContain("Worker finished independently.");
+      expect(JSON.stringify(events)).not.toContain("call_adv_1");
+    }
+    expect(chatRequests).toHaveLength(1);
+    expect(workerBodies).toHaveLength(3);
+    expect(JSON.parse(workerBodies[1]!).messages).toContainEqual(expect.objectContaining({ role: "tool", tool_call_id: "call_adv_1" }));
+    for (const body of workerBodies.slice(1)) {
+      expect(body).not.toContain("ocx-advisor-worker-notice");
+      expect(JSON.parse(body).tools ?? []).not.toContainEqual(expect.objectContaining({ function: expect.objectContaining({ name: "advisor" }) }));
+    }
+    const clientTool = { type: "function", name: "advisor", description: "caller-owned tool", parameters: { type: "object", properties: {} } };
+    const client = await handleResponses(workerRequest("Run the worker", "optional-failure", true, [clientTool]), config, logCtx);
+    expect(await client.text()).toContain("call_adv_1");
+    expect(workerBodies[3]).toContain("caller-owned tool");
+    const required = { type: "allowed_tools", mode: "required", tools: [{ type: "function", namespace: "functions", name: "advisor" }] };
+    const forced = await handleResponses(workerRequest("Run the worker", "optional-failure", true, undefined, required), config, logCtx);
+    expect(await forced.text()).toContain("Finished after required tool result.");
+    expect(chatRequests).toHaveLength(1);
+    expect(workerBodies[5]).toContain("Skip repeat Advisor calls");
+    expect(JSON.parse(workerBodies[5]!).tool_choice ?? "none").not.toBe("required");
+  });
+  const pausedTurns = ["normal", "web-search"].flatMap(path => ["advisor", "default.advisor"].map(name => ({ path, name })));
+  test.each(pausedTurns)("a fresh $path turn in the retry window preserves primary output and caller tools ($name)", async ({ path, name }) => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const workerBodies: string[] = [], chatRequests: string[] = [];
+    const stale = advisorCallFramesWith({ question: "stale call arguments" }, name).slice(1);
+    const mixed = [
+      { choices: [{ delta: { content: "Worker answer during the pause." }, finish_reason: null }] },
+      stale[0],
+      { choices: [{ delta: { tool_calls: [{ index: 1, id: "call_lookup", type: "function",
+        function: { name: "lookup", arguments: "{}" } }] }, finish_reason: null }] },
+      ...stale.slice(1),
+    ];
+    const config = advisorConfig({ enabled: true, model: "expert/gpt-6-astra", policy: "manual", contextSharingConsent: "v1" },
+      workerProviderFetch([advisorCallFrames, plainFrames("First request finished."), mixed, stale, advisorCallFrames], workerBodies));
+    config.providers.expert!.fetch = (async () => Response.json({ error: { type: "rate_limit_error" } }, { status: 429 })) as typeof fetch;
+    config.webSearchSidecar = { backend: "exa", exaApiKey: "fixture-search-key" };
+    loopbackInterceptor(config, { chatRequests });
+    const tools = path === "web-search" ? [{ type: "web_search" }] : [];
+    const lookup = { type: "function", name: "lookup", parameters: { type: "object" } };
+    const thread = `withdrawn-advisor-${path}-${name}`;
+    const run = async (catalog: unknown[], choice?: unknown) => {
+      const response = await handleResponses(workerRequest("Run the worker", thread, true, catalog, choice), config, { model: "", provider: "" });
+      return response.text();
+    };
+    expect(await run(tools)).toContain("First request finished.");
+    const result = await run([...tools, lookup]);
+    expect(result).toContain("response.completed");
+    expect(result).toContain("Worker answer during the pause.");
+    expect(result).toContain("call_lookup");
+    expect(result).not.toContain("call_adv_1");
+    expect(result).not.toContain("stale call arguments");
+    // Generic required can still be satisfied by the search sidecar alone.
+    const staleOnly = await run(tools, path === "web-search" ? "required" : undefined);
+    expect(staleOnly).toContain("undeclared_tool_call");
+    expect(staleOnly).not.toContain("call_adv_1");
+    for (const body of workerBodies.slice(2)) {
+      const names = (JSON.parse(body).tools ?? []).map((tool: { function: { name: string } }) => tool.function.name);
+      expect(names).not.toContain("advisor");
+      if (path === "web-search") expect(names).toContain("web_search");
+      expect(body).not.toContain("ocx-advisor-worker-notice");
+    }
+    const callerTool = { ...lookup, name: "advisor", description: "Caller-owned Advisor" };
+    const client = await run([...tools, callerTool]);
+    expect(client).toContain("call_adv_1");
+    expect(workerBodies.at(-1)).toContain("Caller-owned Advisor");
+    expect(workerBodies).toHaveLength(5);
+    expect(chatRequests).toHaveLength(1);
+  });
   for (const form of ["named", "allowed_tools"] as const) {
     test.each([{ stream: true }, { stream: false }])(`functions.advisor selects the synthetic Advisor (${form}, stream=$stream)`, async ({ stream }) => {
       releaseSpendHome = acquireOwnedSpendHome();
@@ -557,7 +703,8 @@ describe("advisor responses wiring (end-to-end)", () => {
       { type: "function_call", call_id: "new-edit", name: "apply_patch", arguments: "{}" },
       { type: "function_call_output", call_id: "new-edit", output: "Success. Updated files" }, ...validation("new-retry")]);
     expect(chatRequests).toHaveLength(2);
-    expect(advisorActivityStore(config).snapshot()[0]!.status).toBe("blocked");
+    // The spent task is withdrawn before dispatch, so no blocked attempt is recorded either.
+    expect(advisorActivityStore(config).snapshot()).toHaveLength(activity.length);
   });
   for (const delivery of ["buffered", "bridge", "direct"] as const) {
     for (const retry of [false, true]) for (const catalog of ["empty", "omitted", "partial"] as const) {

@@ -32,8 +32,8 @@ export function detectGrokCliToken(): OAuthCredentials | null {
       refresh: refreshToken,
       access: accessToken,
       expires: expiresAt,
-      accountId: entry.user_id as string | undefined,
-      email: entry.email as string | undefined,
+      accountId: normalizedGrokIdentityField(entry.user_id),
+      email: normalizedGrokIdentityField(entry.email),
       source: "local-cli",
     };
   } catch {
@@ -41,14 +41,41 @@ export function detectGrokCliToken(): OAuthCredentials | null {
   }
 }
 
-export function hasComparableGrokIdentity(stored: OAuthCredentials, disk: OAuthCredentials): boolean {
-  return Boolean((stored.accountId && disk.accountId) || (stored.email && disk.email));
+function normalizedGrokIdentityField(value: unknown): string | undefined {
+  if (typeof value !== "string") return undefined;
+  const trimmed = value.trim();
+  return trimmed ? trimmed : undefined;
 }
 
 export function isSameGrokIdentity(stored: OAuthCredentials, disk: OAuthCredentials): boolean {
-  if (stored.accountId && disk.accountId) return stored.accountId === disk.accountId;
-  if (stored.email && disk.email) return stored.email.toLowerCase() === disk.email.toLowerCase();
+  const storedAccountId = normalizedGrokIdentityField(stored.accountId);
+  const diskAccountId = normalizedGrokIdentityField(disk.accountId);
+  if (storedAccountId && diskAccountId) return storedAccountId === diskAccountId;
+  const storedEmail = normalizedGrokIdentityField(stored.email);
+  const diskEmail = normalizedGrokIdentityField(disk.email);
+  if (storedEmail && diskEmail) return storedEmail.toLowerCase() === diskEmail.toLowerCase();
   return false;
+}
+
+function grokIdentityLabel(credential: OAuthCredentials): string | undefined {
+  const accountId = normalizedGrokIdentityField(credential.accountId);
+  if (accountId) return accountId;
+  const email = normalizedGrokIdentityField(credential.email);
+  return email ? email.toLowerCase() : undefined;
+}
+
+/**
+ * A newer CLI file may replace the stored grant only when it proves the same user, or when
+ * neither side names a user and this is the active row. A named account must not absorb a
+ * file that names someone else or names nobody.
+ */
+export function mayAdoptGrokDiskCredential(
+  stored: OAuthCredentials,
+  disk: OAuthCredentials,
+  active: boolean,
+): boolean {
+  if (isSameGrokIdentity(stored, disk)) return true;
+  return active && grokIdentityLabel(stored) === undefined && grokIdentityLabel(disk) === undefined;
 }
 
 export function shouldAdoptGrokGeneration(

@@ -53,7 +53,10 @@ provider/engine search variables; proxy settings and `NODE_EXTRA_CA_CERTS` remai
 Ambient NODE_COMPILE_CACHE is replaced with an owned path inside the isolation directory because
 npm's own enableCompileCache() otherwise recreates a default cache outside that directory.
 Distinct npm config files, npm/Node caches and logs stay under the owned temporary root with best-effort
-cleanup; a cleanup error does not replace the computed plan/refusal. Registry metadata
+cleanup; a cleanup error does not replace the computed plan/refusal. Both resolvers remove the root
+through `removeNpmConfigIsolation`, which retries only `EBUSY`, `EPERM` and `ENOTEMPTY` (a Windows
+scanner or indexer still holding a file npm just wrote) over `NPM_ISOLATION_REMOVE_BACKOFF_MS` (about
+3 s), because Bun ignores `rmSync`'s `maxRetries`; any other error leaves the root at once. Registry metadata
 and the request-path process-table scan wait off the server event loop: the bounded npm
 children and the darwin/Windows enumerations resolve asynchronously while keeping the
 per-query deadline, bounded output, termination and status-null refusal lanes of the
@@ -63,7 +66,7 @@ synchronous underneath as bounded filesystem reads rather than a child-process w
 The POSIX update scan includes all readable users by default, retaining an explicitly injected UID scope.
 Linux per-process `status`/`cmdline` read failures invalidate a complete observation except for `ENOENT`
 (a process that disappeared); incomplete observation refuses with `blocked_process_state_unknown`;
-the restart/kill path skips unreadable entries while retaining independently verified same-user app-server targets. This plan neither installs a runtime nor signals
+the restart/kill path skips unreadable entries while retaining independently verified same-user app-server targets. On Windows the app-server scan scopes each candidate by its process token owner SID through `PROCESS_QUERY_LIMITED_INFORMATION` and `TOKEN_QUERY` in the same PowerShell process, binding the handle's creation time to the CIM row so a reused PID is skipped; an unreadable token or handle falls back to the existing `GetOwner` method. A readable foreign SID is excluded, and an unverified candidate or failed top-level CIM query still emits the incomplete sentinel. The 8 s synchronous and async enumeration limits are unchanged. The live PowerShell token/fast-path and forced-fallback regressions in `tests/codex-integration/codex-app-server-processes.test.ts` are Windows-only and skip elsewhere, so Windows CI is required for native coverage. This plan neither installs a runtime nor signals
 an existing Codex session. Windows enumeration/installation limits remain unchanged.
 
 ## Windows read-only plan predicate
@@ -85,6 +88,7 @@ package plus native backing are observed together. Backing lookup follows the
 nearest-first Node lanes and is repeated while the files and ancestors remain held.
 Native handles refuse reparse points, writers and rename/delete sharing; initial
 manifest and Node identities must match the final observation. Plan paths and configured manager roots must match their held handles' normalized long DOS names; unresolvable or aliased roots refuse management.
+A sharing violation (`STATUS_SHARING_VIOLATION`, reason `sharing-violation`) means another opener holds write or delete access at that moment, such as a rename into a shared ancestor. The reader repeats the whole observation from scratch after 25, 75 and 200 ms, only while no finalize callback has run, and still refuses if the conflict outlasts those waits (#9365).
 Manager roots remain held through inspection and metadata queries. Text stays bounded to 256 KiB and Node to 128 MiB. The native backing uses the same finite 1 GiB
 `MAX_NATIVE_BACKING_BYTES` as POSIX, defined in `src/codex/cli-installation-limits.ts`.
 The native reader bounds aggregate requests to that backing plus 128 MiB Node
@@ -96,6 +100,20 @@ entrypoint, npm CLI, native and full Node digest streams stay unread, with a nul
 
 PATH-only candidate selection, autostart wrappers, global/vendor fallback,
 app/Store/MSIX bundles and version-manager ownership remain unverified and unmanaged.
+
+`src/codex/cli-windows-standalone-provenance.ts` recognizes OpenAI's standalone installer
+before that predicate runs, when no candidate is configured or `CODEX_CLI_PATH` names that
+installer's own `codex.exe`. The visible bin directory is `Programs\OpenAI\Codex\bin` under the
+known-folder LocalAppData from `src/codex/windows-local-appdata.ts`, never an environment value.
+It must be a junction to `<root>\packages\standalone\current\bin`, and `current` must be a junction
+to `<root>\packages\standalone\releases\<version>-<target>`. Each junction is read by name while
+`src/codex/windows-installation-files.ts` holds its parent directory. The release's
+`codex-package.json` (layout 1, entrypoint `bin\codex.exe`, directory named `<version>-<target>`)
+and `bin\codex.exe` are then held under their canonical names, and both junctions must read back
+unchanged. The report is `standalone-unverified`, unmanaged and unattested, with `package-manifest`
+version evidence. It does not establish which `codex` PATH selects. The plan refuses it as
+`not_managed` before any registry query or process scan. Every other layout keeps the deferred report.
+
 The explicit `attest` report stays observation-only. Only the production plan predicate
 creates private plan evidence; copying a public report cannot enable Windows planning.
 Refusals retain fixed gate codes and available native/derivation reason codes in a report-keyed
@@ -329,7 +347,7 @@ throw before the run message exists is the only `refused`/`preparation_failed` p
 code provably ran. Ledger completion writes keep their existing bounded retry.
 
 Entry installation is limited to `Bun.isMainThread === false`; importing either entry or its
-test fixture in the main realm must not replace that realm's message handler. Bun 1.4.4 does not
+test fixture in the main realm must not replace that realm's message handler. Bun 1.5.0 does not
 provide `self.close()`: terminal completion removes the worker's message handler and lets referenced work
 drain naturally, without `process.exit()` or parent termination. A real Bun-subprocess regression
 keeps the worker alive after handler removal until that exact child exits. This establishes the
@@ -507,6 +525,10 @@ documented residual it always was.
 Standalone pairing requires the configured literal `127.0.0.1` or `::1` loopback origin, as described in [Standalone pairing delivery](remote-link.md#standalone-pairing-delivery). A `localhost` alias, wildcard bind or connected-client role cannot obtain that local pairing authority; remote pairing does not bypass trusted-loopback ingress. Operators without an eligible HTTP pairing path use `ocx system codex-cli-update plan` and `ocx system codex-cli-update apply --plan-id <32-hex> --yes` locally. Pairing establishes protected-home write authority, not human identity or a boundary against unrestricted same-user or elevated processes; the local CLI remains independently available to that owner.
 
 On Windows, `src/codex/cli-update-job-store-windows.ts` maps the same ledger contract onto NTFS handle semantics and the public admit/read/finish API in `src/codex/cli-update-job.ts` dispatches to it asynchronously. Each ancestor from the volume root is opened relative to its already-held parent — never a re-parsed path — and refused on any reparse attribute, then evaluated under the "trusted-ancestry" ACL policy (owner is the serving token or SYSTEM/Administrators/TrustedInstaller; untrusted grantees may hold read and, on admin-owned ancestors only, broad create-only rights). The config-root parent and a pre-existing config root are verified under the "write-private" policy and are never rehardened; only a directory the call itself creates is icacls-hardened and held to the strict "private" rule. File identity is the volume serial plus 128-bit file ID with single link and no pending delete, the dev:ino analog. Ledger writes go through a private hardened temp that is byte/ACL/identity-verified, renamed while its handle is held, re-read through the published name, and flushed at the directory. The admission mutex is a mkdir lock plus an owner record released only while both held pins still show this call identity and content, so a leftover lock blocks later admission exactly like POSIX. ACL snapshots are taken per phase through the shared bounded PowerShell read in `src/lib/windows-owner-acl.ts` (async variant), not per path. Pins bind each object to its verified state for the operation and the private DACL confines writers, but this is not a proof against concurrent mutation by the serving account or an elevated process, which sit inside the trust boundary as on POSIX. The backend is x64-only; cross-account (other-SID) and ARM64 behavior are unverified.
+
+The job ledger continues to use the serving-account ACL policies from
+`src/lib/windows-owner-acl.ts`. The machine-only policies are for
+[Windows Desktop scheduler discovery](ops/desktop-supervision.md#windows-desktop-service-runtime).
 
 The existing-ancestor policy ignores inherit-only templates; it never authorizes creating a child
 under that ancestor. Every direct creation parent uses "write-private" or the stricter "private"

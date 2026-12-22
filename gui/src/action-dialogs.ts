@@ -19,7 +19,8 @@
  * already answers the same problem the same way, and this reuses its dismissal, focus and
  * validation behaviour along with the modal classes in `styles.css`.
  */
-import { DICTS, getActiveLocale, type Locale } from "./i18n/shared";
+import { getActiveLocale, type Locale } from "./i18n/shared";
+import { getCatalogOrFallback, getLoadedCatalog, loadLocaleCatalog } from "./i18n/loader";
 
 /** Keeps element ids unique when two dialogs are opened in one document. */
 let dialogSequence = 0;
@@ -39,7 +40,11 @@ export interface ConfirmActionOptions {
   signal?: AbortSignal;
   /** Replacement focus target if the original trigger was removed while the dialog was open. */
   restoreFocusFallback?: (previouslyFocused: HTMLElement | null) => HTMLElement | null;
-  /** Overrides the active locale; these dialogs open outside the React provider. */
+  /**
+   * Overrides the active locale; these dialogs mount synchronously outside the React provider
+   * using the loaded catalog (falling back to English if unloaded), so non-English callers
+   * outside `LanguageProvider` should preload via `loadLocaleCatalog(locale)`.
+   */
   locale?: Locale;
 }
 
@@ -59,6 +64,7 @@ export interface RequestTextValueOptions {
   validate?: (value: string) => string | null;
   /** Withdraws the question; see `ConfirmActionOptions.signal`. */
   signal?: AbortSignal;
+  /** Overrides the active locale; see `ConfirmActionOptions.locale`. */
   locale?: Locale;
 }
 
@@ -89,7 +95,8 @@ function openModal<T>(
   signal?: AbortSignal,
   restoreFocusFallback?: (previouslyFocused: HTMLElement | null) => HTMLElement | null,
 ): ModalShell<T> {
-  const messages = DICTS[locale];
+  if (!getLoadedCatalog(locale)) void loadLocaleCatalog(locale).catch(() => {});
+  const messages = getCatalogOrFallback(locale);
   const id = `opencodex-action-dialog-${++dialogSequence}`;
   /*
    * Duck-typed rather than `instanceof HTMLElement`. These helpers are reached from a dozen
@@ -211,7 +218,7 @@ function appendMessage(form: HTMLFormElement, bodyId: string, message: string, t
  */
 export function confirmAction(options: ConfirmActionOptions): Promise<boolean> {
   const locale = options.locale ?? getActiveLocale();
-  const messages = DICTS[locale];
+  const messages = getCatalogOrFallback(locale);
   const danger = options.tone === "danger";
 
   return new Promise<boolean>((resolve) => {
@@ -254,7 +261,7 @@ export function confirmAction(options: ConfirmActionOptions): Promise<boolean> {
  */
 export function requestTextValue(options: RequestTextValueOptions): Promise<string | null> {
   const locale = options.locale ?? getActiveLocale();
-  const messages = DICTS[locale];
+  const messages = getCatalogOrFallback(locale);
 
   return new Promise<string | null>((resolve) => {
     if (options.signal?.aborted) { resolve(null); return; }

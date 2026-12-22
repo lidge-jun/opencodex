@@ -675,12 +675,17 @@ describe("release pipeline contract", () => {
     const verify = release.jobs?.["verify-release"];
     expect(verify).toBeDefined();
     expect(needsOf(verify).sort())
-      .toEqual(["package-desktop", "package-standalone", "validate-dispatch"]);
+      .toEqual(["package-desktop", "package-npm", "package-ocx-child", "package-standalone", "validate-dispatch"]);
     // Verification is not a publication-mode step: a dry run must prove the same chain
     // a real release relies on, so the job carries no dry-run exemption.
     expect(verify!.if).toBeUndefined();
     expect(verify!.steps?.some(candidate => candidate.run?.includes("verify-release-assets.ts")))
       .toBe(true);
+    // The ocx-child digest manifest packed into npm is bound to the bundle on every run, dry runs included.
+    expect(verify!.steps?.find(candidate => candidate.name === "Verify release assets")?.run)
+      .toContain("--ocx-child-manifest verification-ocx-child-SHA256SUMS");
+    expect(verify!.steps?.find(candidate => candidate.name === "Download npm package by immutable artifact ID")?.with?.["artifact-ids"])
+      .toBe("${{ needs.package-npm.outputs.artifact_id }}");
 
     const publish = release.jobs?.publish;
     expect(publish).toBeDefined();
@@ -899,5 +904,32 @@ describe("service lifecycle trigger coverage", () => {
 
     expect(serviceChangeRequired(["src/router.ts"])).toBe(false);
     expect(serviceChangeRequired(["docs-site/src/pages/index.astro"])).toBe(false);
+  });
+});
+
+describe("ocx-child release builds", () => {
+  const release = readWorkflow(".github", "workflows", "release.yml");
+  const builds = readWorkflow(".github", "workflows", "release-ocx-child.yml");
+  test("every release builds, hashes and ships the five ocx-child targets and packs their digests into npm", async () => {
+    const caller = release.jobs?.["package-ocx-child"] as (WorkflowJob & { uses?: string; with?: Record<string, string> }) | undefined;
+    expect(caller?.uses).toBe("./.github/workflows/release-ocx-child.yml");
+    expect(caller?.if).toBeUndefined();
+    expect(caller?.with).toEqual({ source_sha: "${{ needs.validate-dispatch.outputs.source_sha }}", version: "${{ needs.validate-dispatch.outputs.version }}" });
+    expect(Object.keys((builds.on as { workflow_call?: unknown }) ?? {})).toEqual(["workflow_call"]);
+    const job = builds.jobs?.build;
+    const { CHILD_CACHE_ARTIFACT_FILES } = await import("../../src/link/child-binary-cache-fill.mjs");
+    const assets = ((job as unknown as { strategy: { matrix: { include: Array<{ asset: string }> } } }).strategy.matrix.include).map(leg => leg.asset).sort();
+    expect(assets).toEqual([...CHILD_CACHE_ARTIFACT_FILES].sort());
+    const build = job!.steps?.find(step => step.name === "Build ocx-child")?.run ?? "";
+    expect(build).toContain('OCX_CHILD_BUILD_VERSION="$RELEASE_VERSION" cargo build --release --locked');
+    expect(build).toContain(".sha256");
+    expect(builds.jobs?.digests?.steps?.find(step => step.name === "Write the ocx-child digest manifest")?.run)
+      .toContain("scripts/ocx-child-manifest.ts write");
+    const pack = release.jobs?.["package-npm"];
+    expect(needsOf(pack)).toContain("package-ocx-child");
+    expect(pack!.steps?.find(step => step.name === "Download the ocx-child digest manifest")?.with)
+      .toEqual({ name: "child-release-digests", path: "native/ocx-child" });
+    const files = JSON.parse(readFileSync(repoPath("package.json"), "utf8")).files as string[];
+    expect(files).toContain("native/ocx-child/SHA256SUMS");
   });
 });

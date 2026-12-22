@@ -1,21 +1,28 @@
 import { afterAll, afterEach, beforeAll, beforeEach, expect, spyOn, test } from "bun:test";
 import { createHmac } from "node:crypto";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
+import { tryAcquireTransientProbe, transientProbeDiagnostics, clearPoolRecoveryState } from "../../src/routing/probe-lease";
+import { tryAcquireCodexQuotaProbeLease, releaseCodexQuotaProbeLease } from "../../src/codex/routing/probe-lease";
+import { unspentManualPreference } from "../../src/codex/routing/active-account";
+import { POOL_KEY_CODEX } from "../../src/codex/pool-rotation";
 import * as authContextModule from "../../src/codex/auth-context";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/account-id";
-import { saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
+import { readCodexAccountRecord, saveCodexAccountCredentialIfGeneration, saveCodexAccountCredential } from "../../src/codex/account-store";
+import { noteCommittedMainRefresh, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
+import { isAccountNeedsReauth, clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
-import { clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
+import { CODEX_QUOTA_PROBE_INTERVAL_MS, recordCodexUpstreamOutcome, getCodexUpstreamHealth, clearCodexUpstreamHealth, clearThreadAccountMap, resetCodexRoutingForManualSelection } from "../../src/codex/routing";
 import { saveConfig } from "../../src/config";
 import { flushConfigDirHardeningAndReaps } from "../../src/config/paths";
 import { handleImages } from "../../src/server/images";
+import { handleMemories } from "../../src/server/memories";
 import { handleLive } from "../../src/server/live";
 import { handleSearch } from "../../src/server/search";
 import * as requestBodyModule from "../../src/server/request-decompress";
 import type { OcxConfig } from "../../src/types";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { createTempHome, type TempHome } from "../helpers/temp-home";
+import { hasUnrecoveredCodexQuotaRefusal } from "../../src/codex/routing/health-store";
 
 const install = "x-codex-installation-id";
 const turn = "x-codex-turn-metadata";
@@ -108,7 +115,7 @@ async function call(surface: Surface, selected: OcxConfig, headerPresent: boolea
   const session = Object.freeze({ model: "gpt-realtime", client_metadata: metadata });
   const raw = Object.freeze({ model: "gpt-5", query: "fixture", prompt: "fixture", sdp: "fixture-sdp", session, client_metadata: metadata });
   const original = JSON.stringify(raw);
-  const headers = new Headers({ authorization: `Bearer ${callerToken}`, "chatgpt-account-id": "caller-account" });
+  const headers = new Headers({ authorization: `Bearer ${callerToken}`, "chatgpt-account-id": "caller-account", "x-openai-account-routing-override": "workspace" });
   if (selected.activeCodexAccountId === MAIN_CODEX_ACCOUNT_ID) headers.delete("authorization");
   if (headerPresent) { headers.set(install, callerId); headers.set(turn, callerTurn); headers.set(attest, "caller-attestation"); }
   const path = surface === "search" ? "alpha/search" : surface.startsWith("live-") ? "realtime/calls" : `images/${surface}`;
@@ -173,6 +180,8 @@ for (const defaults of [false, true]) for (const headerPresent of [false, true])
       : kind === "main-pool" ? `Bearer ${storedMainToken}` : `Bearer ${callerToken}`);
     expect(wire.headers.get("chatgpt-account-id")).toBe(kind === "pool" ? "canonical-sidecar-a"
       : kind === "main-pool" ? "stored-main-account" : "caller-account");
+    if (surface === "generations" || surface === "edits")
+      expect(wire.headers.get("x-openai-account-routing-override")).toBe(kind === "main" ? "workspace" : null);
     expect(wire.redirect).toBe("manual");
   });
 }
@@ -218,3 +227,188 @@ for (const surface of surfaces) test(`${surface} late identity failure returns 5
     if (originalSecret) writeFileSync(home.path("codex-installation-secret"), originalSecret);
   }
 });
+
+
+for (const kind of ["pool", "main-pool"] as const) test(`memory relay ${kind} does not send the caller routing override`, async () => {
+  const selected = config(kind, true);
+  selected.providers.openai!.headers!["X-Openai-Account-Routing-Override"] = "configured";
+  resetCodexRoutingForManualSelection(selected.activeCodexAccountId!);
+  const headers = new Headers({ authorization: `Bearer ${callerToken}`, "content-type": "application/json", "x-openai-account-routing-override": "workspace" });
+  if (kind === "main-pool") headers.delete("authorization");
+  const req = new Request("http://localhost/v1/memories/trace_summarize", { method: "POST", headers, body: "{}" });
+  const response = await handleMemories(req, selected, { model: "", provider: "" }, undefined,
+    kind === "main-pool" ? { kind: "environment", source: "bearer", contextPrincipalId: "fixture" } : undefined);
+  await response.text();
+  expect(response.status).toBe(200);
+  expect(sent).toHaveLength(1);
+  expect(sent[0]!.headers.has("x-openai-account-routing-override")).toBe(false);
+  expect(sent[0]!.headers.get("authorization")).toBe(kind === "pool" ? "Bearer sidecar-a-fixture-token" : `Bearer ${storedMainToken}`);
+});
+
+test("late main-pool search rejection cannot quarantine a replacement login", async () => {
+  const cfg = config("main-pool", false);
+  let dispatches = 0;
+  globalThis.fetch = (async () => {
+    dispatches++;
+    observeMainQuotaCredential("replacement-fixture-token", "stored-main-account");
+    return Response.json({ error: "expired" }, { status: 401 });
+  }) as typeof fetch;
+  const req = new Request("http://localhost/v1/alpha/search", {
+    method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+  });
+  const result = await handleSearch(req, cfg, { model: "gpt-5", provider: "openai" });
+  expect(dispatches).toBe(1);
+  expect(result.status).toBe(401);
+  expect(isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)).toBe(false);
+});
+
+test("main search rejection still records after an unrelated pool credential update", async () => {
+  globalThis.fetch = (async () => {
+    saveCodexAccountCredential("sidecar-b", {
+      accessToken: "rotated-pool-token", refreshToken: "fixture-refresh",
+      expiresAt: Date.now() + 3_600_000, chatgptAccountId: "canonical-sidecar-b",
+    });
+    return Response.json({ error: "expired" }, { status: 401 });
+  }) as typeof fetch;
+  await call("search", config("main-pool", false), false, false, 401);
+  expect(isAccountNeedsReauth(MAIN_CODEX_ACCOUNT_ID)).toBe(true);
+});
+
+test("main search honors a named limit across a committed same-login refresh", async () => {
+  globalThis.fetch = (async () => {
+    noteCommittedMainRefresh(storedMainToken, "stored-main-account", "refreshed-token", "stored-main-account");
+    return Response.json({ error: { type: "usage_limit_reached" } }, { status: 429 });
+  }) as typeof fetch;
+  await call("search", config("main-pool", false), false, false, 429);
+  expect(getCodexUpstreamHealth(MAIN_CODEX_ACCOUNT_ID)?.cooldownUntil ?? 0).toBeGreaterThan(Date.now());
+});
+
+test.each(["generations", "live-json"] as const)("%s retains its status-only quota handling across token refresh", async surface => {
+  globalThis.fetch = (async () => {
+    noteCommittedMainRefresh(storedMainToken, "stored-main-account", "refreshed-token", "stored-main-account");
+    return Response.json({ error: "rate limited" }, { status: 429 });
+  }) as typeof fetch;
+  await call(surface, config("main-pool", false), false, false, 429);
+  expect(getCodexUpstreamHealth(MAIN_CODEX_ACCOUNT_ID)?.cooldownUntil ?? 0).toBeGreaterThan(Date.now());
+});
+
+test("late main search quota refusal cannot cool down a replacement login", async () => {
+  globalThis.fetch = (async () => {
+    observeMainQuotaCredential("replacement-fixture-token", "stored-main-account");
+    return Response.json({ error: { type: "usage_limit_reached" } }, { status: 429 });
+  }) as typeof fetch;
+  await call("search", config("main-pool", false), false, false, 429);
+  expect(getCodexUpstreamHealth(MAIN_CODEX_ACCOUNT_ID)?.cooldownUntil ?? 0).toBe(0);
+});
+
+test("late pool search quota refusal cannot cool down a reauthenticated account", async () => {
+  const cfg = config("pool", false);
+  globalThis.fetch = (async () => {
+    saveCodexAccountCredential("sidecar-a", {
+      accessToken: "reauthenticated-pool-token", refreshToken: "fixture-refresh",
+      expiresAt: Date.now() + 3_600_000, chatgptAccountId: "canonical-sidecar-a",
+    });
+    return Response.json({ error: { type: "usage_limit_reached" } }, { status: 429 });
+  }) as typeof fetch;
+  const req = new Request("http://localhost/v1/alpha/search", {
+    method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+  });
+  const result = await handleSearch(req, cfg, { model: "gpt-5", provider: "openai" });
+  expect(result.status).toBe(429);
+  expect(getCodexUpstreamHealth("sidecar-a")?.cooldownUntil ?? 0).toBe(0);
+});
+
+for (const kind of ["pool", "main-pool"] as const) {
+  test.each(["refresh", "default cooldown", "new cooldown", "replacement"])(
+    `${kind} search quota trial settles only its own cooldown after %s`, async event => {
+      const id = kind === "pool" ? "sidecar-a" : MAIN_CODEX_ACCOUNT_ID;
+      const cfg = config(kind, false);
+      cfg.codexAccounts = cfg.codexAccounts?.filter(row => row.id === id);
+      if (kind === "pool") cfg.codexPool = { ...cfg.codexPool, poolOnly: true };
+      const resetAt = Date.now() + 3_600_000;
+      recordCodexUpstreamOutcome(cfg, id, 429, { now: Date.now() - CODEX_QUOTA_PROBE_INTERVAL_MS - 1_000, resetAt });
+      if (event === "default cooldown") {
+        const priorProbe = Date.now() - CODEX_QUOTA_PROBE_INTERVAL_MS - 500;
+        recordCodexUpstreamOutcome(cfg, id, 429, { now: priorProbe - CODEX_QUOTA_PROBE_INTERVAL_MS - 1, resetAt });
+        const lease = tryAcquireCodexQuotaProbeLease(id, priorProbe);
+        expect(lease).toBeTruthy();
+        releaseCodexQuotaProbeLease(id, lease!, priorProbe);
+        recordCodexUpstreamOutcome(cfg, id, 429);
+        expect(getCodexUpstreamHealth(id)?.cooldownSource).toBe("default");
+      }
+      let sawLease = false;
+      globalThis.fetch = (async () => {
+        sawLease = !!getCodexUpstreamHealth(id)?.probeLeaseId;
+        if (kind === "pool") {
+          const record = readCodexAccountRecord(id)!;
+          const next = { ...record.credential!, accessToken: "rotated-" + event };
+          if (event === "replacement") saveCodexAccountCredential(id, next);
+          else expect(saveCodexAccountCredentialIfGeneration(id, record.generation, next)).toBe(true);
+        } else if (event === "replacement") {
+          observeMainQuotaCredential("new-login", "stored-main-account");
+        } else {
+          noteCommittedMainRefresh(storedMainToken, "stored-main-account", "refreshed-token", "stored-main-account");
+        }
+        if (event === "new cooldown") recordCodexUpstreamOutcome(cfg, id, 429, { resetAt: resetAt + 60_000 });
+        return Response.json({ ok: true });
+      }) as typeof fetch;
+      const request = new Request("http://localhost/v1/alpha/search", {
+        method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+      });
+      expect((await handleSearch(request, cfg, { model: "", provider: "" })).status).toBe(200);
+      expect(sawLease).toBe(true);
+      expect(!!getCodexUpstreamHealth(id)?.cooldownUntil).toBe(event === "replacement" || event === "new cooldown");
+      expect(getCodexUpstreamHealth(id)?.probeLeaseId).toBeUndefined();
+      if (event === "refresh" || event === "default cooldown") {
+        // The recovered refusal must not keep the account looking quota-refused to affinity checks.
+        expect(getCodexUpstreamHealth(id)?.lastFailureStatus).toBeUndefined();
+        expect(hasUnrecoveredCodexQuotaRefusal(id)).toBe(false);
+      }
+    },
+  );
+}
+
+test("successful stored search settles the selected transient recovery trial", async () => {
+  clearPoolRecoveryState();
+  const resolve = authContextModule.resolveCodexAuthContext;
+  const hook = spyOn(authContextModule, "resolveCodexAuthContext").mockImplementation(async (...args) => {
+    const ctx = await resolve(...args);
+    if (ctx.kind !== "pool") throw new Error("expected a stored Pool account");
+    const lease = tryAcquireTransientProbe(ctx.accountId, Date.now());
+    if (!lease) throw new Error("expected a recovery trial");
+    return { ...ctx, transientProbe: { lease, affinityGeneration: ctx.generation } };
+  });
+  try {
+    const req = new Request("http://localhost/v1/alpha/search", {
+      method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+    });
+    expect((await handleSearch(req, config("pool", false), { model: "", provider: "" })).status).toBe(200);
+    expect(transientProbeDiagnostics("sidecar-a")).toMatchObject({ held: false, lastOutcome: "recovered" });
+  } finally {
+    hook.mockRestore();
+    clearPoolRecoveryState();
+  }
+});
+
+for (const rotate of [false, true]) {
+  test(`late search preserves a reselected one-shot, credential rotated=${rotate}`, async () => {
+    const cfg = config("pool", false);
+    const search = () => handleSearch(new Request("http://localhost/v1/alpha/search", {
+      method: "POST", body: JSON.stringify({ model: "gpt-5", query: "test" }),
+    }), cfg, { model: "", provider: "" });
+    resetCodexRoutingForManualSelection("sidecar-a");
+    globalThis.fetch = (async () => {
+      if (rotate) saveCodexAccountCredential("sidecar-a", {
+        accessToken: "new-fixture", refreshToken: "fixture", expiresAt: Date.now() + 3_600_000,
+        chatgptAccountId: "canonical-sidecar-a",
+      });
+      resetCodexRoutingForManualSelection("sidecar-a");
+      return Response.json({ ok: true });
+    }) as typeof fetch;
+    expect((await search()).status).toBe(200);
+    expect(unspentManualPreference(POOL_KEY_CODEX)).toBe("sidecar-a");
+    globalThis.fetch = (async () => Response.json({ ok: true })) as typeof fetch;
+    expect((await search()).status).toBe(200);
+    expect(unspentManualPreference(POOL_KEY_CODEX)).toBeUndefined();
+  });
+}

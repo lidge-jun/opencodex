@@ -12,7 +12,7 @@ kontrol eder.
 | Alan | Tip | Varsayılan | Anlamı |
 | --- | --- | --- | --- |
 | `multiAgentMode?` | `"v1" \| "default" \| "v2" \| "v2-plaintext"` | `"default"` | `v1` her katalog modelini v1 olarak damgalar; `v2` her modeli v2 olarak damgalar. `default` yukarı akış sabitlemelerini geri yükler (Sol/Terra v2, Luna v1) ve aksi takdirde yerel `multi_agent_v2` bayrağını takip eder. Katalog sabitlemeleri yeni oturumlara uygulanır. `v2-plaintext` genel zorlamayı kapalı tutarak V2 seçer ve uygun görevleri düz metin iletir; derleme mevcut V2 oturumlarının sonraki uygun isteklerini de etkiler. Giriş için `--acknowledge-plaintext-agent-messages` gerekir. |
-| `subagentModels?` | `string[]` | `gpt-6.2-astra`, `gpt-6.2-sol`, `gpt-6-luna` | Alt ajan seçicisinde öne çıkan en fazla beş yalın yerel, hesap nitelikli `<selector>/<native-openai-model>` veya yönlendirilen `provider/model` kimliği. Kontrol paneli yeni seçimler için yalın yerel ve yönlendirilen kimlikleri sunar. Kaydederken, geçerli katalogda bulunmayanlar dahil, önceden yapılandırılmış tam hesap nitelikli kimlikleri korur. Yeni bir tam hesap nitelikli kimlik eklemek için `ocx agent subagents set` kullanın veya yapılandırmayı düzenleyin. [Tek seferlik Astra yükseltmesinden](/reference/configuration/agents/#astra-roster-upgrade) sonra açıkça boş bırakılan liste korunur. |
+| `subagentModels?` | `string[]` | `gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6-luna` | Alt ajan seçicisinde öne çıkan en fazla beş yalın yerel, hesap nitelikli `<selector>/<native-openai-model>` veya yönlendirilen `provider/model` kimliği. Kontrol paneli yeni seçimler için yalın yerel ve yönlendirilen kimlikleri sunar. Kaydederken, geçerli katalogda bulunmayanlar dahil, önceden yapılandırılmış tam hesap nitelikli kimlikleri korur. Yeni bir tam hesap nitelikli kimlik eklemek için `ocx agent subagents set` kullanın veya yapılandırmayı düzenleyin. [Tek seferlik Astra yükseltmesinden](/reference/configuration/agents/#astra-roster-upgrade) sonra açıkça boş bırakılan liste korunur. |
 | `injectionModel?` | `string` | — | Proxy kaynaklı v2 yetkilendirme rehberliğinde kullanılan tercih edilen yerel veya yönlendirilen alt ajan modeli. |
 | `injectionEffort?` | `string` | — | Yalnızca `injectionModel` ile anlamlı olan tercih edilen çaba (`low` ile `ultra` arası). |
 | `injectionPrompt?` | `string` | — | Yerleşik v2 rehberlik gövdesinin yerini alır. `{{model}}`, `{{effort}}`, `{{roster}}` ve `{{fallback}}` destekler. Yapılandırılmış bir `injectionModel`, özel istemi oluşturmak için yeterlidir. |
@@ -160,8 +160,14 @@ gerekir. Mod bağımsız boole değerini değiştirmez; moddan çıkınca öncek
 Derleyici mevcut V2 oturumları dahil sonraki uygun isteklerde geçerli ayarı izler.
 Çağıran Responses protokolünü kullanmalı ve son hedef kurallı ChatGPT Codex iletimi
 olmalıdır: `adapter: "openai-responses"`, `authMode: "forward"` ve tam olarak
-`https://chatgpt.com/backend-api/codex`. API anahtarlı OpenAI sağlayıcıları, özel
-uyumlu ağ geçitleri, diğer sağlayıcılara rotalar ve Responses dışı çağıranlar hariçtir.
+`https://chatgpt.com/backend-api/codex`. Varsayılan koşul budur. Resmî OpenAI API üzerinde
+çalışan bir alt ajanın ürettiği **yeni** V2 mesajlarını denemek için proxy sürecinde
+`OPENCODEX_EXPERIMENTAL_API_V2_PLAINTEXT=1` değerini de ayarlayın; mevcut düz metin ayarı da gönderen
+model için etkin olmalıdır. Bu anahtar yalnızca `https://api.openai.com/v1/responses`
+adresine gönderen, anahtarla kimlik doğrulayan bir `openai-responses` bağdaştırıcısı ekler.
+Alt ajan yanıtları alıcı sağlayıcı tarafından okunabilir ve geçmişte tutulabilir. Özel ağ
+geçitleri, diğer sağlayıcılara rotalar ve Responses dışı çağıranlar hariç kalır; iki ayar da
+eski mesajları çözmez.
 Mevcut şifreli metin çözülmez, kayıtlı geçmiş yeniden yazılmaz ve devre dışı bırakma
 geçmişte, sağlayıcı isteklerinde veya yerel yanıt/hata ayıklama durumunda tutulmuş
 kopyaları silmez. [Alt ajan yüzeyleri](/tr/guides/sub-agent-surface/) ve

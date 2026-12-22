@@ -102,13 +102,13 @@ resume <provider> <id|alias|main>  將暫停的帳號放回自動選擇。
 pause-exhausted <provider>  暫停所有配額已用盡的帳號。
 clear-cooldown <openai|anthropic> <id|alias|main>  清除上游失敗後設定的冷卻。
 reset-affinity <anthropic|anthropic2> [--json]  確認所有工作階段綁定均已清除，即使沒有帳號也適用；帳號選擇與暫停狀態保持不變。請在 Home 執行；Remote Link Child 只會指出 Home，不會傳送請求。
-strategy <provider> [<quota|round-robin|fill-first|reset-first>]  帳號池放置策略；省略取值即讀取目前值。
+strategy <provider> [<quota|round-robin|fill-first|reset-first|preserve-long-quota>]  帳號池放置策略；省略取值即讀取目前值。
 sticky <provider> [<1-100>]  已綁定執行緒在同一帳號上保留的請求數；省略取值即讀取目前值。
 remove <provider> <id|alias|main> --yes  在存在檢查後移除已儲存的帳號或金鑰。
 add-key <provider> [--label <label>]  僅從 piped stdin 讀取並新增金鑰。
 login/reauth/code/cancel  從無頭 shell 執行瀏覽器或手動 code 認證。
-reset-credits <id|main> [--consume --yes]  檢查或消耗 Codex reset credits。
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  檢查或兌換 Grok reset coupons。
+reset-credits <id|main> [--confirm-account] [--json]  查看 Codex 重設額度。
+grok-reset-coupons [<id>] [--json]  查看 Grok 重設券。
 import <provider> --format <format> (--file <path>|--stdin)  從指定的外部格式匯入憑證。
 import-orca --source <dir> --registry <file> [--apply]  預覽或套用來自 Orca 管理的 Codex home 的匯入。
 main <doctor|list|register|add|reauth|switch|recover>  管理帳號池稱為 'main' 的 Codex App 登入。
@@ -250,29 +250,26 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json` 回傳 `{ ok: true, id: string | null, label?: string }` 且永不包含金鑰。
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-檢查帳號的 Codex reset credits。消耗 credit 是破壞性的，需要同時提供 `--consume` 與 `--yes`。
+查看 Codex 重設額度。 使用管理員權杖即可查詢。為相容舊版而保留的 `--consume --yes` 選項不能用於兌換。
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-檢查或兌換 xAI / Grok 帳號剩餘的 reset coupons。
+若要使用額度，請在 OCX 儀表板中開啟該帳號的 **Reset Credits**。
 
-未加上 `--consume` 呼叫時，回傳可用的 coupon token 與其有效期間：
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
+
+查看 Grok 重設券。 使用管理員權杖即可查詢。為相容舊版而保留的 `--consume --yes` 選項不能用於兌換。
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-兌換 reset coupon 會改變計費狀態，並永久消耗一個 coupon token。`--consume` 嚴格要求同時提供 `--yes`：
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-傳入 `--operation-id <uuid>`（必須是有效的 UUIDv4）可保證結算具備冪等性。當網路中斷或命令重試時，相同的 operation id 會重播已持久化的結果，而不會再消耗一個 coupon。
+若要兌換票券，請在 OCX 儀表板的 **Providers > xAI Grok > Accounts** 中選取該帳號的票券徽章。
 
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
@@ -389,3 +386,6 @@ ocx models remove deepseek/deepseek-v4 --yes
 帶斜線的模型選擇器為路由（`anthropic/claude-opus-5`）；裸 id 被視為原生 OpenAI 模型，因此 `--native` 僅在需要對一個否則看起來是路由的 id 強制該判讀時才需要。
 
 `--modalities` 僅接受 `text`、`image` 與 `audio`。Codex 將該欄位解析為封閉列舉，並拒絕包含任何其他值的整個目錄，因此 `add`、`edit` 與管理 API 都會拒絕錯誤值，而非儲存目錄寫入器稍後必須剝除的內容（#759）。
+
+
+主要帳戶保護的短期與長期視窗各自預設閾值為 98%，必須是 80–100 的整數，且 `short <= long`。每個視窗各自觸發封鎖。已知重設時間過後，該視窗解除封鎖並要求重新讀取用量；重設時間未知時，已觀察到的封鎖會持續至取得新證據。`__main__` 的 `use-remaining` 與獲准在限制後使用且可消費的額度會繞過鎖定。主要帳戶卡片可暫時解除單一視窗的鎖定以使用至 100%；也可使用 `PUT /api/settings` 的 `codexMainAccountHardLockUnlock` 或 `codexMainAccountHardLockResume`，或 `ocx system settings --main-account-hard-lock-unlock short` / `--main-account-hard-lock-resume short`（值為 `short`、`long`、`both`，須單獨送出）。閾值可在卡片或以 `--main-account-hard-lock-short N`、`--main-account-hard-lock-long N` 修改。暫時解除在該視窗重設、主要登入變更、觀察到不同重設時間或 OpenCodex 重新啟動時結束；重設時間未知時最長為一個視窗。達到 100% 時，Codex Desktop 會停用所有模型的傳送按鈕。無效設定會顯示於啟動診斷與 `mainAccountHardLock.configIssues`。

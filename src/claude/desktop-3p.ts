@@ -16,8 +16,9 @@ import { join } from "node:path";
 import { atomicWriteFile, readConfigDiagnostics, withConfigMutationLockSync } from "../config";
 import { atomicWriteFileNoFollow, atomicWriteFileStreamed } from "../config/atomic-write";
 import { claudeDesktopIntegrationEnabled } from "../codex/desired-state";
-import type { OcxClaudeDesktopProfile } from "../types";
+import type { OcxClaudeDesktopProfile, OcxConfig } from "../types";
 import {
+  desktopProfileWireAlias,
   reconcileDesktopProfile,
   renderDesktopProfile,
   validDateAlias,
@@ -25,8 +26,9 @@ import {
   type DesktopProfileModel,
 } from "./desktop-profile";
 import { nativeOpenAiContextWindow, type NativeContextLimitsInput } from "../codex/catalog";
+import { configuredRoutedModelLabel } from "../codex/catalog/model-hints";
 import { localAdmissionToken, localInferenceDestination } from "../lib/local-destinations";
-import { assertDesktop3pModelsValid } from "./desktop-3p-guard";
+import { assertDesktop3pModelsValid, isDesktop3pLabelValid } from "./desktop-3p-guard";
 import { filterDesktopModelsByVisibility, readDesktopModelVisibility, type DesktopModelVisibility } from "./desktop-model-visibility";
 import { claudeSurfaceSupportsOneMillion, ONE_MILLION } from "./long-context";
 
@@ -166,11 +168,21 @@ export function displayModelId(modelId: string): string {
     .join(" ");
 }
 
+function desktop3pModelLabel(
+  provider: string,
+  id: string,
+  labelFor?: (provider: string, id: string) => string | undefined,
+): string {
+  const configured = provider === "native" ? undefined : labelFor?.(provider, id)?.trim();
+  return configured && isDesktop3pLabelValid(configured) ? configured : `${displayModelId(id)} (${provider})`;
+}
+
 function collectDesktop3pModels(
   nativeSlugs: string[],
   routedModels: Array<Desktop3pRoutedModel>,
   profile?: OcxClaudeDesktopProfile,
   nativeContextCap?: NativeContextLimitsInput,
+  labelFor?: (provider: string, id: string) => string | undefined,
 ) {
   const registry = new Map<string, string>();
   const aliasesByRoute = new Map<string, string>();
@@ -194,7 +206,7 @@ function collectDesktop3pModels(
   if (profile) {
     const profileModels = candidates.map(({ provider, id, contextWindow }) => ({
       route: `${provider}/${id}`,
-      label: `${displayModelId(id)} (${provider})`,
+      label: desktop3pModelLabel(provider, id, labelFor),
       ...(typeof contextWindow === "number" ? { contextWindow } : {}),
     } satisfies DesktopProfileModel));
     const reconciled = reconcileDesktopProfile(profile, profileModels);
@@ -268,7 +280,7 @@ function collectDesktop3pModels(
       if (emittedNames.has(alias)) continue;
       models.push({
         name: alias,
-        labelOverride: `${displayModelId(id)} (${provider})`,
+        labelOverride: desktop3pModelLabel(provider, id, labelFor),
         anthropicFamilyTier: "opus",
         ...supports1m,
         ...(supports1m.supports1m ? { prefer1m: true as const } : {}),
@@ -298,7 +310,7 @@ function collectDesktop3pModels(
     }
     models.push({
       name: alias,
-      labelOverride: `${displayModelId(id)} (${provider})`,
+      labelOverride: desktop3pModelLabel(provider, id, labelFor),
       anthropicFamilyTier: "opus",
       ...supports1m,
       ...(supports1m.supports1m ? { prefer1m: true as const } : {}),
@@ -341,6 +353,8 @@ export interface Desktop3pModelOptions {
    * route so a running session holding a just-hidden alias still routes.
    */
   visibility?: DesktopModelVisibility;
+  /** Optional operator label lookup for routed rows; invalid labels fall back per row. */
+  labelFor?: (provider: string, id: string) => string | undefined;
 }
 
 export function generateDesktop3pModels(
@@ -350,7 +364,7 @@ export function generateDesktop3pModels(
   nativeContextCap?: NativeContextLimitsInput,
   options: Desktop3pModelOptions = {},
 ): Desktop3pModelEntry[] {
-  const collected = collectDesktop3pModels(nativeSlugs, routedModels, profile, nativeContextCap);
+  const collected = collectDesktop3pModels(nativeSlugs, routedModels, profile, nativeContextCap, options.labelFor);
   installDesktop3pRegistry(collected);
   const { models: all, routes } = collected;
   let models = filterDesktopModelsByVisibility(all, routes, options.visibility);
@@ -366,9 +380,47 @@ export function generateDesktop3pModels(
 /** The Desktop model options a config asks for (one place, so writer and export agree). */
 export function desktop3pModelOptions(
   claudeCode: { contextAccounting?: string; desktopModelVisibility?: unknown } | undefined,
+  labelConfig?: Pick<OcxConfig, "providers" | "customModels">,
 ): Desktop3pModelOptions {
   const visibility = readDesktopModelVisibility(claudeCode);
-  return { preferOneMillion: claudeCode?.contextAccounting !== "200k", ...(visibility ? { visibility } : {}) };
+  const labelFor = labelConfig ? (p: string, id: string) => configuredRoutedModelLabel(labelConfig, p, id, isDesktop3pLabelValid) : undefined;
+  return { preferOneMillion: claudeCode?.contextAccounting !== "200k", ...(visibility ? { visibility } : {}), ...(labelFor ? { labelFor } : {}) };
+}
+
+/** True when an applied Desktop gateway row carries an outdated label for its route. */
+export function desktopAppliedLabelsStale(
+  config: Pick<OcxConfig, "providers" | "customModels" | "claudeCode">,
+  appliedModels: ReadonlyArray<{ name: string; label: string }> | null,
+): boolean {
+  if (!appliedModels?.length) return false;
+  const assignedByName = new Map<string, string>();
+  for (const [route, a] of Object.entries(config.claudeCode?.desktopProfile?.assignments ?? {})) {
+    if (!a?.alias || route.indexOf("/") <= 0) continue;
+    const wire = route.startsWith("anthropic/claude-") ? a.alias : desktopProfileWireAlias(a.alias);
+    if (!assignedByName.has(wire) || route.startsWith("anthropic/claude-")) assignedByName.set(wire, route);
+  }
+  const hashByName = new Map<string, string>();
+  for (const [p, prov] of Object.entries(config.providers)) {
+    if (p === "native" || !prov) continue;
+    for (const id of [...(prov.models ?? []), ...(prov.selectedModels ?? []), ...Object.keys(prov.modelDisplayNames ?? {})]) {
+      if (!id) continue;
+      const alias = desktop3pAlias(p, id);
+      if (!hashByName.has(alias) || alias === id) hashByName.set(alias, `${p}/${id}`);
+    }
+  }
+  for (const cm of config.customModels ?? []) {
+    if (!cm.provider || cm.provider === "native" || !cm.modelId) continue;
+    const alias = desktop3pAlias(cm.provider, cm.modelId);
+    if (!hashByName.has(alias) || alias === cm.modelId) hashByName.set(alias, `${cm.provider}/${cm.modelId}`);
+  }
+  const labelFor = (p: string, id: string) => configuredRoutedModelLabel(config, p, id, isDesktop3pLabelValid);
+  return appliedModels.some(row => {
+    const route = assignedByName.get(row.name) ?? resolveDesktop3pAlias(row.name)
+      ?? (desktop3pRealAnthropicIds.has(row.name) ? `anthropic/${row.name}` : null) ?? hashByName.get(row.name);
+    const slash = route ? route.indexOf("/") : -1;
+    return slash > 0 && !route!.startsWith("native/")
+      && desktop3pModelLabel(route!.slice(0, slash), route!.slice(slash + 1), labelFor) !== row.label;
+  });
 }
 
 /** Resolve an alias using the most recently generated Desktop model registry. */
@@ -791,7 +843,7 @@ export function writeDesktop3pConfig(
       }
       return writeDesktop3pConfigWithGenerator(() => (
         generateDesktop3pConfig(destination.origin, nativeSlugs, routedModels, gatewayKey, mode, profile, nativeContextCap,
-          desktop3pModelOptions(latest.config.claudeCode))
+          desktop3pModelOptions(latest.config.claudeCode, latest.config))
       ), requiredId && refreshOnly ? { requiredId, expectedFingerprint: refreshOnly.appliedFingerprint, admit: refreshOnly.admit } : undefined);
     });
     if (lifecycleHeld) { assertClientLifecycleHeld(lifecycleHeld); return write(); }

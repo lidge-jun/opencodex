@@ -8,7 +8,7 @@ import {
   JEV_MAX_CANDIDATE_FIELD_CHARS,
 } from "./types";
 
-import { isDecisionsEndpoint } from "./jev-decision-contract";
+import { isDecisionsEndpoint, isJevCostTier, type JevCostTier } from "./jev-decision-contract";
 import {
   exchangeJevDecision,
   JEV_PROVIDER_ID,
@@ -60,6 +60,9 @@ const KNOWN_MODEL_PROFILES: Record<string, string> = {
   "gpt-5.6-sol": "Higher-capacity GPT-5.6 model for complex professional work.",
   "gpt-6-astra": "Most capable model, intended for the hardest end-to-end reasoning work.",
 };
+const UNSPECIFIED_MODEL_PROFILE = "Configured target with capability unspecified by JEV; judge it only from the supplied request evidence.";
+/** Guidance accompanying operator cost tiers only when a candidate declares one. */
+export const JEV_COST_INSTRUCTION = "Relative cost tiers are operator-assigned low, medium, or high labels for resource cost. Prefer lower tiers only among options you judge adequate.";
 
 const EFFORT_PROFILES: Record<OcxComboDefaultEffort, string> = {
   low: "A small reasoning budget.",
@@ -82,9 +85,11 @@ export interface JevCandidate {
   reasoningEfforts: readonly OcxComboDefaultEffort[];
   /** Optional operator note sent as decision evidence for this target only. */
   modelProfile?: string;
+  /** Optional operator-assigned relative resource-cost tier. */
+  costTier?: JevCostTier;
   quota?: JevQuotaSignal;
   /** Internal native identity from ordinary routing; never replaces the configured allowlist. */
-  quotaIdentity?: { provider: string; model: string } | null;
+  quotaIdentity?: { provider: string; model: string; codexAccountId?: string } | null;
 }
 
 /**
@@ -130,10 +135,14 @@ export interface ResolveJevDecisionOptions {
   decisionProvider?: string;
   decisionQuotaSignals?: boolean;
   decisionQuotaTiers?: JevQuotaTiers;
+  /** Opt-in: use operator modelProfile notes as trusted model profiles when no built-in profile applies. */
+  decisionTrustModelProfiles?: boolean;
   /** Request-local authorization of the concrete decision destination, before credential access. */
   isDestinationAllowed?: (providerName: string, modelId: string) => boolean;
   /** Decision deadline; values outside 1000..120000 ms keep the four-second default. */
   timeoutMs?: number;
+  /** Heuristic input-token count forwarded only to self-hosted System One endpoints. */
+  estimatedInputTokens?: number;
   signal?: AbortSignal;
   post?: typeof providerOutboundPost;
   now?: () => number;
@@ -147,6 +156,7 @@ interface JevRouteOption {
     provider: string;
     model: string;
     reasoning_effort: OcxComboDefaultEffort | null;
+    cost_tier?: JevCostTier;
   };
 }
 
@@ -385,8 +395,19 @@ function hasImageContent(item: Record<string, unknown>): boolean {
   return item.content.some(part => isRecord(part) && (part.type === "input_image" || part.type === "image_url"));
 }
 
+export interface BuildJevStateOptions {
+  /** Include `signals.estimated_tokens` only for self-hosted System One endpoints. */
+  includeEstimatedTokens?: boolean;
+  /** Positive finite integer input-token estimate. */
+  estimatedInputTokens?: number;
+}
+
 /** Extract bounded task/assistant/tool evidence, omit protected envelopes, and attach configured target notes. */
-export function buildJevState(body: unknown, candidates: readonly JevCandidate[] = []): Record<string, unknown> {
+export function buildJevState(
+  body: unknown,
+  candidates: readonly JevCandidate[] = [],
+  options: BuildJevStateOptions = {},
+): Record<string, unknown> {
   const input = isRecord(body) ? body.input : undefined;
   let task = "";
   let previousAssistant = "";
@@ -438,9 +459,20 @@ export function buildJevState(body: unknown, candidates: readonly JevCandidate[]
     if (note) operatorNotes[candidate.key] = note;
   }
 
+  const estimatedTokens = options.includeEstimatedTokens === true
+    && typeof options.estimatedInputTokens === "number"
+    && Number.isSafeInteger(options.estimatedInputTokens)
+    && options.estimatedInputTokens > 0
+    ? options.estimatedInputTokens
+    : undefined;
+
   return {
     task,
-    signals: { has_image: hasImage, tool_history: toolHistory },
+    signals: {
+      has_image: hasImage,
+      tool_history: toolHistory,
+      ...(estimatedTokens !== undefined ? { estimated_tokens: estimatedTokens } : {}),
+    },
     step,
     ...(previousAssistant ? { previous_assistant: previousAssistant.slice(-ASSISTANT_TAIL_CHARS) } : {}),
     ...(Object.keys(operatorNotes).length ? { operator_notes: operatorNotes } : {}),
@@ -472,6 +504,7 @@ function candidateOptions(candidates: readonly JevCandidate[]): Map<string, JevR
           provider: candidate.provider,
           model: candidate.model,
           reasoning_effort: effort,
+          ...(isJevCostTier(candidate.costTier) ? { cost_tier: candidate.costTier } : {}),
         },
       });
     }
@@ -485,21 +518,48 @@ export function candidatesFitRequestBounds(candidates: readonly JevCandidate[]):
   return candidates.every(candidate => [candidate.key, candidate.provider, candidate.model]
     .every(value => value.length > 0 && value.length <= JEV_MAX_CANDIDATE_FIELD_CHARS)
     && (candidate.modelProfile === undefined
-      || (typeof candidate.modelProfile === "string" && candidate.modelProfile.length <= JEV_MAX_CANDIDATE_FIELD_CHARS)));
+      || (typeof candidate.modelProfile === "string" && candidate.modelProfile.length <= JEV_MAX_CANDIDATE_FIELD_CHARS))
+    && (candidate.costTier === undefined || isJevCostTier(candidate.costTier)));
 }
 
-function modelProfile(candidate: JevCandidate): string {
-  const model = candidate.model.toLowerCase().split("/").at(-1) ?? "";
-  return KNOWN_MODEL_PROFILES[model]
-    ?? "Configured target with capability unspecified by JEV; judge it only from the supplied request evidence.";
+function modelNameForProfile(candidate: JevCandidate): string {
+  return candidate.model.toLowerCase().split("/").at(-1) ?? "";
 }
 
-/** Describe one allowlisted target and effort option for a decision backend, including the optional advisory quota clause. */
+/** Built-in profile or, only when opted in, the operator note for a target without one. */
+export function jevResolvedModelProfile(
+  candidate: JevCandidate,
+  options: { decisionTrustModelProfiles?: boolean } = {},
+): string | undefined {
+  const model = modelNameForProfile(candidate);
+  if (Object.hasOwn(KNOWN_MODEL_PROFILES, model)) return KNOWN_MODEL_PROFILES[model];
+  const note = options.decisionTrustModelProfiles === true ? candidate.modelProfile?.trim() : "";
+  return note || undefined;
+}
+
+/** `instructions.model_profiles` entries; built-in profiles stay authoritative over operator notes. */
+export function jevModelProfiles(
+  candidates: readonly JevCandidate[],
+  options: { decisionTrustModelProfiles?: boolean } = {},
+): Record<string, string> {
+  const profiles: Record<string, string> = {};
+  for (const candidate of candidates) {
+    profiles[candidate.key] = jevResolvedModelProfile(candidate, options) ?? UNSPECIFIED_MODEL_PROFILE;
+  }
+  return profiles;
+}
+
+/** Short natural-language relative cost clause appended to an option description. */
+export function jevCostClause(tier: JevCostTier): string {
+  return ` Relative cost tier: ${tier} (prefer lower tiers among adequate options).`;
+}
+
+/** Describe one allowlisted target and effort option for a decision backend, including optional quota and cost clauses. */
 function criterionDescription(criterion: JevRouteOption["criterion"], quota?: JevQuotaSignal): string {
   const effort = criterion.reasoning_effort
     ? `${criterion.reasoning_effort} reasoning effort`
     : "no reasoning-effort control";
-  return `Target ${criterion.target} (provider ${criterion.provider}, model ${criterion.model}) with ${effort}.${quota ? jevQuotaClause(quota) : ""}`;
+  return `Target ${criterion.target} (provider ${criterion.provider}, model ${criterion.model}) with ${effort}.${quota ? jevQuotaClause(quota) : ""}${criterion.cost_tier ? jevCostClause(criterion.cost_tier) : ""}`;
 }
 
 /** One allowlisted target/effort option, shared by every decision backend. */
@@ -529,7 +589,7 @@ export function jevRouteOptions(candidates: readonly JevCandidate[]): JevRouteOp
  */
 export function buildJevRouteQuestion(
   candidates: readonly JevCandidate[],
-  options: { descriptiveCriteria?: boolean } = {},
+  options: { descriptiveCriteria?: boolean; decisionTrustModelProfiles?: boolean } = {},
 ): Record<string, unknown> {
   const routeOptions = candidateOptions(candidates);
   const criteria: Record<string, unknown> = {};
@@ -537,8 +597,7 @@ export function buildJevRouteQuestion(
     const quota = candidates.find(candidate => candidate.key === option.targetKey)?.quota;
     criteria[choice] = options.descriptiveCriteria ? criterionDescription(option.criterion, quota) : { ...option.criterion, ...(quota ? { quota: jevQuotaCriterion(quota) } : {}) };
   }
-  const modelProfiles: Record<string, string> = {};
-  for (const candidate of candidates) modelProfiles[candidate.key] = modelProfile(candidate);
+  const modelProfiles = jevModelProfiles(candidates, { decisionTrustModelProfiles: options.decisionTrustModelProfiles });
   return {
     route: {
       type: "choice",
@@ -551,6 +610,7 @@ export function buildJevRouteQuestion(
         effort_profiles: EFFORT_PROFILES,
         speed: "Every option uses standard speed. Fast mode is unavailable.",
         ...(candidates.some(candidate => candidate.quota) ? { quota: JEV_QUOTA_INSTRUCTION } : {}),
+        ...(candidates.some(candidate => isJevCostTier(candidate.costTier)) ? { cost: JEV_COST_INSTRUCTION } : {}),
       },
       criteria,
     },
@@ -714,11 +774,15 @@ export async function resolveJevDecision(options: ResolveJevDecisionOptions): Pr
       if (optionCount < SELF_HOSTED_MIN_OPTIONS) return "no_choices";
       if (optionCount > SELF_HOSTED_MAX_OPTIONS) return "invalid";
     }
-    const state = buildJevState(options.body, options.candidates);
+    const state = buildJevState(options.body, options.candidates, {
+      includeEstimatedTokens: endpoint.descriptiveCriteria === true && !isDecisions,
+      estimatedInputTokens: options.estimatedInputTokens,
+    });
     if (!hasJevDecisionState(state)) return "no_state";
     if (isDecisions && endpoint.url) {
       const payload = boundedJevQuotaPayload(jevQuotaCandidates(options), rows => {
         const routeOptions = candidateOptions(rows);
+        const hasCostTier = rows.some(row => isJevCostTier(row.costTier));
         return JSON.stringify({
           model: endpoint.model,
           input: formatDecisionsInput(state),
@@ -726,11 +790,15 @@ export async function resolveJevDecision(options: ResolveJevDecisionOptions): Pr
             {
               name: "route",
               type: "choice",
-              instructions: "Which target AND reasoning effort together best fit the next model call? Select sufficient capability and reasoning for a correct next step while avoiding unnecessary resource use.",
+              instructions: "Which target AND reasoning effort together best fit the next model call? Select sufficient capability and reasoning for a correct next step while avoiding unnecessary resource use."
+                + (hasCostTier ? " " + JEV_COST_INSTRUCTION : ""),
               choices: [...routeOptions.entries()].map(([choice, opt]) => {
                 const cand = rows.find(r => r.key === opt.targetKey);
                 const desc = criterionDescription(opt.criterion, cand?.quota);
-                const note = cand?.modelProfile?.trim();
+                const profile = cand && options.decisionTrustModelProfiles === true
+                  ? jevResolvedModelProfile(cand, { decisionTrustModelProfiles: true })
+                  : undefined;
+                const note = profile ?? cand?.modelProfile?.trim();
                 return {
                   value: choice,
                   description: note ? `${desc} (${note})` : desc,
@@ -745,7 +813,10 @@ export async function resolveJevDecision(options: ResolveJevDecisionOptions): Pr
     }
     const payload = boundedJevQuotaPayload(jevQuotaCandidates(options), rows => JSON.stringify({
       model: endpoint.model, state,
-      questions: buildJevRouteQuestion(rows, { descriptiveCriteria: endpoint.descriptiveCriteria }),
+      questions: buildJevRouteQuestion(rows, {
+        descriptiveCriteria: endpoint.descriptiveCriteria,
+        decisionTrustModelProfiles: options.decisionTrustModelProfiles,
+      }),
     }), REQUEST_LIMIT);
     candidates = payload.candidates;
     return { body: payload.body };

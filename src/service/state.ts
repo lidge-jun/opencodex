@@ -1,6 +1,8 @@
 import { accessSync, constants as fsConstants, existsSync, readFileSync, realpathSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { homedir } from "node:os";
 import { delimiter, dirname, join, posix, resolve, win32 } from "node:path";
+import { resolveTrustedWindowsSystemDirectory } from "../lib/windows-elevation";
+import { windowsSchedulerLauncherExtension, type WindowsLauncherExtension } from "./windows-scheduler-launcher";
 import { expandUserPath, getConfigDir } from "../config";
 import { atomicWriteFileStreamed } from "../config/atomic-write";
 import { resolveCodexHomeDir, type CodexHomeDeps } from "../codex/home";
@@ -48,17 +50,27 @@ export const serviceSourceDir = dirname(import.meta.dir);
 
 export type ServiceBackend = "scheduler" | "native";
 
-export function cliEntry(runtime: DurableBunRuntime = durableBunRuntime()): { bun: string; bunRuntimeSource: BunRuntimeSource; cli: string | null } {
+export function cliEntry(runtime: DurableBunRuntime = durableBunRuntime()): {
+  bun: string;
+  bunRuntimeSource: BunRuntimeSource;
+  cli: string | null;
+  /** The package runtime a Desktop-runtime scheduler wrapper falls back to (#8938). */
+  fallback?: { bun: string; cli: string };
+} {
   // Bake the bundled Bun (manager-owned global package directory, survives `ocx update`) rather than
   // a transient system Bun, so launchd/systemd/schtasks keep resolving even if a
   // standalone Bun is later removed. The CLI entry lives at src/cli/index.ts.
   //
   // Path and provenance come from ONE resolution so the marker can never describe a
   // different binary than the one actually baked.
+  const recorded = runtime.desktop && runtime.fallback?.source !== "standalone" ? runtime.fallback : undefined;
+  const fallbackCli = recorded ? recorded.cli ?? (isStandaloneBinary() ? undefined : join(serviceSourceDir, "cli", "index.ts")) : undefined;
+  const fallback = recorded && fallbackCli ? { bun: recorded.path, cli: fallbackCli } : undefined;
   return {
     bun: runtime.path,
     bunRuntimeSource: runtime.source,
     cli: runtime.source === "standalone" || isStandaloneBinary() ? null : join(serviceSourceDir, "cli", "index.ts"),
+    ...(fallback ? { fallback } : {}),
   };
 }
 
@@ -157,6 +169,18 @@ export function windowsServiceScriptPath(): string {
 
 export function windowsLauncherVbsPath(): string {
   return join(getConfigDir(), "opencodex-service-launcher.vbs");
+}
+
+export function windowsLauncherPaths(): [string, string] {
+  return [windowsLauncherVbsPath(), join(getConfigDir(), "opencodex-service-launcher.js")];
+}
+
+export function preferredWindowsLauncherExtension(): WindowsLauncherExtension {
+  return process.platform === "win32" ? windowsSchedulerLauncherExtension(resolveTrustedWindowsSystemDirectory()) : "vbs";
+}
+
+export function preferredWindowsLauncherPath(extension = preferredWindowsLauncherExtension()): string {
+  return windowsLauncherPaths()[extension === "js" ? 1 : 0];
 }
 
 export function windowsTaskXmlPath(): string {

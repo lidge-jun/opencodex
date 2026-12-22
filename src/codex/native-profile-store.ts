@@ -19,7 +19,7 @@ import { basename, dirname, join, resolve } from "node:path";
 import { getConfigDir } from "../config";
 import { MAX_AUTH_BYTES, readBounded, readNativeMainAuthBytes, type BoundedReadTestSeam } from "./native-main-auth-file";
 import { loadKeyringBinding } from "../lib/keyring-native";
-import { extractAccountId } from "../oauth/chatgpt";
+import { resolveNativeWorkspace } from "./native-workspace";
 import { getCodexHome, readRootTomlString } from "./paths";
 import {
   NativeProfileError,
@@ -423,11 +423,8 @@ export function parseNativeEnvelopeBytes(raw: Buffer): NativeEnvelopeSnapshot {
       || typeof tokens.access_token !== "string" || tokens.access_token.length === 0
       || typeof tokens.refresh_token !== "string" || tokens.refresh_token.length === 0
     ) throw new Error("tokens");
-    const derived = extractAccountId(tokens.id_token, tokens.access_token);
-    const explicit = typeof tokens.account_id === "string" && tokens.account_id.trim() ? tokens.account_id.trim() : null;
-    if (derived && explicit && derived !== explicit) throw new Error("identity mismatch");
-    const accountId = derived ?? explicit;
-    if (!accountId) throw new Error("identity");
+    const { accountId, consistent } = resolveNativeWorkspace(tokens);
+    if (!accountId || !consistent) throw new Error("identity mismatch");
     return {
       raw,
       text,

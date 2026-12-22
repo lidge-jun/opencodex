@@ -4,6 +4,7 @@ import type { RequestLogEntry } from "../../src/server/request-log";
 import type { AttemptTierOutcome } from "../../src/types";
 import { estimateAttemptCost, estimateComboCost, estimateRequestCost, serviceTierContext } from "../../src/usage/cost";
 import type { PersistedUsageEntry } from "../../src/usage/log";
+import { normalizedAttempts } from "../../src/usage/log";
 import { computeEntryCost } from "../../src/usage/summary";
 
 // Synthetic: 100k input of which 90k cached, 100 output. GPT-6.2 Sol Standard prices it at $0.0300.
@@ -150,5 +151,38 @@ describe("Ultrafast pricing", () => {
     expect(request.cost.total).toBeCloseTo(0.09, 10);
     // Ordinary Priority keeps its 2x premium.
     expect(attemptTotal({ ...mapped, wireValue: "priority" })?.cost.total).toBeCloseTo(0.06, 10);
+  });
+});
+
+describe("official OpenAI Flex estimates", () => {
+  const confirmed: AttemptTierOutcome = { firstPartyOpenAiFlexModel: "gpt-5.4", wireKind: "service-tier",
+    wireValue: "flex", responseServiceTier: "flex", fastOutcome: "not-requested", confirmation: "unknown" };
+  const row = { ordinal: 1, provider: "openai-apikey", model: "gpt-5.4", usageStatus: "reported" as const,
+    usage: { inputTokens: 200_000, cacheReadInputTokens: 100_000, outputTokens: 10_000 } };
+  test("use published rounded cache rates on request and attempt; require official wire and authoritative response", () => {
+    const request = (tierOutcome: AttemptTierOutcome) => estimateRequestCost({ ...row, serviceTier: { tierOutcome } });
+    const standard = estimateRequestCost(row)!.cost.total;
+    expect(request(confirmed)?.cost.total).toBeCloseTo(.213, 10);
+    expect(estimateAttemptCost({ ...row, tierOutcome: confirmed })?.cost.total).toBeCloseTo(.213, 10);
+    for (const override of [{ firstPartyOpenAiFlexModel: undefined }, { responseServiceTier: undefined },
+      { responseServiceTier: "default" }, { responseTierAuthoritative: false }]) {
+      expect(request({ ...confirmed, ...override })?.cost.total).toBe(standard);
+    }
+  });
+  test("long inputs use absolute rates, ambiguous writes remain unpriced, parent tier never discounts a sibling", () => {
+    const long = { ...row, tierOutcome: confirmed, usage: { ...row.usage, inputTokens: 300_000 } };
+    expect(estimateAttemptCost(long)?.cost.total).toBeCloseTo(.6375, 10);
+    expect(estimateAttemptCost(long)?.contextTier).toBe("long");
+    expect(estimateAttemptCost({ ...long, usage: { ...long.usage, cacheCreationInputTokens: 10 } })).toBeNull();
+    expect(estimateAttemptCost(row, undefined, { tierOutcome: confirmed })?.cost.total).toBe(estimateRequestCost(row)?.cost.total);
+  });
+  test("keep the exact wire model through persistence and give operator and credit prices precedence", () => {
+    const logged = normalizedAttempts([{ ...row, adapter: "openai-responses", status: 200, durationMs: 10, sendCount: 1, tierOutcome: confirmed }]);
+    expect(logged[0]?.tierOutcome?.firstPartyOpenAiFlexModel).toBe("gpt-5.4");
+    const cost = { input: 4, output: 4, cacheRead: 4, cacheWrite: 4 };
+    const override = [{ provider: row.provider, modelId: row.model, cost4: cost, source: "operator", verifiedAt: "2026-12-08", status: "verified" as const }];
+    expect(estimateRequestCost({ ...row, serviceTier: { tierOutcome: confirmed } }, undefined, override)?.cost.total).toBeCloseTo(.84, 10);
+    expect(estimateAttemptCost({ ...row, tierOutcome: confirmed, usage: { ...row.usage, providerCredits: 7 } },
+      undefined, undefined, undefined, new Map([[row.provider, .2]]))?.cost.total).toBeCloseTo(1.4, 10);
   });
 });

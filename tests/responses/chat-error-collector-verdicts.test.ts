@@ -1,7 +1,8 @@
 import { expect, spyOn, test } from "bun:test";
-import { chatCompletionsErrorBody, collectChatCompletion, responsesSseToChatCompletionsSse, ChatCompletionsStreamError } from "../../src/chat/outbound";
+import { chatCompletionsErrorBody, chatCompletionsFailedResponse, ownedChatErrorResponse, collectChatCompletion, responsesSseToChatCompletionsSse, ChatCompletionsStreamError } from "../../src/chat/outbound";
 import { nativeChatSse } from "../../src/server/chat-native-sse";
-import { encodeChatCompletionSse } from "../../src/protocols/encoders/chat";
+import { collectChatCompletionResponse, encodeChatCompletionSse } from "../../src/protocols/encoders/chat";
+import { CLIENT_ERROR_CONTRACTS, rememberProxyErrorMessage } from "../../src/lib/client-error-body";
 import { deliverClientEncodedResponse } from "../../src/server/inference/client-encoder-delivery";
 import type { FailureVerdictSink } from "../../src/chat/failure-verdict";
 import { createTestTranslatorBudget } from "../helpers/translator-budget";
@@ -106,4 +107,56 @@ for (const scenario of ["empty", "mid-tool", "read-error", "policy-read-error", 
   expect(error.type).toBe(expected.type); expect(error.code).toBe(expected.code);
   if (scenario === "policy-read-error") expect(error.message).toBe("Request blocked by the upstream cybersecurity policy.");
   expect(text).not.toContain(KEY);
+});
+
+test("Chat preserves a structured veto after the native diagnostic was sanitized", async () => {
+  const message = "Upstream reported a non-replayable failed completion.";
+  for (const [status, expected] of [[503, 503], [200, 502], [undefined, 502]] as const) {
+    const { details } = chatCompletionsFailedResponse({ message, code: "server_error", status, retryable: false });
+    expect(details).toMatchObject({ status: expected, replayVeto: true });
+    const response = ownedChatErrorResponse(expected, message, undefined, "server_error", undefined, false, details.replayVeto);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+    expect((await response.json()).error.message).toBe(`Provider error ${expected}: upstream diagnostic withheld for a non-replayable failure`);
+  }
+  expect(chatCompletionsFailedResponse({ message, code: "server_error" }).details.replayVeto).toBeUndefined();
+});
+
+for (const producer of ["direct", "translated"] as const) test(`Chat ${producer} keeps identified failures and an explicit retry veto`, async () => {
+  const context = {};
+  const scope = "Provider continuation error 403: Kiro authentication failed: HTTP 403";
+  rememberProxyErrorMessage(context, scope, { status: 403, presentation: "scope" });
+  for (const example of [
+    { message: `Input exceeds the model context window. ${KEY}`, sourceStatus: 400, sourceCode: "context_length_exceeded",
+      status: 400, code: "context_length_exceeded", text: CLIENT_ERROR_CONTRACTS.context_overflow },
+    { message: `Your input exceeds the context window. ${KEY}`, sourceStatus: undefined, sourceCode: "context_length_exceeded",
+      status: 400, code: "context_length_exceeded", text: CLIENT_ERROR_CONTRACTS.context_overflow },
+    { message: scope, sourceStatus: 403, status: 403, code: "invalid_api_key", text: scope },
+    { message: scope, sourceStatus: 403, status: 403, code: null, foreign: true,
+      text: "Provider error 403: upstream diagnostic withheld for a non-replayable failure" },
+    { message: `Too many tokens per minute. ${KEY}`, sourceStatus: 429, sourceCode: "context_length_exceeded",
+      status: 429, code: "rate_limit_exceeded", text: "Provider error 429: upstream diagnostic withheld for a non-replayable failure" },
+    { message: `Unsupported parameter: private. ${KEY}`, sourceStatus: 400, sourceCode: "context_length_exceeded",
+      status: 400, code: null, text: "Provider error 400: upstream diagnostic withheld for a non-replayable failure" },
+  ]) {
+    const budget = createTestTranslatorBudget();
+    const sink: FailureVerdictSink = {};
+    const options = { model: "fixture", translatorBudget: budget, failureVerdictSink: sink, proxyErrorContext: example.foreign ? {} : context };
+    const source = { message: example.message, code: example.sourceCode, status: example.sourceStatus, retryable: false };
+    const data = producer === "direct"
+      ? encodeChatCompletionSse((async function* () { yield { ...source, type: "error" as const }; })(), options)
+      : responsesSseToChatCompletionsSse(new Response("event: response.failed\n" + frame({ type: "response.failed", response: {
+        status: "failed", retryable: false, error: source,
+      } })).body!, "fixture", options);
+    const [wire, client] = data.tee();
+    const response = await collectChatCompletionResponse(client, "fixture", budget, sink);
+    const text = await new Response(wire).text();
+    const event = JSON.parse(text.split("\n").find(line => line.startsWith("data: ") && line.includes('"error"'))!.slice(6));
+    expect(event.retryable).toBe(false);
+    expect(text).not.toContain(KEY);
+    expect(response.status).toBe(example.status);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+    const body = await response.json();
+    expect(body.error).toEqual(event.error);
+    expect(body.error).toMatchObject({ code: example.code, message: example.text });
+  }
 });

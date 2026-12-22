@@ -3,6 +3,7 @@ import { existsSync } from "node:fs";
 import { isAbsolute, join, relative, resolve as resolvePath, sep } from "node:path";
 import { dlopen, ptr, type Pointer } from "bun:ffi";
 import { isTestHomeGuardArmed } from "./test-home-guard";
+import { decodeWindowsTextBytes } from "./windows-text";
 
 type ElevationSpawn = (
   command: string,
@@ -144,6 +145,72 @@ export function resolveTrustedWindowsSystemDirectory(): string {
     return resolvePath(directory);
   }
   throw new Error("GetSystemDirectoryW required a system directory path larger than expected.");
+}
+
+const TOKEN_QUERY = 0x0008;
+const TOKEN_ELEVATION_TYPE = 18; // TOKEN_INFORMATION_CLASS::TokenElevationType
+const TOKEN_ELEVATION = 20; // TOKEN_INFORMATION_CLASS::TokenElevation
+const TOKEN_ELEVATION_TYPE_DEFAULT = 1;
+
+type WindowsTokenDwordQuery = (
+  informationClass: number,
+  value: Uint32Array,
+  returnedBytes: Uint32Array,
+) => number;
+
+function isOrdinaryUnelevatedWindowsToken(query: WindowsTokenDwordQuery): boolean {
+  function readDword(informationClass: number): number | undefined {
+    const value = new Uint32Array([0xffffffff]);
+    const returnedBytes = new Uint32Array(1);
+    const success = query(informationClass, value, returnedBytes);
+    if (success === 0 || returnedBytes[0] !== value.byteLength) return undefined;
+    return value[0];
+  }
+
+  return readDword(TOKEN_ELEVATION_TYPE) === TOKEN_ELEVATION_TYPE_DEFAULT
+    && readDword(TOKEN_ELEVATION) === 0;
+}
+
+/** Test-only access to the production token information checks. */
+export { isOrdinaryUnelevatedWindowsToken as isOrdinaryUnelevatedWindowsTokenForTests };
+
+/** Confirm an unelevated primary process token with no linked token. */
+export function isOrdinaryUnelevatedWindowsUser(): boolean {
+  if (process.platform !== "win32" || (process.arch !== "x64" && process.arch !== "arm64")) return false;
+
+  try {
+    const directory = resolveTrustedWindowsSystemDirectory();
+    const advapi = dlopen(join(directory, "advapi32.dll"), {
+      OpenProcessToken: { args: ["u64", "u32", "ptr"], returns: "i32" },
+      GetTokenInformation: { args: ["u64", "u32", "ptr", "u32", "ptr"], returns: "i32" },
+    });
+    try {
+      const kernel = dlopen(join(directory, "kernel32.dll"), {
+        GetCurrentProcess: { args: [], returns: "u64" },
+        CloseHandle: { args: ["u64"], returns: "i32" },
+      });
+      try {
+        // Bun's supported Windows architectures have 64-bit HANDLEs.
+        const token = new BigUint64Array(1);
+        const opened = advapi.symbols.OpenProcessToken(kernel.symbols.GetCurrentProcess(), TOKEN_QUERY, ptr(token));
+        const handle = token[0];
+        if (opened === 0 || !handle) return false;
+        try {
+          return isOrdinaryUnelevatedWindowsToken((informationClass, value, returnedBytes) =>
+            advapi.symbols.GetTokenInformation(handle, informationClass, ptr(value), value.byteLength, ptr(returnedBytes)),
+          );
+        } finally {
+          if (kernel.symbols.CloseHandle(handle) === 0) throw new Error("Could not close the Windows process token.");
+        }
+      } finally {
+        kernel.close();
+      }
+    } finally {
+      advapi.close();
+    }
+  } catch {
+    return false;
+  }
 }
 
 /**
@@ -355,25 +422,30 @@ function schedulerExitStatus(error: unknown): number | null {
   return typeof status === "number" && Number.isInteger(status) ? status : null;
 }
 
+/** Only the two local create commands produced by OpenCodex can request elevation. */
+function ownedSchedulerCreateMode(args: string[]): "fresh" | "replace" | null {
+  if (args[0]?.toLowerCase() !== "/create" || args[1]?.toLowerCase() !== "/tn"
+    || args[2]?.toLowerCase() !== "opencodex-proxy" || args[3]?.toLowerCase() !== "/xml"
+    || !args[4]?.trim() || /^\/[a-z]+$/i.test(args[4])) return null;
+  if (args.length === 5) return "fresh";
+  return args.length === 6 && args[5]?.toLowerCase() === "/f" ? "replace" : null;
+}
+
 /**
- * The owned scheduler install has a fixed shape. Restrict the locale-independent
- * fallback to that shape so unrelated schtasks failures cannot request elevation.
+ * Korean schtasks can write its denial in CP949 even in an English session, which the text
+ * matchers cannot read (#9278). Match only that complete diagnostic with exit status 1: the one
+ * detector for every owned create, fresh or replacing.
  */
-function isOwnedSchedulerCreate(args: string[]): boolean {
-  const normalized = args.map(arg => arg.toLowerCase());
-  const taskIndex = normalized.indexOf("/tn");
-  const xmlIndex = normalized.indexOf("/xml");
-  return normalized[0] === "/create"
-    && normalized[taskIndex + 1] === "opencodex-proxy"
-    && taskIndex > 0
-    && xmlIndex > 0
-    && Boolean(args[xmlIndex + 1])
-    && normalized.includes("/f");
+function isKoreanSchtasksAccessDenied(error: unknown): boolean {
+  const child = error as { stderr?: unknown } | null;
+  return schedulerExitStatus(error) === 1 && !!child && Buffer.isBuffer(child.stderr) && child.stderr.length <= 128
+    && decodeWindowsTextBytes(child.stderr, { locale: "ko-KR" }) === "오류: 액세스가 거부되었습니다.";
 }
 
 function isWindowsSchtasksAccessDeniedError(error: unknown, args: string[], taskPresent = false): boolean {
-  if (isOwnedSchedulerCreate(args)) {
+  if (ownedSchedulerCreateMode(args) === "replace") {
     return isWindowsAccessDeniedError(error)
+      || isKoreanSchtasksAccessDenied(error)
       || (schedulerExitStatus(error) === 1 && isCurrentWindowsProcessElevated() === false);
   }
   const operation = schtasksOperationFromArgs(args);
@@ -393,15 +465,11 @@ export class WindowsSchtasksError extends Error {
     readonly operation: WindowsSchtasksOperation,
     readonly reason: WindowsSchtasksFailureReason,
     message: string,
+    readonly machineMarker: string | null = operation === "create" && reason === "access-denied"
+      ? WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER : null,
   ) {
     super(message);
     this.name = "WindowsSchtasksError";
-  }
-
-  get machineMarker(): string | null {
-    return this.operation === "create" && this.reason === "access-denied"
-      ? WINDOWS_SCHTASKS_CREATE_ACCESS_DENIED_MARKER
-      : null;
   }
 }
 
@@ -459,6 +527,21 @@ export function toWindowsSchtasksError(error: unknown, args: string[], taskPrese
     ? "access-denied"
     : "other";
   return new WindowsSchtasksError(operation, reason, formatWindowsSchtasksError(error, args, taskPresent));
+}
+
+/** The fresh-install transaction handles a proven denial itself, before destructive preparation. */
+export function toFreshWindowsSchedulerCreateError(error: unknown, args: string[]): WindowsSchtasksError {
+  if (error instanceof Error && !(error instanceof WindowsSchtasksError) && ownedSchedulerCreateMode(args) === "fresh") {
+    // A non-forced create can exit 1 on a name collision. Require a denial from
+    // the child rather than its command line (the XML path can contain arbitrary text).
+    const child = error as Error & { stderr?: string | Buffer; stdout?: string | Buffer };
+    const status = schedulerExitStatus(child);
+    if (status === 5 || isKoreanSchtasksAccessDenied(child)
+      || [child.stderr, child.stdout].some(output => output && windowsAccessDeniedText(String(output)))) {
+      return new WindowsSchtasksError("create", "access-denied", "Windows denied access to create the Task Scheduler task.", null);
+    }
+  }
+  return toWindowsSchtasksError(error, args);
 }
 
 /**

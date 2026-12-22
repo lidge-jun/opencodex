@@ -120,7 +120,7 @@ export async function withNativeMainCredentialAdmission<T>(
  * Any other NativeProfileError — MAIN_REQUESTS_ACTIVE, VAULT_INVALID,
  * INTERNAL_ERROR — is not a credential-ownership failure and propagates.
  */
-function isNativeMainCredentialUnavailableError(error: unknown): boolean {
+export function isNativeMainCredentialUnavailableError(error: unknown): boolean {
   if (error instanceof NativeProfileError) {
     return error.code === "NATIVE_MAIN_CLAIM_BUSY"
       || error.code === "NATIVE_MAIN_CLAIM_UNAVAILABLE";

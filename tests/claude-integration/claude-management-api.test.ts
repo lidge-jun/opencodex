@@ -2,7 +2,7 @@ import { afterEach, beforeEach, expect, setDefaultTimeout, spyOn, test } from "b
 import { managementFetch as fetch } from "../helpers/management-auth";
 import { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { delimiter, join } from "node:path";
+import { delimiter, dirname, join } from "node:path";
 import { loadConfig, saveConfig, saveConfigPreservingClaudeCode } from "../../src/config";
 import * as configModule from "../../src/config";
 import { startServer as startServerImpl } from "../../src/server";
@@ -12,6 +12,7 @@ import * as desktopProfiles from "../../src/claude/desktop-profile";
 import { buildClaudeDesktopState } from "../../src/server/management/shared";
 import * as systemEnv from "../../src/server/system-env";
 import { claudeLaunchPlan, fetchClaudeCodeState } from "../../src/cli/claude";
+import * as claudeVersion from "../../src/claude/subagent-force-status";
 import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { MANAGEMENT_JSON_BODY_MAX_BYTES } from "../../src/server/management/body";
@@ -20,6 +21,8 @@ import { desktopFirstPartyTarget } from "../../src/claude/desktop-first-party";
 import { isolateClientLifecycleLock } from "../helpers/client-lifecycle-lock";
 import { CLAUDE_KEYCHAIN_PROBE_TIMEOUT_MS, claudeKeychainReader } from "../../src/oauth/claude-keychain-read";
 import { WindowsSecretAclSettleTimeoutError } from "../../src/lib/windows-secret-acl";
+import { resolveCurrentWindowsPrincipal } from "../../src/lib/windows-user-principal";
+import { setLocalCaWindowsAclRunnerForTests } from "../../src/claude/intercept/local-ca-windows";
 
 let keychainProbe: ReturnType<typeof spyOn>;
 
@@ -44,6 +47,20 @@ function startServer(port?: number, deps: NonNullable<Parameters<typeof startSer
       removeDesktop3pStandardPivot: options => removeDesktop3pStandardPivot({ ...options, lifecycleLockDeps: { lockPath: join(testDir, "lifecycle.sqlite") } }),
       ...deps.managementApi,
     },
+  });
+}
+
+// Elevated Windows runners can assign new files to Administrators. These three
+// settings flows require a user-owned CA. The Windows CA suite tests owner rejection.
+function usePrivateTestCa(): void {
+  if (process.platform !== "win32") return;
+  const dir = join(testDir, "claude-intercept");
+  setLocalCaWindowsAclRunnerForTests((path, timeoutMs) => {
+    if (path !== dir && dirname(path) !== dir) throw new Error("Unexpected CA fixture path");
+    const sid = resolveCurrentWindowsPrincipal(timeoutMs).replace(/^\*/, "");
+    return { success: true, exitCode: 0, timedOut: false, stdout: JSON.stringify({
+      owner: sid, protected: true, rules: [{ sid, type: 0, rights: 2032127 }],
+    }) };
   });
 }
 
@@ -72,6 +89,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  if (process.platform === "win32") setLocalCaWindowsAclRunnerForTests(null);
   keychainProbe.mockRestore();
   lifecycleLock.restore();
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -390,6 +408,7 @@ test("CLI-on rechecks a drifted persisted port under the config lock", async () 
 });
 
 test("CLI-on saves standalone intent and applies settings for a matching bound listener", async () => {
+  usePrivateTestCa();
   const current = loadConfig();
   current.port = 10100;
   saveConfig(current);
@@ -516,6 +535,7 @@ test("CLI-off reports a tokenless local proxy with foreign CA as residue", async
 });
 
 test("CLI-off keeps a shared env Desktop could own, pinning first-party instead of removing it", async () => {
+  usePrivateTestCa();
   // A legacy install can carry an owned shared proxy and cliFirstParty without a desktopMode
   // marker. The env is ambiguous while the flag is set, so opt-out must not pin gateway and
   // remove a connection Desktop may still be using.
@@ -579,6 +599,7 @@ test("CLI-off persists intent despite unreadable settings cleanup", async () => 
 });
 
 test("CLI-off retains a shared env while Desktop first-party remains desired", async () => {
+  usePrivateTestCa();
   const current = loadConfig();
   current.port = 10100;
   current.claudeCode = { ...current.claudeCode, cliFirstParty: true, desktopMode: "first-party" };
@@ -718,6 +739,8 @@ test("a rejected PUT does not apply fastMode in memory", async () => {
 });
 
 test("PUT round-trips three-state authMode (devlog 260720 + 260726_claude_auth_auto)", async () => {
+  // The automatic tier follows the installed CLI, so pin its version.
+  const versionProbe = spyOn(claudeVersion, "probeInstalledClaudeCodeVersion").mockResolvedValue("2.1.354");
   const server = startServer(0);
   try {
     // An absent config key is AUTO, not subscription: the old coercion turned every
@@ -751,7 +774,7 @@ test("PUT round-trips three-state authMode (devlog 260720 + 260726_claude_auth_a
     get = await fetch(new URL("/api/claude-code", server.url)).then(r => r.json()) as Record<string, unknown>;
     expect(get.authMode).toBe("subscription");
     // Under Claude Code's own login it passes through natively and keeps its 1M window.
-    expect(sonnetTier(get)).toBe("claude-sonnet-5-5[1m]");
+    expect(sonnetTier(get)).toBe("claude-sonnet-5-6[1m]");
 
     // "auto" is the return path: it deletes the key so detection drives the mode again.
     const auto = await fetch(new URL("/api/claude-code", server.url), {
@@ -764,6 +787,7 @@ test("PUT round-trips three-state authMode (devlog 260720 + 260726_claude_auth_a
     get = await fetch(new URL("/api/claude-code", server.url)).then(r => r.json()) as Record<string, unknown>;
     expect(get.authMode).toBe("auto");
   } finally {
+    versionProbe.mockRestore();
     await server.stop(true);
   }
 });
@@ -1029,7 +1053,7 @@ test("Claude sidecar overrides round-trip, partially update, clear, and reject u
 test("PUT immediately restores generated agents after re-enable and roster changes", async () => {
   const server = startServer(0);
   const agentsDir = join(process.env.CLAUDE_CONFIG_DIR!, "agents");
-  const defaultAgents = ["ocx-gpt-6-2-astra.md", "ocx-gpt-6-2-sol.md", "ocx-gpt-6-luna.md"];
+  const defaultAgents = ["ocx-gpt-6-2-sol.md", "ocx-gpt-6-3-astra.md", "ocx-gpt-6-luna.md"];
   try {
     const enable = await fetch(new URL("/api/claude-code", server.url), {
       method: "PUT",
@@ -1695,7 +1719,7 @@ test("Claude Desktop PUT allows deleting an unavailable route, but rejects modif
 
     // Adding a newly unavailable assignment is rejected with 400.
     const addEdit = structuredClone(deleteResult.profile);
-    addEdit.assignments["missing/new-model"] = { family: "fable", alias: "claude-opus-4-8-20260102" };
+    addEdit.assignments["missing/new-model"] = { family: "fable", alias: "claude-opus-4-8-20260203" };
     addEdit.defaults.fable = "missing/new-model";
     const putAdd = await fetch(new URL("/api/claude-desktop", server.url), {
       method: "PUT",

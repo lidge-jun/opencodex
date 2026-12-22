@@ -36,8 +36,9 @@ identical at this layer and are checked differently.
 | Upstream ChatGPT plan window | The account quota section shows a 5-hour or weekly window at or near its limit while the lock reports `ready` or `off`. | Wait for the window to reset, inspect any reset option ChatGPT offers ([banked reset rules](https://help.openai.com/en/articles/20001498-how-banked-codex-resets-work), [plan windows](https://help.openai.com/en/articles/11369540-using-codex-with-your-chatgpt-plan)), or serve the request on another account with `ocx account use openai <id>`. For explicitly authorized paid-credit use after the limit, see [account credit policy](/reference/cli/providers-accounts/#pool-policy-account-thresholds-and-paid-credit-intent). The credit-balance rediscovery defect in [#6845](https://github.com/lidge-jun/opencodex/issues/6845) was fixed by [#6886](https://github.com/lidge-jun/opencodex/pull/6886). |
 | Provider incident or transport failure | Quota stays low, the lock stays released, and `ocx doctor` reports transport or ChatGPT reachability problems. | Retry after the incident clears or reroute through an existing combo. Changing lock or threshold policy is not a cure for a transport failure. |
 
-A proxy-generated `upstream_reset_replay_refused` response also uses status 429:
-upstream execution is unknown, so OCX refuses an automatic resend. Its log cause
+A proxy-generated `upstream_reset_replay_refused` uses HTTP 429 by default. With
+[`replayRefusalRetryable`](/reference/configuration/server/) enabled, an ambiguous reset without an
+explicit veto returns HTTP 502 and permits a client retry. OCX itself stops automatic resends. Its log cause
 is `transport-ambiguous`, not provider rate limiting. This applies to direct provider
 routes and combo child failures on client HTTP and WebSocket ingress independently
 of `upstreamWebsocket`. Synthetic refusals do not cool combo targets or count as
@@ -47,9 +48,18 @@ that combination alone does not establish exhausted quota. `headers-only` is a
 response-progress stage, not proof that the provider returned headers. Correct
 attribution does not diagnose or repair the original connection reset.
 
+The historical `upstream_reset_replay_refused` name also covers an inference POST
+whose own response-header deadline expires before a response arrives. The request
+may already have been processed, so this refusal stops automatic resends, key
+rotation and combo hops. It is not a quota refusal. Caller cancellation takes
+precedence, and safe GET/HEAD timeouts retain their existing behavior. When the
+transport reports the moment the request leaves (an HTTP send or a Codex
+WebSocket frame), a deadline that expires before that moment is an ordinary
+timeout instead: nothing was sent, so resends and combo hops stay available when the replay policy allows.
+A transport that cannot report it is still treated as sent.
+
 A locked main credential closes request admission; it does not reserve the
-account's remaining quota, and a predicted reset never releases the block on
-its own. The thresholds (by default `short` 90, `long` 98) are visible in the
+account's remaining quota. Each window releases at its own known reset and requests a fresh usage read; a missing reset keeps an observed block until fresh evidence. The thresholds (both default to 98%) are visible in the
 status payload and configurable through `codexMainAccountHardLockThresholds`.
 
 A hard-lock refusal is reported as `usage_limit_reached`, so Codex ends the turn
@@ -67,6 +77,25 @@ retry time described above, rather than that account's model error. A request
 that carries an uploaded file, is held to one account, or has no send left for
 an account move still gets that account's model error, and a quota refusal from
 the other account is returned as before.
+
+## Local account recovery admission
+
+Automatic Codex Pool routing can try an eligible third account when the first account refuses
+the requested model and the second reports account quota exhaustion before output. It skips
+accounts already tried by the request and accounts with current exact model-denial evidence.
+The default traversal admits at most four accounts within 30 seconds, with existing send and
+spend limits able to stop it earlier. Explicit account selections, manual pins, uploaded files,
+organization or project quota refusals, ambiguous execution and output or tool effects prevent
+further account rotation. This recovery does not redeem reset credits or enable paid-credit use.
+
+When every candidate account is held after upstream failures and no recovery probe is available,
+OCX refuses the request before sending inference. The Responses endpoint reports HTTP 503 with
+`server_is_overloaded` and the recovery limiter's `Retry-After` delay. This is temporary
+availability loss, not an exhausted plan window; actual quota cooldowns remain HTTP 429.
+
+The delay is rounded up to whole seconds and is at least one second. A later client request
+still has to pass the same recovery gate. The status does not clear an account hold, spend an
+extra probe, change the client's retry limit, or replay an answer that already started.
 
 ## Stored-account credit metadata retries
 
@@ -123,6 +152,8 @@ sends no pings. All three keep the client's idle deadline on purpose.
 `stream_idle_timeout_ms` only makes them wait longer.
 
 In the dashboard request log, **Stream interrupted** means the upstream WebSocket closed abnormally (1006) after the proxy relayed response events and before it observed a terminal event. The request details show this distinction. To inspect subsequent activity, use the filter beside the conversation ID and clear any status filter. The resulting rows belong to the same conversation, which can include multiple turns. Their timing and sizes alone cannot establish an automatic retry or successful recovery.
+
+Each attempt in the request details also names the transport that served it. `WSS` shows whether the socket was reused, whether the frame was a full create or an incremental frame, the frame size, and the time from send to the first WebSocket event. `HTTPS/SSE` shows the WebSocket fallback reason when the send tried the socket first, the body size as sent with its coding, and the time from send to response headers. Both show the local pacing wait when the provider is paced. These intervals include network and upstream time, and they are measured apart from TTFT, the first visible output. A value that was not measured reads Unavailable. `ocx logs get <request-id> --json` shows the same fields in the attempt's `wire` record and the request's `requestBody.receiveMs`.
 
 ## Why the first reconnect row can be absent
 
@@ -191,7 +222,8 @@ request/trace identifiers out of public PRs and diagnostic reports.
 
 `tests/server/retry-delay-hardening.test.ts` checks that 120-, 900-, 1,800-,
 2,460- and 3,600-second advice survives formatting unchanged; a longer hint stays
-first when a shorter one also exists; and an intervening untimed disconnect does
-not make a later refusal inherit an old delay. These are pure parser/formatter
+first when a shorter one also exists; message-only hints such as
+`Retry-After: 120.` keep their stated delay; and an intervening untimed
+disconnect does not make a later refusal inherit an old delay. These are pure parser/formatter
 checks. They do not wait for an hour, exercise Codex's notification predicate,
 verify an app restart, or prove recovery from a live provider failure.

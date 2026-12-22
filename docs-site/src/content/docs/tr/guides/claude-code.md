@@ -67,7 +67,7 @@ bağlanmış olarak Claude Code'u başlatır:
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | Otomatik bağlam sıkıştırma eşiği (varsayılan `829800`); yalnızca otomatik bağlam etkinleştirildiğinde enjekte edilir |
 | `ANTHROPIC_MODEL` | `claudeCode.model` (isteğe bağlı) |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel` (isteğe bağlı; eski `ANTHROPIC_SMALL_FAST_MODEL` da geçerlidir) |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Abonelikle yerel başlatmada `nativePassthrough` açık ve bağlam hesaplama modu 1M (varsayılan) ise otomatik işaretleme koşullarını karşılayan ayarlanmamış yuvalara yerel `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]` atanır. Fable için Claude Code 2.1.290 veya üzeri sürümlerde `claude-fable-5-2[1m]`, sürüm daha eski ya da bilinmiyorsa `claude-fable-5-1[1m]` kullanılır. `claudeCode.contextAccounting` değeri `200k` olduğunda otomatik `[1m]` işaretlemesi devre dışı kalır ve ayarlanmamış yuvalar boş kalır. Panodaki elle başlatma bloğu, yalnızca Fable yuvası ayarlanmışsa Fable değişkenini dışa aktarır. Yuva boşsa Fable modelini, bloğun yapıştırıldığı kabuktaki Claude Code seçer. |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Abonelikle yerel başlatmada `nativePassthrough` açık ve bağlam hesaplama modu 1M (varsayılan) ise otomatik işaretleme koşullarını karşılayan ayarlanmamış yuvalara yerel model atanır: Claude Code 2.1.354 veya üzeri sürümlerde `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]`, sürüm daha eski ya da bilinmiyorsa `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`. Fable için Claude Code 2.1.290 veya üzeri sürümlerde `claude-fable-5-2[1m]`, sürüm daha eski ya da bilinmiyorsa `claude-fable-5-1[1m]` kullanılır. `claudeCode.contextAccounting` değeri `200k` olduğunda otomatik `[1m]` işaretlemesi devre dışı kalır ve ayarlanmamış yuvalar boş kalır. Panodaki elle başlatma bloğu, yalnızca Fable yuvası ayarlanmışsa Fable değişkenini dışa aktarır. Yuva boşsa Fable modelini, bloğun yapıştırıldığı kabuktaki Claude Code seçer. |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | OpenCodex'in yönlendirilmiş bir takma ada ayarladığı katman yuvasının `/model` etiketi (örneğin `ocx-claude-native--gpt-6.1-sol` → `gpt-6.1-sol (native)`). Aynı çift launchd sistem ortamına ve kabuk kancasına da yazılır. Model kimliği takma ad olarak kalır. Kendi ayarladığınız yuva veya etiket değiştirilmez |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | `alwaysEnableEffort` açık olduğunda `1` (koşullu) |
 | `ENABLE_TOOL_SEARCH` | `claudeCode.toolSearch` ayarlandığında (koşullu; varsayılan olarak eklenmez, Claude Code'un kendi varsayılanı geçerlidir) |
@@ -86,6 +86,19 @@ kimlik bilgilerini yok sayar. Kabuğunuzda dışa aktardığınız bir değer, h
 kimlik doğrulama modunda her zaman geçerlidir. Bir API anahtarını kasıtlı olarak
 kullanmak için, onu bir proje dosyasında bırakmak yerine dışa aktarın (`export
 ANTHROPIC_API_KEY=...`).
+
+Aynı kural, bir proje dotenv dosyasının getirdiği diğer tüm değişkenler için de
+geçerlidir; örneğin projenin kendi araçları için tutulan bir `PORT` veya veritabanı
+URL'si. Doğrudan başlatılan Claude Code hiçbir zaman proje dotenv dosyası yüklemez;
+bu yüzden `ocx claude` bu değerleri hem yönlendirilen hem de yerel oturumun dışında
+tutar. OpenCodex kendi yapılandırma enterpolasyonu için bunları okumaya devam
+edebilir. Ajan oturumunun görmesi gereken bir değişkeni kabuğunuzda dışa aktarın. Projeye özel Claude Code ayarları için
+projenin `.claude/settings.json` dosyasındaki `env` bloğunu kullanın; Claude Code
+bunu kendisi uygular.
+Bu filtreleme, yayımlanan `ocx` başlatıcısının Bun çalışma zamanına verdiği değişken
+adı listesine dayanır. Doğrudan `bun src/cli/index.ts` ile başlatma veya listelenemeyecek
+kadar büyük bir ortam (Windows'ta 32.767 karakterlik ortam bloğu sınırına yakın) proje
+dotenv değerlerini yerinde bırakır; `OCX_*` adları hiçbir zaman filtrelenmez.
 
 ### Claude yönlendirmesi kapalıyken yerel geri dönüş
 
@@ -747,7 +760,7 @@ dönüştürür:
 
 | Messages girdisi | Responses çıktısı |
 | --- | --- |
-| Üst düzey `system` | `instructions` (`\n\n` ile birleştirilmiş metin blokları). Codex girişiyle GPT-6.2 Sol ve Astra için önbelleğe alınabilmesi amacıyla ilk `developer` mesajı olarak gönderilir |
+| Üst düzey `system` | `instructions` (`\n\n` ile birleştirilmiş metin blokları). Codex girişiyle GPT-6.2 Sol/Astra ve GPT-6.3 Astra için önbelleğe alınabilmesi amacıyla ilk `developer` mesajı olarak gönderilir |
 | `messages[].role: "system"` | Özgün konumlarında `developer` mesajlarına çevrilir |
 | Kullanıcı metni / görsel | `input_text` / `input_image` (base64 → veri URL'si) |
 | Asistan metni | `output_text` |

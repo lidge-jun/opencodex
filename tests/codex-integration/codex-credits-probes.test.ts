@@ -1,21 +1,26 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { activateJevQuotaEvidence, deactivateJevQuotaEvidence } from "../helpers/jev-quota-activation";
+import { readLoadedDecisionQuotaPool } from "../../src/lib/decision-quota-sink";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { mkdirSync, mkdtempSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { capturePoolQuotaWriter, poolQuotaHistoryIdentity, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { codexCreditsFor, rememberCodexCredits, resetCodexCreditsForTests } from "../../src/codex/credits";
 import { listCodexAuthAccounts, poolAccountDto } from "../../src/codex/auth-api/account-list";
 import { fetchMainAccountInfoSnapshot } from "../../src/codex/auth-api/main-account-probe";
-import { commitPoolQuotaResponse } from "../../src/codex/auth-api/pool-quota-probe";
+import { commitPoolQuotaResponse, fetchFreshPoolAccountQuota } from "../../src/codex/auth-api/pool-quota-probe";
+import { isCodexAccountHeldForCredits } from "../../src/codex/account-credit-use";
 import { clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
+import { getMainAccountPlan, setMainAccountPlan } from "../../src/codex/main-account";
 import { resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
 import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, getAccountQuota, parseUsageQuota, poolWhamPolicyObservation, type WhamUsageResponse } from "../../src/codex/quota";
 import { resetQuotaQueryBackoffForTests } from "../../src/codex/quota-query-backoff";
-import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
+import { captureConfigGeneration, reconcileStateGeneration } from "../../src/lib/state-store-sweeper";
 import { resetLifecycleDrainStateForTests } from "../../src/server/lifecycle";
 import type { CodexAccount, OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { workspaceToken } from "../helpers/native-workspace-token";
 
 let testDir: string;
 let previousHome: string | undefined;
@@ -62,6 +67,7 @@ beforeEach(() => {
   mkdirSync(process.env.CODEX_HOME, { recursive: true });
   globalThis.fetch = (async () => { throw new Error("unexpected fixture network request"); }) as typeof fetch;
   clearMainAccountInfoCache();
+  setMainAccountPlan(null);
   clearAccountQuota();
   resetMainCodexAccountIdentityTrackingForTests();
   resetLifecycleDrainStateForTests();
@@ -70,6 +76,7 @@ beforeEach(() => {
 });
 afterEach(() => {
   clearMainAccountInfoCache();
+  setMainAccountPlan(null);
   clearAccountQuota();
   resetMainCodexAccountIdentityTrackingForTests();
   resetLifecycleDrainStateForTests();
@@ -125,9 +132,304 @@ describe("main credits publication", () => {
     globalThis.fetch = (async () => Response.json({})) as typeof fetch;
     expect((await listCodexAuthAccounts(cfg, true))[0].credits).toBeUndefined();
   });
+
+  test("main Team login keeps a filled balance across missing workspace amounts", async () => {
+    writeMain();
+    const readings = [{ balance: "12.5" }, { balance: null }, {}, { balance: null }, { balance: "12.5" }];
+    const paths: string[] = [];
+    let index = 0;
+    globalThis.fetch = (async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path.endsWith("/remaining_balance")) {
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-main-bearer");
+        expect(new Headers(init?.headers).get("chatgpt-account-id")).toBe("fixture-main-identity");
+        expect(init?.redirect).toBe("error");
+        return Response.json({ balance: "18.25" });
+      }
+      const reading = readings[index++]!;
+      return Response.json({
+        plan_type: "team", account_id: "fixture-main-identity",
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, ...reading },
+        spend_control: { reached: false },
+        rate_limit: { allowed: true, limit_reached: false, primary_window: {
+          used_percent: 100, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 3600,
+        } },
+      });
+    }) as typeof fetch;
+    const cfg = { ...config(), showCodexCredits: true, creditCodexAccountIds: ["__main__"] };
+    for (const [step] of readings.entries()) {
+      await fetchMainAccountInfoSnapshot(true, cfg);
+      const quota = getAccountQuota("__main__");
+      const balance = step === 0 || step === 4 ? 12.5 : 18.25;
+      expect(quota?.credits?.balance).toBe(balance);
+      expect(codexCreditsFor("__main__", "fixture-main-identity")?.balance).toBe(String(balance));
+      expect(isCodexAccountHeldForCredits({}, "__main__", quota, "team", Date.now())).toBe(true);
+      expect(isCodexAccountHeldForCredits(cfg, "__main__", quota, "team", Date.now())).toBe(false);
+    }
+    expect(paths.filter(path => path.endsWith("/wham/usage"))).toHaveLength(5);
+    expect(paths.filter(path => path.endsWith("/remaining_balance"))).toHaveLength(3);
+  });
+
+  test("main advisory windows retain the WHAM clock while a Team balance is filled", async () => {
+    writeMain();
+    activateJevQuotaEvidence();
+    const observedAt = Date.now(), clock = spyOn(Date, "now").mockReturnValue(observedAt);
+    globalThis.fetch = (async input => {
+      if (String(input).endsWith("/remaining_balance")) {
+        clock.mockReturnValue(observedAt + 2_000);
+        return Response.json({ balance: "18.25" });
+      }
+      return Response.json({ plan_type: "team", account_id: "fixture-main-identity", credits: { has_credits: true },
+        rate_limit: { primary_window: { used_percent: 10, limit_window_seconds: 18_000 } } });
+    }) as typeof fetch;
+    try {
+      await fetchMainAccountInfoSnapshot(true, config());
+      expect(getAccountQuota("__main__")?.credits?.balance).toBe(18.25);
+      expect(readLoadedDecisionQuotaPool("codex-main")?.[0]?.windows).toContainEqual({ window: "5h", percent: 10, observedAt });
+    } finally { clock.mockRestore(); deactivateJevQuotaEvidence(); }
+  });
+
+  test("a main workspace balance read after the login changes is not published", async () => {
+    writeMain();
+    globalThis.fetch = (async input => {
+      if (String(input).endsWith("/remaining_balance")) {
+        writeMain("fixture-replacement-bearer", "fixture-replacement-identity");
+        return Response.json({ balance: "18.25" });
+      }
+      return Response.json({
+        plan_type: "team", account_id: "fixture-main-identity",
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+        spend_control: { reached: false },
+      });
+    }) as typeof fetch;
+    const snapshot = await fetchMainAccountInfoSnapshot(true, config());
+    expect(snapshot.infoUnpublished).toBeUndefined();
+    expect(snapshot.info.quota).toBeNull();
+    expect(codexCreditsFor("__main__", "fixture-main-identity")).toBeUndefined();
+    expect(codexCreditsFor("__main__", "fixture-replacement-identity")).toBeUndefined();
+    expect(getAccountQuota("__main__")?.credits?.balance).toBeUndefined();
+  });
+
+  test("a config generation change during main balance lookup does not publish a balanceless observation", async () => {
+    writeMain();
+    globalThis.fetch = (async input => {
+      if (String(input).endsWith("/remaining_balance")) {
+        reconcileStateGeneration({
+          generation: 0,
+          providerNames: new Set(["openai"]),
+          comboIds: new Set(),
+          comboTargets: new Set(),
+          codexAccountIds: new Set(["__main__"]),
+          oauthAccountKeys: new Set(),
+          configRoots: new Set(),
+        });
+        return Response.json({ balance: "18.25" });
+      }
+      return Response.json({
+        plan_type: "team", account_id: "fixture-main-identity",
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+        spend_control: { reached: false },
+      });
+    }) as typeof fetch;
+    await fetchMainAccountInfoSnapshot(true, config());
+    expect(codexCreditsFor("__main__", "fixture-main-identity")).toBeUndefined();
+    expect(getAccountQuota("__main__")).toBeNull();
+  });
+
+  test("a slower main balance lookup cannot overwrite a newer published read", async () => {
+    writeMain();
+    let releaseBalance!: (response: Response) => void;
+    const balance = new Promise<Response>(resolve => { releaseBalance = resolve; });
+    let balanceStarted!: () => void;
+    const started = new Promise<void>(resolve => { balanceStarted = resolve; });
+    let whamReads = 0;
+    globalThis.fetch = (async input => {
+      if (String(input).endsWith("/remaining_balance")) {
+        balanceStarted();
+        return balance;
+      }
+      whamReads += 1;
+      return Response.json({
+        plan_type: "team", account_id: "fixture-main-identity",
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false,
+          ...(whamReads === 1 ? { balance: null } : { balance: "30" }) },
+        spend_control: { reached: false },
+      });
+    }) as typeof fetch;
+    const older = fetchMainAccountInfoSnapshot(true, config());
+    await started;
+    await fetchMainAccountInfoSnapshot(true, config());
+    expect(codexCreditsFor("__main__", "fixture-main-identity")?.balance).toBe("30");
+    releaseBalance(Response.json({ balance: "1" }));
+    await older;
+    expect(codexCreditsFor("__main__", "fixture-main-identity")?.balance).toBe("30");
+    expect(getAccountQuota("__main__")?.credits?.balance).toBe(30);
+  });
+
+  test("JWT fallback plan only selects Team lookup and does not suppress weekly quota parsing", async () => {
+    const jwtWithPlan = (plan: string) => {
+      const payload = Buffer.from(JSON.stringify({
+        exp: Math.floor(Date.now() / 1000) + 86_400,
+        chatgpt_plan_type: plan,
+        "https://api.openai.com/auth": { chatgpt_account_id: "fixture-main-identity" },
+      })).toString("base64url");
+      return `header.${payload}.signature`;
+    };
+    // Simulate keyring-only / absent-file startup where getMainAccountPlan() returns no plan.
+    expect(getMainAccountPlan()).toBeUndefined();
+    writeMain(jwtWithPlan("free"), "fixture-main-identity");
+    globalThis.fetch = (async () => Response.json({
+      account_id: "fixture-main-identity",
+      rate_limit: {
+        primary_window: { used_percent: 20, limit_window_seconds: 18_000, reset_at: Math.floor(Date.now() / 1000) + 3_600 },
+        secondary_window: { used_percent: 100, limit_window_seconds: 604_800, reset_at: Math.floor(Date.now() / 1000) + 86_400 },
+      },
+    })) as typeof fetch;
+    await fetchMainAccountInfoSnapshot(true, config());
+    expect(getAccountQuota("__main__")?.shortPercent).toBe(20);
+    expect(getAccountQuota("__main__")?.weeklyPercent).toBe(100);
+
+    // Same setup with a Team JWT claim still fills a missing workspace balance when WHAM omits plan_type.
+    clearMainAccountInfoCache();
+    setMainAccountPlan(null);
+    clearAccountQuota();
+    resetCodexCreditsForTests();
+    resetQuotaQueryBackoffForTests();
+    unlinkSync(join(process.env.CODEX_HOME!, "auth.json"));
+    expect(getMainAccountPlan()).toBeUndefined();
+    writeMain(jwtWithPlan("team"), "fixture-main-identity");
+    const paths: string[] = [];
+    globalThis.fetch = (async input => {
+      const path = new URL(String(input)).pathname;
+      paths.push(path);
+      if (path.endsWith("/remaining_balance")) return Response.json({ balance: "18.25" });
+      return Response.json({
+        account_id: "fixture-main-identity",
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+        spend_control: { reached: false },
+        rate_limit: { primary_window: { used_percent: 100, limit_window_seconds: 18_000, reset_at: Math.floor(Date.now() / 1000) + 3_600 } },
+      });
+    }) as typeof fetch;
+    await fetchMainAccountInfoSnapshot(true, config());
+    expect(paths.filter(path => path.endsWith("/remaining_balance"))).toHaveLength(1);
+    expect(getAccountQuota("__main__")?.credits?.balance).toBe(18.25);
+  });
+
+  test("a verified workspace rollover looks up the Team balance with the current workspace plan", async () => {
+    // Absent-file startup leaves no cached plan, so the Team lookup falls back to the token plan.
+    expect(getMainAccountPlan()).toBeUndefined();
+    // The retained ID token still names the earlier personal workspace; the access token and envelope moved to Team.
+    writeFileSync(join(process.env.CODEX_HOME!, "auth.json"), JSON.stringify({ tokens: {
+      id_token: workspaceToken("fixture-previous-personal", "plus"),
+      access_token: workspaceToken("fixture-main-identity", "team"),
+      account_id: "fixture-main-identity",
+    } }));
+    const requests: Array<{ path: string; account: string | null }> = [];
+    globalThis.fetch = (async (input, init) => {
+      const path = new URL(String(input)).pathname;
+      requests.push({ path, account: new Headers(init?.headers).get("chatgpt-account-id") });
+      if (path.endsWith("/remaining_balance")) return Response.json({ balance: "18.25" });
+      return Response.json({
+        account_id: "fixture-main-identity",
+        credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+        spend_control: { reached: false },
+      });
+    }) as typeof fetch;
+    await fetchMainAccountInfoSnapshot(true, config());
+    expect(requests.filter(request => request.path.endsWith("/remaining_balance"))).toHaveLength(1);
+    expect(new Set(requests.map(request => request.account))).toEqual(new Set(["fixture-main-identity"]));
+    expect(getAccountQuota("__main__")?.credits?.balance).toBe(18.25);
+  });
 });
 
 describe("pool credits publication", () => {
+  test.each([
+    ["positive", true, false, false, "42", false],
+    ["no credits", false, false, false, "42", true],
+    ["overage reached", true, true, false, "42", true],
+    ["spend control reached", true, false, true, "42", true],
+    ["zero balance", true, false, false, "0", true],
+    ["probe failure", true, false, false, "failure", true],
+  ])("Team paid credit admission: %s", async (_label, hasCredits, overage, reached, balance, held) => {
+    savePool();
+    globalThis.fetch = (async input => String(input).endsWith("/remaining_balance")
+      ? balance === "failure" ? new Response(null, { status: 503 }) : Response.json({ balance })
+      : Response.json({
+        plan_type: "team", credits: { has_credits: hasCredits, unlimited: false, overage_limit_reached: overage, balance: null },
+        spend_control: { reached }, rate_limit: { allowed: true, limit_reached: false, secondary_window: {
+          used_percent: 100, limit_window_seconds: 604800, reset_at: Math.floor(Date.now() / 1000) + 3600,
+        } },
+      })) as typeof fetch;
+    const result = await fetchFreshPoolAccountQuota(account.id, null);
+    expect(isCodexAccountHeldForCredits({ creditCodexAccountIds: [account.id] }, account.id, result.quota, "team", Date.now())).toBe(held);
+  });
+
+  test.each(["25000.0000000000", "0", "-10.14", "invalid", "unavailable"])(
+    "Team quota probe checks a missing workspace balance (%s) without granting consent",
+    async balance => {
+      savePool();
+      const paths: string[] = [];
+      globalThis.fetch = (async (input, init) => {
+        const path = new URL(String(input)).pathname;
+        paths.push(path);
+        expect(new Headers(init?.headers).get("authorization")).toBe("Bearer fixture-pool-bearer");
+        expect(new Headers(init?.headers).get("chatgpt-account-id")).toBe("fixture-pool-identity");
+        if (path === "/backend-api/wham/usage") return Response.json({
+          plan_type: "team",
+          credits: { has_credits: true, unlimited: false, overage_limit_reached: false, balance: null },
+          spend_control: { reached: false, individual_limit: null },
+          rate_limit: { allowed: true, limit_reached: false, primary_window: {
+            used_percent: 100, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 3600,
+          } },
+        });
+        expect(init?.redirect).toBe("error");
+        return balance === "unavailable" ? new Response(null, { status: 401 }) : Response.json({ balance });
+      }) as typeof fetch;
+      const result = await fetchFreshPoolAccountQuota(account.id, null);
+      expect(paths).toEqual(["/backend-api/wham/usage", "/backend-api/accounts/fixture-pool-identity/remaining_balance"]);
+      expect(result.needsReauth).toBe(false);
+      expect(result.quota?.shortPercent).toBe(100);
+      const positive = balance === "25000.0000000000";
+      expect(result.quota?.credits?.balance).toBe(positive ? 25000 : balance === "0" ? 0 : undefined);
+      expect(isCodexAccountHeldForCredits({}, account.id, result.quota, "team", Date.now())).toBe(true);
+      expect(isCodexAccountHeldForCredits({ creditCodexAccountIds: [account.id] }, account.id, result.quota, "team", Date.now())).toBe(!positive);
+      if (positive) {
+        const dto = poolAccountDto({ ...config(), showCodexCredits: true }, account, result, true, false, 0, false);
+        expect(dto.credits?.balance).toBe(balance);
+      }
+    },
+  );
+
+  test("the workspace balance cannot override a WHAM spending veto", async () => {
+    savePool();
+    globalThis.fetch = (async input => String(input).endsWith("/remaining_balance")
+      ? Response.json({ balance: "25000" })
+      : Response.json({
+        plan_type: "team", credits: { has_credits: true, balance: null }, spend_control: { reached: true },
+        rate_limit: { primary_window: {
+          used_percent: 100, limit_window_seconds: 18000, reset_at: Math.floor(Date.now() / 1000) + 3600,
+        } },
+      })) as typeof fetch;
+    const result = await fetchFreshPoolAccountQuota(account.id, null);
+    expect(result.quota?.credits).toMatchObject({ balance: 25000, allowed: false });
+    expect(isCodexAccountHeldForCredits({ creditCodexAccountIds: [account.id] }, account.id, result.quota, "team", Date.now())).toBe(true);
+  });
+
+  test("a workspace balance from a retired credential is not published", async () => {
+    savePool();
+    globalThis.fetch = (async input => {
+      if (String(input).endsWith("/remaining_balance")) {
+        savePool("fixture-replacement-identity");
+        return Response.json({ balance: "25000" });
+      }
+      return Response.json({ plan_type: "team", credits: { has_credits: true, balance: null } });
+    }) as typeof fetch;
+    const result = await fetchFreshPoolAccountQuota(account.id, null);
+    expect(result.freshQuota).toBeUndefined();
+    expect(getAccountQuota(account.id)?.credits).toBeUndefined();
+  });
+
   test("pool account DTO reports the Business group's remaining credits using the configured plan fallback", async () => {
     savePool();
     const ctx = { ...poolContext(), configuredPlan: "business" };

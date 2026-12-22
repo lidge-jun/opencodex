@@ -511,23 +511,25 @@ describe("Codex auth context", () => {
       .rejects.toBeInstanceOf(CodexDirectAuthenticationError);
   });
 
-  test("direct account-gated routing checks the caller credential, not local account state", async () => {
+  test.each([true, false])("direct account-gated routing uses only the caller credential: %s", async entitled => {
     let callerChecks = 0;
     let localDiscoveries = 0;
     const headers = new Headers({ authorization: "Bearer caller", "chatgpt-account-id": "caller-account" });
-    await expect(resolveCodexAuthContext(headers, config(), "direct", {
+    const result = resolveCodexAuthContext(headers, config(), "direct", {
       modelId: "gpt-daybreak-blue-latest",
       isDirectCallerEntitledToCodexModel: async (received, modelId) => {
         callerChecks += 1;
         expect(received).toBe(headers);
         expect(modelId).toBe("gpt-daybreak-blue-latest");
-        return true;
+        return entitled;
       },
       resolveCodexModelEntitlements: async () => {
         localDiscoveries += 1;
         throw new Error("must not inspect local accounts");
       },
-    })).resolves.toEqual({ kind: "main", accountId: null });
+    });
+    if (entitled) await expect(result).resolves.toEqual({ kind: "main", accountId: null });
+    else await expect(result).rejects.toThrow("could not confirm access to this model for the selected Codex account");
     expect(callerChecks).toBe(1);
     expect(localDiscoveries).toBe(0);
   });
@@ -732,15 +734,15 @@ describe("Codex auth context", () => {
       expiresAt: Date.now() + 5 * 60_000,
       chatgptAccountId: "pool-account",
     });
-    const snapshot = (models: string[]): CodexModelEntitlementSnapshot => ({
+    const snapshot = (models: string[], confirmed: boolean): CodexModelEntitlementSnapshot => ({
       modelsByAccount: new Map([["pool-a", new Set(models)]]),
-      confirmedAccountIds: new Set(["pool-a"]),
+      confirmedAccountIds: new Set(confirmed ? ["pool-a"] : []),
       credentialIdentities: new Map(),
     });
-    const resolve = (models: string[]) => resolveCodexAuthContext(new Headers(), cfg, "pool", {
+    const resolve = (models: string[], confirmed = true) => resolveCodexAuthContext(new Headers(), cfg, "pool", {
       excludeAccountId: "pool-a",
       modelId: "gpt-daybreak-blue-latest",
-      resolveCodexModelEntitlements: async () => snapshot(models),
+      resolveCodexModelEntitlements: async () => snapshot(models, confirmed),
     });
 
     await expect(resolve(["gpt-daybreak-blue-latest"]))
@@ -753,8 +755,12 @@ describe("Codex auth context", () => {
       .rejects.toMatchObject({
         name: "CodexModelAvailabilityError",
         reason: "unsupported",
-        message: "No eligible Codex account supports this model",
+        message: "None of the checked Codex account model lists include this model.",
       } satisfies Partial<CodexModelAvailabilityError>);
+    await expect(resolve([], false)).rejects.toMatchObject({
+      reason: "unsupported",
+      message: "OpenCodex could not confirm access to this model for an eligible Codex account. Check the account model lists.",
+    });
 
     const mainExcludedSnapshot: CodexModelEntitlementSnapshot = {
       modelsByAccount: new Map(),
@@ -775,7 +781,7 @@ describe("Codex auth context", () => {
       },
     })).rejects.toMatchObject({
       reason: "temporarily_unavailable",
-      message: "Codex accounts that support this model are currently unavailable",
+      message: "No confirmed model grant is available under the current Codex account selection.",
     } satisfies Partial<CodexModelAvailabilityError>);
   });
 
@@ -845,7 +851,7 @@ describe("Codex auth context", () => {
     })).resolves.toMatchObject({ kind: "pool", accountId: "pool-b" });
   });
 
-  test("exact account-gated routing fails closed for an unentitled account", async () => {
+  test.each([true, false])("exact account-gated denial reflects roster confirmation: %s", async confirmed => {
     const cfg = config();
     saveCodexAccountCredential("pool-a", {
       accessToken: "pool-token",
@@ -855,7 +861,7 @@ describe("Codex auth context", () => {
     });
     const entitlementSnapshot: CodexModelEntitlementSnapshot = {
       modelsByAccount: new Map([["pool-a", new Set(["gpt-5.6-sol"])]]),
-      confirmedAccountIds: new Set(["pool-a"]),
+      confirmedAccountIds: new Set(confirmed ? ["pool-a"] : []),
       credentialIdentities: new Map(),
     };
 
@@ -865,7 +871,8 @@ describe("Codex auth context", () => {
       resolveCodexModelEntitlements: async () => entitlementSnapshot,
     })).rejects.toMatchObject({
       reason: "unsupported",
-      message: "Selected Codex account does not support this model",
+      message: confirmed ? "Selected Codex account does not support this model"
+        : "OpenCodex could not confirm access to this model for the selected Codex account. Check its model list.",
     } satisfies Partial<CodexModelAvailabilityError>);
   });
 
@@ -1292,7 +1299,7 @@ describe("Codex auth context", () => {
     await expect(resolveCodexAuthContext(inbound, { ...cfg, codexAccounts: [] }, "pool", {
       ...options,
       excludeAccountId: MAIN_CODEX_ACCOUNT_ID,
-    })).rejects.toThrow("Codex accounts that support this model are currently unavailable");
+    })).rejects.toThrow("No confirmed model grant is available under the current Codex account selection.");
     expect(directEntitlementChecks).toBe(1);
   });
 

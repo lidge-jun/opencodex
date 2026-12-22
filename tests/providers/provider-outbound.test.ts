@@ -12,6 +12,10 @@ import { fixturePath, repoRoot } from "../helpers/repo-root";
 const proxyKeys = PROXY_ENV_KEYS.flatMap(key => [key, key.toLowerCase()]);
 const originalProxyEnv = Object.fromEntries(proxyKeys.map(key => [key, process.env[key]]));
 
+// Allow for cold Bun startup on Windows and reap each fixture before its parent test expires.
+const FIXTURE_CHILD_MS = process.platform === "win32" ? 45_000 : 12_000;
+const FIXTURE_TEST_MS = FIXTURE_CHILD_MS + 3_000;
+
 afterEach(() => {
   for (const key of proxyKeys) {
     const previous = originalProxyEnv[key];
@@ -493,9 +497,6 @@ describe("provider outbound GET transport", () => {
     expect(override).toHaveBeenCalledTimes(1);
   });
 
-  // A cold Bun start plus the fixture's imports can exceed 12s on slow Windows runners. The child
-  // stays bounded and SIGKILLed below the case deadline, so a real hang still fails with its timing.
-  const PROXY_E2E_CHILD_MS = process.platform === "win32" ? 45_000 : 12_000;
   test("proxy mode reaches one real proxy across outbound, connection-test, and model-discovery paths", async () => {
     const startedAt = performance.now();
     const childHome = mkdtempSync(join(tmpdir(), "ocx-provider-proxy-e2e-"));
@@ -511,7 +512,7 @@ describe("provider outbound GET transport", () => {
       stdout: "pipe",
       stderr: "pipe",
       // Terminate and reap the fixture before the case deadline.
-      timeout: PROXY_E2E_CHILD_MS,
+      timeout: FIXTURE_CHILD_MS,
       killSignal: "SIGKILL",
     });
 
@@ -522,7 +523,7 @@ describe("provider outbound GET transport", () => {
         child.exited,
       ]);
       if (exitCode !== 0) {
-        const bound = child.signalCode ? ` (${child.signalCode} after ${Math.round(performance.now() - startedAt)} ms; bound ${PROXY_E2E_CHILD_MS} ms)` : "";
+        const bound = child.signalCode ? ` (${child.signalCode} after ${Math.round(performance.now() - startedAt)} ms; bound ${FIXTURE_CHILD_MS} ms)` : "";
         throw new Error(`provider outbound fixture exited ${exitCode}${bound}: ${stderr.trim()}`);
       }
       const result = JSON.parse(stdout.trim()) as {
@@ -574,7 +575,7 @@ describe("provider outbound GET transport", () => {
       await child.exited;
       removeTreeWithRetry(childHome);
     }
-  }, PROXY_E2E_CHILD_MS + 3_000);
+  }, FIXTURE_TEST_MS);
 });
 
 describe("provider outbound POST transport", () => {
@@ -800,23 +801,29 @@ describe("#3462 Mihomo IPv6 fake-IP admission is gated on the scheme-matched pro
   test("canonical IPv6-only TUN transport preserves pinning and rejects unsafe DNS answers", async () => {
     const childDir = mkdtempSync(join(tmpdir(), "ocx-mihomo-test-"));
     const childTest = join(childDir, "mihomo.test.ts");
-    // Builtin module mocks are activated by Bun's test loader, not plain bun execution.
-    writeFileSync(childTest, `import { test } from "bun:test";\ntest("Mihomo matrix", async () => { await import(${JSON.stringify(pathToFileURL(fixturePath("provider-outbound-mihomo.ts")).href)}); });\n`);
+    let child: Bun.Subprocess<"ignore", "pipe", "pipe"> | undefined;
     try {
-      const child = Bun.spawn([process.execPath, "test", childTest], {
+      // Builtin module mocks are activated by Bun's test loader, not plain bun execution.
+      writeFileSync(childTest, `import { test } from "bun:test";\ntest("Mihomo matrix", async () => { await import(${JSON.stringify(pathToFileURL(fixturePath("provider-outbound-mihomo.ts")).href)}); });\n`);
+      child = Bun.spawn([process.execPath, "test", childTest], {
         cwd: repoRoot(), env: { ...process.env }, stdout: "pipe", stderr: "pipe",
+        timeout: FIXTURE_CHILD_MS, killSignal: "SIGKILL",
       });
       const [stdout, stderr, exitCode] = await Promise.all([
         new Response(child.stdout).text(), new Response(child.stderr).text(), child.exited,
       ]);
-      if (exitCode !== 0) throw new Error(`Mihomo fixture exited ${exitCode}: ${stderr}`);
+      if (exitCode !== 0) throw new Error(`Mihomo fixture exited ${child.signalCode ?? exitCode}: ${stderr}`);
       const result = stdout.split(/\r?\n/).find(line => line.startsWith("MIHOMO_RESULT="));
       expect(result).toBeDefined();
       expect(JSON.parse(result!.slice("MIHOMO_RESULT=".length))).toEqual({ ipv6Pinned: 6, proxyBound: 2, denied: 54 });
     } finally {
+      if (child) {
+        if (child.exitCode === null) child.kill("SIGKILL");
+        await child.exited;
+      }
       removeTreeWithRetry(childDir);
     }
-  });
+  }, FIXTURE_TEST_MS);
 
   async function run(env: Record<string, string>, opts: { admit: boolean }) {
     for (const key of proxyKeys) delete process.env[key];

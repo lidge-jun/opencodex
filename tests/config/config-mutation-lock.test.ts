@@ -183,6 +183,38 @@ test("a throwing mutation releases the lock and leaves writers available", () =>
   expect(loadConfig().port).toBe(50500);
 });
 
+test("an in-flight cross-process read does not turn a won mutation into a failed commit", async () => {
+  // A first acquisition writes the generation table, so COMMIT needs EXCLUSIVE. A reader that
+  // holds SHARED at that instant (a losing writer's BEGIN IMMEDIATE probes the file the same
+  // way) used to make COMMIT fail at once with SQLITE_BUSY, after the mutation had already run.
+  const databasePath = join(testRoot, "config-mutation.sqlite");
+  const readyPath = join(testRoot, "reader-holds-shared");
+  const readerSource = `
+    import { Database } from "bun:sqlite";
+    import { writeFileSync } from "node:fs";
+    const db = new Database(${JSON.stringify(databasePath)});
+    db.exec("PRAGMA busy_timeout = 0; BEGIN");
+    db.query("SELECT count(*) FROM sqlite_master").get();
+    writeFileSync(${JSON.stringify(readyPath)}, "shared");
+    Bun.sleepSync(250);
+    db.exec("COMMIT");
+    db.close();
+  `;
+  let reader: ReturnType<typeof Bun.spawn> | undefined;
+  const result = withConfigMutationLockSync(() => {
+    reader = Bun.spawn([process.execPath, "-e", readerSource], { stdin: "ignore", stdout: "pipe", stderr: "pipe" });
+    const deadline = performance.now() + watchdogMs(5_000);
+    while (!existsSync(readyPath)) {
+      if (performance.now() > deadline || reader.exitCode !== null) throw new Error("reader never held its SHARED lock");
+      Bun.sleepSync(5);
+    }
+    return "applied";
+  });
+  expect(result).toBe("applied");
+  expect(await waitForOwnedChild(reader!)).toBe(0);
+  expect(readConfigGeneration()).toEqual({ kind: "ready", generation: { value: 0 } });
+});
+
 const initTemps = () => readdirSync(testRoot).filter(name => name.includes(".ocx.") && name.endsWith(".tmp"));
 
 test("initial publication rejects a missing default provider before writing candidate bytes", () => {

@@ -1,7 +1,7 @@
 # Anthropic progress updates
 
 `src/adapters/anthropic.ts` selects `thinking: {type: "adaptive", display: "updates"}` with
-`thinking-display-updates-2026-08-18` by default only for Opus 5.5 on `api.anthropic.com`, for key and OAuth sends.
+`thinking-display-updates-2026-08-18` by default only for Opus 5.5 and later on `api.anthropic.com`, for key and OAuth sends.
 An explicit request `reasoning.summary` of `concise` or `detailed` selects
 `display: "summarized"` instead, without the updates beta or progress-to-commentary classification.
 This display choice also applies when effort is absent or `none`; it does not add or change effort.
@@ -30,6 +30,7 @@ exact replay, mixed block order, explicit summary opt-in, adapter reuse, OAuth b
 visible `phase: "commentary"` message for a documented Anthropic progress update. Its `ocxr1`
 envelope stores the exact signed text and signature plus `upd`, the following message's ID.
 `src/bridge/sse.ts` and `src/bridge/response-json.ts` preserve this pair even when summaries are hidden.
+A later undeclared call [fails the turn](../transports/responses-wire-shapes.md) without replaying the progress update.
 Compaction ignores signed progress events: only ordinary summary text enters the checkpoint,
 and neither bridge emits the commentary pair during compaction.
 `src/responses/parser.ts` removes only the adjacent commentary copy with matching ID (or no ID),
@@ -42,6 +43,14 @@ both JSON and SSE conversions; ordinary locally hidden envelope text remains und
 `src/responses/assistant-replay.ts` preserves text, empty signed blocks, signature updates and
 redacted blocks in order for the internal continuation builders in
 `src/server/responses/terminal-guard.ts` and `src/server/responses/advisor-slot.ts`.
+On guarded Anthropic Responses turns with a current `mcp__cua_repl__js` result, the terminal
+guard recognizes a leading `::browser-complete{title="…"}` across text deltas. It closes the
+marker as commentary with an assistant boundary. Signed progress stays intact for replay
+and does not count as an answer. Inline answer text needs no extra send. A marker-only
+`end_turn` uses the existing bounded continuation with a separate prompt that preserves
+completed work. A second empty or marker-only end fails with `terminal_continuation_failed`.
+`tests/server/terminal-guard-server.test.ts` exercises both SSE and JSON delivery.
+
 Search sidecar Responses text follows the shared [identity snapshot reconciliation contract](../data-planes/search.md).
 The fetch-based search loop records each Messages worker leg after final provider admission, including hosted Advisor requests subject to the send-time credential guard.
 

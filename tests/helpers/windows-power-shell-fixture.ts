@@ -88,7 +88,7 @@ async function buildWindowsExecutableFixture(): Promise<WindowsPowerShellFixture
   writeFileSync(source, [
     "const command = process.argv.slice(2).join(' ');",
     "await new Promise(resolve => setTimeout(resolve, 200));",
-    "if (command.includes('CreationDate')) {",
+    "if (command.includes('CreationDate.ToUniversalTime')) {",
     "  process.stdout.write('42\\t1970-01-01T00:00:00.500Z\\n');",
     "} else {",
     "  process.stdout.write('42\\t/usr/local/bin/codex app-server\\tCONTOSO\\\\jun\\n');",
@@ -117,7 +117,7 @@ function createPosixShellFixture(): WindowsPowerShellFixture {
     "#!/bin/sh",
     "sleep 0.2",
     "case \"$*\" in",
-    "  *CreationDate*) printf '42\\t1970-01-01T00:00:00.500Z\\n' ;;",
+    "  *CreationDate.ToUniversalTime*) printf '42\\t1970-01-01T00:00:00.500Z\\n' ;;",
     "  *) printf '42\\t/usr/local/bin/codex app-server\\tCONTOSO\\\\jun\\n' ;;",
     "esac",
   ].join("\n"), { mode: 0o755 });

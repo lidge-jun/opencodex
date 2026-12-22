@@ -38,6 +38,7 @@ pub struct Liveness {
     pub status: Status,
     pub pid: Option<u32>,
     pub port: Option<u16>,
+    pub source: Option<String>,
     /// The bind address that answered. Absent on a proven absence, because nothing answered.
     pub hostname: Option<String>,
     pub version: Option<String>,
@@ -110,6 +111,11 @@ pub struct VersionSkew {
     pub skewed: bool,
     pub relation: VersionRelation,
     pub warning: Option<String>,
+    /// The fix the bundled CLI names for this machine (#8938): a command, or the Check for
+    /// Updates action. Present only beside a warning that repeats it; absent on CLIs that
+    /// predate the field and on any skew the CLI has no working command for.
+    #[serde(default)]
+    pub remedy: Option<String>,
 }
 
 #[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
@@ -130,6 +136,38 @@ pub struct Resolved {
     /// proven absence. Absent reads as unknown, never as a match.
     #[serde(default)]
     pub version_skew: Option<VersionSkew>,
+    /// The registered background service, as the CLI read it (#8938). Absent on every CLI older
+    /// than the field and when nothing is live; absent never means "no service".
+    #[serde(default)]
+    pub service: Option<ServiceRecord>,
+    /// The CLI verified that a loaded LaunchAgent for this bundle owns the old proxy.
+    #[serde(default)]
+    pub restart_bundled_service: bool,
+}
+
+/// Whether a registered service's recorded executable is this app's bundled CLI.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum ServiceRuntime {
+    ThisCli,
+    Other,
+    #[serde(other)]
+    Unknown,
+}
+
+/// The CLI's projection of the background service install state.
+#[derive(Clone, Debug, PartialEq, Eq, Deserialize)]
+#[serde(tag = "state", rename_all = "kebab-case")]
+pub enum ServiceRecord {
+    None,
+    Registered {
+        /// The Windows backend (`scheduler` or `native`); absent elsewhere.
+        #[serde(default)]
+        backend: Option<String>,
+        runtime: ServiceRuntime,
+    },
+    #[serde(other)]
+    Unknown,
 }
 
 impl Resolved {
@@ -157,6 +195,34 @@ impl Resolved {
         self.version_skew
             .as_ref()
             .and_then(|skew| skew.warning.as_deref())
+    }
+
+    /// The warning to refuse a guest attach with: an ordered version difference the bundled
+    /// CLI named a fix for. A match, an unknown or unorderable version, or a skew without a
+    /// remedy keeps today's attach, so a refusal always tells the person what to run.
+    pub fn version_refusal(&self) -> Option<&str> {
+        let skew = self.version_skew.as_ref()?;
+        if !matches!(
+            skew.relation,
+            VersionRelation::CliNewer | VersionRelation::ProxyNewer
+        ) {
+            return None;
+        }
+        skew.remedy.as_ref()?;
+        skew.warning.as_deref()
+    }
+
+    /// A live runtime served by a Task Scheduler service that runs this app's own bundled CLI: the
+    /// file a Desktop update replaces is held by a process this app did not start (#8938).
+    pub fn scheduler_service_runs_this_cli(&self) -> bool {
+        self.liveness.status == Status::Live
+            && matches!(
+                &self.service,
+                Some(ServiceRecord::Registered {
+                    backend: Some(backend),
+                    runtime: ServiceRuntime::ThisCli,
+                }) if backend == "scheduler"
+            )
     }
 }
 
@@ -314,17 +380,29 @@ pub async fn run(app: &AppHandle, deadline: Instant) -> Resolution {
         Ok(Err(error)) => {
             Resolution::Unknown(format!("the bundled CLI could not be run ({error})"))
         }
-        Err(_) => Resolution::Unknown(
-            "the bundled CLI did not answer before the startup deadline".to_owned(),
-        ),
+        Err(_) => deadline_passed(),
     }
+}
+
+/// The answer when the bundled CLI did not finish before the startup deadline.
+///
+/// Still unknown, never an absence: nothing starts on it. Unlike the CLI's own refusals, which
+/// name the endpoints they could not verify and carry their own recovery, this one has nothing
+/// from the CLI to show, so it says what to do (#9340). `ocx start` refuses an unknown endpoint
+/// for the same reason, so the advice cannot start a second runtime.
+fn deadline_passed() -> Resolution {
+    Resolution::Unknown(
+        "the bundled CLI did not answer before the startup deadline; choose Retry, or start the \
+         proxy manually with `ocx start`, wait until it is healthy, then choose Retry"
+            .to_owned(),
+    )
 }
 
 #[cfg(test)]
 mod tests {
     use super::{
-        live_verdict, loopback_reachable, may_start, read, LiveVerdict, Resolution, Status,
-        Takeover, VersionRelation, SCHEMA,
+        deadline_passed, live_verdict, loopback_reachable, may_start, read, LiveVerdict,
+        Resolution, Status, Takeover, VersionRelation, SCHEMA,
     };
     use crate::ownership::{Owner, Recorded};
 
@@ -464,6 +542,38 @@ mod tests {
     }
 
     #[test]
+    fn a_resolve_that_misses_the_startup_deadline_names_a_way_forward() {
+        // #9340: when the bundled CLI gives no answer of its own, the failure page used to stop at
+        // the timeout. Its refusals already carry their own endpoints and recovery; this one has to
+        // say what to do, without ever reading the missing answer as an absence.
+        let resolution = deadline_passed();
+        assert!(matches!(resolution, Resolution::Unknown(_)));
+        assert_eq!(
+            resolution.reason(),
+            Some(
+                "the bundled CLI did not answer before the startup deadline; choose Retry, or \
+                 start the proxy manually with `ocx start`, wait until it is healthy, then choose \
+                 Retry"
+            )
+        );
+        assert!(resolution.resolved().is_none());
+        // And it is what a run that misses the deadline reports. The needle is split so this
+        // assertion's own text cannot satisfy it.
+        assert!(include_str!("resolve.rs").contains(concat!("Err(_) => ", "deadline_passed(),")));
+        // The CLI's own refusal is still carried as it is, guidance included.
+        let refused = read(
+            Some(1),
+            b"",
+            b"resolve: liveness is unknown on 127.0.0.1:10100; refusing to treat unknown as absent. \
+              Verify no proxy is listening or start it manually with `ocx start`.",
+        );
+        assert!(refused
+            .reason()
+            .unwrap()
+            .ends_with("start it manually with `ocx start`."));
+    }
+
+    #[test]
     fn a_blocked_takeover_carries_its_reason() {
         let document = format!(
             "{}{}}}",
@@ -524,6 +634,37 @@ mod tests {
         assert_eq!(resolved.skew_warning(), Some("upgrade the CLI"));
         assert!(matches!(live_verdict(&resolution), LiveVerdict::Attach));
         assert!(!may_start(&resolution));
+    }
+
+    #[test]
+    fn only_an_ordered_skew_with_a_named_fix_is_a_refusal() {
+        let with = |skew: &str| {
+            let document = format!("{}{}}}", LIVE.strip_suffix('}').unwrap(), skew);
+            read(Some(0), document.as_bytes(), b"")
+        };
+        let named = with(
+            r#","versionSkew":{"cliVersion":"2.100.5","proxyVersion":"2.100.3","skewed":true,"relation":"cli-newer","warning":"run the fix","remedy":"the fix"}"#,
+        );
+        let resolved = named.resolved().expect("a live answer");
+        assert_eq!(resolved.version_refusal(), Some("run the fix"));
+        assert_eq!(
+            resolved
+                .version_skew
+                .as_ref()
+                .and_then(|skew| skew.remedy.as_deref()),
+            Some("the fix")
+        );
+        // A CLI that predates the field, or a skew it has no fix for, is not a refusal.
+        let unnamed = with(
+            r#","versionSkew":{"cliVersion":"2.100.5","proxyVersion":"2.100.3","skewed":true,"relation":"cli-newer","warning":"w"}"#,
+        );
+        assert_eq!(unnamed.resolved().unwrap().version_refusal(), None);
+        let incomparable = with(
+            r#","versionSkew":{"cliVersion":"2.100.5","proxyVersion":"dev","skewed":true,"relation":"incomparable","warning":"w","remedy":"x"}"#,
+        );
+        assert_eq!(incomparable.resolved().unwrap().version_refusal(), None);
+        // Still a live answer either way: the refusal is the shell's decision, not a parse failure.
+        assert!(matches!(live_verdict(&named), LiveVerdict::Attach));
     }
 
     #[test]

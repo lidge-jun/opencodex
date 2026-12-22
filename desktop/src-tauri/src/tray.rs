@@ -337,9 +337,9 @@ pub fn set_owned(app: &AppHandle, owned: bool) {
     }
 }
 
-pub fn show_update_available(app: &AppHandle, version: &str) {
+pub fn show_update_available(app: &AppHandle, label: String) {
     if let Some(menu) = menu_handles(app) {
-        let _ = menu.install_update.set_text(updater::update_label(version));
+        let _ = menu.install_update.set_text(label);
         let _ = menu.install_update.set_enabled(true);
         let _ = menu.check_updates.set_enabled(true);
         let _ = menu.check_updates.set_text("Check for Updates…");
@@ -354,6 +354,7 @@ pub fn show_up_to_date(app: &AppHandle) {
             .set_text(format!("Up to date (v{})", env!("CARGO_PKG_VERSION")));
         let _ = menu.check_updates.set_enabled(true);
         let _ = menu.install_update.set_enabled(false);
+        let _ = menu.install_update.set_text("Install update");
     }
     apply_update_indicator(app, false);
 }
@@ -492,17 +493,24 @@ fn quota_percent(value: &Value, settings: &Value) -> Option<f64> {
         let Some(quota) = report.get("quota") else {
             continue;
         };
+        let mut windows = Vec::new();
         for key in ["weeklyPercent", "monthlyPercent", "fiveHourPercent"] {
             if let Some(value) = quota.get(key).and_then(Value::as_f64) {
-                values.push(value);
+                windows.push(value);
             }
         }
-        if let Some(windows) = quota.get("customWindows").and_then(Value::as_array) {
-            values.extend(
-                windows
+        if let Some(custom) = quota.get("customWindows").and_then(Value::as_array) {
+            windows.extend(
+                custom
                     .iter()
+                    .filter(|window| window.get("modelId").is_none_or(Value::is_null))
                     .filter_map(|window| window.get("percent").and_then(Value::as_f64)),
             );
+        }
+        // Like MenuBarCore's `normalized()`: a provider's most-used window is the one that
+        // stops work, so the title takes that per provider before choosing the lowest.
+        if let Some(pressure) = windows.into_iter().reduce(f64::max) {
+            values.push(pressure);
         }
     }
     values.into_iter().reduce(f64::min)
@@ -605,6 +613,20 @@ mod tests {
         let settings = json!({"settings":{"menuBarMetric":"quota","hiddenProviders":["hidden"]}});
         let quotas = json!({"reports":[{"provider":"hidden","quota":{"weeklyPercent":1}}, {"provider":"visible","quota":{"weeklyPercent":75}}]});
         assert_eq!(render_title(&settings, &usage, &quotas), Some("75%".into()));
+    }
+
+    #[test]
+    fn quota_title_takes_each_providers_most_used_window() {
+        let settings = json!({"settings":{"menuBarMetric":"quota"}});
+        let quotas = json!({"reports":[
+            {"provider":"openai","quota":{"fiveHourPercent":0,"weeklyPercent":83,
+                "customWindows":[{"label":"Spark","modelId":"spark","percent":100}]}},
+            {"provider":"kimi","quota":{"fiveHourPercent":95,"weeklyPercent":40}}
+        ]});
+        assert_eq!(
+            render_title(&settings, &json!({}), &quotas),
+            Some("83%".into())
+        );
     }
 
     /// This file's own source, read at compile time, with the test module cut off.

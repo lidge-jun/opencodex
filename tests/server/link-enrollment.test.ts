@@ -12,6 +12,7 @@ import { windowsScriptData } from "../../src/link/remote-windows";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { readRouteIntentState, setRouteClientIntent } from "../../src/routing/route-intent-state";
 import { projectHomeRouteIntent } from "../../src/link/route-intent";
+import { CHILD_ROLLED_BACK_HINT } from "../../src/server/management/link-enrollment";
 
 let root: string;
 let previousHome: string | undefined;
@@ -33,7 +34,7 @@ const result = (stdout = "", code = 0): SshRunResult => ({ code, stdout, stderr:
 const http = (body: unknown, status = 200) => result(`${JSON.stringify(body)}\n${status}`);
 const health = (role: string, restartCapability: string | null = "v1") => http({ service: "opencodex", pid: 4321, port: 10100, role, ...(restartCapability === null ? {} : { restartCapability }) });
 type RunOptions = Parameters<SshRunner["run"]>[1];
-type Step = "probe" | "uname" | "windows" | "fingerprint" | "version" | "port" | "config" | "validate" | "curl" | "before" | "connect" | "restart" | "health" | "catalog";
+type Step = "probe" | "uname" | "windows" | "fingerprint" | "version" | "port" | "config" | "validate" | "curl" | "before" | "connect" | "restart" | "health" | "catalog" | "disconnect";
 interface Call { step: Step; argv: readonly string[]; options: RunOptions; }
 function deferred<T>() {
   let resolve!: (value: T) => void;
@@ -51,6 +52,7 @@ function harness(remotePlatform: "posix" | "windows" = "posix") {
   let restarted = false;
   let input: Uint8Array | undefined;
   let enrollmentId = "";
+  let enrollmentLinkId = "";
   let unsubscribed = 0;
   const callbacks = new Set<(id: string) => void>();
   const admissions: Array<{ phase: "enrollment" | "catalog"; id: string }> = [];
@@ -97,6 +99,7 @@ function harness(remotePlatform: "posix" | "windows" = "posix") {
         : command.includes("ocx-curl-preflight") ? "curl"
         : (nativeArgs?.[0] === "connect" || command.includes("'connect' '--link' '--key-stdin'")) ? "connect"
         : command === remoteOcx(["restart"]) ? "restart"
+        : (nativeArgs?.[0] === "disconnect" || command.includes("'disconnect' '--expect-link'")) ? "disconnect"
         : (decoded.includes("http://127.0.0.1:10100/healthz") || command.includes("'ocx-child-http' '10100' 'healthz'")) ? (restarted ? "health" : "before")
         : (decoded.includes("http://127.0.0.1:10100/v1/catalog") || command.includes("'ocx-child-http' '10100' 'v1/catalog'")) ? "catalog"
         : (() => { throw new Error(`Unexpected SSH command: ${command}`); })();
@@ -109,6 +112,7 @@ function harness(remotePlatform: "posix" | "windows" = "posix") {
         const body = JSON.parse(new TextDecoder().decode(input));
         expect(body.key).toBe("fixture-child-key");
         enrollmentId = body.apiKeyId;
+        enrollmentLinkId = nativeArgs ? nativeArgs[nativeArgs.indexOf("--link-id") + 1] ?? "" : /'--link-id' '([^']+)'/.exec(command)?.[1] ?? "";
         // Enrollment itself hits Home's catalog; this is deliberately before the fresh watcher.
         emit("enrollment");
       }
@@ -131,6 +135,8 @@ function harness(remotePlatform: "posix" | "windows" = "posix") {
           case "restart": return result();
           case "health": return health("client");
           case "catalog": emit("catalog"); return http({ models: [{ id: "fixture-model" }] });
+          // A Child rollback must be set up by the test that expects one; otherwise its outcome stays unknown.
+          case "disconnect": throw new Error("No Child disconnect is scripted for this fixture");
         }
       };
       // Mirror the real runner: a stream over the requested (or default) cap is an output_limit
@@ -182,7 +188,7 @@ function harness(remotePlatform: "posix" | "windows" = "posix") {
   }
   return { config, deps, state, knownHosts, events, calls, callbacks, admissions, overrides, emit, call, seed, confirmed,
     advance: (ms: number) => { clock += ms; }, get store() { return store; }, get input() { return input; },
-    get enrollmentId() { return enrollmentId; }, get unsubscribed() { return unsubscribed; },
+    get enrollmentId() { return enrollmentId; }, get enrollmentLinkId() { return enrollmentLinkId; }, get unsubscribed() { return unsubscribed; },
   };
 }
 function candidateFile(argv: readonly string[]): string {
@@ -325,7 +331,7 @@ describe("Home enrollment of a standalone Child", () => {
   // The refusal names the failed condition and the command that fixes it; a phase name alone
   // left a Home operator guessing whether the Child was still linked, stale, old or misbound.
   for (const [name, step, output, hint] of [
-    ["config still linked", "config", result('{"port":10100,"runtimeRole":"client"}'), "still linked to a Home (config runtimeRole client). To end that link and move it here, on the Child run: ocx disconnect, then ocx restart"],
+    ["config still linked", "config", result('{"port":10100,"runtimeRole":"client"}'), "Still linked (runtimeRole client). Home: ocx link operations --json. Child: ocx connect status --json, then ocx disconnect --expect-link <id> and ocx restart."],
     ["config Hub", "config", result('{"port":10100,"runtimeRole":"hub"}'), "is a Hub (config runtimeRole hub). On the Child run: ocx hub disable"],
     ["stale client runtime", "before", health("client"), "still serves a client runtime (/healthz role client on port 10100). On the Child run: ocx restart"],
     ["Hub runtime", "before", health("hub"), "serves a Hub runtime (/healthz role hub on port 10100). On the Child run: ocx hub disable, then ocx restart"],
@@ -337,6 +343,55 @@ describe("Home enrollment of a standalone Child", () => {
     const payload = await denied(await h.call("apply", { alias: "child" }), "child_restart_unsupported", 409);
     expect(payload.error.hint).toContain(hint);
     expect(Array.from(payload.error.hint as string).length).toBeLessThanOrEqual(160);
+  });
+
+  // #9359: a proxy left running by another (older) install answers /healthz with restart support,
+  // so it passed preflight; the key, the Home record and the Child's link config were all in place
+  // before its restart failed. The running version is compared with the installed ocx first.
+  const versioned = (version: unknown) => http({ service: "opencodex", version, pid: 4321, port: 10100, role: "standalone", restartCapability: "v1" });
+  test.each(["posix", "windows"] as const)("a running Child proxy that is not the installed ocx refuses before any key or Child change (%s)", async platform => {
+    const h = harness(platform); h.confirmed();
+    h.overrides.before = () => versioned("2.43.0");
+    const payload = await denied(await h.call("apply", { alias: "child" }), "child_runtime_version_mismatch", 409);
+    expect(payload.residual).toBeUndefined(); noEnrollmentEffects(h);
+    expect(payload.error.hint).toBe("The Child runs OpenCodex 2.43.0 but its installed ocx is 2.83.0. On the Child run: ocx service restart (or ocx restart), then retry.");
+    expect(Array.from(payload.error.hint as string).length).toBeLessThanOrEqual(160);
+    expect(h.calls.map(call => call.step).slice(-2)).toEqual(["before", "version"]);
+    expect(h.state.confirmedHosts?.has("child")).toBe(true);
+  });
+
+  for (const [name, before, version, versionCalls] of [
+    ["a running version equal to the installed ocx", versioned("2.83.0"), result("opencodex 2.83.0\n"), 1],
+    ["a running build of the installed release", versioned("2.83.0+local.7"), result("opencodex 2.83.0\n"), 1],
+    ["an installed version that cannot be read", versioned("2.43.0"), result("", 1), 1],
+    ["an installed version line that is not OpenCodex", versioned("2.43.0"), result("something else\n"), 1],
+    ["an installed version read that times out", versioned("2.43.0"), new SshRunnerError("timeout", "version deadline"), 1],
+    ["an installed version read over the output cap", versioned("2.43.0"), new SshRunnerError("output_limit", "too much output"), 1],
+    ["a /healthz version that is not a release version", versioned("2.43.0\nforged"), result("opencodex 2.83.0\n"), 0],
+    ["a /healthz without a version", health("standalone"), result("opencodex 2.83.0\n"), 0],
+  ] as const) test(`${name} enrolls as before`, async () => {
+    const h = harness(); h.confirmed();
+    h.overrides.before = () => before;
+    h.overrides.version = () => { if (version instanceof Error) throw version; return version; };
+    expect((await h.call("apply", { alias: "child" })).status).toBe(202);
+    expect(h.calls.filter(call => call.step === "version")).toHaveLength(versionCalls);
+  });
+
+  test("a running build of an older release still refuses, naming both versions", async () => {
+    const h = harness(); h.confirmed();
+    h.overrides.before = () => versioned("2.43.0+source");
+    const payload = await denied(await h.call("apply", { alias: "child" }), "child_runtime_version_mismatch", 409);
+    expect(payload.error.hint).toContain("runs OpenCodex 2.43.0+source but its installed ocx is 2.83.0");
+    noEnrollmentEffects(h);
+  });
+
+  test("versions too long for the hint leave the restart command intact", async () => {
+    const h = harness(); h.confirmed();
+    const long = "2.43.0-" + "p".repeat(64) + "+" + "b".repeat(64);
+    h.overrides.before = () => versioned(long);
+    const payload = await denied(await h.call("apply", { alias: "child" }), "child_runtime_version_mismatch", 409);
+    expect(payload.error.hint).toBe("The Child's running OpenCodex is not its installed ocx. On the Child run: ocx service restart (or ocx restart), then retry.");
+    noEnrollmentEffects(h);
   });
 
   test("measured 3400ms SSH latency allows 28600ms commands and separate restart/relay budgets", async () => {
@@ -433,10 +488,10 @@ describe("Home enrollment of a standalone Child", () => {
     cleanFailure(h);
   });
 
-  test("catalog SSH timeout releases its watcher and compensates", async () => {
-    const h = harness(); h.confirmed();
+  test.each(["windows", "posix"] as const)("a %s catalog SSH timeout releases its watcher and records scoped recovery", async platform => {
+    const h = harness(platform); h.confirmed();
     h.overrides.catalog = () => { h.emit("catalog"); throw new SshRunnerError("timeout", "catalog deadline"); };
-    expect(await denied(await h.call("apply", { alias: "child" }), "child_relay_timeout")).toMatchObject({ residual: true, recovery });
+    expect(await denied(await h.call("apply", { alias: "child" }), "child_relay_timeout")).toMatchObject({ residual: true, recovery, operationId: expect.any(String) });
     cleanFailure(h);
   });
 });
@@ -619,5 +674,75 @@ describe("server-owned confirmation and authority", () => {
     h.confirmed(); h.advance(300_001);
     await denied(await h.call("apply", { alias: "child" }), "host_confirmation_expired", 409);
     expect(h.calls).toHaveLength(1); noEnrollmentEffects(h);
+  });
+});
+
+// #9359: a full Child that connected to a failed attempt is disconnected with the link-bound step, so the Home
+// (which already revoked the key and removed the link) and the Child both end with no link.
+describe("failed enrollment rolls a connected full Child back to no link", () => {
+  const disconnectOf = (h: ReturnType<typeof harness>) => h.calls.filter(call => call.step === "disconnect");
+  for (const platform of ["posix", "windows"] as const) test(`a failed restart disconnects the ${platform} Child from this attempt's link after the Home undid its side`, async () => {
+    const h = harness(platform); h.confirmed(); h.overrides.restart = () => ({ code: 1, stdout: "", stderr: "service ownership is unverified" });
+    h.overrides.disconnect = call => {
+      // Home compensation already ran: the key is revoked and the link removed before the Child is touched.
+      expect(h.config.apiKeys).toEqual([]); expect(h.store.links).toEqual([]);
+      const command = call.argv.at(-1) ?? "";
+      if (platform === "posix") expect(command).toBe(quoteRemote(remoteOcxArgv(["disconnect", "--expect-link", h.enrollmentLinkId], platform)));
+      else expect(windowsScriptData(Buffer.from(command.split(" ").at(-1)!, "base64").toString("utf16le"))?.args).toEqual(["disconnect", "--expect-link", h.enrollmentLinkId]);
+      return result();
+    };
+    const payload = await denied(await h.call("apply", { alias: "child" }), "child_restart_failed");
+    expect(payload).toMatchObject({ childDisconnected: true });
+    // The dashboard and the CLI show only error.hint: it leads with the rollback and the next step, then the Child's reason.
+    expect((payload.error as { hint: string }).hint).toBe(CHILD_ROLLED_BACK_HINT + " Child said: service ownership is unverified");
+    expect(payload.residual).toBeUndefined(); expect(payload.recovery).toBeUndefined(); expect(payload.operationId).toBeUndefined();
+    expect(disconnectOf(h)).toHaveLength(1);
+    cleanFailure(h, false);
+  });
+
+  test("a relay that fails after a good restart is rolled back too", async () => {
+    const h = harness(); h.confirmed(); h.overrides.health = () => health("standalone");
+    h.overrides.disconnect = () => result();
+    const payload = await denied(await h.call("apply", { alias: "child" }), "child_runtime_not_client");
+    expect(payload).toMatchObject({ childDisconnected: true }); expect(payload.residual).toBeUndefined();
+  });
+
+  for (const [name, answer] of [
+    ["a no-write refusal (not on this link)", { code: 5, stdout: "", stderr: '{"phase":"child_link_mismatch","reason":"other_link"}' }],
+    ["an unfinished disconnect it cannot bind", { code: 5, stdout: "", stderr: '{"phase":"child_link_mismatch","reason":"disconnect_pending"}' }],
+    ["an ocx older than --expect-link", { code: 2, stdout: "", stderr: "Unknown option --expect-link" }],
+    ["a failed disconnect", { code: 1, stdout: "", stderr: "disconnect failed" }],
+    ["a timed-out disconnect", new SshRunnerError("timeout", "disconnect deadline")],
+  ] as const) test(`${name} keeps the residual answer and its bound recovery, with no unbound retry`, async () => {
+    const h = harness(); h.confirmed(); h.overrides.restart = () => result("", 1);
+    h.overrides.disconnect = () => { if (answer instanceof Error) throw answer; return answer; };
+    const payload = await denied(await h.call("apply", { alias: "child" }), "child_restart_failed");
+    expect(payload).toMatchObject({ residual: true, recovery, operationId: expect.any(String) });
+    expect(payload.childDisconnected).toBeUndefined();
+    expect(disconnectOf(h)).toHaveLength(1);
+    expect(disconnectOf(h)[0]!.argv.at(-1)).toContain("--expect-link");
+  });
+
+  for (const [name, step, error, code] of [
+    ["a restart that timed out", "restart", new SshRunnerError("timeout", "restart deadline"), "child_restart_timeout"],
+    ["a restart that threw", "restart", new Error("restart failed"), "child_restart_failed"],
+    ["a connect that timed out", "connect", new SshRunnerError("timeout", "connect deadline"), "remote_connect_timeout"],
+  ] as const) test(`${name} may still be running on the Child, so nothing is disconnected`, async () => {
+    const h = harness(); h.confirmed();
+    h.overrides[step] = () => { throw error; };
+    h.overrides.disconnect = () => result();
+    expect(await denied(await h.call("apply", { alias: "child" }), code)).toMatchObject({ residual: true, recovery });
+    expect(disconnectOf(h)).toHaveLength(0);
+  });
+
+  test("a Home that could not revoke the key keeps its link, so the Child is left connected to it", async () => {
+    const h = harness(); h.confirmed(); h.overrides.restart = () => result("", 1);
+    h.overrides.disconnect = () => result();
+    h.deps.revokeApiKey = () => false;
+    const response = await h.call("apply", { alias: "child" });
+    expect(response.status).toBe(500);
+    const payload = await response.json() as Record<string, unknown>;
+    expect(payload.childDisconnected).toBeUndefined();
+    expect(disconnectOf(h)).toHaveLength(0);
   });
 });

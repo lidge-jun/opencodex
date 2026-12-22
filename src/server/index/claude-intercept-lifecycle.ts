@@ -3,7 +3,13 @@ import type { OcxConfig } from "../../types";
 import { getConfigDir } from "../../config/paths";
 import { discardPickerCaKey } from "../../claude/intercept/picker-ca";
 import type { PickerRouteInput } from "../../claude/intercept/picker-models";
-import { observeClaudeDesktopMode, type ClaudeDesktopModeObservation } from "../../claude/desktop-first-party";
+import {
+  isClaudeDesktopMode,
+  observeClaudeDesktopMode,
+  type ClaudeDesktopModeObservation,
+} from "../../claude/desktop-first-party";
+import type { CatalogModel } from "../../codex/catalog";
+import type { CodexModelEntitlementSnapshot } from "../../codex/model-entitlements";
 import { firstPartyDesired, type ClaudeFirstPartyDesired } from "../../claude/first-party-settings";
 import {
   claudeInterceptEnabled,
@@ -29,32 +35,76 @@ export interface ClaudeInterceptLifecycle<T> {
   stop(): Promise<void>;
 }
 
-export function buildInterceptDesiredClients(config: OcxConfig, observed: ClaudeDesktopModeObservation): () => ClaudeFirstPartyDesired {
-  return () => claudeInterceptEnabled(config)
-    ? firstPartyDesired(config, observed)
-    : { desktop: false, cli: false };
+export function buildInterceptDesiredClients(
+  config: OcxConfig,
+  observed?: ClaudeDesktopModeObservation | (() => ClaudeDesktopModeObservation),
+): () => ClaudeFirstPartyDesired {
+  return () => {
+    if (!claudeInterceptEnabled(config)) return { desktop: false, cli: false };
+    if (isClaudeDesktopMode(config.claudeCode?.desktopMode)) return firstPartyDesired(config);
+    const liveObserved = typeof observed === "function"
+      ? observed()
+      : observed ?? observeClaudeDesktopMode(config);
+    return firstPartyDesired(config, liveObserved);
+  };
+}
+
+export interface LoadPickerRoutesDeps {
+  loadConfig?: () => OcxConfig;
+  fetchAllModels?: (config: OcxConfig) => Promise<CatalogModel[]>;
+  resolveEntitlements?: (config: OcxConfig) => Promise<CodexModelEntitlementSnapshot>;
+  desktopNativeCandidates?: (config: OcxConfig) => readonly string[];
 }
 
 /**
- * Routes for Desktop's Code-tab picker: the same inputs `/api/sync` gives the gateway profile
- * (src/server/management/config-routes.ts), read from the persisted config at call time. Dynamic
- * imports keep the catalog and discovery off the synchronous startup path.
+ * Routes for Desktop's Code-tab picker: the same entitlement-admitted discovery inputs `/v1/models`
+ * and 3P discovery use (plus `claudeCode.desktopModelVisibility`), read from persisted config at
+ * call time. Dynamic imports keep the catalog and discovery off the synchronous startup path.
  */
-export async function loadPickerRoutesFromCatalog(): Promise<PickerRouteInput> {
-  const [{ loadConfig }, { fetchAllModels }, catalog, { resolveAutoContext }] = await Promise.all([
+export async function loadPickerRoutesFromCatalog(deps: LoadPickerRoutesDeps = {}): Promise<PickerRouteInput> {
+  const [
+    { loadConfig },
+    { fetchAllModels },
+    catalog,
+    { resolveAdmittedCodexModelEntitlements },
+    { buildDesktopDiscoveryInputs },
+    { desktopRouteVisible, readDesktopModelVisibility },
+    { resolveAutoContext },
+  ] = await Promise.all([
     import("../../config"),
     import("../management-api"),
     import("../../codex/catalog"),
+    import("../../codex/model-entitlement-admission"),
+    import("../../claude/desktop-discovery-inputs"),
+    import("../../claude/desktop-model-visibility"),
     import("../../claude/context-windows"),
   ]);
-  const config = loadConfig();
-  const models = await fetchAllModels(config);
+  const config = (deps.loadConfig ?? loadConfig)();
+  const [models, modelEntitlements] = await Promise.all([
+    (deps.fetchAllModels ?? fetchAllModels)(config),
+    deps.resolveEntitlements
+      ? deps.resolveEntitlements(config)
+      : resolveAdmittedCodexModelEntitlements(config, { clientVersion: null }),
+  ]);
+  const inputs = buildDesktopDiscoveryInputs({
+    config,
+    models,
+    modelEntitlements,
+    desktopNativeCandidates: (deps.desktopNativeCandidates ?? catalog.desktopVisibleNativeSlugs)(config),
+  });
+  const visibility = readDesktopModelVisibility(config.claudeCode);
+  const nativeSlugs = visibility
+    ? inputs.nativeSlugs.filter(slug => desktopRouteVisible(visibility, `native/${slug}`))
+    : inputs.nativeSlugs;
+  const routedModels = (visibility
+    ? inputs.routedModels.filter(model => desktopRouteVisible(visibility, `${model.provider}/${model.id}`))
+    : inputs.routedModels
+  ).map(model => ({ provider: model.provider, id: model.id, contextWindow: model.contextWindow }));
   return {
-    nativeSlugs: [...catalog.desktopVisibleNativeSlugs(config)],
-    routedModels: catalog.filterCatalogVisibleModels(models, config)
-      .map(model => ({ provider: model.provider, id: model.id, contextWindow: model.contextWindow })),
+    nativeSlugs,
+    routedModels,
     ...(config.claudeCode?.desktopProfile ? { profile: config.claudeCode.desktopProfile } : {}),
-    nativeContextCap: catalog.nativeContextLimits(config),
+    nativeContextCap: inputs.nativeContextCap,
     auto: resolveAutoContext(config.claudeCode),
   };
 }
@@ -67,7 +117,6 @@ export function createClaudeInterceptLifecycle<T>(): ClaudeInterceptLifecycle<T>
   let stopped = false;
   let startupPending = false;
   let retryAfterStartup = false;
-  let observed: ClaudeDesktopModeObservation | undefined;
   const stateOf = (bound: ClaudeInterceptHandle<T>) => ({ proxyPort: bound.proxyPort, caCertPath: bound.caCertPath, pickerProxyPort: bound.pickerProxyPort, pickerReason: bound.pickerReason ?? null, pickerFailurePort: bound.pickerFailurePort });
   let outcome: ClaudeInterceptOutcome | null = null;
   const ensure = (): Promise<ClaudeInterceptOutcome> => {
@@ -77,7 +126,6 @@ export function createClaudeInterceptLifecycle<T>(): ClaudeInterceptLifecycle<T>
       return inflight;
     }
     if (handle) {
-      if (options) observed = observeClaudeDesktopMode(options.config);
       return Promise.resolve(outcome = { ok: true, state: stateOf(handle) });
     }
     if (!options) return Promise.resolve(outcome = { ok: false, reason: "failed" });
@@ -85,15 +133,18 @@ export function createClaudeInterceptLifecycle<T>(): ClaudeInterceptLifecycle<T>
     const run = async (): Promise<ClaudeInterceptOutcome> => {
       // Legacy key cleanup is independent of listener eligibility, including on-demand retries.
       try { discardPickerCaKey(opts.configDir ?? getConfigDir()); } catch { /* best-effort; retried on the next attempt */ }
-      if (opts.config.runtimeRole === "client") return { ok: false, reason: "client_role" };
+      if (opts.config.runtimeRole === "client" && opts.config.client?.transport !== "link") return { ok: false, reason: "client_role" };
       if (!claudeInterceptEnabled(opts.config)) return { ok: false, reason: "disabled" };
       if (opts.requestedPort === 0 && typeof opts.config.claudeCode?.intercept?.port !== "number")
         return { ok: false, reason: "ephemeral_port" };
       try {
-        observed = observeClaudeDesktopMode(opts.config);
+        const desiredClients = buildInterceptDesiredClients(
+          opts.config,
+          () => observeClaudeDesktopMode(opts.config, opts.configDir ? { opencodexConfigDir: opts.configDir } : {}),
+        );
         handle = await startClaudeIntercept<T>({
           ...opts,
-          desiredClients: () => buildInterceptDesiredClients(opts.config, observed!)(),
+          desiredClients,
           loadPickerRoutes: opts.loadPickerRoutes ?? loadPickerRoutesFromCatalog,
           dispatch: (req, requestServer) => {
             listener ??= requestServer;

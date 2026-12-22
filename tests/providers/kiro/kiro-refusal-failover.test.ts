@@ -156,7 +156,7 @@ describe("Kiro refusal account evidence", () => {
     expect(refusalAwareInitialKiroAccount(cfg(true), a!.id)).toBeNull();
   });
 
-  test("kiro pooled 429 bypasses same-account retry while one-account Kiro keeps it", async () => {
+  test("kiro pooled burst 429 retries its own account once before handing off, like one-account Kiro (#9307)", async () => {
     const request: AdapterRequest = { url: "https://runtime.us-east-1.kiro.dev/", method: "POST",
       headers: { authorization: "Bearer synthetic", accept: "application/vnd.amazon.eventstream" }, body: "{}" };
     const responses = () => [new Response(JSON.stringify({ __type: "ThrottlingException",
@@ -166,8 +166,8 @@ describe("Kiro refusal account evidence", () => {
     let sequence = responses();
     globalThis.fetch = (async () => { calls++; return sequence.shift()!; }) as typeof fetch;
     const pooled = await fetchKiroWithRetry(request, { kiroPreferAccountFailover: true, returnRawErrors: true });
-    expect(pooled.status).toBe(429);
-    expect(calls).toBe(1);
+    expect(pooled.status).toBe(200);
+    expect(calls).toBe(2);
     resetKiroThrottleStateForTests();
     calls = 0; sequence = responses();
     const single = await fetchKiroWithRetry(request, { returnRawErrors: true });

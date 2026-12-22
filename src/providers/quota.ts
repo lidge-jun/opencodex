@@ -121,7 +121,7 @@ async function maybeFetchProviderQuota(
 ): Promise<ProviderQuotaProbeResult> {
   if (provider.disabled === true) return null;
   try {
-    if (provider.adapter === "claude-cli") return await fetchClaudeCliObservedQuota(name, forceRefresh);
+    if (provider.adapter === "claude-cli" || provider.adapter === "agy-acp") return provider.adapter === "claude-cli" ? await fetchClaudeCliObservedQuota(name, forceRefresh) : await (await import("./quota/agy-acp")).fetchAgyAcpQuota(name, provider);
     if (isBuiltInChatGptForwardProvider(name, provider)) {
       return await fetchChatGptForwardQuota(config, name, provider, forceRefresh, prefetchedCodexSnapshot);
     }

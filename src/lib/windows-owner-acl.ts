@@ -18,7 +18,9 @@ export interface WindowsPrivateEntry {
  *   serving token or a kernel-equivalent owner (SYSTEM, Administrators, TrustedInstaller)
  *   must own the object, and no grantee outside the trusted write set may hold write,
  *   create, delete or DACL/owner control, including inherit-only templates for
- *   children this process may create. Read grants to anyone are fine.
+ *   children this process may create. Read grants to anyone are fine. An inherit-only
+ *   CREATOR OWNER template (the stock Program Files ACL) is also fine: it is replaced by
+ *   the creator of each new child, who already needed create rights on this object.
  * - "trusted-ancestry": the POSIX uid∈{euid,0} + non-shared-writable ancestor analog.
  *   The owner must be the serving token or a kernel-equivalent owner (SYSTEM,
  *   Administrators, TrustedInstaller — each can already take ownership of any object,
@@ -30,8 +32,13 @@ export interface WindowsPrivateEntry {
  *   This policy checks existing ancestors only and ignores inherit-only templates;
  *   callers must use write-private or the stricter private policy for every direct
  *   parent of a new child.
+ * - "machine-write-private" and "machine-trusted-ancestry": the corresponding
+ *   confined policies with ownership and writes restricted to the kernel-equivalent
+ *   SIDs. A durable machine runtime also requires each ancestor to prevent
+ *   untrusted creation, including while an installation is absent or being replaced.
  */
-export type WindowsAclPolicy = "private" | "private-runtime-directory" | "write-private" | "trusted-ancestry";
+export type WindowsAclPolicy = "private" | "private-runtime-directory" | "write-private" | "trusted-ancestry"
+  | "machine-write-private" | "machine-trusted-ancestry";
 export interface WindowsAclEntry extends WindowsPrivateEntry {
   readonly policy?: WindowsAclPolicy;
 }
@@ -67,6 +74,8 @@ const READ_MASK = 0x80000000 /* GENERIC_READ */ | 0x20000000 /* GENERIC_EXECUTE 
   | 0x8 /* FILE_READ_EA */ | 0x1 /* FILE_READ_DATA/LIST */;
 const CREATE_MASK = 0x4 /* FILE_APPEND_DATA/ADD_SUBDIRECTORY */ | 0x2 /* FILE_WRITE_DATA/ADD_FILE */;
 const INHERIT_ONLY_ACE = 0x8;
+/** CREATOR OWNER: on an inherit-only template it stands for whoever creates the child. */
+const CREATOR_OWNER = "S-1-3-0";
 
 // This script is constant. Literal paths are environment data, never PowerShell source.
 // Read the descriptor through .NET (Owner, Group and Access, as Get-Acl does). Get-Acl is a module-autoloaded
@@ -257,27 +266,33 @@ function privateEntryOk(entry: ParsedEntry | null, directory: boolean, run: Pars
  * templates: newly created children receive those grants before hardening. Existing
  * trusted ancestors are not creation parents; each descendant is checked separately.
  */
-function confinedEntryOk(entry: ParsedEntry | null, run: ParsedAclRun, policy: WindowsAclPolicy): boolean {
+function confinedEntryOk(entry: ParsedEntry | null, run: ParsedAclRun, ancestry: boolean, machineOnly: boolean): boolean {
   if (!entry || entry.aces === null || (entry.controlFlags & 0x4 /* SE_DACL_PRESENT */) === 0) return false;
+  if (machineOnly && entry.controlFlags > 0xffff) return false;
   const owner = entry.owner;
   // Trusted ownership is independent of this token's elevation state: the owner
   // controls the DACL, and a kernel-equivalent owner can already take ownership of
   // any object, so accepting it grants nothing. A filtered token must still pass
   // an Administrators-owned profile parent — gating on acceptsAdministrators
   // would refuse the identical, legitimate directory when run non-elevated.
-  const owned = owner === run.user || TRUSTED_ANCESTOR_OWNERS.has(owner);
+  const owned = (!machineOnly && owner === run.user) || TRUSTED_ANCESTOR_OWNERS.has(owner);
   if (!owned) return false;
   for (const ace of entry.aces) {
     if (ace.malformed || ace.opaque || ace.callback === true || ace.type === null) return false;
+    if (ace.flags === null || ace.mask === null || ace.sid === null) return false;
+    // PowerShell emits a byte of flags and a signed 32-bit mask; synthetic
+    // records can represent the same mask as an unsigned 32-bit number.
+    if (machineOnly && (ace.flags > 0x1f || ace.mask < -0x80000000 || ace.mask > 0xffffffff)) return false;
     if (ace.type === 1) continue; // ACCESS_DENIED: removes access, never grants it.
     if (ace.type !== 0) return false; // only ACCESS_ALLOWED records can be evaluated.
-    if (ace.flags === null || ace.mask === null || ace.sid === null) return false;
-    if (policy === "trusted-ancestry" && (ace.flags & INHERIT_ONLY_ACE) !== 0) continue;
-    if (ace.sid === run.user || TRUSTED_WRITE_SIDS.has(ace.sid)) continue;
+    if (ancestry && (ace.flags & INHERIT_ONLY_ACE) !== 0) continue;
+    // Each child gets this template as a grant to its own creator, who needed create rights here,
+    // and those rights are held only by grantees this loop admits.
+    if (ace.sid === CREATOR_OWNER && (ace.flags & INHERIT_ONLY_ACE) !== 0) continue;
+    if ((!machineOnly && ace.sid === run.user) || TRUSTED_WRITE_SIDS.has(ace.sid)) continue;
     // Create rights on a sticky trusted ancestor are safe for that ancestor itself,
     // but an inherit-only template would grant them inside a newly created child.
-    const createOk = policy === "trusted-ancestry" && STICKY_OWNERS.has(owner)
-      && (ace.flags & INHERIT_ONLY_ACE) === 0 ? CREATE_MASK : 0;
+    const createOk = ancestry && !machineOnly && STICKY_OWNERS.has(owner) ? CREATE_MASK : 0;
     const allowed = (READ_MASK | createOk) >>> 0;
     if (((ace.mask >>> 0) & ~allowed) !== 0) return false;
   }
@@ -302,13 +317,19 @@ export function windowsEntriesAclMatches(stdout: string | Uint8Array, entries: r
   const run = parseAclProtocol(stdout, entries.length);
   if (!run) return false;
   return entries.every((entry, index) => {
-    const policy = entry.policy ?? "private";
+    const parsed = run.entries[index] ?? null;
     // Runtime roots can predate this token's default owner. Enabled membership is
     // authoritative here; pairing/secret-file admission retains its stricter policy.
-    if (policy === "private-runtime-directory") return entry.directory
-      && privateEntryOk(run.entries[index] ?? null, true, run, true);
-    return policy === "private" ? privateEntryOk(run.entries[index] ?? null, entry.directory, run)
-      : confinedEntryOk(run.entries[index] ?? null, run, policy);
+    switch (entry.policy) {
+      case undefined:
+      case "private": return privateEntryOk(parsed, entry.directory, run);
+      case "private-runtime-directory": return entry.directory && privateEntryOk(parsed, true, run, true);
+      case "write-private": return confinedEntryOk(parsed, run, false, false);
+      case "trusted-ancestry": return confinedEntryOk(parsed, run, true, false);
+      case "machine-write-private": return confinedEntryOk(parsed, run, false, true);
+      case "machine-trusted-ancestry": return entry.directory && confinedEntryOk(parsed, run, true, true);
+      default: return false;
+    }
   });
 }
 

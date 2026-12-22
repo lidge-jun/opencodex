@@ -6,7 +6,10 @@
  * - matching is exact native provider/model ID via the jawcode alias table
  *   (no fuzzy, no case-fold, no resolvedModel/requestedModel fallback);
  * - user-configured provider overlay wins, then jawcode nonzero price, then the expected-price overlay
- *   (verified / verified-derived only), otherwise null => UI shows em dash;
+ *   (verified / verified-derived only), then other compiled rates and the online catalogs
+ *   (models.dev, OpenRouter). A provider may supply a compiled price reference before online
+ *   lookup, or opt in to a reported charge when no rate matches;
+ * - a provider's opt-in `priceMultiplier` scales every non-user price, never a user price;
  * - combo sums per-attempt costs and fails closed when any attempt is unpriced.
  */
 import {
@@ -17,12 +20,16 @@ import {
 import type { AttemptTierOutcome, OcxUsage } from "../types";
 import type { PromptLengthPricing } from "../types/provider";
 import { canonicalFastTierMarker } from "../providers/fastwire";
+import { officialFlexPrice, OPENAI_FLEX_PRICING_SOURCE } from "../providers/openai-flex";
 import { CODEX_ACCOUNT_LOG_LABEL_RE } from "../codex/account-label";
 import { baseProviderLabel } from "../providers/label";
 import type { PersistedUsageAttempt, UsageStatus } from "./log";
 import { cacheObservationFromUsage } from "./cache-provenance";
 import { canonicalAntigravityUsageModel } from "../providers/antigravity-models";
-import { activeAccountPricingProviders, activeConfiguredProviders, activeCreditPrices, activeUserCostOverlays, userCostOverlayVersion } from "./user-cost-overlays";
+import { activeAccountPricingProviders, activeConfiguredProviders, activeCreditPrices, activePriceMultipliers, activeSubscriptionProviders, activeUserCostOverlays, userCostOverlayVersion } from "./user-cost-overlays";
+import { priceCatalogMissRetryAt, resolveCatalogPrice } from "./price-catalog";
+import { providerCostTotal, validProviderCost } from "./provider-cost";
+import { providerPricing, resolveProviderPriceReference, type ProviderPriceReference } from "./provider-pricing";
 import { costTokensWithinBound, isValidCreditPriceBound, isRepresentableCreditCount, type CreditBilling } from "./credit-billing";
 import {
   EXPECTED_PRICE_OVERLAYS,
@@ -87,12 +94,18 @@ export interface MatchedPrice {
   provider: string;
   modelId: string;
   jawcodeProvider?: string;
+  /** Compiled vendor row supplying the rate and prompt-length band. */
+  reference?: ProviderPriceReference;
   cost4: Cost4;
   promptLengthPricing?: PromptLengthPricing;
-  source: "jawcode" | "expected" | "user";
+  source: "jawcode" | "expected" | "user" | "models-dev" | "openrouter";
   sourceRef?: string;
   verifiedAt?: string;
   status: "verified" | "verified-derived";
+  /** Provider `priceMultiplier` already folded into `cost4` (relay markup/discount). */
+  multiplier?: number;
+  /** Subscription-billed provider: the price is the API-equivalent, not what the plan charges. */
+  apiEquivalent?: true;
 }
 
 export interface AttemptCostEstimate {
@@ -100,7 +113,9 @@ export interface AttemptCostEstimate {
   provider: string;
   model: string;
   tokens: CostTokens | null;
-  price: MatchedPrice;
+  price?: MatchedPrice;
+  /** The amount came directly from the provider's reported USD charge. */
+  reportedCost?: true;
   cost: CostBreakdown;
   estimated: boolean;
   /** Applied provider priority-tier multiplier (undefined or 1 = standard). */
@@ -126,6 +141,8 @@ export interface CostEstimate {
   estimated: boolean;
   attempts?: AttemptCostEstimate[];
   price?: MatchedPrice;
+  /** The request or at least one of its attempts used a provider-reported USD charge. */
+  reportedCost?: true;
   /** Applied provider priority-tier multiplier (undefined or 1 = standard). */
   priorityMultiplier?: number;
   /** Set when any priced attempt used the published long-context rate (#908). */
@@ -218,14 +235,15 @@ export function calculateCost(tokens: CostTokens, cost4: Cost4): CostBreakdown {
   return { input, output, cacheRead, cacheWrite, total: input + output + cacheRead + cacheWrite };
 }
 
-/**
- * Fixed priority: user-configured provider overlay -> jawcode exact (provider
- * bundle) nonzero -> overlay verified -> overlay verified-derived -> jawcode
- * model-level vendor price (cross-provider fallback: a model follows its official
- * vendor price — WP5 policy, e.g. kiro/claude-opus-4-6 uses the anthropic price)
- * -> null. An explicit all-zero user override means free; all-zero catalog
- * rows remain overlay candidates rather than evidence of free pricing.
- */
+function pricingNamespace(provider: string): string {
+  // Literal configured providers win over account identities. Only then use
+  // config-owned Codex identities, followed by the existing historical suffix grammar.
+  return activeConfiguredProviders().has(provider)
+    ? provider
+    : activeAccountPricingProviders().get(provider) ?? baseProviderLabel(provider);
+}
+
+/** Match an operator override, a compiled rate, or an online catalog rate, in that order. */
 export function resolveMatchedPrice(
   provider: string,
   modelId: string,
@@ -233,12 +251,8 @@ export function resolveMatchedPrice(
   userOverlays: readonly ExpectedPriceOverlay[] = activeUserCostOverlays(),
   options: PriceResolutionOptions = {},
 ): MatchedPrice | null {
-  // Literal configured providers win over account identities. Only then use
-  // config-owned Codex identities, followed by the existing historical suffix
-  // grammar. Never infer an account by stripping an arbitrary suffix.
-  const namespace = activeConfiguredProviders().has(provider)
-    ? provider
-    : activeAccountPricingProviders().get(provider) ?? baseProviderLabel(provider);
+  const configuredName = provider;
+  const namespace = pricingNamespace(provider);
   if (namespace !== provider) {
     // An exact override (including caller-supplied rows) owns its namespace.
     // Unchanged names use the memoized inner lookup's existing user-first order.
@@ -252,22 +266,52 @@ export function resolveMatchedPrice(
   // user overlays get a NEW array identity + version bump on every config refresh,
   // so memoized rows never go stale.
   if (overlays === EXPECTED_PRICE_OVERLAYS && userOverlays === activeUserCostOverlays()) {
-    const cacheKey = `${userCostOverlayVersion()} ${options.allowModelLevelFallback !== false} ${provider} ${modelId}`;
-    if (!priceMemo.has(cacheKey)) {
-      if (priceMemo.size >= 512) priceMemo.clear();
-      priceMemo.set(cacheKey, resolveMatchedPriceInner(provider, modelId, overlays, userOverlays, options));
-    }
-    return priceMemo.get(cacheKey)!;
+    // userCostOverlayVersion() also covers the online catalog and provider pricing registrations.
+    // The decorated price is memoized (stable identity for callers that compare it); the
+    // configured name is part of the key because the multiplier and subscription label follow it,
+    // not the collapsed namespace. The version covers both sets.
+    const cacheKey = `${userCostOverlayVersion()} ${options.allowModelLevelFallback !== false} ${configuredName} ${provider} ${modelId}`;
+    const cached = priceMemo.get(cacheKey);
+    // A memoized miss expires when the catalog can retry, including after source failures.
+    if (cached && (cached.price || Date.now() < cached.retryAt)) return cached.price;
+    if (!cached && priceMemo.size >= 512) priceMemo.clear();
+    const price = decoratePrice(resolveMatchedPriceInner(provider, modelId, overlays, userOverlays, options), configuredName, provider);
+    const retryAt = price ? 0 : providerPricing(provider)?.skipOnlineCatalog ? Infinity : priceCatalogMissRetryAt(modelId);
+    priceMemo.set(cacheKey, { price, retryAt });
+    return price;
   }
-  return resolveMatchedPriceInner(provider, modelId, overlays, userOverlays, options);
+  return decoratePrice(resolveMatchedPriceInner(provider, modelId, overlays, userOverlays, options), configuredName, provider);
 }
 
-const priceMemo = new Map<string, MatchedPrice | null>();
+function scaleCost4(cost4: Cost4, k: number): Cost4 {
+  return { input: cost4.input * k, output: cost4.output * k, cacheRead: cost4.cacheRead * k, cacheWrite: cost4.cacheWrite * k };
+}
+
+/**
+ * Relay multiplier and subscription label, applied to non-user prices only. The multiplier is
+ * keyed by configured provider name: a literal configured name wins, and an account-qualified
+ * label (`anthropic-p2e22d0`) takes its namespace's multiplier, as that provider's model row does.
+ * The subscription set also holds exact account identities.
+ */
+function decoratePrice(price: MatchedPrice | null, configuredName: string, namespace: string): MatchedPrice | null {
+  if (!price || price.source === "user") return price;
+  const multipliers = activePriceMultipliers();
+  const multiplier = multipliers.get(configuredName) ?? multipliers.get(namespace);
+  const subscription = activeSubscriptionProviders();
+  const apiEquivalent = subscription.has(configuredName) || subscription.has(namespace);
+  if (multiplier === undefined && !apiEquivalent) return price;
+  return {
+    ...price,
+    ...(multiplier !== undefined ? { cost4: scaleCost4(price.cost4, multiplier), multiplier } : {}),
+    ...(apiEquivalent ? { apiEquivalent: true as const } : {}),
+  };
+}
+
+const priceMemo = new Map<string, { price: MatchedPrice | null; retryAt: number }>();
 
 /**
  * Resolution wrapper: exact provider/model lookup first, then the Antigravity
- * base-model fallback for collapsed wire ids. Never falls through to the
- * cross-provider vendor price at this level.
+ * base-model fallback for collapsed wire ids.
  */
 function resolveMatchedPriceInner(
   provider: string,
@@ -338,9 +382,14 @@ function resolveMatchedPriceExact(
   if (!overlay || !validCost4(overlay.cost4) || !hasNonZeroCost(overlay.cost4)) {
     if (options.allowModelLevelFallback === false) return null;
     const fallback = resolveModelLevelPrice(provider, modelId);
-    return fallback
-      ? { ...fallback, cost4: multiplyCursorFastCost(fallback.cost4, provider, modelId), ...cursorFastPriceProvenance(provider, modelId) }
-      : null;
+    if (fallback) return { ...fallback, cost4: multiplyCursorFastCost(fallback.cost4, provider, modelId), ...cursorFastPriceProvenance(provider, modelId) };
+    const reference = resolveProviderPriceReference(provider, modelId);
+    if (reference) {
+      // Read only the named vendor's compiled rates. Do not follow its hook or operator overrides.
+      const compiled = resolveMatchedPriceExact(reference.provider, reference.modelId, overlays, [], { allowModelLevelFallback: false });
+      if (compiled) return { ...compiled, provider, modelId, reference, status: "verified-derived" };
+    }
+    return providerPricing(provider)?.skipOnlineCatalog ? null : resolveOnlineCatalogPrice(provider, modelId);
   }
   if (overlay.status === "unverified") return null;
   return {
@@ -370,6 +419,21 @@ function multiplyCursorFastCost(cost4: Cost4, provider: string, modelId: string)
 function cursorFastPriceProvenance(provider: string, modelId: string): Pick<MatchedPrice, "sourceRef" | "status"> | Record<never, never> {
   const sourceRef = cursorFastPriceSource(provider, modelId);
   return sourceRef ? { sourceRef, status: "verified" } : {};
+}
+
+/** Lowest tiers: models.dev then OpenRouter. A miss queues a background fetch and returns null now. */
+function resolveOnlineCatalogPrice(provider: string, modelId: string): MatchedPrice | null {
+  const hit = resolveCatalogPrice(modelId);
+  if (!hit) return null;
+  return {
+    provider,
+    modelId,
+    cost4: multiplyCursorFastCost(hit.cost4, provider, modelId),
+    source: hit.source,
+    sourceRef: hit.url,
+    verifiedAt: new Date(hit.fetchedAt).toISOString(),
+    status: "verified-derived",
+  };
 }
 
 /** User-configured overlay match; explicit zero rates are authoritative too. */
@@ -584,17 +648,23 @@ function applyPromptLengthPricing(
  */
 function applyPriorityMultiplier(
   cost4: Cost4,
-  provider: string,
+  price: MatchedPrice,
   modelId: string,
+  outcome: AttemptTierOutcome | undefined,
   serviceTier?: ServiceTierInput,
   contextTier?: ContextTierName,
   customThresholdApplied?: true,
 ): [Cost4, number] {
+  const { provider } = price;
   if (canonicalFastTierMarker(tierScalar(serviceTier)) !== "priority") return [cost4, 1];
   if (contextTier && findContextTier(provider, modelId)?.confirmedPriorityRelation !== "stack") return [cost4, 1];
   if (customThresholdApplied && isConfirmedFast(serviceTier)
     && findContextTier(provider, modelId)?.confirmedPriorityRelation === "lower-bound") return [cost4, 1];
-  const rule = findPriorityPricingRule(provider, modelId);
+  const officialAnthropicFast = price.source !== "user" && outcome?.firstPartyAnthropicFast === true
+    && outcome.wireKind === "anthropic-speed" && outcome.wireValue === "fast"
+    && outcome.canonical === "priority" && outcome.confirmation === "confirmed" && outcome.responseTierAuthoritative !== false;
+  const rule = findPriorityPricingRule(provider, modelId)
+    ?? (officialAnthropicFast ? findPriorityPricingRule("anthropic-apikey", modelId) : undefined);
   if (rule?.requiresResponseConfirmation && !isConfirmedFast(serviceTier)) return [cost4, 1];
   const multiplier = rule?.multiplier ?? 1;
   if (multiplier === 1) return [cost4, 1];
@@ -780,6 +850,21 @@ function hasMeasuredUsage<T extends CostInput>(input: T): input is T & { usage: 
   return isMeasuredStatus(input.usageStatus) && !!input.usage;
 }
 
+function reportedCostEstimate(
+  input: CostInput & { usage: OcxUsage }, tokens: CostTokens | null, creditPrices: ReadonlyMap<string, number>,
+): Pick<AttemptCostEstimate, "tokens" | "reportedCost" | "cost" | "estimated"> | null {
+  if (!tokens || !providerPricing(pricingNamespace(input.provider))?.acceptReportedCost) return null;
+  if (creditCost(input.provider, input.usage, creditPrices).kind !== "absent") return null;
+  const billed = validProviderCost(input.usage.providerCost);
+  if (!billed) return null;
+  return {
+    tokens,
+    reportedCost: true,
+    cost: { ...billed, total: providerCostTotal(billed) },
+    estimated: true,
+  };
+}
+
 /**
  * True when this row WOULD have a credit price but its credits or price cannot produce a
  * representable charge. Exported so the management DTO can name that failure instead of reporting
@@ -815,6 +900,30 @@ function resolveAttemptCost(
   return { cost: calculateCost(tokens, cost4) };
 }
 
+// Undefined delegates to the normal pricing path (including credits and operator overrides).
+// Null means Flex was served but its observed usage cannot be priced from the published row.
+function confirmedFlexEstimate(
+  input: CostInput & { usage: OcxUsage }, outcome: AttemptTierOutcome | undefined,
+  tokens: CostTokens | null, base: MatchedPrice | null, creditPrices: ReadonlyMap<string, number>,
+): (Pick<CostEstimate, "tokens" | "cost" | "estimated" | "contextTier"> & { price: MatchedPrice }) | null | undefined {
+  const model = outcome?.firstPartyOpenAiFlexModel;
+  if (!model || outcome?.wireKind !== "service-tier" || outcome.wireValue !== "flex"
+    || outcome.responseTierAuthoritative === false || outcome.responseServiceTier !== "flex"
+    || base?.source === "user" || creditCost(input.provider, input.usage, creditPrices).kind !== "absent") return undefined;
+  const row = officialFlexPrice(model, input.usage.inputTokens);
+  // The normalized cache-write counter doesn't distinguish OpenAI's 30m and 12h rates.
+  if (!row || !tokens || !costTokensWithinBound(tokens) || tokens.cacheWrite !== 0
+    || (tokens.cacheRead > 0 && row.band[2] === null)) return null;
+  const provider = base?.provider ?? input.provider;
+  const cost4 = scaleCost4({ input: row.band[0], output: row.band[1], cacheRead: row.band[2] ?? 0, cacheWrite: 0 },
+    base?.multiplier ?? activePriceMultipliers().get(input.provider) ?? 1);
+  const price: MatchedPrice = { provider, modelId: model, cost4, source: "expected", status: "verified",
+    sourceRef: OPENAI_FLEX_PRICING_SOURCE, ...(base?.multiplier !== undefined ? { multiplier: base.multiplier } : {}),
+    ...(base?.apiEquivalent ? { apiEquivalent: true } : {}) };
+  return { tokens, price, cost: calculateCost(tokens, cost4), estimated: isEstimated(input.usage, input.usageStatus, price.status),
+    ...(row.long ? { contextTier: "long" } : {}) };
+}
+
 export function estimateAttemptCost(
   attempt: AttemptCostInput,
   overlays: readonly ExpectedPriceOverlay[] = EXPECTED_PRICE_OVERLAYS,
@@ -825,19 +934,25 @@ export function estimateAttemptCost(
   if (!hasMeasuredUsage(attempt)) return null;
   const tokens = normalizeCostTokens(attempt.usage);
   const price = resolveMatchedPrice(attempt.provider, attempt.model, overlays, userOverlays, attempt);
-  if (!price) return null;
+  const flex = confirmedFlexEstimate(attempt, attempt.tierOutcome, tokens, price, creditPrices);
+  if (flex !== undefined) return flex === null ? null : { ...flex, ordinal: attempt.ordinal, provider: attempt.provider, model: attempt.model };
+  if (!price) {
+    const reported = reportedCostEstimate(attempt, tokens, creditPrices);
+    return reported ? { ordinal: attempt.ordinal, provider: attempt.provider, model: attempt.model, ...reported } : null;
+  }
   const attemptServiceTier = attempt.tierOutcome
     ? serviceTierContextFromOutcome(attempt.tierOutcome)
     : serviceTier;
   const [tieredCost4, contextTier, contextPriorityLowerBound, customThresholdApplied] = applyPromptLengthPricing(
-    price.cost4, price.provider, attempt.model, attempt.usage.inputTokens, attemptServiceTier, price.promptLengthPricing,
+    price.cost4, price.reference?.provider ?? price.provider, price.reference?.modelId ?? attempt.model,
+    attempt.usage.inputTokens, attemptServiceTier, price.promptLengthPricing,
   );
   // Only the attempt's own outcome is Ultrafast evidence: a request-level record may describe another
   // attempt of the same combo. The request context supplies just the timestamp.
   const requestPricedAt = typeof serviceTier === "object" && serviceTier.pricedAt !== undefined ? { pricedAt: serviceTier.pricedAt } : {};
   const [effectiveCost4, multiplier] = ultrafastPrices(price.provider, attempt.model, requestPricedAt, attempt.tierOutcome)
     ? [tieredCost4, 1] as const
-    : applyPriorityMultiplier(tieredCost4, price.provider, attempt.model, attemptServiceTier, contextTier, customThresholdApplied);
+    : applyPriorityMultiplier(tieredCost4, price, attempt.model, attempt.tierOutcome, attemptServiceTier, contextTier, customThresholdApplied);
   const ultrafast = applyUltrafastMultiplier(
     effectiveCost4, price.provider, attempt.model, requestPricedAt, attempt.tierOutcome, contextTier,
   );
@@ -902,20 +1017,19 @@ function comboBilling(estimates: readonly AttemptCostEstimate[], total: number):
 }
 
 /**
- * A token-only Combo requires every attempt to be a floor. Credit charges are exact at the
- * configured price. With credit billing, at least one token-priced attempt must be a floor,
- * and every other token-priced attempt must be a known floor or use non-estimated pricing
- * and usage with observed cache detail.
+ * A token-only Combo requires every attempt to be a floor. A credit or reported USD charge
+ * can be added to a floor. Every token-priced attempt must be a known floor or use
+ * non-estimated pricing and usage with observed cache detail, and at least one must be a floor.
  */
 function comboIsLowerBound(
   attempts: readonly AttemptCostInput[],
   estimates: readonly AttemptCostEstimate[],
-  billing: CreditBilling | undefined,
+  includesCharges: boolean,
 ): boolean {
-  if (!billing) return estimates.length > 0 && estimates.every(est => est.priorityLowerBound === true);
-  return estimates.some(est => est.billing === undefined && est.priorityLowerBound === true)
+  if (!includesCharges) return estimates.length > 0 && estimates.every(est => est.priorityLowerBound === true);
+  return estimates.some(est => est.priorityLowerBound === true)
     && estimates.every((est, index) => {
-      if (est.billing || est.priorityLowerBound) return true;
+      if (est.billing || est.reportedCost || est.priorityLowerBound) return true;
       const { usage, cacheProvenance } = attempts[index]!;
       return !est.estimated && cacheObservationFromUsage(usage, cacheProvenance).provenance === "observed";
     });
@@ -968,18 +1082,20 @@ export function estimateComboCost(
   // closed rather than serve a total that serializes as null.
   if (!Number.isFinite(cost.total) || (tokens && Object.values(tokens).some(value => !Number.isFinite(value)))) return null;
   const billing = comboBilling(estimates, cost.total);
+  const reportedCost = estimates.some(est => est.reportedCost);
   return {
     tokens,
     cost,
     estimated: estimates.some(est => est.estimated),
     attempts: estimates,
+    ...(reportedCost ? { reportedCost: true as const } : {}),
     ...(billing ? { billing } : {}),
     ...(estimates.some(est => est.priorityMultiplier && est.priorityMultiplier !== 1)
       ? { priorityMultiplier: estimates.find(est => est.priorityMultiplier)?.priorityMultiplier }
       : {}),
     ...(estimates.some(est => est.contextTier) ? { contextTier: "long" as const } : {}),
     ...(estimates.some(est => est.customThresholdApplied) ? { customThresholdApplied: true as const } : {}),
-    ...(comboIsLowerBound(attempts, estimates, billing) ? { priorityLowerBound: true as const } : {}),
+    ...(comboIsLowerBound(attempts, estimates, billing !== undefined || reportedCost) ? { priorityLowerBound: true as const } : {}),
     ...(estimates.some(est => est.serviceTierPricing)
       ? { serviceTierPricing: comboServiceTierPricing(estimates) }
       : {}),
@@ -1003,13 +1119,17 @@ export function estimateRequestCost(
   if (!hasMeasuredUsage(input)) return null;
   const tokens = normalizeCostTokens(input.usage);
   const price = resolveMatchedPrice(input.provider, input.model, overlays, userOverlays, input);
-  if (!price) return null;
+  const outcome = typeof input.serviceTier === "object" ? input.serviceTier.tierOutcome : undefined;
+  const flex = confirmedFlexEstimate(input, outcome, tokens, price, creditPrices);
+  if (flex !== undefined) return flex;
+  if (!price) return reportedCostEstimate(input, tokens, creditPrices);
   const [tieredCost4, contextTier, contextPriorityLowerBound, customThresholdApplied] = applyPromptLengthPricing(
-    price.cost4, price.provider, input.model, input.usage.inputTokens, input.serviceTier, price.promptLengthPricing,
+    price.cost4, price.reference?.provider ?? price.provider, price.reference?.modelId ?? input.model,
+    input.usage.inputTokens, input.serviceTier, price.promptLengthPricing,
   );
   const [effectiveCost4, multiplier] = ultrafastPrices(price.provider, input.model, input.serviceTier, undefined)
     ? [tieredCost4, 1] as const
-    : applyPriorityMultiplier(tieredCost4, price.provider, input.model, input.serviceTier, contextTier, customThresholdApplied);
+    : applyPriorityMultiplier(tieredCost4, price, input.model, outcome, input.serviceTier, contextTier, customThresholdApplied);
   const ultrafast = applyUltrafastMultiplier(
     effectiveCost4, price.provider, input.model, input.serviceTier, undefined, contextTier,
   );
@@ -1019,7 +1139,7 @@ export function estimateRequestCost(
   // inherit the token-rate floor that the fallback path resolved on the way in.
   const priorityLowerBound = billed.billing === undefined && (contextPriorityLowerBound || ultrafast.lowerBound === true || isOpenRouterPriorityLowerBound(
     price.provider,
-    typeof input.serviceTier === "object" ? input.serviceTier.tierOutcome : undefined,
+    outcome,
   ));
   const serviceTierPricing = billed.billing === undefined ? ultrafast.pricing : undefined;
   return {

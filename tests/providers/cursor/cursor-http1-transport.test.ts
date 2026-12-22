@@ -1,5 +1,7 @@
 import { create, fromBinary, toBinary } from "@bufbuild/protobuf";
-import { describe, expect, test } from "bun:test";
+import { describe, expect, spyOn, test } from "bun:test";
+import { gzipSync } from "node:zlib";
+import * as compression from "../../../src/adapters/cursor/connect-decompress";
 import {
   AgentClientMessageSchema,
   AgentServerMessageSchema,
@@ -8,6 +10,7 @@ import {
   CreatePlanRequestQuerySchema,
   InteractionQuerySchema,
   InteractionUpdateSchema,
+  KvServerMessageSchema,
   McpArgsSchema,
   McpToolCallSchema,
   TextDeltaUpdateSchema,
@@ -181,6 +184,187 @@ async function runHttp1Turn(
 }
 
 describe("Cursor HTTP/1.1 compatibility transport", () => {
+  for (const outcome of ["resume", "abort"] as const) test(`heartbeats coalesce while a decoder owns the remaining budget: ${outcome}`, async () => {
+    const initial = Promise.withResolvers<void>();
+    const decoding = Promise.withResolvers<void>();
+    const resume = Promise.withResolvers<void>();
+    const heartbeatSent = Promise.withResolvers<void>();
+    const original = compression.decompressConnectFramePayload;
+    const codec = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+      decoding.resolve(); await resume.promise;
+      return original(...args);
+    });
+    let tick!: () => void;
+    const originalInterval = globalThis.setInterval.bind(globalThis);
+    const interval = spyOn(globalThis, "setInterval").mockImplementation((callback, delay, ...args) => {
+      if (delay === 5_000) tick = () => callback(...args);
+      return originalInterval(callback, delay, ...args);
+    });
+    let body!: ReadableStreamDefaultController<Uint8Array>;
+    let heartbeats = 0;
+    const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+      if (new URL(String(input)).pathname.endsWith("/RunSSE")) {
+        return new Response(new ReadableStream<Uint8Array>({ start(controller) { body = controller; } }), {
+          headers: { "connect-content-encoding": "gzip" },
+        });
+      }
+      const message = fromBinary(AgentClientMessageSchema, hexBytes(decodeAppend(bodyBytes(init?.body)).data)).message;
+      if (message.case === "clientHeartbeat") { heartbeats++; heartbeatSent.resolve(); }
+      else initial.resolve();
+      return new Response(new Uint8Array());
+    }) as typeof fetch;
+    const budget = createTestTranslatorBudget({ maxTurnBytes: 4096 });
+    const controller = new AbortController();
+    const transport = createLiveCursorTransport({ provider: cursorProvider(fetchImpl), translatorBudget: budget });
+    const events: CursorServerMessage[] = [];
+    const run = (async () => {
+      for await (const event of transport.run({ modelId: "claude-opus-5", conversationId: "heartbeat-headroom",
+        system: [], messages: [{ role: "user", content: "hi" }] }, controller.signal)) events.push(event);
+    })().then(() => undefined, error => error as Error);
+    try {
+      await Promise.race([initial.promise, run.then(error => { throw error ?? new Error("missing request"); })]);
+      await new Promise<void>(resolve => setImmediate(resolve));
+      const text = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, { message: {
+        case: "interactionUpdate", value: create(InteractionUpdateSchema, { message: {
+          case: "textDelta", value: create(TextDeltaUpdateSchema, { text: "decoded" }),
+        } }),
+      } }));
+      body.enqueue(encodeConnectFrame(gzipSync(text), { compressed: true }));
+      await Promise.race([decoding.promise, run.then(error => { throw error ?? new Error("missing decode"); })]);
+      expect(budget.availableTurnBytes()).toBe(0);
+      tick(); tick(); tick();
+      expect(budget.snapshot().overflows).toBe(0);
+      expect(heartbeats).toBe(0);
+      if (outcome === "abort") {
+        controller.abort();
+        expect(String(await run)).toMatch(/abort/i);
+        resume.resolve();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        expect(heartbeats).toBe(0);
+      } else {
+        resume.resolve();
+        await Promise.race([heartbeatSent.promise, run.then(error => { throw error ?? new Error("missing heartbeat"); })]);
+        expect(heartbeats).toBe(1);
+        body.enqueue(connectEndFrame()); body.close();
+        expect(await run).toBeUndefined();
+        expect(events).toContainEqual({ type: "text", text: "decoded" });
+      }
+    } finally {
+      resume.resolve(); controller.abort();
+      await transport.close?.(); await run;
+      await new Promise<void>(resolve => setImmediate(resolve));
+      interval.mockRestore(); codec.mockRestore();
+    }
+    expect(budget.snapshot().currentBytes).toBe(0);
+  });
+
+  for (const outcome of ["deliver", "abort", "timeout", "capacity", "impossible", "codec-error"] as const) {
+    test(`queued native BidiAppend during a compressed frame: ${outcome}`, async () => {
+      const budget = createTestTranslatorBudget({ maxTurnBytes: 4096 });
+      const abort = new AbortController();
+      const deadline = new AbortController();
+      const initial = Promise.withResolvers<void>();
+      const ack = Promise.withResolvers<void>();
+      const decoding = Promise.withResolvers<void>();
+      const resume = Promise.withResolvers<void>();
+      const replied = Promise.withResolvers<void>();
+      let runBody!: ReadableStreamDefaultController<Uint8Array>;
+      const appends: { seq: bigint; bytes: number; id?: number }[] = [];
+      const fetchImpl = (async (input: Parameters<typeof fetch>[0], init?: RequestInit) => {
+        if (new URL(String(input)).pathname.endsWith("/RunSSE")) {
+          return new Response(new ReadableStream<Uint8Array>({ start(controller) { runBody = controller; } }));
+        }
+        const body = bodyBytes(init?.body);
+        const append = decodeAppend(body);
+        const message = fromBinary(AgentClientMessageSchema, hexBytes(append.data)).message;
+        const id = message.case === "kvClientMessage" ? message.value.id : undefined;
+        appends.push({ seq: append.appendSeqno, bytes: body.byteLength, id });
+        if (append.appendSeqno === 0n) initial.resolve();
+        if (id === 1) await ack.promise;
+        if (id === 3000) replied.resolve();
+        return new Response(new Uint8Array());
+      }) as typeof fetch;
+      const original = compression.decompressConnectFramePayload;
+      const codec = spyOn(compression, "decompressConnectFramePayload").mockImplementation(async (...args) => {
+        decoding.resolve();
+        await resume.promise;
+        if (outcome === "codec-error") throw new Error("fixture decoder stopped");
+        return original(...args);
+      });
+      const normalTimeout = AbortSignal.timeout.bind(AbortSignal);
+      let timeBlockedAppend = false;
+      const timeout = spyOn(AbortSignal, "timeout").mockImplementation(ms =>
+        timeBlockedAppend && ms === 30_000 ? deadline.signal : normalTimeout(ms));
+      const transport = createLiveCursorTransport({ provider: cursorProvider(fetchImpl), translatorBudget: budget });
+      const run = (async () => {
+        for await (const _ of transport.run({ modelId: "claude-opus-5", conversationId: "append-handoff",
+          system: [], messages: [{ role: "user", content: "hi" }] }, abort.signal)) { /* drain */ }
+      })().then(() => undefined, error => error as Error);
+      const kv = (id: number, compressed = false) => {
+        const payload = toBinary(AgentServerMessageSchema, create(AgentServerMessageSchema, {
+          message: { case: "kvServerMessage", value: create(KvServerMessageSchema, { id }) },
+        }));
+        return encodeConnectFrame(compressed ? gzipSync(payload) : payload, { compressed });
+      };
+      let held: ReturnType<typeof budget.reserveTransient> | undefined;
+      try {
+        await initial.promise;
+        // In the impossible case the second reply needs six more hex bytes, even though
+        // only the incoming frame's five header bytes were available to the decoder.
+        const queuedId = outcome === "impossible" ? 1 << 21 : 300;
+        runBody.enqueue(Buffer.concat([kv(1), kv(queuedId)]));
+        await new Promise<void>(resolve => setImmediate(resolve));
+        const wire = kv(3000, true);
+        if (outcome === "capacity" || outcome === "impossible") {
+          const room = outcome === "impossible" ? wire.byteLength
+            : decodeConnectFrame(wire).frame.payload.byteLength + decodeConnectFrame(kv(3000)).frame.payload.byteLength;
+          held = budget.reserveTransient(budget.availableTurnBytes() - room, { kind: "retained_collectors" });
+        }
+        runBody.enqueue(wire);
+        await decoding.promise;
+        expect(appends.map(a => a.id)).toEqual([undefined, 1]);
+        expect(budget.availableTurnBytes()).toBe(0);
+        timeBlockedAppend = outcome === "timeout";
+        ack.resolve();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        if (outcome !== "impossible") expect(budget.availableTurnBytes()).toBe(appends[1]!.bytes);
+        expect(appends).toHaveLength(2);
+        if (outcome === "deliver") {
+          resume.resolve();
+          await Promise.race([replied.promise, run.then(error => { throw error ?? new Error("missing native reply"); })]);
+          expect(appends.map(a => [a.seq, a.id])).toEqual([[0n, undefined], [1n, 1], [2n, queuedId], [3n, 3000]]);
+          expect(appends[2]!.bytes).toBeGreaterThan(appends[1]!.bytes);
+          runBody.enqueue(connectEndFrame());
+          runBody.close();
+          expect(await run).toBeUndefined();
+        } else if (outcome === "capacity" || outcome === "impossible" || outcome === "codec-error") {
+          if (outcome !== "impossible") resume.resolve();
+          const error = await run;
+          if (outcome === "codec-error") expect(String(error)).toContain("fixture decoder stopped");
+          else expect(error).toMatchObject({ code: "translation_buffer_limit", kind: "request_copies" });
+          await new Promise<void>(resolve => setImmediate(resolve));
+          expect(appends).toHaveLength(2);
+        } else {
+          if (outcome === "abort") abort.abort();
+          else deadline.abort(new DOMException("append deadline", "TimeoutError"));
+          expect(String(await run)).toMatch(outcome === "abort" ? /abort/i : /append deadline/);
+          expect(appends).toHaveLength(2);
+        }
+        resume.resolve();
+        await new Promise<void>(resolve => setImmediate(resolve));
+        held?.release();
+        expect(budget.availableTurnBytes()).toBe(4096);
+      } finally {
+        ack.resolve(); resume.resolve(); abort.abort();
+        await transport.close?.();
+        await run;
+        await new Promise<void>(resolve => setImmediate(resolve));
+        timeout.mockRestore(); codec.mockRestore(); held?.release();
+      }
+      expect(budget.snapshot().overflows).toBe(outcome === "capacity" || outcome === "impossible" ? 1 : 0);
+    });
+  }
+
   test("encodes the Cursor BidiAppend hex fallback wire shape", () => {
     const payload = Uint8Array.of(0xde, 0xad, 0xbe, 0xef);
     const encoded = encodeCursorBidiAppendRequest(payload, "request-123", 300n);

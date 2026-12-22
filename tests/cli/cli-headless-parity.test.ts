@@ -60,6 +60,20 @@ describe("ocx system codex-restart confirmation", () => {
   });
 
   test.each([
+    [0, { success: true, code: "enumeration_unavailable" }],
+    [0, { success: false, code: "partially_stopped" }],
+    [1, { success: true, code: "enumeration_unavailable", sshAppServer: "unverified" }],
+    [1, { success: true, code: "enumeration_unavailable", sshAppServer: "restarted" }],
+    [1, { success: false, code: "partially_stopped", sshAppServer: "replacement_unverified" }],
+  ] as const)("reports exit %i for %j", async (exitCode, result) => {
+    const { deps } = fakeRuntime(() => result);
+    const output = spyOn(console, "log").mockImplementation(() => {});
+    try {
+      expect(await handleSystemCommand(["codex-restart", "--yes"], deps)).toBe(exitCode);
+    } finally { output.mockRestore(); }
+  });
+
+  test.each([
     [{ code: "stopped", stopped: [1, 2], desktopApp: { attempted: false, relaunch: "skipped", reason: "picker_current" } },
       ["Stopped 2 Codex app-server(s)", "left running", "unsaved drafts and pending approvals were kept"], ["may have been lost"]],
     [{ code: "stopped", stopped: [1], desktopApp: { attempted: true, relaunch: "started", stopped: [9], surviving: [], pickerState: "stale" } },
@@ -563,6 +577,7 @@ describe("headless GUI parity CLI", () => {
       // for. Listed here so the parity sweep stays exhaustive rather than silently
       // skipping the endpoint.
       ["/api/github/star", "(none — GUI-only)"],
+      ["/api/antigravity-acp/accounts", "ocx account agy"],
       ["/api/oauth/accounts/probe", "ocx account probe"],
       ["/api/oauth", "ocx account"],
       // The unified pool-settings route (#695 wp5c). One path answers for every pool
@@ -578,6 +593,9 @@ describe("headless GUI parity CLI", () => {
       ["/api/custom-models", "ocx models"],
       ["/api/model-discovery/refresh", "ocx models discover"],
       ["/api/model", "ocx models"],
+      // Forcing a public price-list refresh is a dashboard button. The route registry records
+      // the CLI verb as owed (deferred-verb, owner structure/pricing.md).
+      ["/api/pricing/refresh", "(none — GUI price-list refresh; CLI verb deferred in the route registry)"],
       ["/api/combos", "ocx combo"],
       ["/api/client-config", "ocx export"],
       ["/api/client-integrations", "ocx integration client"],
@@ -630,6 +648,8 @@ describe("headless GUI parity CLI", () => {
       // today, and claiming one would be worse than saying so here.
       ["/api/codex-prompt", "(none — GUI prompt-layer surface; keys live in config.toml)"],
       ["/api/combo-suggestions", "(none — Combos suggestions require a dashboard session)"],
+      // The opt-in Session Inspector (#9681) is inspected interactively; its routes are gui-only in the registry.
+      ["/api/session-inspector", "(none — Session Inspector captures are read in the dashboard)"],
       // Claude reset grants: reading is an owed CLI verb (deferred-verb in the route
       // registry) and spending is dashboard-session-only by design.
       ["/api/anthropic/reset-grants", "(none — GUI reset-grant dialog; spend requires a dashboard session)"],

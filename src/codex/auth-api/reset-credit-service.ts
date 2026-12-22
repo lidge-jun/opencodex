@@ -6,14 +6,18 @@ import { reconcileMainCodexAccountRuntimeState } from "../account-lifecycle";
 import { claimManualResetCooldowns, settleManualResetCooldown } from "../routing";
 import type { ManualResetCooldownClaim } from "../routing";
 import { readCodexTokens } from "../auth-collision";
-import { extractAccountId } from "../../oauth/chatgpt";
+import { resolveNativeWorkspace } from "../native-workspace";
 import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import { getMainQuotaCredentialGeneration, isMainQuotaWriterLive, matchesMainQuotaCredential, observeMainQuotaCredential } from "../main-account-cache";
 import type { OcxConfig } from "../../types";
 import { BOUNDED_BODY_MAX_BYTES, readBoundedResponseBody } from "../../lib/bounded-body";
 import { cancelBodyOnAbort, signalWithTimeout } from "../../lib/abort";
 import { hasLegacyMainCodexPoolAccount, isValidCodexAccountId } from "../account-id";
-import { markManualResetCreditOperationAmbiguous, openManualResetCreditOperation, settleManualResetCreditOperation } from "../reset-credit-operation-ledger";
+import {
+  markManualResetCreditOperationAmbiguous, openManualResetCreditOperation, settleManualResetCreditOperation,
+  unresolvedTargetedResetCreditOperation,
+} from "../reset-credit-operation-ledger";
+import { isCodexResetCreditId } from "../reset-credit-recovery";
 import type { AdmissionLease } from "../../lib/admission";
 import { tryAcquireNativeMainProfileClaim } from "../native-main-admission";
 import { jsonResponse, nativeMainProfileBusyResponse, withNativeMainCredentialClaim, isNativeMainClaimUnavailable } from "./http";
@@ -21,6 +25,8 @@ import { fetchMainAccountInfoAttempt } from "./main-account-probe";
 import type { MainResetQuotaProof } from "./main-account-probe";
 import { currentQuotaDispatchSequence, fetchPoolAccountQuota } from "./pool-quota-probe";
 import { getRuntimeConfig, configuredPoolAccount } from "./runtime-config";
+import { configuredAdminToken } from "../../lib/admin-secrets";
+import { codexBearerAccountKey } from "./account-identity";
 
 interface ResetCreditAuth {
   isMain: boolean;
@@ -51,8 +57,8 @@ async function withResetCreditAuth<T>(
             return { ok: false, response: jsonResponse({ error: "Main Codex account not logged in" }, 401) };
           }
           reconcileMainCodexAccountRuntimeState();
-          const physicalId = extractAccountId(tokens.id_token, tokens.access_token) ?? tokens.account_id;
-          const writer = physicalId === tokens.account_id
+          const workspace = resolveNativeWorkspace(tokens);
+          const writer = workspace.consistent && workspace.accountId === tokens.account_id
             ? observeMainQuotaCredential(tokens.access_token, tokens.account_id) : undefined;
           return {
             ok: true,
@@ -95,6 +101,8 @@ async function withResetCreditAuth<T>(
 }
 
 type ResetCreditRowDto = {
+  /** Upstream opaque credit id, present only when it passes `isCodexResetCreditId`. */
+  id?: string;
   granted_at: string;
   expires_at: string | null;
   reset_type?: string;
@@ -111,6 +119,7 @@ function safeResetCreditsDto(input: unknown): { credits: ResetCreditRowDto[]; av
     const credit = raw as Record<string, unknown>;
     if (typeof credit.granted_at !== "string") return [];
     const row: ResetCreditRowDto = {
+      ...(isCodexResetCreditId(credit.id) ? { id: credit.id } : {}),
       granted_at: credit.granted_at,
       expires_at: typeof credit.expires_at === "string" ? credit.expires_at : null,
     };
@@ -140,8 +149,8 @@ function safeResetCreditConsumeDto(input: unknown): { code: string } {
  * Throws on any auth or upstream failure; the caller treats a throw on consume as ambiguous.
  */
 export function createResetCreditWhamClient(config: OcxConfig, accountId: string): {
-  inspect: () => Promise<{ credits: { granted_at: string; expires_at: string | null }[] }>;
-  consume: (redeemRequestId: string) => Promise<{ code: string }>;
+  inspect: () => Promise<{ credits: { granted_at: string; expires_at: string | null; id?: string }[] }>;
+  consume: (redeemRequestId: string, creditId?: string) => Promise<{ code: string }>;
 } {
   const run = async <T>(operation: (auth: ResetCreditAuth) => Promise<T>): Promise<T> => {
     const result = await withResetCreditAuth(getRuntimeConfig(config), accountId, operation);
@@ -166,25 +175,34 @@ export function createResetCreditWhamClient(config: OcxConfig, accountId: string
         return {
           granted_at: typeof credit.granted_at === "string" ? credit.granted_at : "",
           expires_at: typeof credit.expires_at === "string" ? credit.expires_at : null,
+          ...(isCodexResetCreditId(credit.id) ? { id: credit.id } : {}),
         };
       }) };
     }),
-    consume: redeemRequestId => run(async auth => {
-      const resp = await codexAccountFetch(auth.isMain ? null : accountId)("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume", {
-        method: "POST",
-        headers: {
-          Authorization: `Bearer ${auth.accessToken}`,
-          "ChatGPT-Account-Id": auth.chatgptAccountId,
-          "Content-Type": "application/json",
-        },
-        body: JSON.stringify({ redeem_request_id: redeemRequestId }),
-        signal: AbortSignal.timeout(10_000),
+    consume: (redeemRequestId, creditId) => {
+      if (creditId !== undefined && !isCodexResetCreditId(creditId)) {
+        return Promise.reject(new TypeError("invalid reset-credit id"));
+      }
+      return run(async auth => {
+        const resp = await codexAccountFetch(auth.isMain ? null : accountId)("https://chatgpt.com/backend-api/wham/rate-limit-reset-credits/consume", {
+          method: "POST",
+          headers: {
+            Authorization: `Bearer ${auth.accessToken}`,
+            "ChatGPT-Account-Id": auth.chatgptAccountId,
+            "Content-Type": "application/json",
+          },
+          body: JSON.stringify({
+            redeem_request_id: redeemRequestId,
+            ...(creditId === undefined ? {} : { credit_id: creditId }),
+          }),
+          signal: AbortSignal.timeout(10_000),
+        });
+        if (!resp.ok) { await resp.body?.cancel().catch(() => {}); throw new Error(`upstream ${resp.status}`); }
+        const parsed = await readResetCreditJson(resp, AbortSignal.timeout(10_000));
+        if (!parsed.ok) throw new Error("invalid upstream reset-credit consume response");
+        return safeResetCreditConsumeDto(parsed.value);
       });
-      if (!resp.ok) { await resp.body?.cancel().catch(() => {}); throw new Error(`upstream ${resp.status}`); }
-      const parsed = await readResetCreditJson(resp, AbortSignal.timeout(10_000));
-      if (!parsed.ok) throw new Error("invalid upstream reset-credit consume response");
-      return safeResetCreditConsumeDto(parsed.value);
-    }),
+    },
   };
 }
 
@@ -233,7 +251,9 @@ function manualResetAuthStillLive(accountId: string, auth: ResetCreditAuth): boo
       && record?.credential?.chatgptAccountId === auth.chatgptAccountId;
   }
   const tokens = readCodexTokens();
-  return !!auth.mainProof && !!tokens
+  if (!auth.mainProof || !tokens) return false;
+  const workspace = resolveNativeWorkspace(tokens);
+  return workspace.consistent && workspace.accountId === auth.chatgptAccountId
     && tokens.access_token === auth.accessToken && tokens.account_id === auth.chatgptAccountId
     && isMainQuotaWriterLive(auth.mainProof.writer)
     && auth.mainProof.credentialGeneration === getMainQuotaCredentialGeneration()
@@ -295,7 +315,7 @@ async function refreshAfterManualReset(
   }
 }
 
-export async function inspectResetCredits(config: OcxConfig, accountId: string, signal: AbortSignal): Promise<Response> {
+export async function inspectResetCredits(config: OcxConfig, accountId: string, signal: AbortSignal, confirmAccount = false): Promise<Response> {
   const result = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
     const linkedSignal = signalWithTimeout(8000, signal);
     let detachBodyAbort = () => {};
@@ -330,7 +350,8 @@ export async function inspectResetCredits(config: OcxConfig, accountId: string, 
       if (!parsed.ok) {
         return jsonResponse({ error: "Invalid upstream reset-credit response" }, 502);
       }
-      return jsonResponse(safeResetCreditsDto(parsed.value));
+      const accountReceipt = confirmAccount ? codexBearerAccountKey(configuredAdminToken(), auth.chatgptAccountId, auth.accessToken) : undefined;
+      return jsonResponse({ ...safeResetCreditsDto(parsed.value), ...(accountReceipt ? { accountReceipt } : {}) });
     } finally {
       detachBodyAbort();
       linkedSignal.cleanup();
@@ -339,8 +360,22 @@ export async function inspectResetCredits(config: OcxConfig, accountId: string, 
   return result.ok ? result.value : result.response;
 }
 
-export async function consumeResetCredits(config: OcxConfig, accountId: string, requestedOperationId: string | undefined): Promise<Response> {
+/**
+ * `creditId` is the caller's validated selector, forwarded as upstream `credit_id`; absent,
+ * upstream chooses the credit and the request body stays the legacy `{redeem_request_id}`.
+ */
+export async function consumeResetCredits(
+  config: OcxConfig,
+  accountId: string,
+  requestedOperationId: string | undefined,
+  creditId?: string,
+  accountReceipt?: string,
+): Promise<Response> {
   const operation = await withResetCreditAuth(getRuntimeConfig(config), accountId, async auth => {
+    // Check the exact bearer and workspace used below, before opening a ledger row or spending.
+    if (accountReceipt !== undefined && accountReceipt !== codexBearerAccountKey(configuredAdminToken(), auth.chatgptAccountId, auth.accessToken)) {
+      return jsonResponse({ error: "reset_credit_account_changed", code: "account_changed" }, 409);
+    }
     // The ledger keys manual operations by the *physical* ChatGPT account, which is
     // only known after the auth wrapper resolves credentials. Open here, not earlier.
     let identity = requestedOperationId === undefined
@@ -349,6 +384,7 @@ export async function consumeResetCredits(config: OcxConfig, accountId: string, 
         accountId,
         chatgptAccountId: auth.chatgptAccountId,
         operationId: requestedOperationId,
+        ...(creditId === undefined ? {} : { creditId }),
       } as const;
     let idempotencyKey: string;
     if (identity) {
@@ -364,6 +400,18 @@ export async function consumeResetCredits(config: OcxConfig, accountId: string, 
         return jsonResponse({
           error: "operation_id_owned_by_another_account",
           code: "identity_mismatch",
+        }, 409);
+      }
+      // The operation id, or the unresolved operation a new id would join, belongs to a
+      // different target (another credit, or upstream's choice). Neither its recorded
+      // outcome nor its durable id may stand in for this request.
+      if (opened.kind === "target-mismatch") {
+        return jsonResponse({ error: "operation_id_bound_to_another_target", code: "target_mismatch" }, 409);
+      }
+      if (opened.kind === "target-conflict") {
+        return jsonResponse({
+          error: "reset_credit_operation_unresolved_for_another_target",
+          code: "target_conflict",
         }, 409);
       }
       if (opened.kind !== "execute") {
@@ -382,6 +430,22 @@ export async function consumeResetCredits(config: OcxConfig, accountId: string, 
       identity = { ...identity, operationId: opened.operationId };
       idempotencyKey = opened.operationId;
     } else {
+      // An unkeyed consume (older dashboards and scripts) carries no id to recover with. While a
+      // targeted redemption on this account is unsettled, a fresh id here could spend a second
+      // credit for what is really a retry, so it waits for that operation to settle. Two separate
+      // requests that race this check are two intended spends, as before.
+      const pending = unresolvedTargetedResetCreditOperation(auth.chatgptAccountId);
+      if (pending === "unresolved") {
+        return jsonResponse({
+          error: "reset_credit_operation_unresolved_for_another_target",
+          code: "target_conflict",
+        }, 409);
+      }
+      if (pending === "unavailable") {
+        const response = jsonResponse({ error: "reset_credit_ledger_unavailable", code: "unavailable" }, 503);
+        response.headers.set("Retry-After", "1");
+        return response;
+      }
       idempotencyKey = crypto.randomUUID();
     }
     const claims = manualResetAuthStillLive(accountId, auth)
@@ -398,7 +462,10 @@ export async function consumeResetCredits(config: OcxConfig, accountId: string, 
               "ChatGPT-Account-Id": auth.chatgptAccountId,
               "Content-Type": "application/json",
             },
-            body: JSON.stringify({ redeem_request_id: idempotencyKey }),
+            body: JSON.stringify({
+              redeem_request_id: idempotencyKey,
+              ...(creditId === undefined ? {} : { credit_id: creditId }),
+            }),
             signal: AbortSignal.timeout(10_000),
           },
         );

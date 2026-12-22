@@ -58,9 +58,9 @@ identities are omitted from both labels in masked mode.
 `gui/src/pages/providers-page-utils.ts` also strips
 Claude email metadata from the catalog/Add Provider account-status projection without mutating
 the source OAuth status; generic/custom account-status labels remain intact. The current quota section keeps
-that label even if usage is unavailable. Pro, Max 5x and Team retain measured five-hour and
-weekly windows regardless of which is binding. An explicitly null five-hour bucket permits
-a session meter only when its finite measurement is explicitly active.
+that label even if usage is unavailable. Pro, Max 5x and Team retain the measured weekly window regardless
+of which is binding; an explicitly inactive session publishes no five-hour window. An explicitly null
+five-hour bucket permits a session meter only when its finite measurement is explicitly active.
 
 `src/oauth/google-antigravity.ts` persists `loadCodeAssist`'s `paidTier.id`, falling back
 to `currentTier.id` (paid accounts report `free-tier` there), alongside the discovered project
@@ -100,7 +100,7 @@ Pool 2 selector leaves `anthropic2` only through an operator blocked-model redir
 
 `anthropicRoutingFor(instance)` in `src/oauth/anthropic-routing.ts` binds account
 selection, affinity, quorum, manual preference, cooldown and rotation to one
-instance. Legacy named exports mean the primary pool. Model routes widen only
+instance. Rate-limit parsing and scoring live in `src/oauth/anthropic-routing-score.ts`. Legacy named exports mean the primary pool. Model routes widen only
 within that instance's roster. Pure protocol/model transformations remain shared.
 Responses dispatch, continuation, sidecar and native Messages share the [finite funded-roster
 and physical-send intersection](../transports/responses-spend.md#credential-hop-reservations).
@@ -114,7 +114,7 @@ expose corresponding instance-bound owners. Family leases, admission pauses and 
 account. Clear/removal fences prevent an older claim from becoming current after the same account ID is re-added.
 `src/lib/state-store-registrations.ts` sweeps and reconciles existing instance buckets without starting dormant pools. On that
 sweep `src/providers/quota/anthropic-cooldown-recovery-worker.ts` forces the usage read that lifts a claimable 429 quota cooldown
-(#6989) on enabled OAuth instances only; a windowless `Retry-After` cooldown is unclaimable and waits for its deadline. Retained
+(#6989) on enabled OAuth instances only; an aggregate refusal is read too, and its first read names the window to watch (#9032). Retained
 reads back off per account (one sweep, doubling to ten minutes); a newer refusal resets it; a deadline due first is never read for.
 
 Responses and native Messages retain the configured instance and authorized
@@ -200,7 +200,7 @@ preserves, `null` deletes and an instance sets; an unset choice is never written
 and the raw advisory projection in `src/providers/quota/anthropic-decision-windows.ts`. Recognized `limits`
 rows (`session`, `weekly_all`, and model-scoped `weekly_scoped`) supersede legacy counterparts before selection.
 Duplicates, malformed shared measurements, unknown kinds or families, and non-boolean active flags make family
-enumeration incomplete. Finite shared readings inform routing and cooldown recovery even when inactive.
+enumeration incomplete. A finite `weekly_all` reading informs routing and cooldown recovery even when inactive. An explicitly inactive `session` publishes no five-hour percent (no routing, exhaustion or legacy fallback); with a non-null legacy `five_hour` its real percent stays on the probe quota for cooldown recovery only.
 With explicit legacy `five_hour: null`, a five-hour meter requires a finite session marked active.
 
 Usage-based seats such as Enterprise can report an undated monthly fallback from enabled `extra_usage`.
@@ -474,12 +474,12 @@ classification are unchanged. Native Messages keeps Anthropic's `rate_limit_erro
 bridge terminal, opt-in empty-completion continuations and Chat Completions translation keep their
 existing rate-limit identity.
 
-`captureAnthropicCooldownRecovery` claims any live 429 refusal that named a rejected window, plus a
-reset-derived aggregate refusal, regardless of deadline source. Settlement still requires the
+`captureAnthropicCooldownRecovery` claims any live 429 refusal, whatever its deadline source. Settlement requires the
 claimed generation, a read no older than the claim, and every named window below 100 percent; a
 claim forces a fresh usage dispatch, and a refusal recorded while a read is in flight moves the
-generation so that read settles nothing. Entitlement 403 cooldowns and windowless Retry-After
-refusals are never claimed.
+generation so that read settles nothing. An aggregate refusal names no window: its first complete read records
+the spent windows as the ones to reopen, or none when both are open, which leaves it unclaimable until its deadline (#9032).
+Entitlement 403 cooldowns are never claimed.
 
 Regression coverage: `tests/adapters/anthropic/anthropic-pool-usage-limit.test.ts` and
 `tests/adapters/anthropic/anthropic-quota-cooldown-recovery.test.ts`.

@@ -1,7 +1,5 @@
 import { execFileSync } from "node:child_process";
-import { createHash, randomUUID } from "node:crypto";
-import { existsSync, mkdirSync, readFileSync, readlinkSync, unlinkSync } from "node:fs";
-import { hostname } from "node:os";
+import { existsSync, mkdirSync, readFileSync, unlinkSync } from "node:fs";
 import { join } from "node:path";
 import { isLocalAttestationSecret } from "../lib/local-management-attestation";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
@@ -10,6 +8,7 @@ import {
   resolveTrustedWindowsSystemDirectory,
 } from "../lib/windows-elevation";
 import { atomicWriteFile } from "./atomic-write";
+import { INIT_PID_NAMESPACE_SCOPE, ownerScope, rootOverlayUpperdirFromMountinfo, samePidSpace } from "../lib/process-holder.mjs";
 import { readWindowsProcessCommandLineNative } from "./windows-process-command-line";
 import { getConfigDir, hardenConfigDir } from "./paths";
 import { registerOwnHome, unregisterOwnerRegistryHome } from "./owner-registry";
@@ -69,63 +68,24 @@ export function hasPublishedOwnershipRecords(): boolean {
  * Elsewhere the PID space is the whole machine and the host name suffices. Linux evidence that
  * cannot be read yields a per-process value that matches no other lifetime, so the self-record
  * proof fails closed.
+ *
+ * `pidNamespace` is the PID namespace, which neither of the others identifies: a host-network container
+ * shares the host's network namespace but numbers its own processes. It decides whether a recorded PID
+ * can be compared with the process holding that number here ({@link sameRuntimePidSpace}).
  */
 export interface RuntimeOwnerScope {
   host: string;
   boot?: string;
   network?: string;
   container?: string;
+  pidNamespace?: string;
 }
-
-let cachedRuntimeOwnerScope: RuntimeOwnerScope | undefined;
 
 export function runtimeOwnerScope(): RuntimeOwnerScope {
-  cachedRuntimeOwnerScope ??= computeRuntimeOwnerScope();
-  return cachedRuntimeOwnerScope;
+  return ownerScope();
 }
 
-function scopeDigest(...parts: string[]): string {
-  return createHash("sha256").update(parts.join("\0")).digest("hex").slice(0, 32);
-}
-
-/**
- * The `upperdir` of the overlay mounted at `/` when it names a randomly identified writable layer
- * (a `/<64 hex>/` path segment): a container's own layer, unique across machines. The last root
- * mount wins, as it is the one visible. Any other root filesystem (bare host, btrfs/zfs/vfs drivers,
- * fuse-overlayfs, an overlay host root, containerd's sequence-numbered snapshots) yields nothing.
- */
-export function rootOverlayUpperdirFromMountinfo(mountinfo: string): string | undefined {
-  let upperdir: string | undefined;
-  for (const line of mountinfo.split("\n")) {
-    const separator = line.indexOf(" - ");
-    if (separator < 0) continue;
-    const fields = line.slice(0, separator).split(" ");
-    if (fields[4] !== "/") continue;
-    const [fstype, , superOptions = ""] = line.slice(separator + 3).split(" ");
-    const match = fstype === "overlay" ? /(?:^|,)upperdir=([^,]+)/.exec(superOptions) : null;
-    upperdir = match && /\/[0-9a-f]{64}\//.test(match[1]) ? match[1] : undefined;
-  }
-  return upperdir;
-}
-
-function readOptional(read: () => string): string | undefined {
-  try { return read(); } catch { return undefined; }
-}
-
-function computeRuntimeOwnerScope(): RuntimeOwnerScope {
-  if (process.platform !== "linux") return { host: scopeDigest(process.platform, hostname()) };
-  const boot = readOptional(() => readFileSync("/proc/sys/kernel/random/boot_id", "utf8").trim());
-  const network = readOptional(() => readlinkSync("/proc/self/ns/net"));
-  const container = readOptional(() => rootOverlayUpperdirFromMountinfo(readFileSync("/proc/self/mountinfo", "utf8")) ?? "");
-  const scope: RuntimeOwnerScope = { host: scopeDigest("linux", hostname()) };
-  if (boot && /^[0-9a-f-]{36}$/.test(boot) && network && /^net:\[\d+\]$/.test(network)) {
-    scope.boot = scopeDigest("boot", boot);
-    scope.network = scopeDigest("net", network);
-  }
-  if (container) scope.container = scopeDigest("container", container);
-  if (!scope.network && !scope.container) return { host: scopeDigest("unverifiable", randomUUID()) };
-  return scope;
-}
+export { INIT_PID_NAMESPACE_SCOPE, rootOverlayUpperdirFromMountinfo };
 
 /**
  * Whether a recorded owner scope proves the record was written where this process runs. Only an
@@ -140,6 +100,22 @@ export function sameRuntimeOwnerScope(recorded: unknown, own: RuntimeOwnerScope)
   }
   return (own.network !== undefined && record.network === own.network && own.boot !== undefined && record.boot === own.boot)
     || (own.container !== undefined && record.container === own.container);
+}
+
+/**
+ * Whether a recorded owner scope proves the record's PID was issued in the PID space this process
+ * inspects, so evidence about the process now at that number speaks about the recorded owner (#9230).
+ *
+ * Elsewhere the PID space is the whole machine, and the host suffices. On Linux the PID namespace must
+ * match, and within the same boot unless it is the initial namespace: other namespace inodes repeat
+ * across boots and machines, while within one boot an equal inode is either the same namespace or one
+ * that replaced a namespace already gone, together with every process in it. A network namespace or
+ * container layer alone is not enough: a host-network container shares the host's network namespace,
+ * and a RollingUpdate's old pod is PID 1 in its own PID namespace just like this one (#8552). Records
+ * written before the field existed, and absent, malformed or partial scopes, are "no".
+ */
+export function sameRuntimePidSpace(recorded: unknown, own: RuntimeOwnerScope): boolean {
+  return samePidSpace(recorded, own);
 }
 
 export function writePid(pid: number): void {

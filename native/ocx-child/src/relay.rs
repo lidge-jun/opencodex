@@ -6,11 +6,12 @@ use std::thread;
 use std::time::{Duration, Instant};
 
 use crate::OCX_PROTOCOL_COMPAT_VERSION;
+use crate::build_identity::{RELAY_FEATURES, RunningIdentity};
 use crate::http_wire::{
-    BodyFraming, FramingError, HUB_RELAY_RESPONSE_BODY_MAX_BYTES, HttpRequestHead,
-    HttpResponseHead, LINK_RELAY_BODY_MAX_BYTES, is_sse_headers, read_bounded_body,
-    read_request_head, read_response_head, response_framing, sanitize_response_headers,
-    stream_upstream_to_chunked_client, validate_and_sanitize_request_headers, write_json_response,
+    BodyFraming, FramingError, HttpRequestHead, HttpResponseHead, LINK_RELAY_BODY_MAX_BYTES,
+    is_sse_headers, read_bounded_body, read_request_head, read_response_head, response_framing,
+    sanitize_response_headers, stream_upstream_to_chunked_client,
+    validate_and_sanitize_request_headers, write_json_response,
 };
 use crate::journal::validate_existing_journal_paths;
 use crate::parity::LinkChildParityReport;
@@ -573,9 +574,50 @@ struct SharedServerState {
     committed: Arc<AtomicBool>,
     /// In-flight parity request, aborted by shutdown so the parity thread ends promptly.
     parity_cancel: CancelSlot,
+    /// The image this relay runs, captured before it served anything.
+    identity: RunningIdentity,
+    /// Relayed data-plane requests and link sockets currently in flight.
+    relay_in_flight: AtomicUsize,
+    /// Set while an idle-only shutdown decides; no relayed request is admitted meanwhile.
+    draining: AtomicBool,
+}
+
+/// One admitted relayed request; returns its count however the handler ends.
+struct RelayTurn<'a>(&'a AtomicUsize);
+
+impl Drop for RelayTurn<'_> {
+    fn drop(&mut self) {
+        self.0.fetch_sub(1, Ordering::SeqCst);
+    }
 }
 
 impl SharedServerState {
+    /// Admit one relayed request unless an idle-only shutdown is deciding or has decided.
+    /// With `try_begin_idle_drain` this is a store-then-load pair on both sides (SeqCst), so a
+    /// shutdown that saw zero in flight is never followed by an admitted request.
+    fn admit_relay(&self) -> Option<RelayTurn<'_>> {
+        if self.draining.load(Ordering::SeqCst) {
+            return None;
+        }
+        self.relay_in_flight.fetch_add(1, Ordering::SeqCst);
+        if self.draining.load(Ordering::SeqCst) {
+            self.relay_in_flight.fetch_sub(1, Ordering::SeqCst);
+            return None;
+        }
+        Some(RelayTurn(&self.relay_in_flight))
+    }
+
+    /// Start draining only when nothing is in flight; Err carries the in-flight count.
+    fn try_begin_idle_drain(&self) -> Result<(), usize> {
+        self.draining.store(true, Ordering::SeqCst);
+        let in_flight = self.relay_in_flight.load(Ordering::SeqCst);
+        if in_flight > 0 {
+            self.draining.store(false, Ordering::SeqCst);
+            return Err(in_flight);
+        }
+        Ok(())
+    }
+
     fn load_live_creds(&self) -> Result<RelayCredentials, &'static str> {
         let state = match read_child_state(&self.paths.state_file) {
             StateReadOutcome::Valid(s) => s,
@@ -648,6 +690,7 @@ fn serve_foreground_inner(
     listen_port: u16,
     lifecycle: Option<(&str, Arc<AtomicBool>)>,
 ) -> Result<(), String> {
+    let identity = RunningIdentity::capture();
     let startup_gate = FileLock::acquire_blocking(&paths.child_dir.join("daemon-start.lock"))
         .map_err(|_| "serve refused: daemon startup gate unavailable".to_owned())?;
     let listener = TcpListener::bind(SocketAddr::from(([127, 0, 0, 1], listen_port)))
@@ -691,6 +734,9 @@ fn serve_foreground_inner(
         last_generation: Mutex::new(None),
         committed,
         parity_cancel: CancelSlot::default(),
+        identity,
+        relay_in_flight: AtomicUsize::new(0),
+        draining: AtomicBool::new(false),
     });
 
     let parity_shared = Arc::clone(&shared);
@@ -779,6 +825,8 @@ impl Drop for ControlSlot {
     }
 }
 
+mod parity_wait;
+
 fn run_parity_loop(shared: Arc<SharedServerState>) {
     let backoffs_ms: [u64; 5] = [2_000, 5_000, 15_000, 30_000, 60_000];
     let mut failures = 0usize;
@@ -786,15 +834,8 @@ fn run_parity_loop(shared: Arc<SharedServerState>) {
     // Immediate initial attempt after short 250ms settle so Home sees parity quickly
     let mut wait_ms = 250u64;
     loop {
-        {
-            let (lock, cv) = &shared.stop_cv;
-            let guard = lock.lock().unwrap_or_else(|e| e.into_inner());
-            let (guard, _) = cv
-                .wait_timeout(guard, Duration::from_millis(wait_ms))
-                .unwrap_or_else(|e| e.into_inner());
-            if *guard || shared.stop_flag.load(Ordering::SeqCst) {
-                return;
-            }
+        if parity_wait::stopped(&shared.stop_cv, &shared.stop_flag, wait_ms) {
+            return;
         }
         if !shared.committed.load(Ordering::SeqCst) {
             wait_ms = 50;
@@ -814,9 +855,19 @@ fn run_parity_loop(shared: Arc<SharedServerState>) {
             None => (None, None),
         };
         let report = LinkChildParityReport {
+            applied_codex_routing_digest: crate::codex_routing::applied_digest(
+                &shared.paths,
+                &st.link_id,
+            ),
             link_id: st.link_id,
             last_apply_at,
-            runtime_started_at: shared.started_at_ms,
+            // The lifecycle parent timestamps the start after readiness. Home sorts
+            // reports by this timestamp before sequence, so use its committed value.
+            runtime_started_at: if st.daemon_pid == Some(std::process::id()) {
+                st.daemon_started_at_ms.unwrap_or(shared.started_at_ms)
+            } else {
+                shared.started_at_ms
+            },
             applied_codex_settings_digest: digest,
             sequence: local_seq,
         };
@@ -824,6 +875,10 @@ fn run_parity_loop(shared: Arc<SharedServerState>) {
             Ok(204) => {
                 failures = 0;
                 wait_ms = 60_000;
+                #[cfg(debug_assertions)]
+                if std::env::var_os("OCX_CHILD_TEST_FAST_PARITY").is_some() {
+                    wait_ms = 100;
+                }
             }
             Ok(404) => return, // Home does not support child-parity
             _ => {
@@ -975,6 +1030,15 @@ fn handle_client_connection(
                 && next.header("x-ocx-child-shutdown-proof")
                     .is_some_and(|proof| constant_time_eq(proof.as_bytes(), caller_proof.as_bytes()))
             {
+                // Idle-only shutdown (replant): refused, with nothing stopped, while a relayed
+                // request is in flight. Decided here, inside the relay, so no request admitted
+                // after the check can be cut off by this shutdown.
+                if next.header("x-ocx-child-shutdown-if-idle") == Some("1")
+                    && let Err(in_flight) = shared.try_begin_idle_drain()
+                {
+                    let body = format!(r#"{{"error":"child_busy","relayInFlight":{in_flight}}}"#);
+                    return write_json_response(&mut writer, 409, "Conflict", &[], body.as_bytes());
+                }
                 let _ = write_json_response(&mut writer, 200, "OK", &[], br#"{"ok":true}"#);
                 shared.signal_shutdown();
                 return Ok(());
@@ -982,7 +1046,7 @@ fn handle_client_connection(
             write_json_response(&mut writer, 404, "Not Found", &[], br#"{"error":"not_found"}"#)
         }
         RouteDecision::LocalHealthz => {
-            let body = serde_json::to_vec(&serde_json::json!({
+            let mut body = serde_json::json!({
                 "service": "opencodex",
                 "version": OCX_PROTOCOL_COMPAT_VERSION,
                 "role": "client",
@@ -992,8 +1056,14 @@ fn handle_client_connection(
                 "port": shared.listen_port,
                 "startedAt": shared.started_at_iso,
                 "generationCommitted": committed,
-            }))
-            .unwrap_or_default();
+                "exeReplaced": shared.identity.exe_replaced(),
+                "relayInFlight": shared.relay_in_flight.load(Ordering::SeqCst),
+                "features": RELAY_FEATURES,
+            });
+            if let Some(obj) = body.as_object_mut() {
+                obj.extend(shared.identity.json_fields());
+            }
+            let body = serde_json::to_vec(&body).unwrap_or_default();
             write_json_response(&mut writer, 200, "OK", &[], &body)
         }
         RouteDecision::LocalReadyz => handle_local_readyz(&mut writer, shared),
@@ -1012,6 +1082,9 @@ fn handle_client_connection(
                 && let Ok(creds) = shared.load_live_creds()
                 && crate::link_ws_advert::advertised(&creds.link_id)
             {
+                let Some(_turn) = shared.admit_relay() else {
+                    return write_draining(&mut writer);
+                };
                 return crate::link_ws::serve(&mut reader, &mut writer, &req, st.tunnel_port, creds);
             }
             crate::link_ws::write_upgrade_required(&mut writer)
@@ -1019,18 +1092,31 @@ fn handle_client_connection(
         RouteDecision::Reject404 => {
             write_json_response(&mut writer, 404, "Not Found", &[], br#"{"error":"not_found"}"#)
         }
-        RouteDecision::RelayData { auth } => {
-            relay_request(&mut reader, &mut writer, &req, shared, auth, LINK_RELAY_BODY_MAX_BYTES)
-        }
-        RouteDecision::RelayManagement => relay_request(
-            &mut reader,
+        RouteDecision::RelayManagement => write_json_response(
             &mut writer,
-            &req,
-            shared,
-            RelayAuthKind::Bearer,
-            HUB_RELAY_RESPONSE_BODY_MAX_BYTES,
+            404,
+            "Not Found",
+            &[("Cache-Control", "no-store")],
+            b"",
         ),
+        RouteDecision::RelayData { auth } => {
+            let Some(_turn) = shared.admit_relay() else {
+                return write_draining(&mut writer);
+            };
+            relay_data_request(&mut reader, &mut writer, &req, shared, auth)
+        }
     }
+}
+
+/// A relayed request arriving while an idle-only shutdown stops this relay: retry shortly.
+fn write_draining<W: Write>(writer: &mut W) -> std::io::Result<()> {
+    write_json_response(
+        writer,
+        503,
+        "Service Unavailable",
+        &[("Retry-After", "1"), ("Cache-Control", "no-store")],
+        br#"{"error":"child_draining"}"#,
+    )
 }
 
 fn handle_local_readyz<W: Write>(
@@ -1135,13 +1221,12 @@ fn handle_local_readyz<W: Write>(
     }
 }
 
-fn relay_request(
+fn relay_data_request(
     client_reader: &mut BufReader<DeadlineStream>,
     client_writer: &mut TcpStream,
     req: &HttpRequestHead,
     shared: &SharedServerState,
     auth_kind: RelayAuthKind,
-    response_cap_bytes: u64,
 ) -> std::io::Result<()> {
     let validated = match validate_and_sanitize_request_headers(&req.headers) {
         Ok(v) => v,
@@ -1337,7 +1422,7 @@ fn relay_request(
     let is_sse = is_sse_headers(&resp_head.headers);
     if !is_sse
         && let BodyFraming::ContentLength(len) = up_framing
-        && len > response_cap_bytes
+        && len > LINK_RELAY_BODY_MAX_BYTES
     {
         return write_json_response(
             client_writer,
@@ -1378,14 +1463,13 @@ fn relay_request(
     )?;
     client_writer.flush()?;
 
-    let cap = if is_sse {
-        None
-    } else {
-        Some(response_cap_bytes)
-    };
+    let cap = (!is_sse).then_some(LINK_RELAY_BODY_MAX_BYTES);
     let _ = stream_upstream_to_chunked_client(&mut upstream.reader, client_writer, up_framing, cap);
     Ok(())
 }
+
+#[cfg(test)]
+mod listener_tests;
 
 #[cfg(test)]
 mod worker_permit_tests {

@@ -222,7 +222,7 @@ API Key 提供商，也不负责让 WorkBuddy 桌面客户端使用 OpenCodex �
 
 ## 3. API 密钥目录
 
-opencodex 内置 115 个预设：92 个密钥预设、19 个 OAuth 预设、3 个本地预设，以及 1 个默认的
+opencodex 内置 127 个预设：102 个密钥预设、19 个 OAuth 预设、5 个本地预设，以及 1 个默认的
 ChatGPT 转发预设。仪表盘的 **Add provider** 选择器会打开密钥提供商的控制台，验证并保存密钥。
 验证因提供商而异。主要条目包括：
 
@@ -368,7 +368,7 @@ inference key 可从 [Vultr Console](https://my.vultr.com) 的订阅概览复制
 Chat Completions 请求调用；`claude-*` 模型 id 则通过带 `x-api-key` 的 Anthropic Messages 请求调用，
 因为 Command Code 只在 `/provider/v1/messages` 上提供这些模型。若其他提供商复用 `commandcode` 名称
 但使用不同端点，它仍保持自己的请求协议。OAuth 预设（`command-code`）使用已保存的账户 bearer 令牌
-进行认证后的模型发现，并从 `/alpha/generate` 以 NDJSON 流式生成。若网关将 MiMo 工具调用标记作为文本
+进行认证后的模型发现，并从 `/v1/generate` 以 NDJSON 流式生成。若网关将 MiMo 工具调用标记作为文本
 回显，而实际工具调用已存在，则会移除重复标记。对于 MiMo 模型，只有在响应正常结束后，才会将没有
 对应原生调用的完整声明工具调用恢复为实际调用；中断或被过滤的轮次会保留文本形式的标记。
 Provider API 密钥可在 [Command Code Studio](https://commandcode.ai/studio/) 创建。
@@ -418,7 +418,7 @@ ORCAROUTER_BASE_URL=https://router.example ocx login orcarouter-oauth
 此要求针对 provider 的服务地址，浏览器回调监听器不需要此选项。
 若 relay 返回 `401`，重新运行登录即可；OrcaRouter 签发的是长期 API key，不存在 refresh-token grant。
 
-**Command Code 配额：**仪表盘和 `ocx account refresh` 会在规范主机 `https://api.commandcode.ai` 上探测 `/alpha/billing/credits` 窗口（5 小时和每周）。OAuth 预设 (`command-code`) 使用已保存的账户 bearer；Provider-API 密钥预设 (`commandcode`) 使用当前配置的有效密钥。用户改写后的仿冒 base URL 不会被探测。当 Command Code 同时返回周期消耗时，剩余的 monthly / purchased / free credits 会显示为 USD 窗口。
+**Command Code 配额：**仪表盘和 `ocx account refresh` 会在规范主机 `https://api.commandcode.ai` 上探测 `/v1/billing/credits` 窗口（5 小时和每周）。OAuth 预设 (`command-code`) 使用已保存的账户 bearer；Provider-API 密钥预设 (`commandcode`) 使用当前配置的有效密钥。用户改写后的仿冒 base URL 不会被探测。当 Command Code 同时返回周期消耗时，剩余的 monthly / purchased / free credits 会显示为 USD 窗口。
 
 **SambaNova Cloud 发现：**该预设从固定 API 主机读取 SambaNova Cloud 的公开 `/v1/models` 列表，保留提供商原生
 模型 id，并将发现限制为 128 KiB 和 128 条原始记录。该目录无需鉴权，因此 CLI 登录流程不会把公开响应
@@ -504,7 +504,7 @@ GPT-5.6 Sol/Terra/Luna 会预置在提供商的回退列表中，因此即使实
 
 | Codex 路由 | 预置模型 id | Codex 中显示的上下文 |
 | --- | --- | --- |
-| Codex 登录（Pool 或 Direct） | `gpt-5.6-*` | 922,000 |
+| Codex 登录（Pool 或 Direct） | `gpt-5.6-*` | 272,000 / 872,000 |
 | OpenAI (API key) | `openai-apikey/gpt-5.6-*` 和 `*-pro` | 922,000（max input 922,000） |
 | OpenRouter | `openrouter/openai/gpt-5.6-sol`、`openrouter/openai/gpt-5.6-terra`、`openrouter/openai/gpt-5.6-luna` | 922,000 |
 | Codex | `gpt-6.1-terra` | 500,000 / 872,000 |
@@ -588,6 +588,16 @@ opencodex 会以明确的错误拒绝结构化输出请求（`text.format`），
 | Ollama (local) | `http://localhost:11434/v1` |
 | vLLM | `http://localhost:8000/v1` |
 | LM Studio | `http://localhost:1234/v1` |
+| oMLX | `http://localhost:8000/v1`（Responses API，预设会开启消息 phase 推断） |
+| Rapid-MLX | `http://localhost:8000/v1` |
+
+内置提供商 ID `vllm` 默认使用 Chat Completions，即使保存了 `adapter: "openai-responses"` 也一样。
+设置此组合时，仪表板会在保存前请求确认，并在提供商设置中说明原因。
+如需为单个模型启用 Responses，请在 `providers.vllm` 中添加 `"modelAdapters": { "org/model": "openai-responses" }`。
+将 `org/model` 替换为上游服务器模型列表（通常位于 `/v1/models`）中的完整 ID。
+如需默认使用 Responses，请使用其他 ID（例如 `vllm-res`）创建自定义提供商，并选择 `openai-responses`。
+自定义 ID 不会继承本地预设的网络访问权限。仅在连接到可信的本地或私有网络服务器时，
+才为该提供商设置 `"allowPrivateNetwork": true`。
 
 ## 任意 OpenAI 兼容端点
 

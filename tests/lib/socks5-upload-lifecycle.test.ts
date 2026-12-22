@@ -462,4 +462,37 @@ describe("SOCKS5 upload lifecycle", () => {
     }
   });
 
+  test("zero-length chunks in a chunked request body do not emit a premature EOF terminator", async () => {
+    const received: string[] = [];
+    const target = Bun.serve({
+      hostname: "127.0.0.1",
+      port: 0,
+      async fetch(req) {
+        const text = await req.text();
+        received.push(text);
+        return new Response(text, { status: 200 });
+      },
+    });
+    const proxy = socksProxy();
+    const proxyPort = await listen(proxy);
+    const encoder = new TextEncoder();
+    const chunks = [new Uint8Array(0), encoder.encode("hello"), new Uint8Array(0), encoder.encode(" world")];
+    let index = 0;
+    const stream = new ReadableStream<Uint8Array>({
+      pull(controller) {
+        if (index < chunks.length) controller.enqueue(chunks[index++]!);
+        else controller.close();
+      },
+    });
+    try {
+      const response = await post(target.port!, proxyPort, stream);
+      expect(response.status).toBe(200);
+      expect(await response.text()).toBe("hello world");
+      expect(received).toEqual(["hello world"]);
+    } finally {
+      await close(proxy);
+      await target.stop(true);
+    }
+  });
+
 });

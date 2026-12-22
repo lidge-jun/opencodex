@@ -8,7 +8,7 @@ use serde::Deserialize;
 use ocx_child::cli::AttachRollbackSnapshot;
 use ocx_child::codex_home::{ClaimPolicy, CodexHomeGuard};
 use ocx_child::codex_settings::{
-    HomeCodexSettings, codex_settings_digest, codex_settings_digest_payload,
+    CodexRoutingMode, HomeCodexSettings, codex_settings_digest, codex_settings_digest_payload,
     parse_home_codex_settings_document,
 };
 use ocx_child::http_wire::{
@@ -26,7 +26,7 @@ use ocx_child::relay_auth::{
 use ocx_child::routes::{RelayAuthKind, RouteDecision, classify_child_ingress};
 use ocx_child::state::ChildPaths;
 use ocx_child::toml_surgeon::{
-    apply_design_b_config, surgical_detach_config, toml_escape_basic_string,
+    StripPolicy, apply_design_b_config, surgical_detach_config, toml_escape_basic_string,
 };
 
 #[test]
@@ -45,12 +45,19 @@ fn detach_preserves_user_edited_web_search_with_managed_marker() {
         &catalog_target,
         &settings,
         None,
+        CodexRoutingMode::Default,
+        StripPolicy::legacy(10100),
     )
     .unwrap();
     // Unchanged: the journaled injected value is removed and the user's line comes back.
-    let untouched = surgical_detach_config(&injected, &ledger, &catalog_target)
-        .unwrap()
-        .unwrap();
+    let untouched = surgical_detach_config(
+        &injected,
+        &ledger,
+        &catalog_target,
+        StripPolicy::legacy(10100),
+    )
+    .unwrap()
+    .unwrap();
     assert!(untouched.contains("web_search = \"cached\""), "{untouched}");
     assert!(
         !untouched.contains("web_search = \"disabled\""),
@@ -58,9 +65,14 @@ fn detach_preserves_user_edited_web_search_with_managed_marker() {
     );
     let edited = injected.replace("web_search = \"disabled\"", "web_search = \"live\"");
     assert_ne!(edited, injected);
-    let restored = surgical_detach_config(&edited, &ledger, &catalog_target)
-        .unwrap()
-        .unwrap();
+    let restored = surgical_detach_config(
+        &edited,
+        &ledger,
+        &catalog_target,
+        StripPolicy::legacy(10100),
+    )
+    .unwrap()
+    .unwrap();
     assert!(restored.contains("web_search = \"live\""), "{restored}");
     assert!(!restored.contains("web_search = \"cached\""), "{restored}");
 }

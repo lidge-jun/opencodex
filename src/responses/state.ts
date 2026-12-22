@@ -1,6 +1,6 @@
-import { chmodSync, existsSync, mkdirSync, rmSync, statSync, unlinkSync } from "node:fs";
+import { existsSync, mkdirSync, rmSync, statSync, unlinkSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { atomicWriteFileAsync, getConfigDir, resolveWriteTarget } from "../config";
+import { atomicWriteFileAsync, chmodIfDrifted, getConfigDir, resolveWriteTarget } from "../config";
 import { appOwnedBytesSnapshot, enforceAppOwnedMemoryBudget, type RetainedStoreSnapshot } from "../lib/app-owned-memory";
 import { windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import type { OcxProviderContinuationState } from "../types";
@@ -747,7 +747,7 @@ async function writeBoundedSnapshot(path: string, attemptLimit: number): Promise
         && await snapshotOnDiskMatches(path, payload, payloadBytes);
       if (!unchanged) {
         mkdirSync(dirname(path), { recursive: true, mode: 0o700 });
-        try { chmodSync(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }
+        try { chmodIfDrifted(dirname(path), 0o700); } catch { /* best-effort (e.g. Windows) */ }
         await atomicWriteFileAsync(path, payload);
         lastSnapshotDigest = payloadDigest;
         lastSnapshotBytes = payloadBytes;

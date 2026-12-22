@@ -624,6 +624,39 @@
 				]
 			}
 		},
+		"anthropic.claude-opus-5-6": {
+			"id": "anthropic.claude-opus-5-6",
+			"name": "Anthropic Opus 5.6",
+			"api": "bedrock-converse-stream",
+			"provider": "amazon-bedrock",
+			"baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4,
+				"output": 20,
+				"cacheRead": 0.2,
+				"cacheWrite": 5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"anthropic.claude-fable-5-2": {
 			"id": "anthropic.claude-fable-5-2",
 			"name": "Anthropic Fable 5.2",
@@ -679,6 +712,39 @@
 				"mode": "anthropic-budget-effort",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"anthropic.claude-sonnet-5-6": {
+			"id": "anthropic.claude-sonnet-5-6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "bedrock-converse-stream",
+			"provider": "amazon-bedrock",
+			"baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-budget-effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"anthropic.claude-sonnet-5": {
@@ -1885,6 +1951,39 @@
 				]
 			}
 		},
+		"global.anthropic.claude-opus-5-6": {
+			"id": "global.anthropic.claude-opus-5-6",
+			"name": "Anthropic Opus 5.6 (Global)",
+			"api": "bedrock-converse-stream",
+			"provider": "amazon-bedrock",
+			"baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4,
+				"output": 20,
+				"cacheRead": 0.2,
+				"cacheWrite": 5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"global.anthropic.claude-fable-5-2": {
 			"id": "global.anthropic.claude-fable-5-2",
 			"name": "Anthropic Fable 5.2 (Global)",
@@ -2015,6 +2114,39 @@
 				"mode": "anthropic-budget-effort",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"global.anthropic.claude-sonnet-5-6": {
+			"id": "global.anthropic.claude-sonnet-5-6",
+			"name": "Anthropic Sonnet 5.6 (Global)",
+			"api": "bedrock-converse-stream",
+			"provider": "amazon-bedrock",
+			"baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-budget-effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"global.anthropic.claude-sonnet-5": {
@@ -3695,6 +3827,39 @@
 				]
 			}
 		},
+		"us.anthropic.claude-opus-5-6": {
+			"id": "us.anthropic.claude-opus-5-6",
+			"name": "Anthropic Opus 5.6 (US)",
+			"api": "bedrock-converse-stream",
+			"provider": "amazon-bedrock",
+			"baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4.4,
+				"output": 22.0,
+				"cacheRead": 0.22,
+				"cacheWrite": 5.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"us.anthropic.claude-fable-5-2": {
 			"id": "us.anthropic.claude-fable-5-2",
 			"name": "Anthropic Fable 5.2 (US)",
@@ -3825,6 +3990,39 @@
 				"mode": "anthropic-budget-effort",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"us.anthropic.claude-sonnet-5-6": {
+			"id": "us.anthropic.claude-sonnet-5-6",
+			"name": "Anthropic Sonnet 5.6 (US)",
+			"api": "bedrock-converse-stream",
+			"provider": "amazon-bedrock",
+			"baseUrl": "https://bedrock-runtime.us-east-1.amazonaws.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2.2,
+				"output": 11.0,
+				"cacheRead": 0.11,
+				"cacheWrite": 2.75
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-budget-effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"us.anthropic.claude-sonnet-5": {
@@ -4871,6 +5069,39 @@
 				"maxLevel": "max"
 			}
 		},
+		"claude-opus-5-6": {
+			"id": "claude-opus-5-6",
+			"name": "Anthropic Opus 5.6",
+			"api": "anthropic-messages",
+			"provider": "anthropic",
+			"baseUrl": "https://api.anthropic.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4,
+				"output": 20,
+				"cacheRead": 0.2,
+				"cacheWrite": 5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"claude-sonnet-4-0": {
 			"id": "claude-sonnet-4-0",
 			"name": "Anthropic Sonnet 4 (latest)",
@@ -5045,6 +5276,39 @@
 				"mode": "anthropic-adaptive",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"claude-sonnet-5-6": {
+			"id": "claude-sonnet-5-6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "anthropic-messages",
+			"provider": "anthropic",
+			"baseUrl": "https://api.anthropic.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"claude-sonnet-5": {
@@ -5789,6 +6053,39 @@
 				"mode": "anthropic-adaptive",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"anthropic/claude-sonnet-5-6": {
+			"id": "anthropic/claude-sonnet-5-6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "anthropic-messages",
+			"provider": "cloudflare-ai-gateway",
+			"baseUrl": "https://gateway.ai.cloudflare.com/v1/<account>/<gateway>/anthropic",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"anthropic/claude-sonnet-5": {
@@ -11011,6 +11308,47 @@
 				"maxLevel": "high"
 			}
 		},
+		"claude-opus-5-6": {
+			"id": "claude-opus-5-6",
+			"name": "Anthropic Opus 5.6",
+			"api": "openai-completions",
+			"provider": "github-copilot",
+			"baseUrl": "https://api.githubcopilot.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4,
+				"output": 20,
+				"cacheRead": 0.2,
+				"cacheWrite": 5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"headers": {
+				"User-Agent": "opencode/1.3.15"
+			},
+			"compat": {
+				"supportsStore": false,
+				"supportsDeveloperRole": false,
+				"supportsReasoningEffort": false
+			},
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"claude-sonnet-4": {
 			"id": "claude-sonnet-4",
 			"name": "Anthropic Sonnet 4 (latest)",
@@ -11126,6 +11464,47 @@
 				"mode": "effort",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"claude-sonnet-5-6": {
+			"id": "claude-sonnet-5-6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "openai-completions",
+			"provider": "github-copilot",
+			"baseUrl": "https://api.githubcopilot.com",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"headers": {
+				"User-Agent": "opencode/1.3.15"
+			},
+			"compat": {
+				"supportsStore": false,
+				"supportsDeveloperRole": false,
+				"supportsReasoningEffort": false
+			},
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"claude-sonnet-5": {
@@ -16050,6 +16429,39 @@
 			"contextWindow": 1000000,
 			"maxTokens": 128000
 		},
+		"anthropic/claude-opus-5.6": {
+			"id": "anthropic/claude-opus-5.6",
+			"name": "Anthropic Opus 5.6",
+			"api": "openai-completions",
+			"provider": "kilo",
+			"baseUrl": "https://api.kilo.ai/api/gateway",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4,
+				"output": 20,
+				"cacheRead": 0.2,
+				"cacheWrite": 5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"anthropic/claude-fable-5.2": {
 			"id": "anthropic/claude-fable-5.2",
 			"name": "Anthropic Fable 5.2",
@@ -16205,6 +16617,39 @@
 				"mode": "effort",
 				"minLevel": "minimal",
 				"maxLevel": "xhigh"
+			}
+		},
+		"anthropic/claude-sonnet-5.6": {
+			"id": "anthropic/claude-sonnet-5.6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "openai-completions",
+			"provider": "kilo",
+			"baseUrl": "https://api.kilo.ai/api/gateway",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"anthropic/claude-sonnet-5": {
@@ -42229,6 +42674,20 @@
 		}
 	},
 	"minimax": {
+		"MiniMax-M4": {
+			"id": "MiniMax-M4",
+			"name": "MiniMax-M4",
+			"api": "anthropic-messages",
+			"provider": "minimax",
+			"baseUrl": "https://api.minimax.io/anthropic",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"contextWindow": 1000000,
+			"maxTokens": 262144
+		},
 		"MiniMax-M2": {
 			"id": "MiniMax-M2",
 			"name": "MiniMax-M2",
@@ -42471,6 +42930,20 @@
 		}
 	},
 	"minimax-cn": {
+		"MiniMax-M4": {
+			"id": "MiniMax-M4",
+			"name": "MiniMax-M4",
+			"api": "anthropic-messages",
+			"provider": "minimax-cn",
+			"baseUrl": "https://api.minimaxi.com/anthropic",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"contextWindow": 1000000,
+			"maxTokens": 262144
+		},
 		"MiniMax-M2": {
 			"id": "MiniMax-M2",
 			"name": "MiniMax-M2",
@@ -60896,6 +61369,32 @@
 				"maxLevel": "max"
 			}
 		},
+		"gpt-6.3-astra": {
+			"id": "gpt-6.3-astra",
+			"name": "GPT-6.3 Astra",
+			"cost": {
+				"input": 8,
+				"output": 40,
+				"cacheRead": 0.4,
+				"cacheWrite": 10
+			},
+			"api": "openai-responses",
+			"provider": "openai",
+			"baseUrl": "",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"contextWindow": 1050000,
+			"maxTokens": 128000,
+			"applyPatchToolType": "freeform",
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max"
+			}
+		},
 		"gpt-6.2-astra": {
 			"id": "gpt-6.2-astra",
 			"name": "GPT-6.2 Astra",
@@ -61828,6 +62327,33 @@
 				"image"
 			],
 			"contextWindow": 500000,
+			"maxTokens": 128000,
+			"preferWebsockets": true,
+			"applyPatchToolType": "freeform",
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max"
+			}
+		},
+		"gpt-6.3-astra": {
+			"id": "gpt-6.3-astra",
+			"name": "GPT-6.3 Astra",
+			"cost": {
+				"input": 8,
+				"output": 40,
+				"cacheRead": 0.4,
+				"cacheWrite": 10
+			},
+			"api": "openai-codex-responses",
+			"provider": "openai-codex",
+			"baseUrl": "https://chatgpt.com/backend-api",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"contextWindow": 272000,
 			"maxTokens": 128000,
 			"preferWebsockets": true,
 			"applyPatchToolType": "freeform",
@@ -63320,6 +63846,39 @@
 				"maxLevel": "max"
 			}
 		},
+		"claude-opus-5-6": {
+			"id": "claude-opus-5-6",
+			"name": "Anthropic Opus 5.6",
+			"api": "anthropic-messages",
+			"provider": "opencode-zen",
+			"baseUrl": "https://opencode.ai/zen",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4,
+				"output": 20,
+				"cacheRead": 0.2,
+				"cacheWrite": 5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"claude-fable-5-2": {
 			"id": "claude-fable-5-2",
 			"name": "Anthropic Fable 5.2",
@@ -63443,6 +64002,39 @@
 				"mode": "anthropic-adaptive",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"claude-sonnet-5-6": {
+			"id": "claude-sonnet-5-6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "anthropic-messages",
+			"provider": "opencode-zen",
+			"baseUrl": "https://opencode.ai/zen",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"claude-sonnet-5": {
@@ -66092,6 +66684,39 @@
 				"maxLevel": "high"
 			}
 		},
+		"anthropic/claude-opus-5.6": {
+			"id": "anthropic/claude-opus-5.6",
+			"name": "Anthropic Opus 5.6",
+			"api": "openai-completions",
+			"provider": "openrouter",
+			"baseUrl": "https://openrouter.ai/api/v1",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4,
+				"output": 20,
+				"cacheRead": 0.2,
+				"cacheWrite": 5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"anthropic/claude-fable-5.2": {
 			"id": "anthropic/claude-fable-5.2",
 			"name": "Anthropic Fable 5.2",
@@ -66265,6 +66890,39 @@
 				"mode": "effort",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"anthropic/claude-sonnet-5.6": {
+			"id": "anthropic/claude-sonnet-5.6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "openai-completions",
+			"provider": "openrouter",
+			"baseUrl": "https://openrouter.ai/api/v1",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"anthropic/claude-sonnet-5": {
@@ -70629,6 +71287,31 @@
 				"output": 10,
 				"cacheRead": 0.1,
 				"cacheWrite": 2.5
+			},
+			"contextWindow": 1050000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max"
+			}
+		},
+		"openai/gpt-6.3-astra": {
+			"id": "openai/gpt-6.3-astra",
+			"name": "GPT-6.3 Astra",
+			"api": "openai-completions",
+			"provider": "openrouter",
+			"baseUrl": "https://openrouter.ai/api/v1",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 8,
+				"output": 40,
+				"cacheRead": 0.4,
+				"cacheWrite": 10
 			},
 			"contextWindow": 1050000,
 			"maxTokens": 128000,
@@ -75309,6 +75992,42 @@
 				"maxLevel": "xhigh"
 			}
 		},
+		"claude-opus-5-6": {
+			"id": "claude-opus-5-6",
+			"name": "Anthropic Opus 5.6",
+			"api": "openai-completions",
+			"provider": "venice",
+			"baseUrl": "https://api.venice.ai/api/v1",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4,
+				"output": 20,
+				"cacheRead": 0.2,
+				"cacheWrite": 5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"compat": {
+				"supportsUsageInStreaming": false
+			},
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"claude-fable-5-2": {
 			"id": "claude-fable-5-2",
 			"name": "Anthropic Fable 5.2",
@@ -75497,6 +76216,42 @@
 				"mode": "effort",
 				"minLevel": "minimal",
 				"maxLevel": "xhigh"
+			}
+		},
+		"claude-sonnet-5-6": {
+			"id": "claude-sonnet-5-6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "openai-completions",
+			"provider": "venice",
+			"baseUrl": "https://api.venice.ai/api/v1",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"compat": {
+				"supportsUsageInStreaming": false
+			},
+			"thinking": {
+				"mode": "effort",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"claude-sonnet-5": {
@@ -79194,6 +79949,39 @@
 				"maxLevel": "max"
 			}
 		},
+		"anthropic/claude-opus-5.6": {
+			"id": "anthropic/claude-opus-5.6",
+			"name": "Anthropic Opus 5.6",
+			"api": "anthropic-messages",
+			"provider": "vercel-ai-gateway",
+			"baseUrl": "https://ai-gateway.vercel.sh",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 4,
+				"output": 20,
+				"cacheRead": 0.2,
+				"cacheWrite": 5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
+			}
+		},
 		"anthropic/claude-fable-5.2": {
 			"id": "anthropic/claude-fable-5.2",
 			"name": "Anthropic Fable 5.2",
@@ -79392,6 +80180,39 @@
 				"mode": "anthropic-adaptive",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"anthropic/claude-sonnet-5.6": {
+			"id": "anthropic/claude-sonnet-5.6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "anthropic-messages",
+			"provider": "vercel-ai-gateway",
+			"baseUrl": "https://ai-gateway.vercel.sh",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"anthropic/claude-sonnet-5": {
@@ -85616,6 +86437,39 @@
 				"mode": "anthropic-adaptive",
 				"minLevel": "minimal",
 				"maxLevel": "high"
+			}
+		},
+		"anthropic/claude-sonnet-5.6": {
+			"id": "anthropic/claude-sonnet-5.6",
+			"name": "Anthropic Sonnet 5.6",
+			"api": "anthropic-messages",
+			"provider": "zenmux",
+			"baseUrl": "https://zenmux.ai/api/anthropic",
+			"reasoning": true,
+			"input": [
+				"text",
+				"image"
+			],
+			"cost": {
+				"input": 2,
+				"output": 10,
+				"cacheRead": 0.1,
+				"cacheWrite": 2.5
+			},
+			"contextWindow": 1000000,
+			"maxTokens": 128000,
+			"thinking": {
+				"mode": "anthropic-adaptive",
+				"minLevel": "low",
+				"maxLevel": "max",
+				"defaultLevel": "medium",
+				"levels": [
+					"low",
+					"medium",
+					"high",
+					"xhigh",
+					"max"
+				]
 			}
 		},
 		"anthropic/claude-sonnet-5": {

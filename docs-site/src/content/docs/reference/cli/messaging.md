@@ -536,3 +536,61 @@ changes no permission and answers no approval requests. Each call shares a
 20-second budget and the host's four-operation limit; overlapping calls for one
 UUID refuse. Disconnect closes only the bridge connection. Network/SSH endpoints
 and Windows remain outside this tool's scope.
+
+
+## Hand a task to a loaded thread
+
+`--allow-handoff` lets another agent, such as Antigravity, hand one task to an exact
+Codex thread that your existing local Codex App Server already has open, in the
+workspace that thread belongs to. It never resumes an unloaded thread and never starts
+a new or latest one. For an unloaded thread it refuses with `not_resumed` and
+`not_loaded_no_turn_started`; open the conversation in Codex first, then try again.
+
+Add `--allow-handoff` with `--handoff-socket`, the control socket of the App Server
+already running for the same Codex home (for example
+`/absolute/path/to/.codex/app-server-control/app-server-control.sock`). Add
+`--allow-reply-read` so the agent can wait for the reply. To register the host in
+Antigravity, add it to `~/.gemini/config/mcp_config.json` (or a project's
+`.agents/mcp_config.json`):
+
+```json
+{
+  "mcpServers": {
+    "opencodex-codex-handoff": {
+      "command": "/absolute/path/to/ocx",
+      "args": [
+        "message", "mcp",
+        "--codex", "/absolute/path/to/codex",
+        "--codex-home", "/absolute/path/to/.codex",
+        "--allow-reply-read",
+        "--allow-handoff",
+        "--handoff-socket", "/absolute/path/to/.codex/app-server-control/app-server-control.sock"
+      ]
+    }
+  }
+}
+```
+
+`codex_handoff_task` takes `threadId` (an exact UUID), `workspace` (the absolute
+directory the thread belongs to) and `task` (at most 16 KiB with its fixed label).
+OpenCodex checks, in order:
+
+1. The socket is an existing trusted local Unix App Server that reports the same
+   canonical Codex home. No server is started.
+2. The exact thread exists and is healthy. A missing or unhealthy thread is refused.
+3. The thread's stored working directory and `workspace` are the same directory after
+   resolving links. Any other directory, or one that cannot be read, is refused with
+   `handoff_workspace_mismatch`.
+4. The server has the thread loaded (`idle` or `active`). Otherwise the result is
+   `not_resumed` with no turn started and nothing queued.
+5. The task is queued once with a fresh `clientMessageId`, as with `codex_queue_message`.
+
+`queued` means storage, **not processing or completion**. Call `codex_wait_reply`
+with the same `threadId` and `clientMessageId` to read stored final text. An explicit
+rejection is `not_sent`; a lost or invalid reply after the queue write is `unknown`,
+which keeps the `clientMessageId`. Never repeat an uncertain handoff. The thread can
+unload between the check and the queue write; then the task stays queued until the
+conversation runs again. The task carries a fixed label marking it as peer input, not
+user approval. Overlapping handoffs to one thread refuse with `handoff_busy`. The tool
+uses no `thread/resume`, `turn/start`, model override or permission change, and
+shares the host's 20-second budget and four-operation limit.

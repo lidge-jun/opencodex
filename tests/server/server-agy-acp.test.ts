@@ -8,6 +8,7 @@ import { chmodSync, existsSync, mkdtempSync, readFileSync, writeFileSync } from 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
+import { clearKeptSessionsForTests } from "../../src/adapters/agy-acp/adapter";
 import { startServer } from "../../src/server";
 import type { OcxConfig } from "../../src/types";
 import { readUsageEntries } from "../../src/usage/log";
@@ -44,6 +45,7 @@ AGY_FAKE_ARGS_FILE=${shellLiteral(argsFile)} AGY_FAKE_VERSION_FILE=${shellLitera
 });
 
 afterEach(() => {
+  clearKeptSessionsForTests();
   for (const [key, value] of [["OPENCODEX_HOME", previousHome], ["OPENCODEX_AGY_BIN", previousBin], ["AGY_FAKE_ARGS_FILE", previousArgsFile]] as const) {
     if (value === undefined) delete process.env[key]; else process.env[key] = value;
   }
@@ -109,6 +111,37 @@ async function responsesWebSocketTurn(base: string | URL, payload: unknown, head
 }
 
 describe.skipIf(process.platform === "win32")("antigravity-acp through the server", () => {
+  test("discovery replaces the static seed, scopes the cache, and renews it on manual refresh", async () => {
+    const { fetchProviderModels } = await import("../../src/codex/catalog/provider-models");
+    const { clearModelCache, expireModelCache } = await import("../../src/codex/model-cache");
+    const name = "antigravity-acp";
+    const prov = { ...config().providers[name]!, liveModels: true, models: ["gemini-stale"], reasoningEfforts: ["medium", "max"] };
+    saveConfig(config());
+    clearModelCache(name);
+    try {
+      const list = async () => (await fetchProviderModels(name, prov, 60_000)).map(row => row.id);
+      expect(await list()).toEqual(["gemini-3.8-flash", "gemini-4-argon"]);
+      const { deriveEntry } = await import("../../src/codex/catalog/derive-entry");
+      const rows = await fetchProviderModels(name, prov, 60_000);
+      const picker = rows.map(row => deriveEntry(null, name + "/" + row.id, "", 1, row));
+      expect(picker.map(row => row.supported_reasoning_levels.map((level: { effort: string }) => level.effort)))
+        .toEqual([["low", "xhigh"], []]);
+      expect(picker.map(row => row.default_reasoning_level)).toEqual(["xhigh", undefined]);
+      const initial = recordedLaunches().length;
+      expect(await list()).toEqual(["gemini-3.8-flash", "gemini-4-argon"]);
+      expect(recordedLaunches()).toHaveLength(initial);
+      expect(expireModelCache(name)).toBe(true);
+      expect(await list()).toEqual(["gemini-3.8-flash", "gemini-4-argon"]);
+      expect(recordedLaunches()).toHaveLength(initial + 1);
+      // Fail closed on a missing named login, even with a fresh default-login roster.
+      writeFileSync(join(process.env.OPENCODEX_HOME!, "agy-acp-selected-account"), "missing-fixture-account");
+      expect(await list()).toEqual(["gemini-stale"]);
+      expect(recordedLaunches()).toHaveLength(initial + 1);
+    } finally {
+      clearModelCache(name);
+    }
+  });
+
   test.each([
     ["old version", "1.5.2\n", 0, "found 1.5.2"],
     ["unparseable version", "unknown\n", 0, "version could not be read"],
@@ -145,6 +178,22 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
       expect(launches[1]!.cwd).toContain("ocx-agy-acp-");
       expect(launches[1]!.cwd.startsWith(process.env.OPENCODEX_HOME!)).toBe(false);
       // Removal after the reap is asserted deterministically in tests/adapters/agy-acp-adapter.test.ts.
+    } finally {
+      await server.stop(true);
+    }
+  });
+
+  test("a Codex global effort does not block a model with no thought selector", async () => {
+    saveConfig(config());
+    const server = startServer(0);
+    try {
+      const response = await fetch(new URL("/v1/responses", server.url), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ ...responsesBody, reasoning: { effort: "high" } }),
+      });
+      const text = await response.text();
+      expect(text).toContain("fake acp answer for gemini-4-argon");
+      expect(text).toContain("response.completed");
     } finally {
       await server.stop(true);
     }
@@ -368,6 +417,50 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
     }
   });
 
+  describe("HTTP Chat session reuse", () => {
+    const apiKey = "ocx_data_agyresumefixture";
+    const keyed = (): OcxConfig => ({
+      ...config(),
+      apiKeys: [{ id: "agy-key", name: "agy", key: apiKey, createdAt: "2026-12-15T00:00:00.000Z" }],
+    });
+    const chatTurn = async (base: URL, messages: unknown[], headers: Record<string, string>) => {
+      const response = await fetch(new URL("/v1/chat/completions", base), {
+        method: "POST",
+        headers: { "content-type": "application/json", ...headers },
+        body: JSON.stringify({ model, stream: false, messages }),
+      });
+      expect(response.status).toBe(200);
+      return (await response.json() as { choices: Array<{ message: { content: string } }> }).choices[0]!.message.content;
+    };
+    const twoTurns = async (headers: Record<string, string>) => {
+      const server = startServer(0);
+      try {
+        const first = [{ role: "system", content: "be brief" }, { role: "user", content: "hello" }];
+        const answer = await chatTurn(server.url, first, headers);
+        expect(answer).toContain("fake acp answer for gemini-4-argon");
+        await chatTurn(server.url, [...first, { role: "assistant", content: answer }, { role: "user", content: "again" }], headers);
+      } finally {
+        await server.stop(true);
+      }
+      return recordedLaunches().filter(args => args[0] === "acp").length;
+    };
+
+    test("an API-keyed loopback caller continues the same thread on one agy process", async () => {
+      saveConfig(keyed());
+      expect(await twoTurns({ "x-opencodex-api-key": apiKey, "thread-id": "thread-a" })).toBe(1);
+    });
+
+    test("an API-keyed loopback caller without a thread gets a fresh agy process every turn", async () => {
+      saveConfig(keyed());
+      expect(await twoTurns({ "x-opencodex-api-key": apiKey })).toBe(2);
+    });
+
+    test("a keyless loopback caller gets a fresh agy process every turn", async () => {
+      saveConfig(keyed());
+      expect(await twoTurns({})).toBe(2);
+    });
+  });
+
   test("Responses WebSocket refuses frame-local automatic compaction before starting agy", async () => {
     saveConfig({ ...config(), websockets: true } as OcxConfig);
     const server = startServer(0);
@@ -480,4 +573,80 @@ describe.skipIf(process.platform === "win32")("antigravity-acp through the serve
       await server.stop(true);
     }
   }, WEBSOCKET_TEST_TIMEOUT_MS);
+
+  test("provider connection test and live catalog discovery use ACP stdio instead of HTTP /models (#9277)", async () => {
+    const { managementFetch } = await import("../helpers/management-auth");
+    const { clearModelCache } = await import("../../src/codex/model-cache");
+    const base = config();
+    base.providers["antigravity-acp"]!.liveModels = true;
+    base.providers["antigravity-acp"]!.models = ["gemini-stale"];
+    saveConfig(base);
+    clearModelCache("antigravity-acp");
+    const server = startServer(0);
+    try {
+      const probe = await managementFetch(new URL("/api/providers/test?name=antigravity-acp", server.url), { method: "POST" });
+      expect(probe.status).toBe(200);
+      expect(await probe.json()).toMatchObject({ ok: true, models: 2, message: "Connected. 2 models." });
+
+      const refresh = await managementFetch(new URL("/api/model-discovery/refresh", server.url), {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "antigravity-acp" }),
+      });
+      expect(refresh.status).toBe(200);
+      expect(await refresh.json()).toMatchObject({ ok: true, provider: "antigravity-acp", liveModelCount: 2, discovery: { status: "ok" } });
+
+      const modelsRes = await managementFetch(new URL("/api/models", server.url));
+      expect(modelsRes.status).toBe(200);
+      const rows = await modelsRes.json() as Array<{ id: string; provider?: string }>;
+      expect(rows.filter(m => m.provider === "antigravity-acp").map(m => m.id)).toEqual(["gemini-3.8-flash", "gemini-4-argon"]);
+
+      writeFileSync(join(testDir, "version.json"), JSON.stringify({ stdout: "SECRET_STDERR_LEAK\n", stderr: "SECRET_STDERR_LEAK\n", exitCode: 1 }));
+      writeFileSync(process.env.OPENCODEX_AGY_BIN!, readFileSync(process.env.OPENCODEX_AGY_BIN!, "utf8") + "\n");
+      const bad = await (await managementFetch(new URL("/api/providers/test?name=antigravity-acp", server.url), { method: "POST" })).json() as { ok: boolean; error?: string };
+      expect(bad).toMatchObject({ ok: false, error: "Antigravity CLI version check failed." });
+      expect(JSON.stringify(bad)).not.toContain("SECRET_STDERR_LEAK");
+    } finally {
+      clearModelCache("antigravity-acp");
+      await server.stop(true);
+    }
+  });
+
+  test("provider test and catalog pass provider proxy and CA to the ACP child without host credentials", async () => {
+    const { managementFetch } = await import("../helpers/management-auth");
+    const { clearModelCache } = await import("../../src/codex/model-cache");
+    const previous = { SSL_CERT_FILE: process.env.SSL_CERT_FILE, OPENAI_API_KEY: process.env.OPENAI_API_KEY };
+    process.env.SSL_CERT_FILE = "/fixture/test-ca.pem";
+    process.env.OPENAI_API_KEY = "fixture-not-forwarded";
+    const wrapper = process.env.OPENCODEX_AGY_BIN!;
+    const script = readFileSync(wrapper, "utf8");
+    writeFileSync(wrapper, script.replace("#!/bin/sh\n", `#!/bin/sh
+if [ "$1" = acp ]; then
+  [ "$HTTPS_PROXY" = "http://proxy.example.test:8080/" ] || exit 31
+  [ "$SSL_CERT_FILE" = "/fixture/test-ca.pem" ] || exit 32
+  [ -z "$OPENAI_API_KEY" ] || exit 33
+fi
+`));
+    const base = config();
+    base.providers["antigravity-acp"]!.liveModels = true;
+    base.providers["antigravity-acp"]!.proxy = "http://proxy.example.test:8080";
+    saveConfig(base);
+    clearModelCache("antigravity-acp");
+    const server = startServer(0);
+    try {
+      const probe = await managementFetch(new URL("/api/providers/test?name=antigravity-acp", server.url), { method: "POST" });
+      expect(await probe.json()).toMatchObject({ ok: true, models: 2 });
+      const refresh = await managementFetch(new URL("/api/model-discovery/refresh", server.url), {
+        method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ provider: "antigravity-acp" }),
+      });
+      expect(await refresh.json()).toMatchObject({ ok: true, liveModelCount: 2 });
+    } finally {
+      await server.stop(true);
+      clearModelCache("antigravity-acp");
+      for (const [key, value] of Object.entries(previous)) {
+        if (value === undefined) delete process.env[key]; else process.env[key] = value;
+      }
+    }
+  });
 });

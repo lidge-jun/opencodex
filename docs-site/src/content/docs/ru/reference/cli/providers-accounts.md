@@ -133,14 +133,14 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-first>]  Pool placement strategy; omit the value to read it.
+strategy <provider> [<quota|round-robin|fill-first|reset-first|preserve-long-quota>]  Pool placement strategy; preserve-long-quota is Codex-only; omit the value to read it.
 sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Просмотр кредитов сброса Codex.
+grok-reset-coupons [<id>] [--json]  Просмотр купонов сброса Grok.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -337,30 +337,26 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 `--json` возвращает `{ ok: true, id: string | null, label?: string }` и никогда не включает сам
 ключ.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Проверить reset-credit'ы Codex для аккаунта. Расходование кредита разрушительно и требует сразу
-оба флага: и `--consume`, и `--yes`.
+Просмотр кредитов сброса Codex. Для просмотра достаточно токена администратора. Флаги `--consume --yes` сохранены для совместимости и не разрешают списание.
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-Показывает оставшиеся купоны сброса или обменивает один для аккаунта xAI / Grok.
+Чтобы использовать кредит, откройте **Reset Credits** для нужной учётной записи в панели OCX.
 
-Без `--consume` команда возвращает доступные токены купонов и окна их действия:
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
+
+Просмотр купонов сброса Grok. Для просмотра достаточно токена администратора. Флаги `--consume --yes` сохранены для совместимости и не разрешают списание.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-Обмен купона сброса изменяет платежное состояние и безвозвратно расходует один токен купона. Для `--consume` строго требуется `--yes`:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-Передайте `--operation-id <uuid>` (должен быть корректным UUIDv4), чтобы гарантировать идемпотентное завершение. При обрыве сети или повторном запуске команды одинаковые идентификаторы операции воспроизводят сохраненный результат вместо расходования второго купона.
+Чтобы использовать купон, в панели OCX откройте **Providers > xAI Grok > Accounts** и выберите значок билета нужной учётной записи.
 
 ### `ocx account main <subcommand>`
 
@@ -443,3 +439,6 @@ ocx models remove deepseek/deepseek-v4 --yes
 enum и отвергает *весь* каталог, если встречает любое другое значение, поэтому `add`, `edit` и
 management API запрещают такие значения ещё до записи, а не сохраняют то, что catalog writer
 потом был бы вынужден вырезать (#759).
+
+
+Защита основной учётной записи использует независимые короткое и длинное окна с порогом 98% по умолчанию для каждого: целые числа от 80 до 100, где `short <= long`. Каждое окно блокирует отдельно. После известного времени сброса окно перестаёт блокировать и запрашивается новое чтение; без времени сброса наблюдавшаяся блокировка сохраняется до новых данных. `use-remaining` для `__main__` и разрешённые доступные кредиты после лимита обходят блокировку. На карточке основной учётной записи можно временно разрешить использование окна до 100%; также доступны `PUT /api/settings` с `codexMainAccountHardLockUnlock` или `codexMainAccountHardLockResume` и `ocx system settings --main-account-hard-lock-unlock short` / `--main-account-hard-lock-resume short` (значения `short`, `long`, `both` передаются отдельно). Пороги меняются в карточке или флагами `--main-account-hard-lock-short N` и `--main-account-hard-lock-long N`. Разблокировка заканчивается при сбросе окна, смене основного входа, наблюдении другого сброса или перезапуске OpenCodex; если сброс неизвестен, она длится не более одного окна. При 100% Codex Desktop отключает отправку для всех моделей. Ошибочные настройки видны в диагностике запуска и `mainAccountHardLock.configIssues`.

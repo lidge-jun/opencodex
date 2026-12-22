@@ -27,6 +27,18 @@ export function discoveryFailureLabel(
   }
 }
 
+/** Effective per-1M-token price of a row and where it came from; absent on the row means unknown. */
+export interface ModelRowPrice {
+  source: "manual" | "official" | "models-dev" | "openrouter";
+  input: number;
+  output: number;
+  cacheRead: number;
+  cacheWrite: number;
+  fetchedAt?: string;
+  multiplier?: number;
+  apiEquivalent?: true;
+}
+
 export interface ModelRow {
   provider: string;
   id: string;
@@ -40,6 +52,7 @@ export interface ModelRow {
   displayNameOverride?: string;
   displayNameSource?: "operator" | "provider" | "fallback";
   manualPricing?: boolean;
+  price?: ModelRowPrice;
   /**
    * Listed but currently unable to serve, because every usable target is quota-exhausted
    * (#1711). Distinct from `disabled`, which is the operator's own choice, and from visibility:
@@ -198,6 +211,8 @@ export interface ShadowCallData {
   sourceModels?: string[];
   /** Runtime-owned source inventory; older runtimes omit it. */
   sourceModelOptions?: ShadowCallSourceOption[];
+  /** Provider id → helper model for helper calls that follow their chat (#9096); `null` clears it on save. */
+  followConversation?: Record<string, string> | null;
 }
 
 /**
@@ -212,6 +227,7 @@ export interface ShadowCallData {
 export function shadowCallSaveErrorKey(code: unknown): TKey {
   if (code === "shadow_call_target_invalid") return "models.shadowCallTargetInvalid";
   if (code === "shadow_call_source_invalid") return "models.shadowCallSourceInvalid";
+  if (code === "shadow_call_follow_invalid") return "models.shadowCallFollowInvalid";
   return "models.shadowCallSaveFailed";
 }
 
@@ -226,16 +242,14 @@ export const CAP_OPTION_SET = new Set(CAP_OPTIONS);
 /**
  * Cap presets for the Codex-login native group.
  *
- * Deliberately three values, not the generic 100k…950k ladder: these are the windows the
- * native GPT-5.6 family actually has a contract for — 272,000 (what the live catalog
- * reports), 372,000 (the previous opencodex contract), and 922,000 (the current advertised
- * cap, measured; see devlog/_plan/260817_native_gpt56_1m_context). A cap only ever lowers a
- * window, so listing a value above the advertised one would be an inert choice.
- * Anything else goes through "Custom".
+ * Three ChatGPT-aligned windows — 272,000 (Astra/Luna/5.6 default), 500,000 (Sol/Terra default),
+ * and 872,000 (ChatGPT live `max_context_window` ceiling across GPT-5.6 and GPT-6.x). A cap only
+ * ever lowers a window, so listing a value above 872k would be an inert choice. Anything else
+ * goes through "Custom" (and existing saved values remain selectable).
  */
 export const NATIVE_GPT56_DEFAULT_WINDOW = 272_000;
-export const NATIVE_GPT56_OPT_IN_WINDOW = 922_000;
-export const NATIVE_CAP_OPTIONS = [NATIVE_GPT56_DEFAULT_WINDOW, 372_000, NATIVE_GPT56_OPT_IN_WINDOW];
+export const NATIVE_GPT56_OPT_IN_WINDOW = 872_000;
+export const NATIVE_CAP_OPTIONS = [NATIVE_GPT56_DEFAULT_WINDOW, 500_000, NATIVE_GPT56_OPT_IN_WINDOW];
 export const NATIVE_CAP_OPTION_SET = new Set(NATIVE_CAP_OPTIONS);
 export const CUSTOM_OPTION = "custom";
 export const THREAD_OPTIONS = [4, 8, 16, 32, 64, 128, 256, 500, 1000];

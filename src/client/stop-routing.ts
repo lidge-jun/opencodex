@@ -1,5 +1,5 @@
-import { existsSync } from "node:fs";
 import { restoreNativeCodex } from "../codex/inject";
+import { readCodexHomeJournal } from "../codex/codex-home-owner";
 import { hasInjectedCodexRouting } from "../codex/injected-marker";
 import { readBoundedCodexConfig } from "../codex/inject/bounded-config-reader";
 import { journalOwner, JOURNAL_PATH } from "../codex/journal";
@@ -69,7 +69,8 @@ export function restoreLinkClientRouting(expected: OcxClientConnectionConfig, op
   const withWriteGuard = <T>(write: () => T): T => guard.run(() => {
     if (preserveSupervisedRouting() || linkNativeTeardownDecision(options.runtime) !== "restore") throw new Error("restart or teardown ownership changed");
     const owner = journalOwner({ readOnly: true });
-    if (existsSync(JOURNAL_PATH) && (owner?.kind !== "client" || owner.apiKeyId !== expected.apiKeyId)) {
+    // Present or unverifiable counts; a zero-filled journal reads as missing (#9425).
+    if (readCodexHomeJournal(JOURNAL_PATH).kind !== "missing" && (owner?.kind !== "client" || owner.apiKeyId !== expected.apiKeyId)) {
       throw new Error("the Codex journal belongs to another owner or is unverified");
     }
     return write();
@@ -79,7 +80,7 @@ export function restoreLinkClientRouting(expected: OcxClientConnectionConfig, op
       const owner = journalOwner({ readOnly: true });
       if (owner === null) {
         const config = readBoundedCodexConfig(CODEX_CONFIG_PATH);
-        if (existsSync(JOURNAL_PATH) || (config !== null && hasInjectedCodexRouting(config))) throw new Error("the client journal is missing or unverified");
+        if (readCodexHomeJournal(JOURNAL_PATH).kind !== "missing" || (config !== null && hasInjectedCodexRouting(config))) throw new Error("the client journal is missing or unverified");
       }
     });
     const result = restoreNativeCodex({ withWriteGuard });

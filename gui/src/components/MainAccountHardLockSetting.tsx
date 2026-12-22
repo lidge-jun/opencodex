@@ -5,8 +5,9 @@ import { useT, type TKey } from "../i18n/shared";
 import { Select } from "../ui";
 import { formatNamespacedModelId } from "../provider-icons";
 import { hardLockThresholds, type MainAccountHardLockStatus } from "../hooks/useCodexAccountPool";
+import MainHardLockThresholds from "./MainHardLockThresholds";
 
-type Props = { apiBase: string; onSaved: () => Promise<boolean> };
+type Props = { apiBase: string; targetKey?: string; onSaved: () => Promise<boolean> };
 type FallbackSetting = { enabled?: boolean; model?: string; reasoningEffort?: string } | null;
 type Snapshot = { codexMainAccountHardLock: boolean; mainAccountHardLock: MainAccountHardLockStatus; codexMainAccountHardLockFallback: FallbackSetting };
 type ModelInfo = { id: string; provider: string; namespaced: string; native?: boolean; disabled?: boolean };
@@ -87,10 +88,10 @@ function HardLockConfirmation({ pending, thresholds, onCancel, onConfirm }: {
 
 /** A changed proxy identity must not inherit another proxy's acknowledged setting. */
 export default function MainAccountHardLockSetting(props: Props) {
-  return <HardLockSetting key={props.apiBase} {...props} />;
+  return <HardLockSetting key={`${props.targetKey ?? ""}\0${props.apiBase}`} {...props} />;
 }
 
-function HardLockSetting({ apiBase, onSaved }: Props) {
+function HardLockSetting({ apiBase, targetKey, onSaved }: Props) {
   const t = useT();
   const id = useId();
   const [snapshot, setSnapshot] = useState<Snapshot | null>(null);
@@ -345,6 +346,7 @@ function HardLockSetting({ apiBase, onSaved }: Props) {
           <button type="button" className="link-btn" disabled={saving} onClick={() => { void retryRefresh(); }}>{t("common.retry")}</button>
         </p>}
       </div>
+      {snapshot && <MainHardLockThresholds apiBase={apiBase} targetKey={targetKey} thresholds={thresholds} issues={snapshot.mainAccountHardLock.configIssues ?? []} onSaved={async () => { await load(); return mountedRef.current && await onSaved(); }} />}
       <div className="codex-main-hard-lock-fallback" role="group" aria-label={t("codexAuth.mainHardLockFallbackTitle")}
         onFocusCapture={ensureModelsLoaded} onPointerDownCapture={ensureModelsLoaded} onClickCapture={ensureModelsLoaded}
         style={{ flexBasis: "100%" }}>

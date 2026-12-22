@@ -24,6 +24,8 @@ import {
 } from "../../src/clients/config-export";
 import { buildOpencodeProviderBlockFromCatalog, opencodeCatalogFromProxyRows, opencodeGlobalConfigPath } from "../../src/cli/opencode";
 import { exportModelsFromProxyRows } from "../../src/cli/export-command";
+import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/provider-fetch";
+import { knownToolsSupport } from "../../src/clients/config-export/contracts";
 import { attachNestedSelectors } from "../../src/clients/config-export/nested-selectors";
 import { routeModel } from "../../src/router";
 import { resolveResponsesCodexAuth } from "../../src/server/responses/core-auth";
@@ -520,6 +522,25 @@ describe("relocated OpenCode serializer (accept criterion 1)", () => {
       expect(entry.limit).toBeUndefined();
     }
   });
+});
+
+test("NanoGPT detailed model metadata exports tool support to both OpenCode generations", () => {
+  const id = "TEE/test-model";
+  const namespaced = "nanogpt/TEE-test-model";
+  const hints = catalogHintsFromModelsApiItem("nanogpt", {
+    id, context_length: 262144, capabilities: { tool_calling: true },
+  });
+  expect(hints.capabilities).toContain("tools");
+  const model: ExportModel = {
+    id, namespaced, provider: "nanogpt", contextWindow: hints.contextWindow,
+    supportsTools: knownToolsSupport(hints),
+  };
+  const doc = opencodeConfig(ctx({ models: [model] }));
+  expect(doc.provider.opencodex!.models[namespaced]!.tool_call).toBe(true);
+  expect(doc.providers.opencodex!.models[namespaced]!.capabilities?.tools).toBe(true);
+  expect(knownToolsSupport(catalogHintsFromModelsApiItem("nanogpt", {
+    id, capabilities: { tool_calling: false },
+  }))).toBeUndefined();
 });
 
 /**
@@ -1191,6 +1212,17 @@ describe("hub-resolved Fast exports", () => {
     expect(partial.v2.settings).toEqual(partial.v1.options);
   });
 
+  test("OpenCode's public document writes only the configured chunk timeout in both formats", () => {
+    const result = opencodeConfig(ctx({
+      baseUrl: BASE_URL,
+      models: [eligible],
+      config: cfg({ fastRows: false, opencodeClientExport: { chunkTimeoutMs: 30_000 } }),
+    }));
+    const expected = { baseURL: BASE_URL, apiKey: OPENCODE_API_KEY_ENV_REF, chunkTimeout: 30_000 };
+    expect(result.provider.opencodex!.options).toEqual(expected);
+    expect(result.providers.opencodex!.settings).toEqual(expected);
+  });
+
   test("configSchema keeps valid opencodeClientExport timeouts and degrades malformed per-field values", () => {
     const base = { port: 10100, defaultProvider: "mock", providers: { mock: { adapter: "openai-chat", baseUrl: "https://api.example.com/v1" } } };
     const valid = configSchema.parse({ ...base, opencodeClientExport: { headerTimeoutMs: false, chunkTimeoutMs: 1_800_000, timeoutMs: 3_600_000 } });
@@ -1270,7 +1302,7 @@ describe("hub-resolved Fast exports", () => {
 
 describe("EXPORT_CLIENTS registry", () => {
   test("covers exactly the twenty-four file-toggle clients", () => {
-    expect(EXPORT_CLIENT_IDS).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "kilo", "droid", "gentle-shell", "t3code"]);
+    expect(EXPORT_CLIENT_IDS).toEqual(["qoder", "qoder-cn", "workbuddy", "workbuddy-ai", "opencode", "pi", "omp", "hermes", "openclaw", "kimi", "gajae", "dsh", "mcode", "zcode", "commandcode", "prime", "aside", "raycast", "omo", "cline", "kilo", "droid", "gentle-shell", "t3code", "github-copilot-app", "github-copilot"]);
     for (const id of EXPORT_CLIENT_IDS) expect(isExportClientId(id)).toBe(true);
     // The exception clients keep their own surfaces and are not export clients.
     expect(isExportClientId("claude-desktop")).toBe(false);

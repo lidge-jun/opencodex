@@ -36,12 +36,12 @@ export function manualUpdateFailureGuidance({ bin, args, owner, platform = proce
 const UNTOUCHED_PHASES = new Set(["stage", "verify", "authorize", "swap-backup"]);
 
 /**
- * @param {{ phase?: string; rolledBack?: boolean; pkgName: string; version?: string; tag?: string }} failure
+ * @param {{ phase?: string; rolledBack?: boolean; code?: string; pkgName: string; version?: string; tag?: string; platform?: NodeJS.Platform }} failure
  * @returns {{ previousVersionKept: boolean; lines: string[] }}
  */
-export function npmUpdateFailureGuidance({ phase, rolledBack, pkgName, version, tag }) {
+export function npmUpdateFailureGuidance({ phase, rolledBack, code, pkgName, version, tag, platform = process.platform }) {
   const manual = manualUpdateFailureGuidance({
-    bin: "npm", args: ["install", "-g", "--allow-scripts=bun", pkgName + "@" + (version || tag || "latest")],
+    bin: "npm", args: ["install", "-g", "--allow-scripts=bun", pkgName + "@" + (version || tag || "latest")], platform,
   });
   const kept = UNTOUCHED_PHASES.has(phase ?? "") || rolledBack === true;
   if (!kept) {
@@ -50,6 +50,19 @@ export function npmUpdateFailureGuidance({ phase, rolledBack, pkgName, version, 
       lines: [
         "The previous version was moved aside and could not be put back automatically.",
         "Next: run the \"restore\" command recorded in .ocx-recovery.json next to the package, or follow the manual reinstall steps below.",
+        ...manual,
+      ],
+    };
+  }
+  const permissionDenied = code === "EACCES" || code === "EPERM" || code === "EROFS";
+  if (permissionDenied) {
+    return {
+      previousVersionKept: true,
+      lines: [
+        "The previous version is still installed.",
+        platform === "win32"
+          ? `This user could not write the install folder (${code}). Run the update from an elevated terminal (Run as administrator) or as that folder's owner, or reinstall OpenCodex into a user-writable folder (for example under %APPDATA%\\npm):`
+          : `This user could not write the install folder (${code}). Update it as that folder's owner, or reinstall OpenCodex in a folder this user owns:`,
         ...manual,
       ],
     };
@@ -65,8 +78,140 @@ export function npmUpdateFailureGuidance({ phase, rolledBack, pkgName, version, 
 }
 
 /**
- * The dashboard job only sees the launcher's exit status; its output is withheld because it can
- * carry local paths. Point at the terminal, where the launcher prints the phase-specific step.
+ * Generic dashboard failures retain the launcher's exit status. Its output can carry local
+ * paths, so point at the terminal where the launcher prints the phase-specific step.
  */
 export const GUI_UPDATE_FAILURE_NEXT_STEP =
   "Run 'ocx update' in a terminal to see the reason and the exact recovery step.";
+
+// The dashboard withholds the stop child's output, so each reason carries the same
+// reason-specific safe recovery step documented for `ocx stop --json`.
+const stopMessages = new Map([
+  ["access-denied", {
+    message: "Windows denied access during the service stop.",
+    action: "Run 'ocx stop' from an elevated terminal in the same Windows account",
+  }],
+  ["evidence-unreadable", {
+    message: "OpenCodex could not read the Windows service or process state needed to verify the stop.",
+    action: "Check 'ocx service status' and the stop message, then run 'ocx stop' in the same Windows account",
+  }],
+  ["unbound-wrapper", {
+    message: "OpenCodex could not verify ownership of the Windows service wrapper.",
+    action: "End the wscript.exe/cmd.exe wrapper running the service script for this installation, then run 'ocx stop' in the same Windows account",
+  }],
+  ["unverified-budget", {
+    message: "The remaining time was insufficient to verify the Windows service stop.",
+    action: "Run 'ocx stop --deadline-ms <ms>' with a longer total deadline from a terminal in the same Windows account",
+  }],
+]);
+export const DASHBOARD_STOP_ARG = "--ocx-dashboard-stop=";
+
+// The worker appends this private argument after logging the public command. Consume it
+// before the launcher starts children. Older launchers ignore the argument and construct
+// their own stop and package-manager argv; neither receives the worker's correlation value.
+export function takeDashboardStopToken(argv, platform) {
+  const arg = argv.at(-1);
+  if (platform !== "win32" || argv[2] !== "update" || !argv.includes("--update-worker-result")
+    || typeof arg !== "string" || !arg.startsWith(DASHBOARD_STOP_ARG)) return null;
+  const token = arg.slice(DASHBOARD_STOP_ARG.length);
+  if (!/^[0-9a-f]{32}$/.test(token)) return null;
+  argv.pop();
+  return token;
+}
+
+/** A failed stop whose report names none of the reasons above, carried only beside proxy-down or restoration. */
+const UNCLASSIFIED_STOP = "unclassified";
+const PROXY_DOWN = new Set(["service", "direct"]);
+const PROXY_RESTORED = new Set(["service"]);
+
+function stopReportReason(result) {
+  if (result.status !== 1 || result.signal || result.error
+    || typeof result.stdout !== "string" || result.stdout.length > 8192) return null;
+  try {
+    const report = JSON.parse(result.stdout);
+    if (report?.schema === "ocx-stop/1" && report.ok === false && report.outcome === "failed"
+      && report.exitCode === 1 && stopMessages.has(report.serviceStopReason)) return report.serviceStopReason;
+  } catch { /* Old or malformed output keeps the generic update failure. */ }
+  return null;
+}
+
+/**
+ * Only the stdout of the launcher's own stop --json child is a stop report. `proxyDown` is the
+ * launcher's own finding that the failed stop left the proxy proven not answering (#9273):
+ * `service` or `direct` names how it was run, so the dashboard can name the restart. It rides on
+ * the same token-bound line, with `unclassified` standing in for a stop reason the report lacks.
+ */
+export function dashboardStopMarker(token, result, proxyDown = null, proxyRestored = null) {
+  if (!token) return null;
+  const down = PROXY_DOWN.has(proxyDown) ? ` proxy-down=${proxyDown}` : "";
+  const restored = PROXY_RESTORED.has(proxyRestored) ? ` proxy-restored=${proxyRestored}` : "";
+  const reason = stopReportReason(result) ?? ((down || restored) ? UNCLASSIFIED_STOP : null);
+  return reason ? `ocx-dashboard-pre-stop/1 ${token} ${reason}${down}${restored}` : null;
+}
+
+function readDashboardMarker(token, result) {
+  if (!token || result.status !== 1 || result.signal || result.error || typeof result.stdout !== "string") return null;
+  const stdout = result.stdout.trimEnd();
+  const line = stdout.slice(stdout.lastIndexOf("\n") + 1);
+  const prefix = `ocx-dashboard-pre-stop/1 ${token} `;
+  if (!line.startsWith(prefix)) return null;
+  const [reason, ...flags] = line.slice(prefix.length).split(" ");
+  if (!reason || flags.length > 2 || !(stopMessages.has(reason) || reason === UNCLASSIFIED_STOP)) return null;
+  let proxyDown = null, proxyRestored = null, index = 0;
+  if (flags[index]?.startsWith("proxy-down=")) {
+    const kind = flags[index].slice("proxy-down=".length);
+    if (!PROXY_DOWN.has(kind)) return null;
+    proxyDown = kind; index++;
+  }
+  if (flags[index]?.startsWith("proxy-restored=")) {
+    const kind = flags[index].slice("proxy-restored=".length);
+    if (!PROXY_RESTORED.has(kind)) return null;
+    proxyRestored = kind; index++;
+  }
+  if (index !== flags.length || (proxyDown && proxyRestored)) return null;
+  if (reason === UNCLASSIFIED_STOP && !proxyDown && !proxyRestored) return null;
+  return { reason, proxyDown, proxyRestored };
+}
+
+export function readDashboardStopReason(token, result) {
+  const marker = readDashboardMarker(token, result);
+  return marker && marker.reason !== UNCLASSIFIED_STOP ? marker.reason : null;
+}
+
+/** `service` or `direct` when the launcher proved the failed stop left the proxy down (#9273). */
+export function readDashboardProxyDown(token, result) {
+  return readDashboardMarker(token, result)?.proxyDown ?? null;
+}
+
+/** `service` when the launcher restored the previous background service after a refused stop (#9273). */
+export function readDashboardProxyRestored(token, result) {
+  return readDashboardMarker(token, result)?.proxyRestored ?? null;
+}
+
+export function dashboardStopFailureMessage(reason, proxyDown = null, proxyRestored = null) {
+  const recovery = stopMessages.get(reason);
+  if (proxyRestored === "service") {
+    const why = recovery ? ` ${recovery.message}` : "";
+    return `Update stopped before package replacement.${why} The previous background service was restored and is healthy at the unchanged version; the package was not replaced. Run 'ocx update' again to install the update.`;
+  }
+  const down = proxyDown === "service" || proxyDown === "direct"
+    ? `The proxy is no longer answering, and Codex may still be routed to it. Run '${proxyDown === "service" ? "ocx service restart" : "ocx start"}' to serve again, or 'ocx stop' to return Codex to its native setup; then check 'ocx status' and retry the update.`
+    : null;
+  if (!recovery) return down ? `Update stopped before package replacement. ${down}` : null;
+  const verified = `Update stopped before package replacement. ${recovery.message} ${recovery.action}. Once the stop is verified, run 'ocx update'.`;
+  return down ? `${verified} ${down}` : verified;
+}
+
+/**
+ * The job error when the dashboard worker had to end the update at its own limit (#9273). A killed
+ * update runs none of its recovery. An update that stops the proxy first may already have done so
+ * with Codex still routed to it; one that never stops it (a Bun or package-only update) has not, so
+ * the restarts are named only for a proxy that is not answering, the same ones as a proven proxy-down.
+ */
+export function dashboardTimeoutFailureMessage(timeoutMs) {
+  return `The update did not finish within the dashboard's ${Math.round(timeoutMs / 1000)} s limit and was stopped before it could finish or recover. `
+    + "If it had already stopped the proxy, it did not start it again, and Codex may still be routed to it. "
+    + "Run 'ocx status'; if the proxy is not answering, run 'ocx service restart' (or 'ocx start' without a background service) to serve again, "
+    + "or 'ocx stop' to return Codex to its native setup. Then run 'ocx update' in a terminal to see each step.";
+}
+

@@ -366,6 +366,12 @@ Three more verbs run on Home-initiated Children over the same pinned SSH trust a
 - `ocx link update --link-id <id> --yes` (or `--all --yes`) updates the Child's OpenCodex to the Home's
   version through the Child's own updater, one Child at a time, then resyncs. It needs a Child at
   2.97.0 or later; older Children report `owner-action` `legacy-ocx` and receive no update command.
+  A macOS Child owned by OpenCodex Desktop has route `desktop-request` only when its own read-only
+  `ocx update --desktop --check --json --version <home>` says its account can replace the app and the
+  published release equals the Home's version; the update then runs that command without `--check`,
+  succeeds only when the restarted OpenCodex answers with the Home's version, and the item carries
+  `desktop` (`outcome`, `artifactSha256`, `runtimeVersion`). Otherwise it stays `owner-action` with
+  the reason (for example `desktop-app-owned`, `desktop-elevation-required`, `desktop-runtime-stale`).
 
 `--yes` confirms that running work on the Child ends: a restart ends the Codex turns there, and an update
 restarts the Child's OpenCodex and ends the turns relayed for it. Never pass `--yes` or run

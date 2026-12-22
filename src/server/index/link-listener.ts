@@ -22,6 +22,7 @@ import {
   writeLinkStore,
 } from "../../link/store";
 import { linkStorePath } from "../../link/paths";
+import { admissibleLinkStore, leaseAdmissionKeys, type LeaseAdmissionKey } from "../../link/ephemeral-lease";
 import { linkRouteAllowed } from "../../link/routes";
 import { withConfigMutationLockSync } from "../../config/mutation-lock";
 import { registerFallbackLinkResolver } from "../../routing/fallback-policy";
@@ -67,6 +68,8 @@ export interface LinkListenerDeps {
   captureRetryDelayMs?: (attempt: number) => number;
   /** Test seams for the link WebSocket gate: limits, timers, socket reservation, drain state. */
   websocket?: Pick<LinkWebsocketGateDeps, "limits" | "timers" | "reserveSocket" | "draining">;
+  /** The clock lease expiry is judged by (link.ephemeral/1); tests move it. */
+  now?: () => number;
 }
 
 export type LinkListenerStatus = {
@@ -84,6 +87,8 @@ export interface LinkListenerLifecycle<T> {
   start(ctx: LinkListenerStartContext<T>): void;
   ensureStarted(): Promise<void>;
   linkAdmissionKeyIds(): ReadonlySet<string>;
+  /** The fingerprints of the admissible ephemeral leases' keys, which are not config keys (link.ephemeral/1). */
+  linkLeaseKeys(): readonly LeaseAdmissionKey[];
   /** A key-admitted catalog request; routeProofId is a multi-route readiness proof it carried (src/link/route-proof.ts). */
   onAuthenticatedCatalog(listener: (apiKeyId: string, routeProofId?: string) => void): () => void;
   notifyAuthenticatedCatalog(apiKeyId: string, routeProofId?: string): void;
@@ -156,13 +161,19 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
     warn(`⚠ hub-link listener ${operation} failed: ${error instanceof Error ? error.message : String(error)}`);
   };
 
+  const now = deps.now ?? Date.now;
+  // An expired ephemeral lease is gone from every admission read the instant it expires (link.ephemeral/1); the
+  // supervisor's sweep only removes the record afterwards.
   const readStoreForAdmission = (): LinkStore => {
-    try { return readStore(storePath); } catch { return emptyLinkStore(); }
+    try { return admissibleLinkStore(readStore(storePath), now()); } catch { return emptyLinkStore(); }
   };
   // The one fingerprint predicate: relay-auth verification, session consumption, and the link
   // WebSocket's per-frame authorization check all read links.json uncached through it.
+  // An ephemeral lease names its key's fingerprint itself: its key is not a config key.
   const fingerprintsFor = (keyId: string, linkId: string): readonly string[] => {
-    if (!readStoreForAdmission().links.some(link => link.id === linkId && link.apiKeyId === keyId)) return [];
+    const record = readStoreForAdmission().links.find(link => link.id === linkId && link.apiKeyId === keyId);
+    if (!record) return [];
+    if (record.lease) return [record.lease.keyFingerprint];
     return startContext?.keyFingerprints?.(keyId) ?? [];
   };
   // The release gate comes first: until the bounded pump lands, the switch admits nothing.
@@ -398,6 +409,9 @@ export function createLinkListenerLifecycle<T>(deps: LinkListenerDeps = {}): Lin
     ensureStarted,
     linkAdmissionKeyIds() {
       return new Set(readStoreForAdmission().links.map(link => link.apiKeyId));
+    },
+    linkLeaseKeys() {
+      return leaseAdmissionKeys(readStoreForAdmission());
     },
     onAuthenticatedCatalog(listener) {
       authenticatedCatalogListeners.add(listener);

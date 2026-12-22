@@ -115,6 +115,45 @@ describe("Node launcher context transport", () => {
     expect(seen.context).toBeNull();
   });
 
+  test("names Bun added from a project .env are reported as project dotenv", () => {
+    const cwd = mkdtempSync(join(tmpdir(), "ocx-project-dotenv-"));
+    try {
+      writeFileSync(join(cwd, ".env"), "OCX_TEST_INTERNAL=from-dotenv\nPROJECT_SHELL_TOO=from-dotenv\nPROJECT_DATABASE_URL=postgres://dev\n");
+      const env: NodeJS.ProcessEnv = { ...process.env, PROJECT_SHELL_TOO: "from-shell" };
+      delete env.OCX_PRE_BUN_ANTHROPIC_ENV;
+      delete env.PROJECT_DATABASE_URL;
+      env.OCX_NODE_LAUNCH_CONTEXT = JSON.stringify({
+        version: 1, proof, anthropicEnvSlots: [], envNames: Object.keys(env),
+      });
+      const result = spawnSync(process.execPath, [probe, `--ocx-internal-launch-proof=${proof}`, "claude"], {
+        cwd, encoding: "utf8", env, timeout: PROBE_TIMEOUT_MS, killSignal: "SIGKILL",
+      });
+      if (result.error) throw result.error;
+      expect(result.status).toBe(0);
+      const seen = JSON.parse(result.stdout) as { context: { projectDotenvEnv: Record<string, string> | null } | null };
+      // A shell export wins over the file and OCX_* names are launcher-internal; only the dotenv-only key is project.
+      expect(seen.context?.projectDotenvEnv).toEqual({ PROJECT_DATABASE_URL: "postgres://dev" });
+    } finally {
+      removeTreeWithRetry(cwd);
+    }
+  });
+
+  test("an unusable name list disables only the dotenv classification", () => {
+    const payload = JSON.stringify({
+      version: 1, proof, anthropicEnvSlots: ["ANTHROPIC_API_KEY"], envNames: ["PATH", 42],
+    });
+    const seen = run([`--ocx-internal-launch-proof=${proof}`, "claude"], payload) as {
+      context: { anthropicEnvSlots: string[]; projectDotenvEnv?: unknown } | null;
+    };
+    expect(seen.context?.anthropicEnvSlots).toEqual(["ANTHROPIC_API_KEY"]);
+    expect(seen.context?.projectDotenvEnv).toBeNull();
+  });
+
+  test("a context from an older launcher has no project dotenv list", () => {
+    const seen = run([`--ocx-internal-launch-proof=${proof}`, "claude"], context) as { context: { projectDotenvEnv?: unknown } | null };
+    expect(seen.context?.projectDotenvEnv).toBeNull();
+  });
+
   test("duplicate internal proofs fail closed and are removed from user argv", () => {
     const seen = run([
       `--ocx-internal-launch-proof=${proof}`,

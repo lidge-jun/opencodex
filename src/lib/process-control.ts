@@ -4,15 +4,14 @@ import { loadConfig } from "../config";
 import { readRuntimePort } from "../config/process-state";
 import { directLocalHttpFetch } from "../server/direct-local-http";
 import { configuredAdminToken } from "./admin-secrets";
+import { holderPidMayBeAlive, startIdentityDiffers, startIdentityOf, type ProcessHolderIo } from "./process-holder.mjs";
 import { PROXY_STOP_EXIT_GRACE_MS } from "./shutdown-budget";
 
+export { startIdentityOf };
+
+/** False only when the kernel reports the PID does not exist; a refused signal (EPERM) is a live process. */
 export function isProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch {
-    return false;
-  }
+  return holderPidMayBeAlive(pid);
 }
 
 export function waitForExit(pid: number, timeoutMs: number): boolean {
@@ -23,6 +22,64 @@ export function waitForExit(pid: number, timeoutMs: number): boolean {
     Atomics.wait(marker, 0, 0, 50);
   }
   return !isProcessAlive(pid);
+}
+
+/**
+ * What a PID names after a forced stop of the process that held it (#9704).
+ *
+ * - `exited`: the kernel says the PID is unused (ESRCH), the only proof of exit.
+ * - `reused`: the PID answers, but its creation identity differs from the one read before the stop,
+ *   so the stopped process is gone and another one holds the number. It must never be signalled.
+ * - `live`: the PID answers and nothing proves it is another process.
+ * - `inaccessible`: the probe was refused (EPERM) or failed otherwise. A process this user cannot
+ *   signal, or one still being torn down, looks like this; neither is proof of exit.
+ */
+export type StoppedPidState = "exited" | "reused" | "live" | "inaccessible";
+
+/** OS reads for {@link observeStoppedPid}; production callers omit them. */
+export type StoppedPidIo = ProcessHolderIo & { timeoutMs?: number };
+
+/** One observation of `pid`, judged against the creation identity `startTime` read before the stop. */
+export function observeStoppedPid(pid: number, startTime: string | undefined, io: StoppedPidIo = {}): StoppedPidState {
+  // Names no single process; isProcessAlive reports these as not running and killProxy never signals them.
+  if (!Number.isSafeInteger(pid) || pid <= 0 || pid > 0x7fffffff) return "exited";
+  let refused = false;
+  try {
+    (io.kill ?? process.kill.bind(process))(pid, 0);
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException | null)?.code === "ESRCH") return "exited";
+    refused = true;
+  }
+  if (startTime !== undefined && startIdentityDiffers(pid, startTime, io)) return "reused";
+  return refused ? "inaccessible" : "live";
+}
+
+/** Observe `pid` until it has exited or been reused, or `timeoutMs` passes; returns the last observation. */
+export function settleStoppedPid(pid: number, startTime: string | undefined, timeoutMs: number, io: StoppedPidIo = {}): StoppedPidState {
+  const deadline = Date.now() + timeoutMs;
+  const marker = new Int32Array(new SharedArrayBuffer(4));
+  for (;;) {
+    const state = observeStoppedPid(pid, startTime, io);
+    const left = deadline - Date.now();
+    if (state === "exited" || state === "reused" || left <= 0) return state;
+    Atomics.wait(marker, 0, 0, Math.min(50, left));
+  }
+}
+
+/** How long a forced Windows stop waits for its target to leave, as the old post-kill exit wait did. */
+export const FORCED_STOP_EXIT_WAIT_MS = 5_000;
+
+/**
+ * Settle a Windows forced stop (#9704). taskkill can fail because its target already exited (a service
+ * manager stop ended it first), and the PID may then still answer for a moment while the process is torn
+ * down, or already name another process. The stop succeeded when the target is proven gone: the PID is
+ * unused, or it names a process with another creation identity. A PID that stays live or refuses the probe
+ * is not proof, so the taskkill failure (or a timeout) is thrown.
+ */
+export function confirmForcedStop(pid: number, startTime: string | undefined, failure?: unknown, io: StoppedPidIo = {}): void {
+  const state = settleStoppedPid(pid, startTime, io.timeoutMs ?? FORCED_STOP_EXIT_WAIT_MS, io);
+  if (state === "exited" || state === "reused") return;
+  throw failure ?? new Error(`process ${pid} did not exit`);
 }
 
 /** Injectable seams so the graceful-stop flow is unit-testable without a live proxy. */
@@ -443,12 +500,17 @@ export function killProxy(pid: number, mayTerminate?: () => boolean): void {
     const taskkill = `${process.env.SystemRoot ?? "C:\\Windows"}\\System32\\taskkill.exe`;
     const args = ["/PID", String(pid), "/T", "/F"];
     authorize();
+    // Read after the authorization and before the signal: a PID answering with another creation
+    // identity afterwards was reused, and must be neither signalled nor waited on (#9704).
+    const startTime = startIdentityOf(pid);
+    let failure: unknown;
     try {
       // Capped (#7771): the checked stop's budget counts the forced kill at 5 s.
       execFileSync(taskkill, args, { stdio: "pipe", windowsHide: true, timeout: FORCED_TASKKILL_TIMEOUT_MS });
     } catch (err) {
-      if (isProcessAlive(pid)) throw err;
+      failure = err;
     }
+    return confirmForcedStop(pid, startTime, failure);
   } else {
     authorize();
     process.kill(pid, "SIGTERM");

@@ -1,4 +1,5 @@
 import { debugProviderDiagnostic } from "../../lib/debug";
+import { carryProxyError } from "../../lib/client-error-body";
 import { isDebugEnabled } from "../../lib/debug-settings";
 import {
   releaseTranslatedEvent,
@@ -50,6 +51,30 @@ import {
 /** The physical-send observer an `AdapterFetchContext` may carry, and the record it receives. */
 type KiroPhysicalSendObserver = NonNullable<AdapterFetchContext["onPhysicalSend"]>;
 type KiroPhysicalSend = Parameters<KiroPhysicalSendObserver>[0];
+
+/**
+ * Snapshot only the request fields Kiro's `build()` consumes for its bounded `text_fallback`
+ * retry. An explicit allowlist keeps request-scoped runtime handles (such as `_acpResumeOwner`'s
+ * live `AbortSignal`, `_advisorGuard`, or `_compactionRetention`) out of `structuredClone` while
+ * leaving the caller's `parsed` object intact.
+ */
+function cloneKiroRetrySnapshot(parsed: OcxParsedRequest): OcxParsedRequest {
+  const kiroContinuation = parsed._providerContinuation?.kiro;
+  return {
+    modelId: parsed.modelId,
+    ...(parsed.previousResponseId !== undefined ? { previousResponseId: parsed.previousResponseId } : {}),
+    context: structuredClone(parsed.context),
+    stream: parsed.stream,
+    options: structuredClone(parsed.options),
+    ...(parsed._kiroAuthContext !== undefined ? { _kiroAuthContext: structuredClone(parsed._kiroAuthContext) } : {}),
+    ...(kiroContinuation !== undefined ? { _providerContinuation: { kiro: structuredClone(kiroContinuation) } } : {}),
+    ...(parsed._anthropicInbound !== undefined ? { _anthropicInbound: parsed._anthropicInbound } : {}),
+    ...(parsed._structuredOutput !== undefined ? { _structuredOutput: parsed._structuredOutput } : {}),
+    ...(parsed._structuredOutputConformance !== undefined
+      ? { _structuredOutputConformance: parsed._structuredOutputConformance }
+      : {}),
+  };
+}
 
 // Adapter
 export function createKiroAdapter(provider: OcxProviderConfig): ProviderAdapter {
@@ -298,7 +323,7 @@ export function createKiroAdapter(provider: OcxProviderConfig): ProviderAdapter 
       structuredOutput,
     )) {
       if (missingHeaderReading && (event.type === "done" || event.type === "incomplete" || event.type === "error")) {
-        yield { ...event, usage: withMissingCreditReading(event.usage) };
+        yield carryProxyError(event, { ...event, usage: withMissingCreditReading(event.usage) });
       } else {
         yield event;
       }
@@ -336,10 +361,9 @@ export function createKiroAdapter(provider: OcxProviderConfig): ProviderAdapter 
       conversationId = built.conversationId;
       completionMode = built.completionMode;
       structuredOutput = built.structuredOutput;
-      // Runtime callbacks belong to the original request, not the retry payload.
-      requestSnapshot = structuredClone(Object.fromEntries(
-        Object.entries(parsed).filter(([, value]) => typeof value !== "function"),
-      )) as OcxParsedRequest;
+      requestSnapshot = built.completionMode === "required"
+        ? cloneKiroRetrySnapshot(parsed)
+        : undefined;
       firstRequestBodyBytes = Buffer.byteLength(built.request.body);
       requestAbortSignal = incoming?.abortSignal;
       return built.request;

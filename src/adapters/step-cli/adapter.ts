@@ -161,7 +161,10 @@ export function createStepCliAdapter(
       const userText = pendingUserText(parsed);
       let session!: StepConversationSession;
       try {
-        const acquired = await sessions.open(ref, { existingOnly: userText === undefined });
+        const acquired = await sessions.open(ref, {
+          existingOnly: userText === undefined,
+          principalId: parsed._admissionPrincipalId,
+        });
         if (!acquired) {
           emit(noUserText());
           return;

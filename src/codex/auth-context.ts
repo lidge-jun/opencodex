@@ -1,109 +1,115 @@
-import { formatClientRetryAfter } from "../lib/client-retry-after";
 import { requestOwnedAffinityKey, honestAffinityDecision, callerOwnedFallbackAffinityDecision, captureRequestOwnedAffinityBindings, type RequestOwnedBindingSnapshot } from "./request-owned-affinity";
-import { requestOwnedMainPinState, mainCreditsHoldResetAt, callerMatchesObservedMain } from "./request-owned-main-pin";
-export { requestOwnedMainPinState } from "./request-owned-main-pin";
+import { requestOwnedMainPinState, mainCreditsHoldResetAt, callerMatchesObservedMain, callerOwnedUltraFastEligibility, callerCodexCollisionIdentity } from "./request-owned-main-pin";
+export { requestOwnedMainPinState, callerCodexWorkspaceAccountId, callerCodexCollisionIdentity } from "./request-owned-main-pin";
 import type { OcxRuntimeProviderConfig } from "./auth-context-provider";
 export type { OcxRuntimeProviderConfig } from "./auth-context-provider";
 export { stripCodexRuntimeProviderFields } from "./auth-context-provider";
-import { bindPoolCreditPolicy, poolCreditHoldResetAt, poolContextCreditHoldResetAt, poolCreditRecoveryNeeded, poolContextCreditRecoveryNeeded, poolCreditRecoveryRetryAt } from "./pool-credit-policy";
-import { nextQuotaQueryDelay } from "./quota-query-backoff";
+import { bindPoolCreditPolicy, poolCreditHoldResetAt, poolContextCreditHoldResetAt, poolCreditRecoveryNeeded, poolContextCreditRecoveryNeeded } from "./pool-credit-policy";
 import { noteMainAccountActivity } from "./main-account-external-usage";
 import { codexAccountPriorityFailbackEnabled } from "./account-priority";
 import type { PoolQuotaWriter } from "./quota-types";
-import { createHash, timingSafeEqual } from "node:crypto";
+import { callerIsCooledPoolAccount } from "./caller-cooled-account";
 import {
-  CodexCredentialGenerationConflictError,
-  CodexCredentialRefreshLockTimeoutError,
-  CodexCredentialRefreshBusyError,
-  CodexCredentialRefreshStaleError,
-  getCodexAccountCredential,
-  getValidCodexToken,
-  capturePoolQuotaWriter,
-  isCodexAccountGenerationLive,
-  readCodexAccountRecord,
+  getValidCodexToken, capturePoolQuotaWriter,
+  isCodexAccountGenerationLive, readCodexAccountRecord,
 } from "./account-store";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "./account-runtime-state";
-import { ConfigMutationLockError } from "../config";
-import { NativeProfileError } from "./native-profile-types";
 import { codexAccountUnusableReason, codexPoolOnlyExcludesMain, isCodexAccountUsable } from "./account-usability";
 import { reconcileMainCodexAccountRuntimeState } from "./account-lifecycle";
 import {
   MAIN_CODEX_ACCOUNT_ID,
-  MainAccountTokenRefreshError,
-  MainAuthJsonChangedDuringRefreshError,
-  getMainAccountToken,
-  getMainAccountCredentialStatus,
-  getValidMainAccountToken,
-  mainAccountTokenQuotaWriter,
-  isMainAccountTokenLive,
-  type NativeMainRefreshDependencies,
+  getMainAccountToken, getMainAccountCredentialStatus, getValidMainAccountToken,
+  mainAccountTokenQuotaWriter, isMainAccountTokenLive, type NativeMainRefreshDependencies,
 } from "./main-account";
-import { isMainAccountPolicyBindingPending, isNativeMainTrafficBlocked, nativeMainStartupGateSnapshot } from "./native-profile-startup";
-import type { NativeMainStartupBlockReason } from "./native-profile-startup";
+import { isMainAccountPolicyBindingPending, isNativeMainTrafficBlocked } from "./native-profile-startup";
 import { waitForMainAccountPolicyBinding } from "./main-account-policy-wait";
 import {
-  codexQuotaScopeForModel,
-  getCodexQuotaHealthSnapshot,
-  releaseCodexQuotaProbeLease,
-  releaseCodexQuotaScopeProbeLease,
-  tryAcquireCodexQuotaProbeLease,
-  tryAcquireCodexQuotaScopeProbeLease,
-  pickAlternateCodexAccount,
-  resolveCodexAccountForThreadDetailed,
-  type CodexAffinityDecision,
-  type CodexThreadResolution,
-  type TransientProbeGrant,
+  codexQuotaScopeForModel, getCodexQuotaHealthSnapshot, releaseCodexQuotaProbeLease,
+  releaseCodexQuotaScopeProbeLease, tryAcquireCodexQuotaProbeLease, tryAcquireCodexQuotaScopeProbeLease,
+  pickAlternateCodexAccount, previewCodexHardLockSelection, resolveCodexAccountForThreadDetailed,
+  type CodexAffinityDecision, type CodexThreadResolution, type TransientProbeGrant,
 } from "./routing";
 // The half-open TRANSIENT-HOLD lease (#4701). Not the quota-cooldown probe lease imported from
 // ./routing above -- different module, different domain, and a request never holds both.
 import { releaseTransientProbe } from "../routing/probe-lease";
 import { trackBackgroundWork } from "../lib/background-work";
+import { codexConversationIdentity, recordCodexThreadLineage, resolveCodexThreadLineage, type CodexThreadLineage } from "./lineage";
 import {
-  codexConversationIdentity,
-  recordCodexThreadLineage,
-  resolveCodexThreadLineage,
-  type CodexThreadLineage,
-} from "./lineage";
-import {
-  cachedDeniedCodexAccountIdsForModel,
-  entitledCodexAccountIdsForModel,
-  isDirectCallerEntitledToCodexModel,
-  resolveCodexModelEntitlements,
+  cachedDeniedCodexAccountIdsForModel, repeatsObservedModelRefusal, REPEATED_MODEL_REFUSAL_MESSAGE, ULTRA_FAST_UNAVAILABLE_MESSAGE,
+  hasCredentialDaybreakGrant, modelGrantRefusalMessage, entitledCodexAccountIdsForModel, isDirectCallerEntitledToCodexModel, resolveCodexModelEntitlements,
 } from "./model-entitlements";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./catalog/native-models";
-import type { CodexCooldownSource, CodexQuotaScope } from "./routing";
-import { maskAccountId } from "../lib/privacy";
-import { formatErrorResponse, formatUsageLimitReachedResponse } from "../bridge";
+import { providerCodexAccountMode } from "../providers/registry";
+import type { MainHardLockRefusalCaller } from "./auth-api/main-hard-lock-refusal-read";
+import { isQuotaDispatchCurrent, nextQuotaDispatchSequence, publishQuotaDispatch } from "./auth-api/pool-quota-probe";
+import { daybreakAccountRanks } from "./daybreak-model-choice";
+import type { CodexQuotaScope } from "./routing";
 import { nextCodexPoolRecoveryAt } from "./routing/pool-recovery";
-import { getAccountQuota, isValidWhamHistoryObservation, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
+import { getAccountQuota, isValidWhamHistoryObservation, mainPolicyResetEvidenceFromWham, observeMainPolicyResetEvidence, parseUsageQuota, parseMainPolicyUsageQuota, setAccountQuotaFromParsed } from "./quota";
+import { eligibleCodexPoolAccountIdsForModel } from "./routing/selection";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
+import { codexUltraFastDispatchEligible } from "./ultra-fast-dispatch";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "../types";
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
 import { isolateCodexPoolAccountHeaders } from "./forward-transport-headers";
 import { captureConfigGeneration } from "../lib/state-store-sweeper";
-import { extractAccountId, extractEmail } from "../oauth/chatgpt";
+import { extractAccountId } from "../oauth/chatgpt";
+import { getMainAccountHardLockStatus, isMainAccountHardLockEnabled, signalMainHardLockRecheck } from "./main-account-hard-lock";
 import {
-  resolveMainAccountHardLockThresholds,
-  getMainAccountHardLockStatus,
-  isMainAccountHardLockEnabled,
-} from "./main-account-hard-lock";
-import {
-  captureMainAccountIdentityGeneration,
-  captureMainQuotaWriter,
-  captureMainQuotaDispatch,
-  getObservedMainQuotaIdentityKey,
-  isMainQuotaWriterLive,
-  matchesMainQuotaCredential,
-  observeMainQuotaCredential,
-  type MainQuotaWriter,
-  type MainQuotaDispatch,
+  captureMainAccountIdentityGeneration, captureMainQuotaWriter, captureMainQuotaDispatch,
+  getObservedMainQuotaIdentityKey, isMainQuotaWriterLive, matchesMainQuotaCredential,
+  observeMainQuotaCredential, type MainQuotaWriter, type MainQuotaDispatch,
 } from "./main-account-cache";
-import { CODEX_RESERVE_HELPER_UNSUPPORTED_MESSAGE, isCodexReserveHelperUnsupported, isCodexReserveRequestEligible } from "./loopback-target";
+import { isCodexReserveHelperUnsupported, isCodexReserveRequestEligible } from "./loopback-target";
 import type { DataPlaneAdmission } from "../server/auth-cors";
-import { getMainReserveAuthorization, isMainReserveAuthorizationLive, nativeUserIdClaims, type MainReserveAuthorization } from "./reserve-availability";
+import { getMainReserveAuthorization, isMainReserveAuthorizationLive, type MainReserveAuthorization } from "./reserve-availability";
 import { UpstreamRetryEvidenceError } from "../lib/upstream-retry";
-import { CODEX_MAIN_DUPLICATE_ACTION, configuredCodexMainDuplicate } from "./collision-identity";
+import { CODEX_MAIN_DUPLICATE_ACTION, codexCollisionIdentityMatchesAny, configuredCodexMainDuplicate, type CodexCollisionIdentity } from "./collision-identity";
 import { AgentAssertionUnsupportedError, authorizationCredential, hasAgentAssertionAuthorization } from "../lib/authorization-scheme";
+import { selectedCodexToken } from "./selected-codex-token";
+import { hasMainUsageObservation } from "./auth-api/main-usage-read-flight";
+import {
+  CodexAccountCooldownError,
+  CodexAccountValidationPendingError,
+  CodexAuthContextError,
+  CodexDirectAuthenticationError,
+  CodexMainAccountCreditsOffError,
+  CodexMainAccountHardLockError,
+  CodexMainProfileDrainingError,
+  CodexModelAvailabilityError,
+  CodexPoolAccountCreditsOffError,
+  CodexPoolAuthenticationError,
+  CodexRecoveryWithheldError,
+  CodexReserveHelperUnsupportedError,
+  CodexReserveUnavailableError,
+  CodexThreadAffinityExpiredError,
+  hasCallerCodexBearer,
+  shouldMarkAccountNeedsReauthForCodexAuthFailure,
+} from "./auth-context-errors";
+export {
+  CODEX_MAIN_PROFILE_MAINTENANCE_MESSAGE,
+  CodexAccountCooldownError,
+  CodexAuthContextError,
+  CodexDirectAuthenticationError,
+  CodexMainAccountCreditsOffError,
+  CodexMainAccountHardLockError,
+  CodexMainProfileDrainingError,
+  CodexModelAvailabilityError,
+  CodexPoolAccountCreditsOffError,
+  CodexPoolAuthenticationError,
+  CodexRecoveryWithheldError,
+  CodexReserveHelperUnsupportedError,
+  CodexReserveUnavailableError,
+  CodexThreadAffinityExpiredError,
+  __resetNativeMainFenceReasonLog,
+  codexMainProfileDrainingResponse,
+  cooldownAccountLabel,
+  cooldownErrorMessage,
+  cooldownErrorResponse,
+  hasCallerCodexBearer,
+  shouldMarkAccountNeedsReauthForCodexAuthFailure,
+} from "./auth-context-errors";
+export type { CodexModelAvailabilityReason } from "./auth-context-errors";
 
 /**
  * One conversation tree keys as ONE cohort (#4780).
@@ -240,7 +246,7 @@ export function previewCodexPoolLineage(
 
 export type CodexAuthContext =
   | {
-      kind: "main"; accountId: null; reserveAuthorization?: MainReserveAuthorization; affinityKey?: string; conversationStateKey?: string; affinityDecision?: CodexAffinityDecision; affinityBindingSnapshot?: RequestOwnedBindingSnapshot;
+      kind: "main"; accountId: null; reserveAuthorization?: MainReserveAuthorization; affinityKey?: string; conversationStateKey?: string; affinityDecision?: CodexAffinityDecision; affinityBindingSnapshot?: RequestOwnedBindingSnapshot; ultraFast?: true;
       /** Captured for the observed main credential actually selected for upstream. */
       mainQuotaDispatch?: MainQuotaDispatch;
     }
@@ -253,7 +259,7 @@ export type CodexAuthContext =
       accessToken: string;
       chatgptAccountId: string;
       /** Bypass Pool selection and suppress quota/transient failover for an exact selector. */
-      fixedAccount?: boolean;
+      fixedAccount?: boolean; ultraFast?: true;
       /** Pool binding key; the Desktop fallback is an opaque process-local HMAC. */
       affinityKey?: string; conversationStateKey?: string;
       /**
@@ -288,7 +294,7 @@ export type CodexAuthContext =
       accessToken: string;
       chatgptAccountId: string;
       /** Bypass Pool selection and suppress quota/transient failover for an exact selector. */
-      fixedAccount?: boolean;
+      fixedAccount?: boolean; ultraFast?: true;
       affinityKey?: string; conversationStateKey?: string; // See `pool.affinityKey`.
       /** See `pool.probeLeaseId`. */
       probeLeaseId?: string;
@@ -332,181 +338,9 @@ export function releaseCodexAuthContextProbeLease(ctx: CodexAuthContext | undefi
   else releaseCodexQuotaProbeLease(ctx.accountId!, leaseId);
 }
 
-export class CodexAuthContextError extends Error {
-  accountId: string;
-
-  constructor(accountId: string, cause: unknown) {
-    super("Codex pool account auth failed", { cause });
-    this.name = "CodexAuthContextError";
-    this.accountId = accountId;
-  }
-}
-
-export class CodexPoolAuthenticationError extends Error {
-  readonly quarantinedMain: boolean;
-  constructor(message = "OpenAI account pool has no usable account credential", options?: { quarantinedMain?: boolean }) {
-    super(message);
-    this.name = "CodexPoolAuthenticationError";
-    this.quarantinedMain = options?.quarantinedMain === true;
-  }
-}
-
-export type CodexModelAvailabilityReason = "unsupported" | "temporarily_unavailable";
-
-/** A model/account compatibility failure is not a credential failure. */
-export class CodexModelAvailabilityError extends CodexPoolAuthenticationError {
-  reason: CodexModelAvailabilityReason;
-
-  constructor(reason: CodexModelAvailabilityReason, message: string) {
-    super(message);
-    this.name = "CodexModelAvailabilityError";
-    this.reason = reason;
-  }
-}
-
-class CodexAccountValidationPendingError extends CodexPoolAuthenticationError {
-  constructor() {
-    super("Codex account validation is pending; refresh quota after recovery to validate it");
-    this.name = "CodexAccountValidationPendingError";
-  }
-}
-
 function assertCodexAccountValidationReady(accountId: string): void {
   if (accountId !== MAIN_CODEX_ACCOUNT_ID && readCodexAccountRecord(accountId)?.codexValidationPending) {
     throw new CodexAccountValidationPendingError();
-  }
-}
-
-export const CODEX_MAIN_PROFILE_MAINTENANCE_MESSAGE =
-  "OpenCodex local native-main profile maintenance is active; retry this request";
-
-export class CodexMainProfileDrainingError extends Error {
-  /**
-   * Which startup-gate state fenced this request, when one did. Undefined means the
-   * fence came from somewhere other than the startup gate — the turn-drain claim race
-   * throws this same error while the gate reads `ready`, and inventing a reason there
-   * would point the next report at a gate that never closed.
-   *
-   * Captured here rather than at the throw sites because this is the last moment it is
-   * both in scope and still true: every catch site has already lost it, and re-reading
-   * the gate later can observe a recovery that completed in between (#2108).
-   */
-  readonly reason?: NativeMainStartupBlockReason;
-
-  constructor() {
-    super(CODEX_MAIN_PROFILE_MAINTENANCE_MESSAGE);
-    this.name = "CodexMainProfileDrainingError";
-    const gate = nativeMainStartupGateSnapshot();
-    if (gate.status !== "blocked") return;
-    this.reason = gate.reason;
-    reportNativeMainFenceReason(gate.reason);
-  }
-}
-
-/**
- * #2108: a reboot could leave this fence closed until `ocx restart`, and the report was
- * unactionable because the settled reason was never written anywhere. It cannot ride the
- * message (claude-messages.ts matches that string exactly to keep the fence a 503 rather
- * than an Anthropic 529) and it cannot ride a header (/api/logs reads only error.message
- * from the body, and the Claude surface rebuilds its response headers from scratch), so
- * stdout is the one surface that covers every path this fence fires on.
- *
- * Deduped per distinct reason: the original report shows three 503s in eleven seconds and
- * a real client retries harder than that, so a per-request line would bury the signal.
- * Only the reason is emitted; the snapshot's homeId is derived from a profile directory.
- */
-const reportedFenceReasons = new Set<NativeMainStartupBlockReason>();
-
-function reportNativeMainFenceReason(reason: NativeMainStartupBlockReason): void {
-  if (reportedFenceReasons.has(reason)) return;
-  reportedFenceReasons.add(reason);
-  console.warn(
-    `native-main admission is fenced (reason: ${reason}); native model requests return 503 until it clears`,
-  );
-}
-
-/**
- * Test-only reset for the dedup set above.
- *
- * The dedup is process-lifetime module state, so it is order-sensitive across test files
- * sharing one Bun process: whichever file constructs this error first consumes the one-shot
- * warn, and a later file asserting on it would see nothing and pass vacuously. Any test that
- * asserts on the warn must call this first — an `afterEach` in the asserting file is not
- * enough on its own, because the consuming file may not be the asserting one.
- */
-export function __resetNativeMainFenceReasonLog(): void {
-  reportedFenceReasons.clear();
-}
-
-export function codexMainProfileDrainingResponse(): Response {
-  const response = formatErrorResponse(503, "server_busy", CODEX_MAIN_PROFILE_MAINTENANCE_MESSAGE);
-  const headers = new Headers(response.headers);
-  headers.set("Retry-After", "1");
-  return new Response(response.body, { status: response.status, headers });
-}
-
-export class CodexDirectAuthenticationError extends Error {
-  constructor() {
-    super("Codex Direct requires a caller Authorization bearer token");
-    this.name = "CodexDirectAuthenticationError";
-  }
-}
-
-export function hasCallerCodexBearer(headers: Headers): boolean {
-  return /^Bearer\s+\S+/i.test(headers.get("authorization")?.trim() ?? "");
-}
-
-export class CodexAccountCooldownError extends Error {
-  accountId: string;
-  cooldownUntil: number;
-  cooldownSource?: CodexCooldownSource;
-  quotaScope?: CodexQuotaScope;
-
-  constructor(
-    accountId: string,
-    cooldownUntil: number,
-    cooldownSource?: CodexCooldownSource,
-    quotaScope?: CodexQuotaScope,
-  ) {
-    super("Selected Codex account is cooling down");
-    this.name = "CodexAccountCooldownError";
-    this.accountId = accountId;
-    this.cooldownUntil = cooldownUntil;
-    this.cooldownSource = cooldownSource;
-    this.quotaScope = quotaScope;
-  }
-}
-
-export class CodexMainAccountHardLockError extends CodexAccountCooldownError {
-  readonly resetAt?: number;
-  /**
-   * Earliest known recovery of another stored pool account, set only when an unpinned pool
-   * selection reached main (#7046). A hint for the client's retry time; never routing input.
-   */
-  poolRecoveryAt?: number;
-
-  constructor(resetAt?: number, thresholds = resolveMainAccountHardLockThresholds(undefined)) {
-    super(MAIN_CODEX_ACCOUNT_ID, resetAt ?? 0);
-    this.name = "CodexMainAccountHardLockError";
-    this.resetAt = resetAt;
-    this.message = `Codex main account is blocked by the main-account quota policy (5h ≥ ${thresholds.short}%, weekly ≥ ${thresholds.long}%).`
-      + " Choose another account, wait for quota to reset, or disable codexMainAccountHardLock in Settings.";
-  }
-}
-
-/** A stored pool account's spending policy is independent of account selection. */
-export class CodexPoolAccountCreditsOffError extends CodexAccountCooldownError {
-  readonly resetAt: number;
-
-  constructor(accountId: string, resetAt: number, creditRecovery = false, quotaScope?: CodexQuotaScope) {
-    // Keep the included reset; a metadata hint neither admits nor clears an upstream hold.
-    super(accountId, creditRecovery ? poolCreditRecoveryRetryAt(accountId, resetAt, quotaScope) : resetAt);
-    this.name = "CodexPoolAccountCreditsOffError";
-    this.resetAt = resetAt;
-    this.message = creditRecovery
-      ? "The selected Codex account reached its usage limit and needs a fresh credit observation. Retry later; spending remains blocked until fresh spendable credits are observed."
-      : "The selected Codex account reached its usage limit, and spending credits is off or no fresh spendable balance is available."
-      + " Wait for the limit to reset, choose another account, or explicitly allow credits for this account in Codex Auth.";
   }
 }
 
@@ -514,82 +348,10 @@ function assertPoolAccountCredits(accountId: string, resetAt: number | undefined
   if (resetAt !== undefined) throw new CodexPoolAccountCreditsOffError(accountId, resetAt, creditRecovery, quotaScope);
 }
 
-/** The main login may not spend credits and one of its usage windows is full (#6334). */
-export class CodexMainAccountCreditsOffError extends CodexAccountCooldownError {
-  readonly resetAt?: number;
-
-  constructor(resetAt?: number, creditRecovery = false) {
-    // Keep the included reset as policy evidence, but let consented callers retry within the base metadata recovery interval even when backoff grows longer.
-    super(MAIN_CODEX_ACCOUNT_ID, creditRecovery
-      ? Math.min(resetAt ?? Infinity, Date.now() + nextQuotaQueryDelay()) : resetAt ?? 0);
-    this.name = "CodexMainAccountCreditsOffError";
-    this.resetAt = resetAt;
-    this.message = "Codex main account reached its usage limit, and spending ChatGPT credits is off or no fresh spendable balance is available."
-      + " Choose another account, wait for the limit to reset, or allow the main account under \"Use credits\" in Codex Auth.";
-  }
-}
-
-export class CodexReserveUnavailableError extends CodexAccountCooldownError {
-  constructor() {
-    super(MAIN_CODEX_ACCOUNT_ID, 0);
-    this.name = "CodexReserveUnavailableError";
-    this.message = "Codex Reserve is unavailable for this main credential."
-      + " Use the stored main login or its matching caller credential, and retry when OpenAI grants Reserve access."
-      + " Reserve compatibility requires the local Reserve setting (codexReserveEnabled); it cannot switch accounts automatically.";
-  }
-}
-
-/** A local unsupported-helper refusal; retain Reserve policy error mapping on delayed sends. */
-export class CodexReserveHelperUnsupportedError extends CodexReserveUnavailableError {
-  constructor() {
-    super();
-    this.name = "CodexReserveHelperUnsupportedError";
-    this.message = CODEX_RESERVE_HELPER_UNSUPPORTED_MESSAGE;
-  }
-}
-
-/**
- * Every account bound to this conversation is held after upstream failures, the recovery
- * budget for this window is spent, and there is no detour left -- so this request is refused
- * BEFORE any upstream I/O (#4701).
- *
- * This is not a quota cooldown, and the message below says so. It subclasses
- * {@link CodexAccountCooldownError} for one reason: the deadline-carrying refusal has exactly
- * one representation in this codebase, and roughly a dozen transports already map it to a 429
- * with `Retry-After` and treat it as an expected terminal answer rather than a credential
- * fault. Introducing a parallel type would mean either re-deriving that handling in every one
- * of them or silently falling through to a 500 in the ones that were missed.
- *
- * What must NOT be inherited is the quota wording -- "cooling down", `ocx account
- * clear-cooldown` -- because none of it describes a 5xx hold and following it would do
- * nothing. {@link cooldownErrorMessage} therefore returns this class's own message verbatim,
- * the same escape hatch {@link CodexMainAccountHardLockError} and
- * {@link CodexReserveUnavailableError} already use.
- *
- * `cooldownUntil` carries the limiter's own change point, which is strictly in the future:
- * either the moment the held account may next be probed or the moment the recovery window
- * moves, whichever is later. A refusal that answered `now` would busy-loop the caller into
- * the same load it just declined.
- */
-export class CodexRecoveryWithheldError extends CodexAccountCooldownError {
-  /** The sibling still remembered for this thread, when one exists but is itself unusable. */
-  readonly detourAccountId?: string;
-
-  constructor(accountId: string, retryAt: number, detourAccountId?: string) {
-    super(accountId, retryAt);
-    this.name = "CodexRecoveryWithheldError";
-    this.detourAccountId = detourAccountId;
-    this.message = `Codex account (${cooldownAccountLabel(accountId)}) is held after repeated upstream`
-      + ` failures and the pool's recovery budget for this window is spent, so nothing was sent`
-      + ` upstream. Retry after ${new Date(retryAt).toISOString()}.`
-      + " This clears on its own as the account recovers; no cooldown to lift and no account to switch.";
-  }
-}
-
 export type CodexAuthPolicyConfig = Readonly<Pick<OcxConfig,
   "codexMainAccountHardLock" | "codexMainAccountHardLockThresholds" | "codexDesktopAuthless" | "codexReserveEnabled"
   | "codexReserveMigration" | "runtimeRole" | "pausedCodexAccountIds"
-  | "creditCodexAccountIds" | "codexAccounts" | "codexUseRemainingQuotaAccountIds"
+  | "creditCodexAccountIds" | "codexAccounts" | "codexUseRemainingQuotaAccountIds" | "ultraFastAccountIds"
 >>;
 
 interface CodexAuthMaterializationOptions {
@@ -636,14 +398,20 @@ async function authorizeReserveCredential(
     || !matchesMainQuotaCredential(token.accessToken, token.chatgptAccountId)) {
     throw new CodexReserveUnavailableError();
   }
+  let sequence = 0;
   const authorization = isMainReserveAuthorizationLive(existing, token) ? existing
     : await getMainReserveAuthorization({
       token, writer, signal,
-      /** Publish the ordinary usage observed during the reserve capability read: parse it once and reuse that observation as the advisory decision evidence when it is a valid history observation. */
+      onDispatch() { sequence = nextQuotaDispatchSequence(); },
       observeOrdinaryQuota(data, capturedWriter) {
+        // Reset evidence ends a temporary unlock whatever the dispatch order, as before sequencing.
+        observeMainPolicyResetEvidence(mainPolicyResetEvidenceFromWham(data), capturedWriter, writerGeneration);
+        if (!isQuotaDispatchCurrent(sequence)) return;
         const parsed = parseUsageQuota(data);
         setAccountQuotaFromParsed(MAIN_CODEX_ACCOUNT_ID, parsed, writerGeneration,
-          capturedWriter, parseMainPolicyUsageQuota(data), undefined, false, false, isValidWhamHistoryObservation(data) ? parsed : null);
+          capturedWriter, parseMainPolicyUsageQuota(data), undefined, false, false, isValidWhamHistoryObservation(data) ? parsed : null, { data, dispatchSequence: sequence });
+        // Only a measurement supersedes earlier reads; a topology-only answer must not fence them out.
+        if (hasMainUsageObservation(parsed)) publishQuotaDispatch(sequence);
       },
     });
   // The capability read also publishes ordinary quota. A new 99% reading or cooldown wins.
@@ -651,27 +419,6 @@ async function authorizeReserveCredential(
   if (signal?.aborted) throw signal.reason;
   if (!authorization || !isMainReserveAuthorizationLive(authorization, token)) throw new CodexReserveUnavailableError();
   return authorization;
-}
-
-function selectedCodexToken(headers: Headers): { accessToken: string; chatgptAccountId: string } {
-  return {
-    accessToken: authorizationCredential(headers) ?? "",
-    chatgptAccountId: headers.get("chatgpt-account-id") ?? "",
-  };
-}
-
-/**
- * The workspace account id a request-owned `main` credential materializes under, or
- * `undefined` when the caller's headers carry none. This is the `chatgpt-account-id`
- * `materializeCodexUpstreamAuth` would set for a caller-owned `{ kind: "main" }` context,
- * read here without touching a credential store so a rotation gate can compare workspace
- * scope before a send is ever built.
- */
-export function callerCodexWorkspaceAccountId(headers: Headers): string | undefined {
-  const explicit = headers.get("chatgpt-account-id");
-  if (explicit) return explicit;
-  const bearer = authorizationCredential(headers);
-  return bearer ? extractAccountId(undefined, bearer) : undefined;
 }
 
 function assertMaterializedReserve(headers: Headers, ctx: CodexAuthContext, options: CodexAuthMaterializationOptions): void {
@@ -715,11 +462,7 @@ export function unwrapUpstreamRetryEvidenceError(error: unknown): unknown {
   return error;
 }
 
-/**
- * When the main login's full window ends, if credits are off for it and a window is full (#6334).
- * Same evidence the hard lock reads, and no plan lookup: the plan can live in the physical auth
- * file, which several callers are forbidden to open, so every long window counts instead.
- */
+/** Main credit dispatch uses hard-lock evidence without reading a physical plan; every long window counts (#6334). */
 /** Recheck live account policy at the physical send, after pacing or retry backoff. */
 export function createCodexAuthDispatchGuard(
   ctx: CodexAuthContext,
@@ -729,10 +472,11 @@ export function createCodexAuthDispatchGuard(
   terminalHelper = false,
 ): ((headers: Headers) => void) | undefined {
   const reserveGuard = createCodexReserveDispatchGuard(ctx, config, modelId, admission, terminalHelper);
-  if (ctx.kind !== "pool" && ctx.kind !== "main-pool") return reserveGuard;
+  if (ctx.kind !== "pool" && ctx.kind !== "main-pool" && ctx.ultraFast !== true) return reserveGuard;
   return headers => {
-    if (config.pausedCodexAccountIds?.includes(ctx.accountId)) throw new CodexPoolAuthenticationError("Selected Codex account is paused; resume it in account settings");
-    if (ctx.kind === "main-pool") { reserveGuard?.(headers); return; }
+    if ((ctx.kind === "pool" || ctx.kind === "main-pool") && config.pausedCodexAccountIds?.includes(ctx.accountId)) throw new CodexPoolAuthenticationError("Selected Codex account is paused; resume it in account settings");
+    if (!codexUltraFastDispatchEligible(ctx, config, headers)) throw new CodexModelAvailabilityError("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE);
+    if (ctx.kind !== "pool") { reserveGuard?.(headers); return; }
     assertPoolAccountCredits(ctx.accountId, poolContextCreditHoldResetAt(ctx, config), poolContextCreditRecoveryNeeded(ctx, config), ctx.quotaScope);
     reserveGuard?.(headers);
   };
@@ -740,65 +484,22 @@ export function createCodexAuthDispatchGuard(
 
 function assertMainAccountPolicy(
   config: Pick<OcxConfig, "codexMainAccountHardLock" | "codexMainAccountHardLockThresholds" | "creditCodexAccountIds" | "codexUseRemainingQuotaAccountIds"> | undefined,
+  mode: "dispatch" | "preview" = "dispatch",
 ): void {
   if (config) {
     const status = getMainAccountHardLockStatus(config);
-    if (status.state === "blocked") throw new CodexMainAccountHardLockError(status.resetAt, status.thresholds);
+    if (mode === "dispatch") signalMainHardLockRecheck(status);
+    if (status.state === "blocked") throw new CodexMainAccountHardLockError(status.resetAt, status.thresholds, {
+      windows: status.windows.filter(window => window.state === "blocked"),
+      mode: providerCodexAccountMode("openai", (config as Partial<OcxConfig>).providers?.openai) === "pool" ? "pool" : "direct", recheck: "not-needed",
+    });
     const creditsResetAt = mainCreditsHoldResetAt(config);
     if (creditsResetAt !== undefined) throw new CodexMainAccountCreditsOffError(creditsResetAt,
       codexAccountUsesCreditsAfterLimit(config, MAIN_CODEX_ACCOUNT_ID));
   }
   // Only an admitted request is opencodex's own use of the main account. Counting a refused one
   // would hide outside usage from the warning exactly while the lock is holding.
-  noteMainAccountActivity();
-}
-
-/** Constant-time digest comparison so bearer bytes never drive branch timing. */
-function sameCredentialMaterial(a: string, b: string): boolean {
-  return timingSafeEqual(createHash("sha256").update(a).digest(), createHash("sha256").update(b).digest());
-}
-
-/**
- * The early-cooldown caller-main fallback must not resurrect the subscription that is cooling
- * down. Fail closed on ambiguity: an unreadable caller identity cannot be distinguished from the
- * cooled account. A distinct workspace account id is always safe; an exact materialized
- * bearer + account tuple marks the same subscription. Beyond that, the stable native user id is
- * the strongest available evidence: it survives an email change and a token rotation, and it
- * separates members who share one workspace account id even when neither credential carries an
- * email. Email remains the fallback when no comparable user id exists on both sides. Coexisting
- * personal/business registrations with the same email and account id over-deny during the
- * cooldown — the safe direction.
- */
-function callerIsCooledPoolAccount(headers: Headers, config: OcxConfig, accountId: string): boolean {
-  const bearer = authorizationCredential(headers);
-  if (!bearer) return true;
-  const callerAccountId = headers.get("chatgpt-account-id") ?? extractAccountId(undefined, bearer);
-  if (callerAccountId === undefined) return true;
-  if (accountId === MAIN_CODEX_ACCOUNT_ID) {
-    // No physical-main read to identify the caller: the observed-main equality tag suffices.
-    return callerMatchesObservedMain(headers);
-  }
-  const stored = getCodexAccountCredential(accountId);
-  const entry = config.codexAccounts?.find(account => account.id === accountId);
-  const cooledAccountId = stored?.chatgptAccountId || entry?.chatgptAccountId;
-  if (!cooledAccountId) return true;
-  if (cooledAccountId !== callerAccountId) return false;
-  if (stored?.accessToken && sameCredentialMaterial(bearer, stored.accessToken)) return true;
-  // Same namespace on both sides, never `sub`: this is the ChatGPT per-user identity the reserve
-  // path already trusts. A credential whose own two encodings of it disagree cannot identify
-  // anyone, so it fails closed even when the disagreement is on the stored side.
-  const callerUser = nativeUserIdClaims(bearer);
-  const cooledUser = stored?.accessToken
-    ? nativeUserIdClaims(stored.accessToken)
-    : { userId: undefined, conflict: false };
-  if (callerUser.conflict || cooledUser.conflict) return true;
-  if (callerUser.userId !== undefined && cooledUser.userId !== undefined) {
-    return callerUser.userId === cooledUser.userId;
-  }
-  const callerEmail = extractEmail(undefined, bearer)?.trim().toLowerCase() || undefined;
-  const cooledEmail = entry?.email?.trim().toLowerCase() || undefined;
-  if (callerEmail !== undefined && cooledEmail !== undefined) return callerEmail === cooledEmail;
-  return true;
+  if (mode === "dispatch") noteMainAccountActivity();
 }
 
 /**
@@ -850,121 +551,19 @@ function observeSelectedMainCredential(
   return observed?.identityKey === writer.identityKey ? writer : undefined;
 }
 
-/**
- * Human-readable account label for a client-visible error. NEVER the raw id: the proxy
- * supports non-loopback binds (auth-cors.ts `isApiAuthRequired` requires a token there
- * rather than refusing), so data-plane bodies can reach remote authenticated clients.
- * The main login has no secret id, so it renders as the literal alias users type.
- */
-export function cooldownAccountLabel(accountId: string): string {
-  return accountId === MAIN_CODEX_ACCOUNT_ID ? "main" : maskAccountId(accountId) ?? "account-…????";
-}
-
-/**
- * Actionable message for a cooled-down account: until when, why, and how to escape.
- * Shared by every transport so the WebSocket surface (Codex Desktop) says the same thing
- * as HTTP. The bare "cooling down" string left users with no route but commenting out the
- * injected `openai_base_url` in config.toml.
- */
-export function cooldownErrorMessage(err: CodexAccountCooldownError, accountSelector?: string): string {
-  if (err instanceof CodexMainAccountHardLockError
-    // A credits-off refusal is a configuration policy, not a cooldown: clearing a cooldown
-    // cannot lift it, so its own wording (wait for the reset or allow credits) is the remedy.
-    || err instanceof CodexMainAccountCreditsOffError
-    || err instanceof CodexPoolAccountCreditsOffError
-    || err instanceof CodexReserveUnavailableError
-    // A transient-hold refusal is not a quota cooldown. Its own wording is the only accurate
-    // one, and the quota recovery advice below would send the operator after a cooldown that
-    // does not exist (#4701).
-    || err instanceof CodexRecoveryWithheldError) return err.message;
-  const until = new Date(err.cooldownUntil).toISOString();
-  const scopeLabels: Record<CodexQuotaScope, string> = {
-    shared: "shared native quota", reserve: "Reserve quota",
-  };
-  const scope = err.quotaScope ? scopeLabels[err.quotaScope] : null;
-  const selected = accountSelector
-    ? `Selected Codex account selector (${accountSelector})`
-    : `Selected Codex account (${cooldownAccountLabel(err.accountId)})`;
-  const recovery = accountSelector
-    ? " This request is pinned to that selector and will not switch accounts; choose another account-qualified model or retry later."
-    : " Run 'ocx account list openai' to find the id, then"
-      + " 'ocx account clear-cooldown openai <id>' to lift it, or switch accounts with 'ocx account use openai <id>'.";
-  return `${selected}${scope ? ` ${scope} is` : " is"} cooling down until ${until}`
-    + ` (source: ${err.cooldownSource ?? "default"}).${recovery}`;
-}
-
-/**
- * The soonest a main hard-lock refusal is worth retrying: a sibling pool account's known
- * recovery when it comes first, otherwise main's own reset (#7046). A pool hint is held to at
- * least {@link MAIN_HARD_LOCK_MIN_POOL_RETRY_MS} so a hold about to lapse cannot turn the refusal
- * into a tight retry loop. Null when neither time is known and still in the future.
- */
-export const MAIN_HARD_LOCK_MIN_POOL_RETRY_MS = 60_000;
-export function mainHardLockRetryAt(err: CodexMainAccountHardLockError, now: number): number | null {
-  const future = (value: number | undefined): number | null =>
-    typeof value === "number" && Number.isFinite(value) && value > now ? value : null;
-  const main = future(err.resetAt);
-  const pool = future(err.poolRecoveryAt);
-  const poolRetryAt = pool === null ? null : Math.max(pool, now + MAIN_HARD_LOCK_MIN_POOL_RETRY_MS);
-  if (poolRetryAt !== null && (main === null || poolRetryAt < main)) return poolRetryAt;
-  return main;
-}
-
-/** HTTP form of {@link cooldownErrorMessage}, carrying Retry-After for well-behaved clients. */
-export function cooldownErrorResponse(
-  err: CodexAccountCooldownError,
-  now = Date.now(),
-  accountSelector?: string,
-): Response {
-  if (err instanceof CodexMainAccountHardLockError) {
-    // A local policy refusal with a known horizon, not a transient throttle (#7046): Codex keeps
-    // a Goal active and sleeps through `rate_limit_exceeded` for the whole Retry-After, but
-    // stops on `usage_limit_reached` and shows the reset. The guard itself is unchanged.
-    const retryAt = mainHardLockRetryAt(err, now);
-    return formatUsageLimitReachedResponse(cooldownErrorMessage(err, accountSelector), retryAt,
-      retryAt === null ? null : Math.max(1, Math.ceil((retryAt - now) / 1000)));
-  }
-  const res = formatErrorResponse(429, "rate_limit_error", cooldownErrorMessage(err, accountSelector));
-  const headers = new Headers(res.headers);
-  if (!(err instanceof CodexReserveUnavailableError)) {
-    const advice = formatClientRetryAfter(Math.max(1, Math.ceil((err.cooldownUntil - now) / 1000)));
-    if (advice !== undefined) headers.set("Retry-After", advice);
-  }
-  return new Response(res.body, { status: res.status, headers });
-}
-
-export class CodexThreadAffinityExpiredError extends Error {
-  accountId: string;
-
-  constructor(accountId: string) {
-    super("Codex thread account affinity expired");
-    this.name = "CodexThreadAffinityExpiredError";
-    this.accountId = accountId;
-  }
-}
-
-export function shouldMarkAccountNeedsReauthForCodexAuthFailure(cause: unknown): boolean {
-  return !(cause instanceof CodexMainAccountHardLockError)
-    && !(cause instanceof CodexMainAccountCreditsOffError)
-    && !(cause instanceof CodexPoolAccountCreditsOffError)
-    && !(cause instanceof CodexAccountValidationPendingError)
-    && !(cause instanceof CodexReserveUnavailableError)
-    && !(cause instanceof CodexCredentialGenerationConflictError)
-    && !(cause instanceof CodexCredentialRefreshLockTimeoutError)
-    && !(cause instanceof CodexCredentialRefreshBusyError)
-    && !(cause instanceof CodexCredentialRefreshStaleError)
-    && !(cause instanceof MainAuthJsonChangedDuringRefreshError)
-    && !(cause instanceof MainAccountTokenRefreshError)
-    && !(cause instanceof NativeProfileError && cause.retryable)
-    && !(cause instanceof DOMException && cause.name === "AbortError")
-    && !(cause instanceof ConfigMutationLockError);
-}
+export { MAIN_HARD_LOCK_MIN_POOL_RETRY_MS, mainHardLockRetryAt } from "./main-hard-lock-retry";
 
 export interface ResolveCodexAuthContextOptions {
+  /** Run Pool selection only to establish a policy refusal for fallback-only Search. */
+  verifyPoolHardLockOnly?: boolean;
+  serviceTier?: string;
   admission?: Pick<DataPlaneAdmission, "source">;
   /** Live policy owner when the routing config is a caller-specific replay snapshot. */
   codexAuthPolicy?: CodexAuthPolicyConfig;
   excludeAccountId?: string;
+  /** Request-local visited accounts, applied before candidate ranking and auth. */
+  excludeAccountIds?: ReadonlySet<string>;
+  excludeIdentities?: readonly CodexCollisionIdentity[];
   /** Resolve exactly this account without consulting or mutating Pool selection. */
   accountId?: string;
   /** Final native model selected for this request, used to select its quota group. */
@@ -982,6 +581,8 @@ export interface ResolveCodexAuthContextOptions {
   primeCodexPoolQuotas?: (config: OcxConfig, reason: string) => Promise<void>;
   /** Test seam for account-gated native model discovery. */
   resolveCodexModelEntitlements?: typeof resolveCodexModelEntitlements;
+  /** Canonical Daybreak alias or an explicit Blue request for a concrete model. */
+  daybreakSelection?: { model?: string; native?: boolean; onNoGrant?: () => void };
   /** Direct requests admitted with a proxy bearer substitute the stored native-main credential. */
   substituteMainCredentialForDirect?: boolean;
   /** A validated native Codex bearer may serve this request without entering Pool state. */
@@ -1045,13 +646,17 @@ export async function mainAccountHardLockAppliesToCaller(
  * can change across the await; the hard-lock reroute rechecks the proof with no await between it
  * and the body rewrite, so a replacement main's lock never reroutes the original caller.
  */
+/** Synchronous ownership plus what the reroute's fresh usage read needs. */
+export interface MainHardLockCallerProof { owns: () => boolean; refusalCaller: MainHardLockRefusalCaller | null | undefined; signal?: AbortSignal }
 export async function mainAccountHardLockCallerProof(
   headers: Headers,
   policy: CodexAuthPolicyConfig,
   options: Parameters<typeof mainAccountHardLockAppliesToCaller>[2] = {},
-): Promise<(() => boolean) | null> {
+): Promise<MainHardLockCallerProof | null> {
   if (!await mainAccountHardLockAppliesToCaller(headers, policy, options)) return null;
-  return options.substituteMainCredentialForDirect === true ? () => true : () => callerMatchesObservedMain(headers);
+  // The reroute's fresh read uses the same credential the refusal path would: the caller's own bearer.
+  return { owns: options.substituteMainCredentialForDirect === true ? () => true : () => callerMatchesObservedMain(headers),
+    refusalCaller: callerOwnedMainRefusal(headers, "direct", options), signal: options.signal };
 }
 
 /**
@@ -1068,12 +673,16 @@ export async function resolveCodexAuthContext(
   try {
     return await resolveCodexAuthContextWithHint(headers, config, mode, options);
   } catch (error) {
-    // #8113: a refusal resting on a reading older than 60 s first gets one fresh WHAM read, so a
-    // reset redeemed outside OpenCodex lifts the lock now instead of at the next paced recovery.
-    if (!(error instanceof CodexMainAccountHardLockError)) throw error;
-    const { refreshMainHardLockBeforeRefusal } = await import("./auth-api/main-hard-lock-refusal-read");
-    if (!await refreshMainHardLockBeforeRefusal(config, options.codexAuthPolicy ?? config, options.signal,
-      callerOwnedMainRefusal(headers, mode, options))) throw error;
+    // #8113: a stale hard-lock refusal, or an opted-in main credits-off refusal on stale/missing
+    // credit evidence (e.g. after unlocking or disabling the 98% lock), gets one paced WHAM read.
+    const policy = options.codexAuthPolicy ?? config;
+    const hardLock = error instanceof CodexMainAccountHardLockError;
+    if (!hardLock && !(error instanceof CodexMainAccountCreditsOffError && codexAccountUsesCreditsAfterLimit(policy, MAIN_CODEX_ACCOUNT_ID))) throw error;
+    if (options.verifyPoolHardLockOnly) throw error;
+    const { refreshMainPolicyBeforeRefusal } = await import("./auth-api/main-hard-lock-refusal-read");
+    const outcome = await refreshMainPolicyBeforeRefusal(config, policy, hardLock ? { kind: "hard-lock", error, mode } : { kind: "credits-off" }, options.signal, callerOwnedMainRefusal(headers, mode, options));
+    if (outcome === "recheck-policy") { assertMainAccountPolicy(policy); throw error; }
+    if (outcome !== "released") throw error;
     return await resolveCodexAuthContextWithHint(headers, config, mode, options);
   }
 }
@@ -1084,7 +693,8 @@ export async function resolveCodexAuthContext(
  * Any other refusal is about the proxy-owned main credential.
  */
 function callerOwnedMainRefusal(
-  headers: Headers, mode: CodexAccountMode, options: ResolveCodexAuthContextOptions,
+  headers: Headers, mode: CodexAccountMode,
+  options: Pick<ResolveCodexAuthContextOptions, "substituteMainCredentialForDirect" | "requestScopedMainCredential" | "accountId">,
 ): { bearer: string; accountId: string } | null | undefined {
   if (options.substituteMainCredentialForDirect === true || !hasCallerCodexBearer(headers)) return undefined;
   if (mode !== "direct" && options.requestScopedMainCredential !== true) return undefined;
@@ -1105,7 +715,9 @@ async function resolveCodexAuthContextWithHint(
   // Filled by the inner resolver with the request's own fenced model evidence, so the hint obeys it.
   const eligibility: RecoveryHintEligibility = {};
   try {
-    return await resolveCodexAuthContextUnannotated(headers, config, mode, options, eligibility);
+    const context = await resolveCodexAuthContextUnannotated(headers, config, mode, options, eligibility);
+    if (mode === "pool" && options.serviceTier === "ultrafast") context.ultraFast = true;
+    return context;
   } catch (error) {
     if (error instanceof CodexMainAccountHardLockError && mode === "pool" && options.accountId === undefined
       && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
@@ -1150,6 +762,9 @@ async function resolveCodexAuthContextUnannotated(
   // #7410: automatic Pool resolution under `codexPool.poolOnly` never serves native main. Explicit
   // selectors (fixed account, Reserve) and Direct mode are operator choices outside the policy.
   // Read from the routing config, the same object the shared usability decision reads.
+  const ultraFastPool = mode === "pool" && options.serviceTier === "ultrafast";
+  const unavailableUltraFast = () => new CodexModelAvailabilityError("temporarily_unavailable", ULTRA_FAST_UNAVAILABLE_MESSAGE);
+  if (ultraFastPool && (!options.modelId || config.ultraFastAccountIds?.length === 0)) throw unavailableUltraFast();
   const poolOnlyApplies = mode === "pool" && fixedAccountId === undefined && codexPoolOnlyExcludesMain(config);
   const quotaScope = codexQuotaScopeForModel(options.modelId);
   // Pool pins and fallback must not resurrect an observed main credential that is cooling
@@ -1181,7 +796,15 @@ async function resolveCodexAuthContextUnannotated(
   if (fixedAccountId !== undefined && options.excludeAccountId !== undefined) {
     throw new Error("Codex auth context cannot select and exclude an account simultaneously");
   }
+  const callerUltraFastEligible = callerOwnedUltraFastEligibility(headers, config, options.modelId,
+    ultraFastPool && requestScopedMainCredential && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID);
+  const callerHasBlue = () => hasCredentialDaybreakGrant(headers, options.daybreakSelection?.model, options.daybreakSelection?.native);
+  const noBlueGrant = (message = "No confirmed Daybreak Blue grant is available for this Codex model and account selection."): never => {
+    options.daybreakSelection?.onNoGrant?.();
+    throw new CodexModelAvailabilityError("unsupported", message);
+  };
   const resolveCallerOwnedMainContext = async (): Promise<CodexAuthContext> => {
+    if (ultraFastPool && !await callerUltraFastEligible()) throw unavailableUltraFast();
     const substituteStoredMain = options.substituteMainCredentialForDirect === true;
     // An internal route change can strip the admission bearer before this point.
     // Trusted substitution still has to claim and validate stored main below.
@@ -1203,7 +826,7 @@ async function resolveCodexAuthContextUnannotated(
         if (!entitled) {
           throw new CodexModelAvailabilityError(
             "unsupported",
-            "The selected ChatGPT account does not support this model",
+            modelGrantRefusalMessage(undefined, options.modelId, MAIN_CODEX_ACCOUNT_ID),
           );
         }
       }
@@ -1239,17 +862,15 @@ async function resolveCodexAuthContextUnannotated(
       }
       assertMainAccountPolicy(policy);
       if (options.modelId && ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId)) {
-        const entitled = entitledCodexAccountIdsForModel(
-          await (options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements)(config, {
-            signal: options.signal,
-            nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
-          }),
-          options.modelId,
-        )?.has(MAIN_CODEX_ACCOUNT_ID) === true;
+        const snapshot = await (options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements)(config, {
+          signal: options.signal,
+          nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
+        });
+        const entitled = entitledCodexAccountIdsForModel(snapshot, options.modelId)?.has(MAIN_CODEX_ACCOUNT_ID) === true;
         if (!entitled) {
           throw new CodexModelAvailabilityError(
             "unsupported",
-            "The selected ChatGPT account does not support this model",
+            modelGrantRefusalMessage(snapshot, options.modelId, MAIN_CODEX_ACCOUNT_ID),
           );
         }
       }
@@ -1268,13 +889,13 @@ async function resolveCodexAuthContextUnannotated(
   // is the one exception where that exclusion is selection evidence in the opposite direction.
   // Validate the caller's own gated-model roster before using it, and fall through to a Pool model
   // detour when it lacks the grant. This branch performs no physical-main credential read.
-  if (!poolOnlyApplies && preserveRequestOwnedMainPin()) {
+  if (!poolOnlyApplies && preserveRequestOwnedMainPin() && (!ultraFastPool || await callerUltraFastEligible())) {
     const callerEntitled = !options.modelId
       || !ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId)
       || await (
         options.isDirectCallerEntitledToCodexModel ?? isDirectCallerEntitledToCodexModel
       )(headers, options.modelId);
-    if (callerEntitled && preserveRequestOwnedMainPin()) {
+    if (callerEntitled && (!options.daybreakSelection || await callerHasBlue()) && preserveRequestOwnedMainPin()) {
       return { kind: "main", accountId: null, ...(mode === "pool" && conversationStateKey ? { conversationStateKey } : {}) };
     }
   }
@@ -1347,7 +968,7 @@ async function resolveCodexAuthContextUnannotated(
   try {
     // A fileless login can change identity even while its previous expiry observation is usable.
     // The selector discovers it before identity-bound quota or hard-lock policy; dispatch still revalidates it.
-    if (selectionAdmission && !nativeMainReadsForbidden && !options.isMainAccountTokenLive
+    if (selectionAdmission && !options.verifyPoolHardLockOnly && !nativeMainReadsForbidden && !options.isMainAccountTokenLive
       && !poolOnlyApplies
       && (fixedAccountId === undefined || fixedAccountId === MAIN_CODEX_ACCOUNT_ID)
       && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
@@ -1364,25 +985,35 @@ async function resolveCodexAuthContextUnannotated(
       ? new Set([MAIN_CODEX_ACCOUNT_ID])
       : undefined;
     const mainModelGrantUnobserved = excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID) === true;
-    const entitlementSnapshot = options.modelId && ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId)
+    const entitlementSnapshot = options.modelId && (options.daybreakSelection || ultraFastPool || ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(options.modelId))
       ? await (options.resolveCodexModelEntitlements ?? resolveCodexModelEntitlements)(config, {
-        excludeAccountIds,
-        signal: options.signal,
-        nativeMainRefreshDependencies: options.nativeMainRefreshDependencies,
+        excludeAccountIds, signal: options.signal,
+        nativeMainRefreshDependencies: options.nativeMainRefreshDependencies, ...(ultraFastPool ? { ultraFast: true as const } : {}),
       })
       : undefined;
+    const daybreakRanks = entitlementSnapshot && options.daybreakSelection
+      ? daybreakAccountRanks(entitlementSnapshot, options.daybreakSelection.model, options.daybreakSelection.native) : undefined;
     const entitledAccountIds = entitlementSnapshot
-      ? entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
+      ? daybreakRanks ? new Set(daybreakRanks.keys()) : entitledCodexAccountIdsForModel(entitlementSnapshot, options.modelId)
       : undefined;
-    const modelEligibleAccountIds = entitledAccountIds
-      ? new Set([...entitledAccountIds].filter(candidate => !excludeAccountIds?.has(candidate)))
-      : undefined;
+    let modelEligibleAccountIds = eligibleCodexPoolAccountIdsForModel(config, { entitledAccountIds, excludeAccountIds,
+      ultraFastModelId: ultraFastPool ? options.modelId : undefined, ultraFastModelsByAccount: entitlementSnapshot?.ultraFastModelsByAccount });
+    const callerBlueCandidate = options.daybreakSelection && requestScopedMainCredential
+      && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID && !options.excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID)
+      && fixedAccountId === undefined;
+    if (!poolOnlyApplies && (ultraFastPool || callerBlueCandidate)
+      && (!ultraFastPool || await callerUltraFastEligible()) && (!options.daybreakSelection || (callerBlueCandidate && await callerHasBlue()))) {
+      modelEligibleAccountIds = new Set([...(modelEligibleAccountIds ?? []), MAIN_CODEX_ACCOUNT_ID]);
+    }
+    if (daybreakRanks && mainDiscoveryFailure === undefined
+      && (requestScopedMainCredential || !nativeMainReadsForbidden || poolOnlyApplies)
+      && (fixedAccountId !== undefined ? !daybreakRanks.has(fixedAccountId) : !daybreakRanks.size && !modelEligibleAccountIds?.size)) {
+      noBlueGrant(options.daybreakSelection?.native ? undefined : modelGrantRefusalMessage(entitlementSnapshot, options.modelId, fixedAccountId));
+    }
+    if (ultraFastPool && !modelEligibleAccountIds?.size) throw unavailableUltraFast();
     eligibility.modelEligibleAccountIds = modelEligibleAccountIds;
-    // #4768: the flagships stay visible and never fail closed, so this is evidence routing may
-    // ORDER by, not evidence it may refuse on. Read synchronously from rosters discovery has
-    // already gathered -- no upstream fetch joins the request path for the most commonly
-    // requested models in the product -- and passed to selection as a preference that is dropped
-    // whenever honouring it would leave no candidate.
+    // Roster absence is an ordering preference. Exact upstream refusals additionally prevent
+    // an automatic selection from resending while current refusal evidence remains valid.
     //
     // Under the SAME exclusion the entitlement snapshot above uses. The reader validates each
     // cached roster against the account's current credential, and for native main that is a
@@ -1390,13 +1021,22 @@ async function resolveCodexAuthContextUnannotated(
     // touch while a profile switch drains it or while it is served by a request-owned credential.
     // Excluding main here costs nothing: the preference is an ordering hint, so main becomes
     // unknown rather than denied, and unknown leaves selection exactly as it was.
+    if (!nativeMainReadsForbidden) reconcileMainCodexAccountRuntimeState();
     const deniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(
       options.modelId,
       undefined,
       { excludeAccountIds },
     );
+    const observedDeniedModelAccountIds = cachedDeniedCodexAccountIdsForModel(options.modelId, undefined, { excludeAccountIds, observedOnly: true });
     eligibility.deniedModelAccountIds = deniedModelAccountIds;
+    let excludedForModelRefusal = false;
+    const callerIdentityAlreadyAttempted = requestScopedMainCredential
+      && codexCollisionIdentityMatchesAny(callerCodexCollisionIdentity(headers), options.excludeIdentities);
     const selectionOptions = {
+      excludeAccountIds: callerIdentityAlreadyAttempted
+        ? new Set([...(options.excludeAccountIds ?? []), MAIN_CODEX_ACCOUNT_ID]) : options.excludeAccountIds,
+      excludeIdentities: options.excludeIdentities,
+      onCandidateExcluded: () => { excludedForModelRefusal = true; },
       // A fixed selector (exact account, Reserve) is outside the pool-only policy (#7410).
       explicitAccountSelector: fixedAccountId !== undefined,
       // Temporary switch drain keeps the candidate until the atomic claim rejects
@@ -1411,6 +1051,8 @@ async function resolveCodexAuthContextUnannotated(
         : options.isMainAccountTokenLive,
       modelEligibleAccountIds,
       deniedModelAccountIds,
+      daybreakAccountRanks: options.daybreakSelection?.model === undefined ? daybreakRanks : undefined,
+      observedDeniedModelAccountIds,
       requestOwnedMainCredential: requestScopedMainCredential,
       // Request-scoped and deliberately absent from `sharedStateSelectionOptions`: one
       // conversation's attachments say nothing about where unrelated threads should be served.
@@ -1420,7 +1062,13 @@ async function resolveCodexAuthContextUnannotated(
     // routing inspect it. Selectors arriving after the fence skip reconciliation
     // and may still route to non-main pool accounts without touching switch state.
     if (reserve && !nativeMainReadsForbidden && !selectionAdmission) throw new CodexMainProfileDrainingError();
-    if (!nativeMainReadsForbidden) reconcileMainCodexAccountRuntimeState();
+    if (options.verifyPoolHardLockOnly) {
+      if (!poolOnlyApplies && !nativeMainReadsForbidden && !policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID)) {
+        const selected = previewCodexHardLockSelection(affinityKey ?? null, config, Date.now(), quotaScope, selectionOptions, lineage);
+        if (selected === null || selected === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy, "preview");
+      }
+      throw new CodexPoolAuthenticationError("Pool selection did not prove a hard-lock refusal");
+    }
     // Annotated, not inferred. The two literals below carry neither `affinity` nor
     // `transientProbe`, so an inferred union makes `"k" in resolution` widen those reads to
     // `unknown` and a discriminant narrowing fail outright. Contextually typing every branch to
@@ -1474,6 +1122,7 @@ async function resolveCodexAuthContextUnannotated(
     // prime or cool down. Hand back any trial first -- no Pool account is being sent to.
     if (selected === MAIN_CODEX_ACCOUNT_ID && requestScopedMainCredential) {
       releaseTransientProbeGrant();
+      if (daybreakRanks && !modelEligibleAccountIds?.has(MAIN_CODEX_ACCOUNT_ID)) noBlueGrant();
       const context = await resolveKeyedCallerMain();
       console.info("[codex] Pool selected caller-owned main credential.");
       return context;
@@ -1490,20 +1139,29 @@ async function resolveCodexAuthContextUnannotated(
       // this fallback only when the excluded credential is main.
       if (
         requestScopedMainCredential
+        && (!daybreakRanks || modelEligibleAccountIds?.has(MAIN_CODEX_ACCOUNT_ID))
         && fixedAccountId === undefined
         && !poolOnlyApplies
         && !(callerMatchesObservedMain(headers) && policy.pausedCodexAccountIds?.includes(MAIN_CODEX_ACCOUNT_ID))
         && options.excludeAccountId !== MAIN_CODEX_ACCOUNT_ID
+        && !options.excludeAccountIds?.has(MAIN_CODEX_ACCOUNT_ID)
+        && !callerIdentityAlreadyAttempted
       ) {
-        const context = await resolveKeyedCallerMain("unusable");
-        console.info("[codex] Pool used caller-owned main credential: no selectable stored account.");
-        return context;
+        try {
+          const context = await resolveKeyedCallerMain("unusable");
+          console.info("[codex] Pool used caller-owned main credential: no selectable stored account.");
+          return context;
+        } catch (error) {
+          if (!(excludedForModelRefusal && error instanceof CodexMainAccountHardLockError)) throw error;
+          // Main cannot serve, and the eligible pool rejected the model. Keep the existing
+          // model refusal instead of reporting Main's lock on behalf of the pool.
+        }
       }
       if (fixedAccountId !== undefined) {
         if (modelEligibleAccountIds && !modelEligibleAccountIds.has(fixedAccountId)) {
           throw new CodexModelAvailabilityError(
             "unsupported",
-            "Selected Codex account does not support this model",
+            modelGrantRefusalMessage(entitlementSnapshot, options.modelId, fixedAccountId),
           );
         }
         const mainReason = fixedAccountId === MAIN_CODEX_ACCOUNT_ID && !nativeMainReadsForbidden
@@ -1512,6 +1170,9 @@ async function resolveCodexAuthContextUnannotated(
         throw new CodexPoolAuthenticationError("Selected Codex account is unavailable", {
           quarantinedMain: mainReason === "needs_reauth",
         });
+      }
+      if (excludedForModelRefusal) {
+        throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
       }
       // Recovery or a turn drain deliberately makes physical main unobservable.
       // If no healthy pool route is available, report the temporary fence rather
@@ -1529,11 +1190,12 @@ async function resolveCodexAuthContextUnannotated(
       }
       if (modelEligibleAccountIds !== undefined) {
         const unsupported = entitledAccountIds?.size === 0 && !mainModelGrantUnobserved;
+        const unavailableMessage = entitledAccountIds?.size
+          ? "Codex accounts that support this model are currently unavailable"
+          : "No confirmed model grant is available under the current Codex account selection.";
         throw new CodexModelAvailabilityError(
           unsupported ? "unsupported" : "temporarily_unavailable",
-          unsupported
-            ? "No eligible Codex account supports this model"
-            : "Codex accounts that support this model are currently unavailable",
+          unsupported ? modelGrantRefusalMessage(entitlementSnapshot, options.modelId) : unavailableMessage,
         );
       }
       throw new CodexPoolAuthenticationError(undefined, {
@@ -1544,6 +1206,8 @@ async function resolveCodexAuthContextUnannotated(
       });
     }
     accountId = selected;
+    if (options.excludeAccountIds?.has(accountId)) throw new CodexPoolAuthenticationError();
+    if (repeatsObservedModelRefusal(fixedAccountId, config.activeCodexAccountPinned, accountId, deniedModelAccountIds, observedDeniedModelAccountIds)) throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
     if (accountId === MAIN_CODEX_ACCOUNT_ID) assertMainAccountPolicy(policy);
     if (accountId === MAIN_CODEX_ACCOUNT_ID && nativeMainTrafficBlocked) {
       throw new CodexMainProfileDrainingError();
@@ -1562,9 +1226,8 @@ async function resolveCodexAuthContextUnannotated(
     if (modelEligibleAccountIds && !modelEligibleAccountIds.has(accountId)) {
       throw new CodexModelAvailabilityError(
         "unsupported",
-        fixedAccountId !== undefined
-          ? "Selected Codex account does not support this model"
-          : "No eligible Codex account supports this model",
+        modelGrantRefusalMessage(entitlementSnapshot, options.modelId,
+          fixedAccountId ?? (modelEligibleAccountIds.size > 0 ? accountId : undefined)),
       );
     }
     if (fixedAccountId !== undefined) {

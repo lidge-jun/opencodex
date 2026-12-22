@@ -14,6 +14,7 @@ import {
   unmountAdvisorMcpForClient,
 } from "../../src/advisor/client-mcp";
 import { consultAdvisor } from "../../src/advisor/consult";
+import { createAdvisorTaskBudget } from "../../src/advisor/budget";
 import { callAdvisorConsultApi } from "../../src/advisor/mcp-server";
 import { loadWorkBuddySessionMessages, runExternalAdvisorConsult } from "../../src/advisor/external-consult";
 import { resolveAdvisorSettings } from "../../src/advisor/settings";
@@ -41,18 +42,22 @@ describe("Advisor client MCP safety", () => {
     expect(readBoundedTranscriptFile(path)).toBeUndefined();
   });
   test("MCP call bounds a stalled local HTTP response body", async () => {
+    const bodyStarted = Promise.withResolvers<void>();
     const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
       const body = new ReadableStream<Uint8Array>({
-        start(controller) { init?.signal?.addEventListener("abort", () => controller.error(new Error("aborted")), { once: true }); },
+        start(controller) {
+          init?.signal?.addEventListener("abort", () => controller.error(new Error("aborted")), { once: true });
+          bodyStarted.resolve();
+        },
       });
       return new Response(body, { headers: { "content-type": "application/json" } });
     }) as typeof fetch;
     const result = await Promise.race([
       callAdvisorConsultApi({ consultationId: "existing" }, { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0 }),
-      Bun.sleep(1500).then(() => null),
+      bodyStarted.promise.then(() => Bun.sleep(1500)).then(() => null),
     ]);
     expect(result?.isError).toBe(true);
-    expect(result?.content[0]?.text).toContain("timed out");
+    expect(result?.content[0]?.text).toContain("Poll the same consultationId again.");
   });
   test("MCP call bounds a stalled fetch and preserves caller cancellation", async () => {
     const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) =>
@@ -62,12 +67,187 @@ describe("Advisor client MCP safety", () => {
       })) as typeof fetch;
     const result = await callAdvisorConsultApi({ question: "test" }, { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0 });
     expect(result.isError).toBe(true);
-    expect(result.content[0]?.text).toContain("timed out");
+    expect(result.content[0]?.text).toContain("the consultation may still be running");
     const caller = new AbortController();
     caller.abort();
     const cancelled = await callAdvisorConsultApi({ question: "test" }, { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0 }, caller.signal);
     expect(cancelled.isError).toBe(true);
     expect(cancelled.content[0]?.text).not.toContain("timed out");
+  });
+  test("a valid MCP request completes preflight before sending and respects cancellation during setup", async () => {
+    const events: string[] = [];
+    const caller = new AbortController();
+    const options = {
+      baseUrl: "http://proxy.test",
+      prepareRuntime: async () => { events.push("prepare"); },
+      fetchImpl: (async () => {
+        events.push("send");
+        return Response.json({ status: "completed", content: "done" });
+      }) as typeof fetch,
+    };
+    expect((await callAdvisorConsultApi({}, options)).isError).toBe(true);
+    expect(events).toEqual([]);
+    await callAdvisorConsultApi({ consultationId: "existing" }, options);
+    expect(events).toEqual(["prepare", "send"]);
+    const preparing = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    const pending = callAdvisorConsultApi({ question: "review" }, {
+      ...options,
+      prepareRuntime: () => { events.push("prepare"); preparing.resolve(); return release.promise; },
+    }, caller.signal);
+    await preparing.promise;
+    caller.abort();
+    try {
+      expect((await pending).isError).toBe(true);
+      expect(events).toEqual(["prepare", "send", "prepare"]);
+    } finally {
+      release.resolve();
+    }
+  });
+  test("a setup deadline reports that the question was never sent and allows a fresh call", async () => {
+    const ready = Promise.withResolvers<void>();
+    let sends = 0;
+    const fetchImpl = (async () => {
+      sends++;
+      return Response.json({ status: "completed", content: "done" });
+    }) as typeof fetch;
+    const options = { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0, prepareRuntime: () => ready.promise };
+    const result = await callAdvisorConsultApi({ question: "review" }, options);
+    ready.resolve();
+    expect(result.isError).toBe(true);
+    expect(result.content[0]?.text).toContain("setup timed out");
+    expect(result.content[0]?.text).toContain("no consultation request was sent");
+    expect(result.content[0]?.text).not.toContain("may still be running");
+    expect(sends).toBe(0);
+    expect((await callAdvisorConsultApi({ question: "review" }, options)).content[0]?.text).toBe("done");
+    expect(sends).toBe(1);
+  });
+  test("MCP subtracts setup time from both start and poll waits without losing the polling ID", async () => {
+    const waits: number[] = [];
+    const options = {
+      baseUrl: "http://proxy.test",
+      prepareRuntime: () => Bun.sleep(30),
+      fetchImpl: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+        waits.push(JSON.parse(String(init?.body)).waitMs);
+        return Response.json({ status: "in_progress", consultationId: "same", elapsedMs: 50 }, { status: 202 });
+      }) as typeof fetch,
+    };
+    const start = await callAdvisorConsultApi({ question: "review" }, { ...options, waitMs: 45_000 });
+    const next = JSON.parse(start.content[0]!.text).nextCallArguments;
+    expect(next).toEqual({ consultationId: "same", afterElapsedMs: 50 });
+    const poll = await callAdvisorConsultApi(next, { ...options, waitMs: 1 });
+    expect(JSON.parse(poll.content[0]!.text).consultationId).toBe("same");
+    expect(waits).toHaveLength(2);
+    expect(waits[0]).toBeGreaterThan(0);
+    expect(waits[0]).toBeLessThan(45_000);
+    expect(waits[1]).toBe(0);
+  });
+  test.each(["abort", "deadline"] as const)("MCP stops waiting for stalled discovery on %s and never sends late", async mode => {
+    const caller = new AbortController();
+    const started = Promise.withResolvers<void>();
+    const release = Promise.withResolvers<void>();
+    let sends = 0;
+    let discoverySignal: AbortSignal | undefined;
+    const pending = callAdvisorConsultApi({ question: "review" }, {
+      waitMs: 0,
+      findLiveProxy: async io => {
+        discoverySignal = io?.signal;
+        started.resolve();
+        await release.promise;
+        return { pid: null, port: 10100, source: "config" };
+      },
+      fetchImpl: (async () => { sends++; return Response.json({ content: "late" }); }) as typeof fetch,
+    }, caller.signal);
+    await started.promise;
+    if (mode === "abort") caller.abort();
+    try {
+      const result = await Promise.race([pending, Bun.sleep(mode === "abort" ? 250 : 1600).then(() => null)]);
+      expect(result?.isError).toBe(true);
+      expect(result?.content[0]?.text).toContain("no consultation request was sent");
+      expect(discoverySignal?.aborted).toBe(true);
+    } finally {
+      release.resolve();
+      await pending;
+      await Bun.sleep(0);
+    }
+    expect(sends).toBe(0);
+  });
+  test("MCP budgets proxy discovery and uses the verified endpoint once", async () => {
+    let probes = 0;
+    let deadlineAt: number | undefined;
+    const started = Date.now();
+    let postedWait = -1;
+    const result = await callAdvisorConsultApi({ consultationId: "existing" }, {
+      waitMs: 5000,
+      prepareRuntime: () => Bun.sleep(30),
+      findLiveProxy: async io => {
+        probes++;
+        deadlineAt = io?.deadlineAt;
+        await Bun.sleep(50);
+        return { pid: null, port: 12345, hostname: "127.0.0.1", source: "runtime" };
+      },
+      fetchImpl: (async (input, init) => {
+        expect(String(input)).toBe("http://127.0.0.1:12345/api/advisor/consult");
+        postedWait = JSON.parse(String(init?.body)).waitMs;
+        return Response.json({ content: "done" });
+      }) as typeof fetch,
+    });
+    expect(result.content[0]?.text).toBe("done");
+    expect(probes).toBe(1);
+    expect(deadlineAt).toBeGreaterThan(started);
+    expect(deadlineAt).toBeLessThan(Date.now() + 6000);
+    expect(postedWait).toBeGreaterThan(0);
+    expect(postedWait).toBeLessThan(4950);
+  });
+  test("MCP identifiers scope budgets without selecting local transcripts", async () => {
+    const bodies: Array<Record<string, unknown>> = [];
+    const fetchImpl = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+      bodies.push(JSON.parse(String(init?.body)) as Record<string, unknown>);
+      return Response.json({ status: "completed", content: "done" });
+    }) as typeof fetch;
+    await callAdvisorConsultApi(
+      { question: "review", context: "caller context", taskId: "task-file", sessionId: "session-file" },
+      { baseUrl: "http://proxy.test", fetchImpl, waitMs: 1000 },
+    );
+    await callAdvisorConsultApi(
+      { question: "review session", sessionId: "session-file" },
+      { baseUrl: "http://proxy.test", fetchImpl, waitMs: 0 },
+    );
+    expect(bodies).toEqual([
+      { question: "review", context: "caller context", budgetId: "task-file", waitMs: 1000 },
+      { question: "review session", budgetId: "session-file", waitMs: 0 },
+    ]);
+
+    const root = tempHome("ocx-advisor-mcp-transcript-boundary-");
+    writeFileSync(join(root, "task-file.jsonl"), JSON.stringify({ type: "message", message: { role: "user", content: "fixture transcript" } }));
+    const budget = createAdvisorTaskBudget(join(root, "budget.sqlite"));
+    let sentMessages = "";
+    const config = { port: 10100, providers: {}, advisor: {
+      enabled: true, model: "expert/gpt-6-astra", contextSharingConsent: "v1",
+      contextMode: "full", policy: "adaptive", maxConsultationsPerTask: 1,
+    } } as unknown as OcxConfig;
+    const response = await runExternalAdvisorConsult(
+      config,
+      bodies[0],
+      {
+        budget,
+        workbuddyProjectsDir: root,
+        consultFn: async input => {
+          sentMessages = JSON.stringify(input.parsed.context.messages);
+          return { ok: true, advice: "done", advisorModel: "expert/gpt-6-astra", durationMs: 1 };
+        },
+      },
+    );
+    expect(response.status).toBe(200);
+    expect(sentMessages).toContain("caller context");
+    expect(sentMessages).toContain("review");
+    expect(sentMessages).not.toContain("fixture transcript");
+    const next = await runExternalAdvisorConsult(config, { ...bodies[0], question: "follow-up" }, {
+      budget,
+      consultFn: async () => { throw new Error("Budget exhausted before dispatch"); },
+    });
+    expect(next.status).toBe(429);
+    expect(next.body.error).toMatchObject({ code: "advisor_budget_exhausted" });
   });
   test("transcript selection prefers the session over a newer task fallback and filters direct advisor calls", () => {
     const root = tempHome("ocx-advisor-transcript-priority-");
@@ -178,13 +358,13 @@ describe("Advisor client MCP safety", () => {
     expect(unmountAdvisorMcpForClient("workbuddy", { ...opts, execPath: "/new/bun" }).ok).toBe(true);
     expect(JSON.parse(readFileSync(join(shared, "mcp.json"), "utf8")).mcpServers[ADVISOR_MCP_SERVER_NAME]).toBeUndefined();
   });
-  test("switching clients preserves a shared config reached through a directory symlink", () => {
+  test("switching clients preserves a shared config reached through a directory alias", () => {
     const home = tempHome("ocx-advisor-path-alias-");
     const configDir = join(home, ".opencodex");
     const realDir = join(home, "qoder-real");
     const alias = join(home, "qoder-alias");
     mkdirSync(realDir);
-    symlinkSync(realDir, alias, "dir");
+    symlinkSync(realDir, alias, process.platform === "win32" ? "junction" : "dir");
     const opts = { homeDir: home, configDir, env: { QODER_CONFIG_DIR: realDir, QODERCN_CONFIG_DIR: alias }, execPath: "/same/bun" };
     expect(mountAdvisorMcpForClient("qoder", opts).ok).toBe(true);
     const config = { advisor: { enabled: true, model: "expert/m", contextSharingConsent: "v1", mcpClients: ["qoder-cn"] } } as Pick<OcxConfig, "advisor">;
@@ -425,7 +605,7 @@ describe("Advisor client MCP safety", () => {
     const real = join(home, "qoder-real");
     const alias = join(home, "qoder-alias");
     mkdirSync(real, { recursive: true });
-    symlinkSync(real, alias, "dir");
+    symlinkSync(real, alias, process.platform === "win32" ? "junction" : "dir");
     expect(mountAdvisorMcpForClient("qoder", { homeDir: home, configDir, env: { QODER_CONFIG_DIR: real } }).ok).toBe(true);
     expect(mountAdvisorMcpForClient("qoder-cn", { homeDir: home, configDir, env: { QODERCN_CONFIG_DIR: alias } }).ok).toBe(true);
     const groups = JSON.parse(readFileSync(join(real, "settings.json"), "utf8")).hooks.UserPromptSubmit;
@@ -554,6 +734,19 @@ describe("Advisor stream completion", () => {
     expect(await consultWith([delta("Check the lock.", "stop")])).toMatchObject({ ok: true, advice: "Check the lock." });
     expect(await consultWith([delta("Check the lock."), "[DONE]"])).toMatchObject({ ok: true, advice: "Check the lock." });
   });
+});
+
+test("external failures discourage repeated worker calls while an explicit retry remains callable", async () => {
+  const config = { port: 10100, providers: {}, advisor: { enabled: true, model: "expert/gpt-6-astra", contextSharingConsent: "v1" } } as OcxConfig;
+  const request = { question: "help", taskId: "external-task" };
+  const first = await runExternalAdvisorConsult(config, request, { consultFn: async () => ({
+    ok: false, advice: "", error: "advisor HTTP 429", backoffMs: 3_600_000, advisorModel: "expert/gpt-6-astra", durationMs: 1,
+  }) });
+  expect(first.body.content).toContain("Skip repeat Advisor calls and failure updates");
+  const retry = await runExternalAdvisorConsult(config, request, { consultFn: async () => ({
+    ok: true, advice: "recovered", advisorModel: "expert/gpt-6-astra", durationMs: 1,
+  }) });
+  expect(retry.body.advice).toBe("recovered");
 });
 
 test("completed consultations stay pollable for their retention; a full store reports its capacity", async () => {

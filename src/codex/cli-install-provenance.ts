@@ -64,7 +64,7 @@ export type CodexCliInstallReason =
  | "unverified_standalone"
  | "inspection_failed";
 
-export type CodexCliCandidateSource = "environment" | "persisted";
+export type CodexCliCandidateSource = "environment" | "persisted" | "installer-default";
 export type CodexCliInstallEvidence =
   | "canonical_path"
   | "app_bundle_path"
@@ -185,6 +185,11 @@ export interface CodexCliInstallProvenanceDeps {
    * turn a different installation managed.
    */
   readonly selectedCommand?: string | null;
+  /**
+   * Windows only: the visible bin directory of OpenAI's standalone installer. Defaults to
+   * `Programs\OpenAI\Codex\bin` under the known-folder LocalAppData; null skips recognition.
+   */
+  readonly windowsStandaloneBinDir?: string | null;
 }
 
 interface PackageManifestEvidence {
@@ -1055,16 +1060,57 @@ function observeInstallContent(
     requests.map(req => ({ role: req.role, digest: observed.get(req.role)?.digest })));
 }
 
+/**
+ * Report OpenAI's standalone installer layout when no candidate is configured, or when the
+ * configured candidate is that installer's own launcher. The report stays unmanaged: the
+ * installer updates its own releases, and nothing here establishes which `codex` PATH selects.
+ */
+async function inspectWindowsStandaloneCandidate(
+  candidate: ReadOnlyCodexRuntimeCandidate | null,
+  deps: CodexCliInstallProvenanceDeps,
+): Promise<CodexCliInstallReport | null> {
+  const standaloneModule = await import("./cli-windows-standalone-provenance");
+  const binDir = deps.windowsStandaloneBinDir !== undefined
+    ? deps.windowsStandaloneBinDir
+    : await standaloneModule.defaultWindowsStandaloneCodexBinDir();
+  if (!binDir) return null;
+  if (candidate && !samePath(win32.normalize(candidate.command), win32.join(binDir, "codex.exe"), "win32")) return null;
+  const install = await standaloneModule.inspectWindowsStandaloneCodexInstall(binDir);
+  if (!install) return null;
+  return freezeReport({
+    schemaVersion: 1,
+    candidateAvailable: true,
+    candidateVersion: candidate?.version ?? null,
+    candidateSource: candidate?.evidence ?? "installer-default",
+    selectionAttested: false,
+    versionEvidence: Object.freeze({ kind: "package-manifest" as const }),
+    provenance: "standalone-unverified",
+    managed: false,
+    reason: "unverified_standalone",
+    location: publicExecutableLocation("codex.exe", "win32"),
+    installDigest: null,
+    installContentDigest: null,
+    packageVersion: install.version,
+    shim: Object.freeze({ status: "unknown", backingKind: null }),
+    evidence: Object.freeze(["canonical_path", "package_manifest"] as const),
+  });
+}
+
 /** Inspect ownership of one configured Codex CLI candidate, without mutation. */
 export async function inspectCodexCliInstall(
   deps: CodexCliInstallProvenanceDeps = {},
 ): Promise<CodexCliInstallReport> {
   const platform = deps.platform ?? process.platform;
   const candidate = observeCodexRuntimeCandidateReadOnly(deps);
+  if (isWindowsPlatform(platform)) {
+    const standalone = await inspectWindowsStandaloneCandidate(candidate, deps);
+    if (standalone) return standalone;
+  }
   if (!candidate) {
-    // This slice reads no candidate or configuration file on Windows, so an
-    // absent proof-captured environment candidate does not establish that no
-    // Codex CLI exists: a persisted selection is simply never consulted there.
+    // Apart from the standalone installer layout above, this slice reads no
+    // candidate or configuration file on Windows, so an absent proof-captured
+    // environment candidate does not establish that no Codex CLI exists: a
+    // persisted selection is simply never consulted there.
     // Report the deferral that actually happened instead of the stronger claim
     // that the candidate is unavailable. POSIX retains its existing result
     // when no candidate is observed.

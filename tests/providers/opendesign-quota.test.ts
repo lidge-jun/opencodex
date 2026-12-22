@@ -162,6 +162,19 @@ describe("fetchOpenDesignAccountQuota", () => {
     const result = await fetchOpenDesignAccountQuota("opendesign", CONTROL_KEY, { fetchImpl });
     expect(result).toBe(TERMINAL_QUOTA_FAILURE);
   });
+
+  test("a 401 during preflight is a terminal credential failure, not a skipped workspace", async () => {
+    const fetchImpl = fixtureFetch(routes((url: string) =>
+      url.includes("ws-iteractive") ? new Response(null, { status: 401 }) : passthrough(url)));
+    const result = await fetchOpenDesignAccountQuota("opendesign", CONTROL_KEY, { fetchImpl });
+    expect(result).toBe(TERMINAL_QUOTA_FAILURE);
+  });
+
+  test("a 401 on the first workspace preflight is terminal even with no earlier success", async () => {
+    const fetchImpl = fixtureFetch(routes(() => new Response(null, { status: 401 })));
+    const result = await fetchOpenDesignAccountQuota("opendesign", CONTROL_KEY, { fetchImpl });
+    expect(result).toBe(TERMINAL_QUOTA_FAILURE);
+  });
 });
 
 describe("listOpenDesignWorkspaces (probe entry read)", () => {

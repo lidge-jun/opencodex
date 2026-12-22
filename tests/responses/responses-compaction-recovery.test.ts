@@ -2,22 +2,29 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { ADAPTER_REGISTRY } from "../../src/adapters/registry";
 import { getDefaultConfig } from "../../src/config";
 import { handleResponses, handleResponsesCompact } from "../../src/server/responses";
-import { runWithCompactionRecovery } from "../../src/server/responses/compaction-recovery";
-import { decodeCompactionSummary } from "../../src/responses/compaction";
-import { decodeRetainedCompaction } from "../../src/responses/retained-compaction";
+import { compactionShrinkSizing, runWithCompactionRecovery } from "../../src/server/responses/compaction-recovery";
+import { decodeCompactionSummary, encodeCompactionSummary } from "../../src/responses/compaction";
+import { decodeRetainedCompaction, encodeRetainedCompaction, expandRetainedCompactionInput } from "../../src/responses/retained-compaction";
+import { shrinkCompactionInputForOverflow } from "../../src/responses/compaction-overflow-shrink";
+import { applyReasoningRetention } from "../../src/responses/reasoning-retention";
+import { encodeReasoningEnvelope } from "../../src/responses/reasoning-envelope";
 import { COMPACTION_IMAGE_NOTE } from "../../src/responses/compaction-images";
 import * as visionModule from "../../src/vision";
 import { createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { createTranslatorBudget } from "../../src/lib/translator-budget";
-import { isNonReplayableResponse } from "../../src/lib/upstream-retry";
+import { isNonReplayableResponse, projectReplayRefusal, REPLAY_REFUSAL_MESSAGE, setReplayRefusalRetryable } from "../../src/lib/upstream-retry";
 import { jsonUtf8Bytes } from "../../src/lib/json-byte-size";
 import type { AdapterEvent, OcxConfig, OcxParsedRequest } from "../../src/types";
 import type { RequestLogContext } from "../../src/server/request-log";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { installCompactionHttpMock } from "../helpers/compaction-routing-fixtures";
 
 const originalFetch = globalThis.fetch;
 const sourceError: AdapterEvent = { type: "error", status: 400, code: "invalid_argument", message: "Source rejected compact fixture" };
 let sourceEvents: AdapterEvent[];
+/** Events for the second and later source sends; undefined repeats {@link sourceEvents}. */
+let sourceRetryEvents: AdapterEvent[] | undefined;
+let sourceCalls = 0;
 let fallbackEvents: AdapterEvent[];
 let calls: Array<{ model: string; parsed: OcxParsedRequest; headers: Headers }>;
 let releaseSpend: (() => void) | undefined;
@@ -62,6 +69,8 @@ beforeEach(() => {
   releaseSpend = acquireOwnedSpendHome();
   calls = [];
   sourceEvents = [sourceError];
+  sourceRetryEvents = undefined;
+  sourceCalls = 0;
   fallbackEvents = [
     { type: "thinking_delta", thinking: "Prepare the handoff." },
     { type: "text_delta", text: "Work is pending; resume the report." },
@@ -83,7 +92,12 @@ beforeEach(() => {
       incoming.onPhysicalSend?.({ ordinal: 1 });
       calls.push({ model: parsed.modelId, parsed: structuredClone(parsed), headers: new Headers(incoming.headers) });
       const isSource = context.providerId === "source";
-      for (const event of isSource ? sourceEvents : fallbackEvents) emit(event);
+      let events = fallbackEvents;
+      if (isSource) {
+        events = sourceCalls > 0 && sourceRetryEvents ? sourceRetryEvents : sourceEvents;
+        sourceCalls += 1;
+      }
+      for (const event of events) emit(event);
       if (isSource) abortOnSource?.abort();
     },
   }));
@@ -168,6 +182,74 @@ describe("routed compaction emergency integration", () => {
     expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
   });
 
+  test.each(["v1", "v2"])("recovers through a physical provider named combo (%s)", async mode => {
+    const config = settings();
+    config.providers.combo = config.providers.emergency!;
+    config.compactionRecovery!.model = "combo/rescue";
+    if (mode === "v1") delete config.combos;
+    else config.combos = {};
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = mode === "v1"
+      ? await handleResponsesCompact(request(body(false, false), "responses/compact"), config, log)
+      : await handleResponses(request(), config, log);
+    expect(response.ok).toBe(true);
+    await response.text();
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(log.provider).toBe("combo");
+  });
+
+  test.each(["v1", "v2"])("keeps recovery history off a saved target's cross-provider redirect (%s)", async mode => {
+    const config = settings();
+    config.providers.other = config.providers.emergency!;
+    config.blockedModelRedirects = { "emergency/rescue": "other/redirected" };
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = mode === "v1"
+      ? await handleResponsesCompact(request(body(false, false), "responses/compact"), config, log)
+      : await handleResponses(request(), config, log);
+    expect(response.status).toBe(mode === "v1" ? 502 : 200);
+    if (mode === "v2") expect((await response.json()).status).toBe("failed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    expect(log.provider).toBe("source");
+  });
+
+  test("a same-provider model redirect remains eligible for recovery", async () => {
+    const config = settings();
+    config.blockedModelRedirects = { rescue: "replacement" };
+    const response = await handleResponses(request(), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "replacement"]);
+  });
+
+  test.each(["v1", "v2"])("preserves the source failure when a saved recovery selector becomes a combo alias (%s)", async mode => {
+    const config = settings();
+    config.combos = {
+      shadow: { alias: "emergency/rescue", targets: [{ provider: "source", model: "other-target" }] },
+    };
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = mode === "v1"
+      ? await handleResponsesCompact(request(body(false, false), "responses/compact"), config, log)
+      : await handleResponses(request(), config, log);
+    expect(response.status).toBe(mode === "v1" ? 502 : 200);
+    if (mode === "v2") expect((await response.json()).status).toBe("failed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    expect(log.provider).toBe("source");
+  });
+
+  test("rechecks a recovery selector after the original attempt yields", async () => {
+    const config = settings();
+    const response = await handleResponses(request(), config, { model: "", provider: "" }, {
+      onCompactionRecoveryAdapterEvent(event) {
+        if (event.type === "error") {
+          config.combos = {
+            shadow: { alias: "emergency/rescue", targets: [{ provider: "source", model: "other-target" }] },
+          };
+        }
+      },
+    });
+    expect(response.status).toBe(400);
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
   test.each([false, true])("v2 failed terminal recovers once and retains user goals (stream=%s)", async stream => {
     const config = settings();
     const before = structuredClone(config);
@@ -222,6 +304,19 @@ describe("routed compaction emergency integration", () => {
     expect(JSON.stringify(calls.map(call => call.parsed.context.messages))).not.toContain("Exact preserved option reasoning.");
   });
 
+  test("v2 recovery forwards normalized additional instructions once to both source and emergency models", async () => {
+    const config = settings();
+    config.compactionAdditionalInstructions = "Keep exact error codes.\r\nList open blockers.";
+    const response = await handleResponses(request(body(false)), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    for (const call of calls) {
+      const promptText = call.parsed.context.messages.map(m => typeof m.content === "string" ? m.content : JSON.stringify(m.content)).join("\n");
+      expect(promptText.split("Keep exact error codes.\nList open blockers.").length - 1).toBe(1);
+      expect(promptText).not.toContain("\r");
+    }
+  });
+
   test("routed v1 returns replacement history retaining original user text once", async () => {
     const response = await handleResponsesCompact(request(body(false, false), "responses/compact"), settings(), { model: "", provider: "" });
     expect(response.status).toBe(200);
@@ -233,6 +328,115 @@ describe("routed compaction emergency integration", () => {
     expect(output).not.toContain("Retained original user messages");
     expect(output.split("ALPHA-729").length - 1).toBe(1);
     expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+  });
+
+  test.each(["server_error", "compaction_invalid_summary"])("a zero-output JSON upstream failure (%s) with retryable false stays private and never sends a fallback", async code => {
+    const error = { type: "server_error", code, message: "fixture upstream diagnostic" };
+    sourceEvents = [{ type: "error", status: 502, code: error.code, message: error.message, errorType: error.type }];
+    const original = request();
+    const translatorBudget = createTranslatorBudget();
+    const budget = createRequestExecutionBudget();
+    try {
+      const response = await runWithCompactionRecovery(
+        original, settings(), { model: "", provider: "" }, { translatorBudget, sendBudget: budget },
+        async (sent, config, log, options) => {
+          const result = await handleResponses(sent, config, log, { ...options, compactionRecoveryAttempted: true });
+          if (sent !== original) return result;
+          await result.body?.cancel();
+          return Response.json({ status: "failed", output: [], error, retryable: false });
+        },
+      );
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+      expect(budget.used).toBe(1);
+      expect(response.status).toBe(502);
+      expect(response.headers.get("x-should-retry")).toBe("false");
+      expect(response.headers.get("retry-after")).toBeNull();
+      expect(await response.json()).toMatchObject({ error: { code: "upstream_server_error", message: "The provider failed to complete the request." } });
+    } finally { translatorBudget.dispose(); }
+  });
+
+  test("a buffered Vertex fallback preserves its local invalid-summary verdict and veto", async () => {
+    const config = settings();
+    config.compactionRecovery!.model = "emergency/gemini-3-pro";
+    let fallbackSends = 0;
+    config.providers.emergency = {
+      adapter: "google", googleMode: "vertex", project: "fixture-project", location: "global",
+      baseUrl: "https://aiplatform.googleapis.com", authMode: "key", apiKey: "fixture-only", models: ["gemini-3-pro"],
+    };
+    installCompactionHttpMock(config, (async () => {
+      fallbackSends++;
+      return Response.json({ candidates: [{ content: { parts: [] }, finishReason: "STOP" }] });
+    }) as typeof fetch);
+    const response = await handleResponses(request(), config, { model: "", provider: "" });
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    expect(fallbackSends).toBe(1);
+    expect(response.status).toBe(200);
+    expect(response.headers.get("x-should-retry")).toBe("false");
+    expect(response.headers.has("retry-after")).toBe(false);
+    const json = await response.json();
+    expect(json).toMatchObject({ status: "failed", retryable: false, output: [], error: { code: "compaction_invalid_summary" } });
+    expect(json.last_error).toEqual(json.error);
+  });
+
+  test.each([
+    { code: "upstream_reset_replay_refused", veto: "none", status: 502 },
+    { code: "upstream_reset_replay_refused", veto: "body", status: 429 },
+    { code: "upstream_reset_replay_refused", veto: "header", status: 429 },
+    { code: "upstream_reset_replay_refused", veto: "adapter", status: 429 },
+    { code: "upstream_response_refused", veto: "none", status: 429 },
+  ])("buffered compaction refusal projects $code with $veto veto", async ({ code, veto, status }) => {
+    const translatorBudget = createTranslatorBudget();
+    const budget = createRequestExecutionBudget();
+    const error = { type: "upstream_error", code, message: "Private compaction diagnostic" };
+    sourceEvents = [{ type: "error", code, status: 503, message: error.message, ...(veto === "adapter" ? { retryable: false } : {}) }];
+    setReplayRefusalRetryable(true);
+    try {
+      const original = request();
+      const response = await runWithCompactionRecovery(original, settings(), { model: "", provider: "" },
+        { translatorBudget, sendBudget: budget }, async (sent, config, log, options) => {
+          const result = await handleResponses(sent, config, log, { ...options, compactionRecoveryAttempted: true });
+          if (sent !== original) return result;
+          await result.body?.cancel();
+          return Response.json({ status: "failed", output: [], error, ...(veto === "body" ? { retryable: false } : {}) }, {
+            headers: { "retry-after": "12", ...(veto === "header" ? { "x-should-retry": "false" } : {}) },
+          });
+        });
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+      expect(budget.used).toBe(1);
+      expect(response.status).toBe(status);
+      expect(response.headers.get("x-should-retry")).toBe(String(status === 502));
+      expect(response.headers.has("retry-after")).toBe(false);
+      expect(isNonReplayableResponse(response)).toBe(true);
+      expect((await response.json()).error).toEqual({ type: "upstream_error", code, message: REPLAY_REFUSAL_MESSAGE });
+    } finally {
+      setReplayRefusalRetryable(false);
+      translatorBudget.dispose();
+    }
+  });
+
+  test("an adapter stream veto still stops compaction fallback after HTTP projection", async () => {
+    const error = { type: "server_error", code: "server_error", message: "fixture upstream diagnostic" };
+    sourceEvents = [{ type: "error", status: 502, code: error.code, message: error.message,
+      errorType: error.type, retryable: false }];
+    const original = request();
+    const translatorBudget = createTranslatorBudget();
+    const budget = createRequestExecutionBudget();
+    try {
+      const response = await runWithCompactionRecovery(
+        original, settings(), { model: "", provider: "" }, { translatorBudget, sendBudget: budget },
+        async (sent, config, log, options) => {
+          const result = await handleResponses(sent, config, log, { ...options, compactionRecoveryAttempted: true });
+          if (sent !== original) return result;
+          await result.text();
+          return Response.json({ error }, { status: 502 });
+        },
+      );
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+      expect(budget.used).toBe(1);
+      expect(response.status).toBe(502);
+      expect(response.headers.get("x-should-retry")).toBe("false");
+      await response.text();
+    } finally { translatorBudget.dispose(); }
   });
 
   test("the actual fallback Request strips inbound auth and account headers", async () => {
@@ -251,6 +455,34 @@ describe("routed compaction emergency integration", () => {
     expect(fallbackHeaders).toBeDefined();
     expect(fallbackHeaders!.has("authorization")).toBe(false);
     expect(fallbackHeaders!.has("chatgpt-account-id")).toBe(false);
+  });
+
+  test.each(["redirect", "combo"])("the recovery child refuses a late %s before dispatch", async kind => {
+    const original = request();
+    const translatorBudget = createTranslatorBudget();
+    const config = settings();
+    config.providers.other = config.providers.emergency!;
+    let enteredChild = false;
+    try {
+      const response = await runWithCompactionRecovery(
+        original, config, { model: "", provider: "" },
+        { translatorBudget, sendBudget: createRequestExecutionBudget() },
+        async (sent, config, log, options) => {
+          if (sent !== original) {
+            enteredChild = true;
+            if (kind === "redirect") config.blockedModelRedirects = { "emergency/rescue": "other/redirected" };
+            else config.combos = {
+              shadow: { alias: "emergency/rescue", targets: [{ provider: "other", model: "redirected" }] },
+            };
+          }
+          return handleResponses(sent, config, log, { ...options, compactionRecoveryAttempted: true });
+        },
+      );
+      expect(response.status).toBe(400);
+      expect(enteredChild).toBe(true);
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+      await response.text();
+    } finally { translatorBudget.dispose(); }
   });
 
   test.each(["text/event-stream", "Text/Event-Stream", "TEXT/EVENT-STREAM; charset=UTF-8"])(
@@ -283,6 +515,19 @@ describe("routed compaction emergency integration", () => {
     },
   );
 
+  test("a history with Codex agent or effort records is not sent to another provider to summarize (#9185)", async () => {
+    for (const record of [
+      { type: "agent_message", author: "/root", recipient: "/root/reader", content: [{ type: "input_text", text: "read it" }] },
+      { type: "configuration_update", reasoning: { effort: "low" } },
+    ]) {
+      calls = [];
+      const payload = body(false);
+      (payload.input as unknown[]).splice(2, 0, record);
+      await handleResponses(request(payload), settings(), { model: "", provider: "" });
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    }
+  });
+
   test("a failed fallback returns and logs the original failure", async () => {
     fallbackEvents = [{ type: "error", status: 503, code: "server_is_overloaded", message: "Emergency overloaded fixture" }];
     const log: RequestLogContext = { model: "", provider: "" };
@@ -296,6 +541,120 @@ describe("routed compaction emergency integration", () => {
     expect(log.activeAttempt).toBeUndefined();
     // The fallback's own failed attempt stays recorded; its wire status was a failed 200 terminal.
     expect(log.attempts?.map(attempt => attempt.status)).toEqual([400, 200]);
+  });
+
+  for (const code of ["upstream_response_refused", "upstream_reset_replay_refused", "server_is_overloaded"] as const) for (const fixedHttp of code === "server_is_overloaded" ? [false] : [false, true]) {
+    test(`replay boundary: compaction publishes a terminal fallback refusal (${code}, HTTP refusal=${fixedHttp})`, async () => {
+      const blocked = code !== "server_is_overloaded";
+      sourceEvents = [{ type: "error", status: 502, code: "server_error", message: "Source unavailable fixture" }];
+      fallbackEvents = [{ type: "error", status: blocked ? 429 : 503, code, message: "Emergency private diagnostic" }];
+      const log: RequestLogContext = { model: "", provider: "" };
+      const original = request(body(false));
+      const translatorBudget = createTranslatorBudget();
+      let response: Response;
+      try {
+        response = await runWithCompactionRecovery(original, settings(), log,
+          { translatorBudget, sendBudget: createRequestExecutionBudget() }, async (sent, config, ctx, options) => {
+            const result = await handleResponses(sent, config, ctx, { ...options, compactionRecoveryAttempted: true });
+            if (sent === original || !fixedHttp || code === "server_is_overloaded") return result;
+            await result.body?.cancel();
+            return projectReplayRefusal(code);
+          });
+      } finally { translatorBudget.dispose(); }
+      expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+      expect(response.status).toBe(blocked ? 429 : 502);
+      expect(response.headers.get("x-should-retry")).toBe(blocked ? "false" : null);
+      expect(response.headers.get("retry-after")).toBeNull();
+      const json = await response.json();
+      if (blocked) expect(json.error).toEqual({ type: "upstream_error", code, message: REPLAY_REFUSAL_MESSAGE });
+      expect(JSON.stringify(json)).not.toContain("Emergency private diagnostic");
+      expect(log.provider).toBe(blocked ? "emergency" : "source");
+      expect(log.model).toBe(blocked ? "rescue" : "swe-2");
+    });
+  }
+
+  test("a buffered fallback retains a nested refusal and its explicit veto", async () => {
+    const original = request();
+    const translatorBudget = createTranslatorBudget();
+    setReplayRefusalRetryable(true);
+    try {
+      const response = await runWithCompactionRecovery(original, settings(), { model: "", provider: "" },
+        { translatorBudget, sendBudget: createRequestExecutionBudget() }, async (sent, config, log, options) => {
+          const result = await handleResponses(sent, config, log, { ...options, compactionRecoveryAttempted: true });
+          if (sent === original) return result;
+          await result.body?.cancel();
+          return Response.json({ status: "failed", output: [], error: {
+            details: { code: "upstream_reset_replay_refused", retryable: false },
+          } }, { headers: { "retry-after": "12" } });
+        });
+      expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+      expect(response.status).toBe(429);
+      expect(response.headers.get("x-should-retry")).toBe("false");
+      expect(response.headers.has("retry-after")).toBe(false);
+      expect((await response.json()).error).toEqual({ type: "upstream_error", code: "upstream_reset_replay_refused", message: REPLAY_REFUSAL_MESSAGE });
+    } finally {
+      setReplayRefusalRetryable(false);
+      translatorBudget.dispose();
+    }
+  });
+
+  test.each([false, true])("incomplete compaction replacement preserves its veto when present (%s)", async blocked => {
+    sourceEvents = [{ type: "error", status: 502, code: "server_error", message: "Source unavailable fixture" }];
+    const original = request(body(false));
+    const translatorBudget = createTranslatorBudget();
+    const log: RequestLogContext = { model: "", provider: "" };
+    try {
+      const response = await runWithCompactionRecovery(original, settings(), log,
+        { translatorBudget, sendBudget: createRequestExecutionBudget() }, async (sent, config, ctx, options) => {
+          const result = await handleResponses(sent, config, ctx, { ...options, compactionRecoveryAttempted: true });
+          if (sent === original) return result;
+          await result.body?.cancel();
+          return Response.json({ status: "incomplete", output: [], incomplete_details: { reason: "private fixture" } },
+            { headers: blocked ? { "x-should-retry": "false" } : {} });
+        });
+      expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+      expect(response.headers.get("x-should-retry")).toBe(blocked ? "false" : null);
+      expect(log.provider).toBe(blocked ? "emergency" : "source");
+      const json = await response.json();
+      if (blocked) expect(json).toMatchObject({ status: "failed", output: [], retryable: false });
+      expect(JSON.stringify(json)).not.toContain("private fixture");
+    } finally { translatorBudget.dispose(); }
+  });
+
+  test.each([false, true])("projects a generic fallback replay veto (buffered=%s)", async buffered => {
+    sourceEvents = [{ type: "error", status: 502, code: "server_error", message: "Source unavailable fixture" }];
+    const original = request(body(false));
+    const translatorBudget = createTranslatorBudget();
+    const error = { type: "server_error", code: buffered ? "compaction_invalid_summary" : "server_error",
+      message: "Emergency private diagnostic", detail: "private error detail" };
+    const headers = { "retry-after": "23", "x-provider-diagnostic": "private header" };
+    try {
+      const response = await runWithCompactionRecovery(original, settings(), { model: "", provider: "" },
+        { translatorBudget, sendBudget: createRequestExecutionBudget() }, async (sent, config, ctx, options) => {
+          const result = await handleResponses(sent, config, ctx, { ...options, compactionRecoveryAttempted: true });
+          if (sent === original) return result;
+          await result.body?.cancel();
+          return buffered
+            ? Response.json({ status: "failed", retryable: false, output: [], error, diagnostic: "private field" }, { headers })
+            : Response.json({ error, diagnostic: "private field" }, {
+              status: 503, headers: { ...headers, "x-should-retry": "false" },
+            });
+        });
+      expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+      expect(response.status).toBe(buffered ? 200 : 503);
+      expect(response.headers.get("x-should-retry")).toBe("false");
+      const payload = await response.json();
+      expect(JSON.stringify(payload)).not.toContain("Emergency private diagnostic");
+      expect(response.headers.get("retry-after")).toBeNull();
+      expect(response.headers.get("x-provider-diagnostic")).toBeNull();
+      if (buffered) {
+        const fixed = { type: "server_error", code: null, message: "The provider failed to complete the request." };
+        expect(payload).toEqual({ status: "failed", retryable: false, output: [], error: fixed, last_error: fixed });
+      } else {
+        expect(payload).toEqual({ error: { type: "server_error", code: "server_error",
+          message: "Provider error 503: upstream diagnostic withheld for a non-replayable failure" } });
+      }
+    } finally { translatorBudget.dispose(); }
   });
 
   test("an existing unconditional override keeps its original logical model on recovery", async () => {
@@ -519,6 +878,33 @@ describe("routed compaction emergency integration", () => {
     expect(urls).toEqual(["https://api.openai.com/v1/responses/compact"]);
     expect(calls).toHaveLength(0);
   });
+
+  test("client-owned shell, computer and patch history is not forwarded to another compaction provider", async () => {
+    for (const type of [
+      "local_shell_call", "local_shell_call_output",
+      "shell_call", "shell_call_output",
+      "computer_call", "computer_call_output",
+      "apply_patch_call", "apply_patch_call_output",
+    ]) {
+      calls = [];
+      const payload = body(false);
+      (payload.input as unknown[]).splice(2, 0, { type, call_id: "call_client" });
+      await handleResponses(request(payload), settings(), { model: "", provider: "" });
+      // Translated routes reject computer_call_output before dispatch; the other pairs reach the
+      // source model and must still not be forwarded to the cross-provider compaction fallback.
+      expect(calls.map(call => call.model)).toEqual(type === "computer_call_output" ? [] : ["swe-2"]);
+    }
+  });
+
+  test("nameless client tool declarations are not forwarded to another compaction provider", async () => {
+    for (const type of ["local_shell", "computer_use", "computer_use_preview"]) {
+      calls = [];
+      const payload = body(false);
+      payload.tools = [{ type: "function", name: "read" }, { type }];
+      await handleResponses(request(payload), settings(), { model: "", provider: "" });
+      expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+    }
+  });
 });
 
 
@@ -550,5 +936,400 @@ describe("emergency compaction provider allowance matrix", () => {
     expect(emergencyRequests).toBe(expectedEmergencySends);
     expect(budget.used).toBe(1 + emergencyRequests);
     expect(budget.used).toBeLessThanOrEqual(sharedCap);
+  });
+});
+
+describe("same-route compaction overflow shrink", () => {
+  const overflow: AdapterEvent = {
+    type: "error", status: 400, code: "context_length_exceeded", errorType: "invalid_request_error",
+    message: "Prompt is too long: 65618 tokens > 65536 maximum context length",
+  };
+  const bigOutput = "HEAD-MARK " + "0123456789abcdef".repeat(10_000) + " TAIL-MARK";
+  function bigBody(stream = false, compact = true): Record<string, unknown> {
+    return {
+      model: "source/swe-2", stream, store: false, max_output_tokens: 512,
+      input: [
+        { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+        { type: "function_call", call_id: "call_ls", name: "exec_command", arguments: "{\"cmd\":\"ls\"}" },
+        { type: "function_call_output", call_id: "call_ls", output: bigOutput },
+        { type: "message", role: "assistant", content: "Listed." },
+        { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+        ...(compact ? [{ type: "compaction_trigger" }] : []),
+      ],
+    };
+  }
+  function shrinkSettings(withEmergency: boolean): OcxConfig {
+    const config = settings();
+    config.compactionOverflowShrink = true;
+    if (!withEmergency) delete config.compactionRecovery;
+    return config;
+  }
+  const sentText = (index: number) => JSON.stringify(calls[index]!.parsed.context.messages);
+
+  beforeEach(() => {
+    sourceEvents = [overflow];
+    sourceRetryEvents = [{ type: "text_delta", text: "Shrunk summary keeps ALPHA-729." }, { type: "done" }];
+  });
+
+  test.each([false, true])("v2 overflow retries its own route once with a trimmed input (emergency configured=%s)", async withEmergency => {
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(request(bigBody()), shrinkSettings(withEmergency), log);
+    const json = await response.json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).not.toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("HEAD-MARK");
+    expect(sentText(1)).toContain("TAIL-MARK");
+    expect(sentText(1)).toContain("Latest goal: finish the report");
+    expect(sentText(1).length).toBeLessThan(sentText(0).length * 0.9);
+    const summary = decodeCompactionSummary(json.output.find((item: { type: string }) => item.type === "compaction").encrypted_content);
+    expect(summary).toContain("Shrunk summary keeps ALPHA-729.");
+    expect(summary).toContain("OpenCodeX note: the first compaction attempt exceeded the model's context window");
+    expect(summary).toContain("Latest goal: finish the report");
+    expect(log.provider).toBe("source");
+  });
+
+  test("streaming v2 carries the same recovered summary", async () => {
+    const response = await handleResponses(request(bigBody(true)), shrinkSettings(false), { model: "", provider: "" });
+    const terminal = (await response.text()).split("\n").filter(line => line.startsWith("data: {"))
+      .map(line => JSON.parse(line.slice(6))).find(event => event.type === "response.completed");
+    const summary = decodeCompactionSummary(terminal.response.output.find((item: { type: string }) => item.type === "compaction").encrypted_content);
+    expect(summary).toContain("OpenCodeX note");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+  });
+
+  test("routed v1 returns replacement history from the shrunk retry", async () => {
+    const response = await handleResponsesCompact(request(bigBody(false, false), "responses/compact"), shrinkSettings(false), { model: "", provider: "" });
+    expect(response.status).toBe(200);
+    const output = JSON.stringify((await response.json()).output);
+    expect(output).toContain("Shrunk summary keeps ALPHA-729.");
+    expect(output).toContain("OpenCodeX note");
+    expect(output).toContain("Latest goal: finish the report");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+  });
+
+  test("off by default: an overflow without the opt-in keeps the original failure", async () => {
+    const config = settings();
+    delete config.compactionRecovery;
+    const response = await handleResponses(request(bigBody()), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("failed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
+  test("a non-overflow failure still goes to the emergency model", async () => {
+    sourceEvents = [sourceError];
+    const response = await handleResponses(request(bigBody()), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+  });
+
+  test("nothing to trim keeps the original failure and sends nothing more", async () => {
+    const usersOnly = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(usersOnly), shrinkSettings(false), { model: "", provider: "" });
+    expect(response.status).toBe(400);
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
+  test("a lone assistant turn is enough to retry once without it", async () => {
+    const response = await handleResponses(request(body()), shrinkSettings(false), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).toContain("Recorded.");
+    expect(sentText(1)).not.toContain("Recorded.");
+  });
+
+  test("a retry that overflows again returns the original failure; there is no second retry", async () => {
+    sourceRetryEvents = [overflow];
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = await handleResponses(request(bigBody()), shrinkSettings(true), log);
+    expect(response.status).toBe(400);
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(log.provider).toBe("source");
+  });
+
+  test("partial output before the overflow is never replayed", async () => {
+    sourceEvents = [{ type: "text_delta", text: "partial" }, overflow];
+    await (await handleResponses(request(bigBody()), shrinkSettings(false), { model: "", provider: "" })).text();
+    expect(calls.map(call => call.model)).toEqual(["swe-2"]);
+  });
+
+  test.each(["v2", "v1"] as const)("%s: a shrunk retry that still overflows with emergency configured sends twice to the source and never to the emergency model", async kind => {
+    // The oversized tool result sits inside the only model round, so only trimming can help.
+    sourceRetryEvents = [{ ...overflow, message: "Prompt is too long: 40100 tokens > 32768 maximum context length" }];
+    const log: RequestLogContext = { model: "", provider: "" };
+    const response = kind === "v2"
+      ? await handleResponses(request(bigBody()), shrinkSettings(true), log)
+      : await handleResponsesCompact(request(bigBody(false, false), "responses/compact"), shrinkSettings(true), log);
+    const text = await response.text();
+    expect(response.status).toBe(400);
+    expect(text).toContain("context_length_exceeded");
+    expect(text).toContain("65618 tokens > 65536");
+    expect(text).not.toContain("40100 tokens");
+    expect(sourceCalls).toBe(2);
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).not.toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("Remember marker ALPHA-729.");
+    expect(sentText(1)).toContain("Latest goal: finish the report");
+    expect(sentText(1).length).toBeLessThan(sentText(0).length * 0.9);
+    expect(log.provider).toBe("source");
+  });
+
+  test.each(["off", "on"] as const)("history made only of protected items is never shrunk or retried on the source (emergency %s)", async emergency => {
+    const withEmergency = emergency === "on";
+    const seed = { type: "function_call_output", id: "seed_1", name: "spawn_agent", namespace: "multi_agent", output: "Delegated task MARKER-TASK-55." };
+    const payload = { ...body(), input: [
+      { type: "message", role: "system", content: "System rule MARKER-SYS-11." },
+      { type: "message", role: "developer", content: "Developer rule MARKER-DEV-12." },
+      seed,
+      { type: "compaction", encrypted_content: encodeCompactionSummary("Earlier summary MARKER-CMP-13.") },
+      { type: "message", role: "user", content: "Remember marker ALPHA-729. " + "keep ".repeat(20_000) },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(withEmergency), { model: "", provider: "" });
+    expect(sourceCalls).toBe(1);
+    expect(calls.map(call => call.model)).toEqual(withEmergency ? ["swe-2", "rescue"] : ["swe-2"]);
+    if (!withEmergency) {
+      expect(response.status).toBe(400);
+      expect(await response.text()).toContain("65618 tokens > 65536");
+      return;
+    }
+    expect((await response.json()).status).toBe("completed");
+    const sent = JSON.stringify(calls[1]!.parsed.context);
+    expect(sent).not.toContain("characters omitted by OpenCodeX");
+    for (const marker of ["MARKER-SYS-11", "MARKER-DEV-12", "MARKER-TASK-55", "MARKER-CMP-13", "Latest goal: finish the report"]) {
+      expect(sent).toContain(marker);
+    }
+    expect(sent.split("keep ").length - 1).toBe(20_000);
+  });
+
+  test("a Codex pre-turn model-downshift compaction that overflows the smaller model is retried shrunk", async () => {
+    // Switching an existing long thread to a smaller-window model makes Codex compact on the new
+    // model before the turn. That compaction carries the whole history and can itself overflow.
+    const metadata = JSON.stringify({
+      request_kind: "compaction", thread_id: "thr_shrink_fixture", turn_id: "turn_shrink_fixture",
+      compaction: { trigger: "auto", reason: "model_downshift", implementation: "responses_compaction_v2", phase: "pre_turn", strategy: "memento" },
+    });
+    const downshift = new Request("http://localhost/v1/responses", {
+      method: "POST",
+      headers: { "content-type": "application/json", session_id: "recovery-fixture", "x-codex-turn-metadata": metadata },
+      body: JSON.stringify(bigBody()),
+    });
+    const log: RequestLogContext = { model: "", provider: "" };
+    const json = await (await handleResponses(downshift, shrinkSettings(false), log)).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(log.provider).toBe("source");
+  });
+
+  test("a same-route shrink keeps one redirect hop: a -> b stays on b even when b -> c is also configured", async () => {
+    const config = shrinkSettings(false);
+    config.blockedModelRedirects = { "swe-2": "swe-3", "swe-3": "swe-4" };
+    const response = await handleResponses(request(bigBody()), config, { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-3", "swe-3"]);
+  });
+
+  test("a same-route shrink re-sends the first attempt's credentials to the same destination", async () => {
+    const original = request(bigBody());
+    const sent: Headers[] = [];
+    const response = await runWithCompactionRecovery(
+      original, shrinkSettings(false), { model: "", provider: "" },
+      { translatorBudget: createTranslatorBudget(), sendBudget: createRequestExecutionBudget() },
+      async (child, config, log, options) => {
+        sent.push(new Headers(child.headers));
+        return handleResponses(child, config, log, { ...options, compactionRecoveryAttempted: true });
+      },
+    );
+    expect((await response.json()).status).toBe("completed");
+    expect(sent).toHaveLength(2);
+    expect(sent[0]!.get("authorization")).toBe("Bearer inbound-fixture");
+    expect(sent[1]!.get("authorization")).toBe(sent[0]!.get("authorization"));
+    expect(sent[1]!.get("chatgpt-account-id")).toBe(sent[0]!.get("chatgpt-account-id"));
+  });
+
+  test("a delegated sub-agent task seed survives the shrink untouched", async () => {
+    // Larger than the oversized tool output, so trimming it would be the cheapest cut if it were a tool result.
+    const task = "Delegated task MARKER-TASK-55: " + "keep every constraint. ".repeat(9_000);
+    const seed = { type: "function_call_output", id: "seed_1", name: "spawn_agent", namespace: "multi_agent", output: task };
+    const payload = bigBody();
+    (payload.input as unknown[]).unshift(seed);
+    const json = await (await handleResponses(request(payload), shrinkSettings(false), { model: "", provider: "" })).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(1)).toContain("MARKER-TASK-55");
+    expect(sentText(1).split("keep every constraint.").length - 1).toBe(9_000);
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+  });
+
+  test.each([false, true])("a source reached through a cross-provider redirect skips the shrink (emergency configured=%s)", async withEmergency => {
+    const config = shrinkSettings(withEmergency);
+    config.providers.relay = { ...config.providers.source! };
+    config.blockedModelRedirects = { "relay/swe-2": "source/swe-2" };
+    const response = await handleResponses(request({ ...bigBody(), model: "relay/swe-2" }), config, { model: "", provider: "" });
+    expect(calls.map(call => call.model)).toEqual(withEmergency ? ["swe-2", "rescue"] : ["swe-2"]);
+    if (withEmergency) {
+      expect((await response.json()).status).toBe("completed");
+      expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+    } else {
+      expect(response.status).toBe(400);
+      await response.text();
+    }
+  });
+
+  test("reasoning held by local retention survives the shrink and reaches the retained compaction", async () => {
+    // A routed v2 attempt keeps reasoning out of the summarizer request when retention is on, so
+    // the shrink must neither count it nor drop it with the assistant turn it opened.
+    const config = shrinkSettings(false);
+    config.reasoningRetention = { enabled: true };
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "reasoning", summary: [{ type: "summary_text", text: "REASONING-MARK-31 " + "weigh the options carefully. ".repeat(1_000) }] },
+      { type: "message", role: "assistant", content: "Long draft ASSISTANT-MARK. " + "draft line. ".repeat(4_000) },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const json = await (await handleResponses(request(payload), config, { model: "", provider: "" })).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(0)).toContain("ASSISTANT-MARK");
+    expect(sentText(1)).not.toContain("ASSISTANT-MARK");
+    expect(sentText(0) + sentText(1)).not.toContain("REASONING-MARK-31");
+    const data = decodeRetainedCompaction(json.output[0].encrypted_content);
+    expect(data?.reasoning[0]).toContain("REASONING-MARK-31");
+    expect(data?.summary).toContain("Shrunk summary keeps ALPHA-729.");
+    expect(data?.summary).toContain("OpenCodeX note");
+  });
+
+  test("a reasoning-only round is never a shrink, so the emergency model runs", async () => {
+    // Whether a route sends reasoning depends on retention, the parser and the adapter. Here the
+    // translated route never sends this native ciphertext, so removing it alone would spend the one
+    // retry on the same upstream input and skip the emergency model.
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "reasoning", id: "rs_native", summary: [], encrypted_content: "gAAAAB" + "0123456789abcdef".repeat(12_500) },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+  });
+
+  test.each([false, true])("an empty assistant turn is never a shrink, so the emergency model runs (empty assistant=%s)", async withEmpty => {
+    // The parser builds no text from an empty assistant message and Devin omits that turn, so
+    // removing it would send the same upstream history again.
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729. " + "Keep every constraint. ".repeat(4_000) },
+      ...(withEmpty ? [{ type: "message", role: "assistant", content: [] }] : []),
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(1)).not.toContain("characters omitted by OpenCodeX");
+  });
+
+  test("the final answer that bounds an earlier image's omission is never removed, so the emergency model runs", async () => {
+    const payload = { ...body(), input: [
+      { type: "message", role: "user", content: [{ type: "input_text", text: "Original chart" }, { type: "input_image", image_url: "data:image/png;base64,OLD_SHRINK_FIXTURE" }] },
+      { type: "message", role: "assistant", phase: "final_answer", content: [{ type: "output_text", text: "Chart total: 42. " + "Detail line. ".repeat(4_000) }] },
+      { type: "message", role: "user", content: "Latest goal: finish the report, preserve the marker." },
+      { type: "compaction_trigger" },
+    ] };
+    const response = await handleResponses(request(payload), shrinkSettings(true), { model: "", provider: "" });
+    expect((await response.json()).status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "rescue"]);
+    expect(sentText(0)).toContain(COMPACTION_IMAGE_NOTE);
+    expect(sentText(0)).not.toContain("OLD_SHRINK_FIXTURE");
+  });
+
+  test("retention keeps reasoning in place only on a routed v2 attempt that withholds it", () => {
+    const config = settings();
+    const native = { type: "reasoning", summary: [], encrypted_content: "gAAAAB-native" };
+    const readable = { type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] };
+    const localOnly = (kind: "compaction-v1" | "compaction-v2", input: unknown[] = [native, readable]) =>
+      compactionShrinkSizing(config, kind, input).localOnly!;
+    expect(localOnly("compaction-v2")(readable)).toBe(false);
+    expect(localOnly("compaction-v2")(native)).toBe(false);
+    config.reasoningRetention = { enabled: true };
+    expect(localOnly("compaction-v2")(readable)).toBe(true);
+    expect(localOnly("compaction-v2")(native)).toBe(true);
+    expect(localOnly("compaction-v1")(readable)).toBe(false);
+    // Without readable reasoning, retention leaves the body unchanged.
+    expect(localOnly("compaction-v2", [native])(native)).toBe(false);
+  });
+
+  test("with retention on but no readable reasoning, a redacted reasoning block leaves with its round", () => {
+    // prepareCompactionRetention leaves the body unchanged when no reasoning is readable, so a
+    // redacted-only block is not held locally and leaves with the assistant turn it opened.
+    const config = settings();
+    config.reasoningRetention = { enabled: true };
+    const redacted = { type: "reasoning", summary: [], encrypted_content: encodeReasoningEnvelope({ red: ["REDACTED-" + "r".repeat(60_000)] }) };
+    const input = [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      redacted,
+      { type: "message", role: "assistant", content: "Short draft." },
+      { type: "message", role: "user", content: "Latest goal." },
+      { type: "compaction_trigger" },
+    ];
+    const sizing = compactionShrinkSizing(config, "compaction-v2", input);
+    expect(sizing.localOnly!(redacted)).toBe(false);
+    const result = shrinkCompactionInputForOverflow(input, 0.5, sizing);
+    expect(JSON.stringify(result.input)).not.toContain("REDACTED-");
+    expect(result.droppedItems).toBe(2);
+    // Readable reasoning anywhere in the history makes retention withhold every reasoning item.
+    const withReadable = [{ type: "reasoning", summary: [{ type: "summary_text", text: "plan" }] }, ...input];
+    expect(compactionShrinkSizing(config, "compaction-v2", withReadable).localOnly!(redacted)).toBe(true);
+  });
+
+  test("an earlier retained envelope counts at the size the provider receives and stays unchanged", () => {
+    const config = settings();
+    config.reasoningRetention = { enabled: true };
+    const frames = applyReasoningRetention([{ type: "reasoning", summary: [{ type: "summary_text", text: "EARLIER-REASONING " + "r".repeat(120_000) }] }],
+      { archiveDir: "/nonexistent-archive-dir" }).retainedReasoning!;
+    const envelope = { type: "compaction", encrypted_content: encodeRetainedCompaction("Earlier summary.", frames.map(frame => frame.content[0]!.text)) };
+    const tail = [
+      { type: "message", role: "user", content: "Remember marker ALPHA-729." },
+      { type: "function_call", call_id: "c1", name: "exec_command", arguments: "{}" },
+      { type: "function_call_output", call_id: "c1", output: "LOG-HEAD " + "0123456789abcdef".repeat(2_500) },
+      { type: "message", role: "user", content: "Latest goal." },
+      { type: "compaction_trigger" },
+    ];
+    const run = (input: unknown[]) => shrinkCompactionInputForOverflow(input, 0.5, compactionShrinkSizing(config, "compaction-v2", input));
+    const fromEnvelope = run([envelope, ...tail]);
+    const fromExpanded = run([...(expandRetainedCompactionInput([envelope]) as unknown[]), ...tail]);
+    for (const result of [fromEnvelope, fromExpanded]) {
+      expect(result.droppedItems).toBe(0);
+      expect(result.trimmedOutputs).toBe(1);
+    }
+    expect(fromEnvelope.beforeChars).toBe(fromExpanded.beforeChars);
+    expect(fromEnvelope.input[0]).toBe(envelope);
+  });
+
+  test("a shrunk v2 retry keeps the reasoning of an earlier retained compaction", async () => {
+    const config = shrinkSettings(false);
+    config.reasoningRetention = { enabled: true };
+    const frames = applyReasoningRetention([{ type: "reasoning", summary: [{ type: "summary_text", text: "EARLIER-REASONING-77 keep this." }] }],
+      { archiveDir: "/nonexistent-archive-dir" }).retainedReasoning!;
+    const payload = bigBody();
+    (payload.input as unknown[]).unshift({ type: "compaction", encrypted_content: encodeRetainedCompaction("Earlier summary.", frames.map(frame => frame.content[0]!.text)) });
+    const json = await (await handleResponses(request(payload), config, { model: "", provider: "" })).json();
+    expect(json.status).toBe("completed");
+    expect(calls.map(call => call.model)).toEqual(["swe-2", "swe-2"]);
+    expect(sentText(1)).toContain("characters omitted by OpenCodeX");
+    expect(sentText(1)).toContain("Earlier summary.");
+    expect(sentText(0) + sentText(1)).not.toContain("EARLIER-REASONING-77");
+    expect(decodeRetainedCompaction(json.output[0].encrypted_content)?.reasoning.join("\n")).toContain("EARLIER-REASONING-77");
   });
 });

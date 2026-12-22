@@ -146,7 +146,11 @@ $CODEX_HOME/opencodex-catalog.json
 $CODEX_HOME/models_cache.json
 ```
 
-在 macOS 上，opencodex 在明確選擇、shim、PATH、既有安裝路徑和可執行的裸 `codex` 後備命令之後，依序檢查 `/Applications/ChatGPT.app` 和 `~/Applications/ChatGPT.app` 中的 Codex 應用程式內建 CLI，要求其 XML `Info.plist` 識別碼為 `com.openai.codex`，且不會用應用程式候選項自動取代仍可執行的已儲存選擇。 若完全找不到 Codex CLI，`ocx connect status` 就緒狀態背後的目錄探測也會嘗試這些內建位置，因此僅有應用程式內建 CLI 的 Child 會回報其支援的推理等級，而不是 `unverified`；執行時仍會套用下列檢查。
+在 macOS 上，opencodex 在明確選擇、shim、PATH、既有安裝路徑和可執行的裸 `codex` 後備命令之後，依序檢查 `/Applications/ChatGPT.app` 和 `~/Applications/ChatGPT.app` 中的 Codex 應用程式內建 CLI，要求其 XML `Info.plist` 識別碼為 `com.openai.codex`。
+
+如果先前自動選取的獨立 CLI 版本低於 0.177.0，OpenCodex 可以切換到通過驗證且版本為 0.177.0 以上的 `CodexCLI.app` 內建 CLI，以保留 GPT-6.3 Astra 的 Persistent 選項。手動指定的版本或有效的 `CODEX_CLI_PATH` 優先。執行 `ocx status` 檢查所選版本，並執行 `ocx sync` 更新目錄。
+
+若完全找不到 Codex CLI，`ocx connect status` 就緒狀態背後的目錄探測也會嘗試這些內建位置。執行時仍會套用下列檢查。
 
 執行檢查也會辨識任意位置的 `Codex.app` 和 `ChatGPT.app`，包括移動後的應用程式套件、明確的
 `CODEX_CLI_PATH` 或設定的執行階段命令，以及符號連結別名。名稱只觸發驗證，不代表可信。
@@ -340,13 +344,15 @@ ocx service install    # 常駐：登入時自動啟動，崩潰後自動重新�
 
 ## Codex 帳號預熱
 
-新增或重新驗證帳號時，通常會在儲存前傳送小型模型請求並等待 `response.completed`。預設使用 `gpt-5.6-luna`，HTTP 400 或 HTTP 404 時改用 `gpt-5.5` 重試。公開錯誤僅包含固定分類，不包含原始回應本文。
+新增或重新驗證帳號時，通常會在儲存前傳送小型模型請求並等待 `response.completed`。預設使用 `gpt-5.6-luna`，HTTP 400 或 HTTP 404 時依序改用 `gpt-5.5` 與 `gpt-6-luna` 重試。公開錯誤僅包含固定分類，不包含原始回應本文。
 
 若新 OAuth 憑證的已驗證用量查詢確認5小時、每週或每月額度耗盡，則不呼叫模型而直接儲存帳號，顯示**等待驗證**。重新啟動或更新權杖也不會使其可用。額度恢復後重新整理額度：只有完整的最新用量顯示有餘額，才會傳送小型驗證請求；請求完成後帳號才可用於路由。查詢或驗證失敗將保留等待狀態。一般狀態輪詢不會傳送該請求。首次註冊時用量未知仍需一般預熱驗證。
 
 `ocx account refresh openai` 和 `ocx account list openai --quota --refresh` 僅查詢用量。模型驗證會消耗配額，因此需要使用者的儀表板工作階段：配額恢復後，開啟 `ocx gui` 並點選 **Refresh quotas**。無介面主機也需要透過瀏覽器存取其儀表板；僅憑管理員權杖無法授權驗證。暫停的帳號可以完成驗證，但不會因此恢復或被選取。模型授權錯誤會持續顯示，直到驗證或重新登入成功。
 
-在 **Codex Set → Multi-auth** 中，開啟 **Codex Auth** 標題列中的 **Codex 額度** 開關，即可在 Week 下方顯示主帳號和各池帳號最近查詢到的點數。預設關閉，並儲存為 `showCodexCredits`。餘額按地區格式顯示；上游回報時會顯示無限額或超額使用上限警告。由於沒有點數總上限，長條表示可用狀態而非百分比。此開關僅控制顯示，新登入需等待其自身的查詢結果。
+在 **Codex → 多帳號認證** 中開啟 **顯示餘額**，即可查看已有憑證的主帳號和集區帳號的點數資訊。預設關閉，並儲存為 `showCodexCredits`。已達超額使用上限的警告會優先顯示，且只有在有餘額資訊時才會附上餘額。沒有警告時，若上游回報無限額度則顯示無限；否則顯示數字餘額（包括零），沒有餘額資訊時則顯示 **未提供**。此開關僅控制顯示。
+
+點選**重設**次數可開啟可用用量重設的唯讀清單。每列會顯示所提供的標題；沒有標題時會顯示通用標籤。如有提供到期時間，則以當地時間顯示。點選**查看重設確認**會開啟確認畫面。手動使用時，點選**使用 1 次重設**確認。啟用 `resetCreditAutoRedeem.enabled` 後，伺服器也可以在到期前自動使用主帳號中符合條件的重設。
 
 背景重新驗證是獨立功能，預設關閉。它需要 Token Guardian、`openai` 的 `proactive` 更新政策及 `tokenGuardian.codexWarmupEnabled`，並略過等待註冊驗證的帳號。
 
@@ -394,3 +400,7 @@ ocx restore back # 讓普通 Codex 再次指向仍在執行的 proxy
 ## 取消主帳號重新驗證
 
 取消主帳號的裝置代碼重新驗證時，如果 DELETE 請求暫時失敗、發生網路錯誤，或回應狀態未知或尚未結束，系統會保留目前的流程和取消失敗提示，以便重試取消。通常狀態輪詢會繼續，因此仍能偵測到登入完成。如果流程處於 `pending` 或 `committing` 狀態時，可重試的取消失敗與 GET 狀態查詢的非 2xx HTTP 回應同時發生，無論回應抵達順序如何，系統都會保留或還原伺服器最後提供的裝置代碼、驗證 URL 和階段，讓同一流程仍可重試取消。GET 的 HTTP 失敗仍會停止輪詢，但無須傳送第二次登入 POST 即可重試取消。終止狀態為 `failed` 的回應會釋放流程並顯示正規化的失敗原因，只有 `succeeded` 才表示登入成功。確認狀態為 `cancelled` 的回應會釋放流程，以便開始新的裝置代碼登入。明確回傳 HTTP 404 且代碼為 `unknown_flow` 的回應也會釋放已過期的流程 ID，以便開始新的裝置代碼登入，但不會顯示登入成功或已確認取消。先前流程中延遲抵達的 POST、GET 或 DELETE 回應不能改變新流程，也不能將新流程回報為登入成功。
+
+### 回應開始前的 HTTP 403
+
+ChatGPT Responses 傳回沒有可辨識驗證代碼的 HTTP 403 時，目前的請求仍會失敗，但空白或無法辨識的拒絕本身不會將帳戶標記為需要重新驗證。指定帳戶的請求仍使用所選帳戶。如果 ChatGPT 明確指出目前儲存的憑證已失效，OpenCodex 仍會要求重新登入。

@@ -1,4 +1,6 @@
 import { AsyncLocalStorage } from "node:async_hooks";
+import { currentTurnReplayState, turnReplayRefusal, type TurnReplayState } from "../../lib/turn-replay-gate";
+import { projectReplayRefusal, retainReplayRefusal, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
 
 /**
  * Combo admission, checked again at the physical send.
@@ -23,6 +25,13 @@ export class SendAdmissionRefusedError extends Error {
   constructor() {
     super("The Combo admission of this request was withdrawn before the send");
     this.name = "SendAdmissionRefusedError";
+  }
+}
+
+export class TurnReplaySealedError extends Error {
+  constructor() {
+    super("The turn was already dispatched and may not be sent again");
+    this.name = "TurnReplaySealedError";
   }
 }
 
@@ -76,14 +85,34 @@ export function assertSendAdmission(): void {
 }
 
 /**
+ * The physical boundary of the turn replay gate (src/lib/turn-replay-gate.ts): once the turn is
+ * sealed, no further dispatch of its content leaves. Every known replay site asks the gate before
+ * it gets here; this refuses any that does not, with the fixed no-retry refusal a known site would
+ * answer, set on the request's innermost slot so it becomes the request's answer whatever the
+ * dispatch made of the thrown error. A continuation step that starts fresh is not refused.
+ */
+export function assertTurnReplayAdmission(
+  state: TurnReplayState | undefined = currentTurnReplayState(),
+  innermost: SendAdmission | undefined = admissionScope.getStore(),
+): void {
+  if (turnReplayRefusal(state) === undefined) return;
+  if (!innermost) throw new TurnReplaySealedError();
+  innermost.refused ??= retainReplayRefusal(projectReplayRefusal(UPSTREAM_RESET_REPLAY_REFUSED_CODE, true));
+  throw new SendAdmissionRefusedError();
+}
+
+/**
  * Bind the current request's admission for work that socket callbacks start outside the request's
  * async context. `assert` checks a frame before it is written, and `run` keeps an HTTP fallback in
  * the request's admission, so its own physical send is checked.
  */
-export function captureSendAdmission(): { assert(): void; run<T>(work: () => T): T } {
+export function captureSendAdmission(): { assert(): void; run<T>(work: () => T): T; readonly turn: TurnReplayState | undefined } {
   const captured = admissionScope.getStore();
+  // The turn is bound with the admission: a successor or cache-miss frame is a send of the turn.
+  const turn = currentTurnReplayState();
   return {
-    assert: () => assertAdmitted(captured),
+    assert: () => { assertAdmitted(captured); assertTurnReplayAdmission(turn, captured); },
     run: work => captured ? admissionScope.run(captured, work) : work(),
+    turn,
   };
 }

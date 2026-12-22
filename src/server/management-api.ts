@@ -257,11 +257,32 @@ async function handleTelemetryRoutesOnDemand(ctx: ManagementContext): Promise<Re
   return handleTelemetryRoutes(ctx);
 }
 
+/** Lazy: Antigravity CLI named-account listing, selection, login launch and removal. */
+async function handleAgyAccountRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/antigravity-acp/accounts", false)) return null;
+  const { handleAgyAccountRoutes } = await import("./management/agy-account-routes");
+  return handleAgyAccountRoutes(ctx);
+}
+
 /** Lazy: the Connections projections read Codex and Claude state no other request needs. */
 async function handleConnectionStatusRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
   if (!pathInManagementNamespace(ctx.url.pathname, "/api/connections", false)) return null;
   const { handleConnectionStatusRoutes } = await import("./management/connection-status-routes");
   return handleConnectionStatusRoutes(ctx);
+}
+
+/** Lazy: opt-in Session Inspector routes stay off unrelated management requests. */
+async function handleSessionInspectorRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/session-inspector")) return null;
+  const { handleSessionInspectorRoutes } = await import("./management/session-inspector-routes");
+  return handleSessionInspectorRoutes(ctx);
+}
+
+/** Lazy: SSH reverse-tunnel management for host-less remote Claude 1P targets. */
+async function handleClaudeRemoteRoutesOnDemand(ctx: ManagementContext): Promise<Response | null> {
+  if (!pathInManagementNamespace(ctx.url.pathname, "/api/claude-remote")) return null;
+  const { handleClaudeRemoteRoutes } = await import("./management/claude-remote-routes");
+  return handleClaudeRemoteRoutes(ctx);
 }
 
 export async function handleManagementAPI(
@@ -384,6 +405,7 @@ export async function handleManagementAPI(
   let routed: Response | null | undefined;
   try {
     routed = await handleClaudeInterceptRoutes(ctx)
+    ??     (await handleClaudeRemoteRoutesOnDemand(ctx))
     ??     handleSessionRoutes(ctx)
     ??     (await handleLinkRoutesOnDemand(ctx))
     ??     (await handleRemoteWorkspaceRoutesOnDemand(ctx))
@@ -391,6 +413,7 @@ export async function handleManagementAPI(
     ??     (await handleNativeReasoningRetentionRoutes(ctx))
     ??     (await handleStorageLogGuardRoutes(ctx))
     ??     (await handleLogsUsageRoutes(ctx))
+    ??     (await handleSessionInspectorRoutesOnDemand(ctx))
     ??     (await handleRequestHistoryRoutes(ctx))
     ??     (await handleQuotaResetRoutesOnDemand(ctx))
     ??     (await handleLowQuotaRoutesOnDemand(ctx))
@@ -406,6 +429,7 @@ export async function handleManagementAPI(
     ??     handleMetricsRoutes(ctx)
     ??     (await handleRoutingAnalyticsRoutes(ctx))
     ??     (await handleRoutingProfileRoutesOnDemand(ctx))
+    ??     (await handleAgyAccountRoutesOnDemand(ctx))
     ??     (await handleProviderRoutes(ctx))
     ??     (await handleModelRoutes(ctx))
     ??     (await handleIntegrationRoutes(ctx))
@@ -593,8 +617,7 @@ export async function handleManagementAPI(
     const { ConfigMutationLockError } = await import("../config");
     const { CodexCredentialRefreshLockTimeoutError } = await import("../codex/account-store");
     try {
-      // Remembered sessions retain admin-token consent authority for account refresh.
-      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, ctx.guiSessionIssuance === "remembered-admin" ? "admin-token" : principal);
+      return await handleCodexAuthAPI(req, url, config, convergeCodexCatalog, principal, ctx.guiSessionIssuance);
     } catch (error) {
       // Credential writers remap ConfigMutationLockError to CodexCredentialRefreshLockTimeoutError;
       // treat both as the same retryable busy response.

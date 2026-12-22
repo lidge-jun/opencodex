@@ -6,7 +6,7 @@ import { MAIN_CODEX_ACCOUNT_ID as MAIN } from "../../src/codex/account-id";
 import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaIdentity } from "../../src/codex/main-account-cache";
 import {
-  applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, getAccountQuota, getMainPolicyQuota,
+  applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, getAccountQuota, getMainPolicyQuota, hasCurrentMainShortWindowAbsence,
   parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
 } from "../../src/codex/quota";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -31,7 +31,7 @@ beforeEach(() => {
       shortWindowSeconds: 18_000, weeklyPercent: 0, updatedAt: current },
   },
     mainPolicyQuota: { identityKey: writer.identityKey, quota: {
-      shortPercent: 100, shortObservedAt: old, shortResetAt: old / 1000 + 18_000,
+      shortPercent: 100, shortObservedAt: old, shortResetAt: current / 1000 + 3_600,
       shortWindowSeconds: 18_000, weeklyPercent: 0, updatedAt: old,
     } },
   }));
@@ -67,8 +67,12 @@ describe("authoritative main 5h window retirement (#6244)", () => {
         for (const field of ["shortPercent", "shortObservedAt", "shortResetAt", "shortWindowSeconds"] as const) {
           expect(quota?.[field]).toBeUndefined();
         }
-        expect(quota).not.toHaveProperty("shortWindowAbsent");
       }
+      // The display snapshot may carry the parsed flag, but this direct test publication
+      // did not provide WHAM provenance and therefore cannot establish an exemption.
+      expect(getAccountQuota(MAIN)?.shortWindowAbsent).toBe(true);
+      expect(getMainPolicyQuota()).not.toHaveProperty("shortWindowAbsent");
+      expect(hasCurrentMainShortWindowAbsence()).toBe(false);
       expect(getMainAccountHardLockStatus({}).state).toBe(percent < 98 ? "ready" : "blocked");
     });
   }
@@ -148,13 +152,13 @@ describe("authoritative main 5h window retirement (#6244)", () => {
     expect(getMainAccountHardLockStatus({}).state).toBe("blocked");
   });
 
-  test("weekly headers and elapsed reset clocks retain the old short block", () => {
+  test("weekly headers retain old evidence while an elapsed reset requests a recheck", () => {
     const before = getMainPolicyQuota()!;
     applyAccountQuotaFromUpstreamHeaders(MAIN, new Headers({
       "x-codex-secondary-used-percent": "0", "x-codex-secondary-window-minutes": "10080",
     }), undefined, captureMainQuotaWriter(account));
     expect(getMainPolicyQuota()?.shortObservedAt).toBe(before.shortObservedAt);
-    expect(getMainAccountHardLockStatus({}, Date.now() + 30 * 24 * 60 * 60_000).state).toBe("blocked");
+    expect(getMainAccountHardLockStatus({}, Date.now() + 30 * 24 * 60 * 60_000)).toMatchObject({ state: "unknown", recheck: true, windows: [{ kind: "short", state: "reset-passed", percent: 100 }, { kind: "long", state: "ready", percent: 0 }] });
   });
 
   test.each([false, true])("a stale identity writer cannot publish authoritative absence (tertiary null=%j)", tertiaryNull => {
@@ -170,6 +174,35 @@ describe("authoritative main 5h window retirement (#6244)", () => {
     expect(getMainPolicyQuota()?.shortPercent).toBe(100);
     expect(getMainPolicyQuota()).toEqual(policyBefore);
     expect(getAccountQuota(MAIN)).toEqual(rotationBefore);
+    expect(getMainAccountHardLockStatus({}).state).toBe("blocked");
+  });
+
+  test.each(["business", "enterprise"])("%s spend control retires carried short usage", planType => {
+    setAccountQuotaFromParsed(MAIN, { shortPercent: 99, shortWindowSeconds: 18_000 }, undefined, captureMainQuotaWriter(account));
+    publish({ plan_type: planType, spend_control: { reached: false, individual_limit: {
+      source: "group_based_spend_controls", used_percent: 20, reset_at: Date.now() / 1000 + 3600,
+    } } });
+    expect(getMainPolicyQuota()?.shortPercent).toBeUndefined();
+    expect(getMainAccountHardLockStatus({}).state).toBe("ready");
+  });
+
+  test.each([{ source: "other", used_percent: 20 }, { source: "group_based_spend_controls" }])(
+    "unusable business spend control preserves short usage: %j", individual_limit => {
+      publish({ plan_type: "business", spend_control: { reached: false, individual_limit } });
+      expect(getMainPolicyQuota()?.shortPercent).toBe(100);
+      expect(getMainAccountHardLockStatus({}).state).toBe("blocked");
+    });
+
+  test("stale writer cannot retire business short usage", () => {
+    const writer = captureMainQuotaWriter(account)!;
+    const before = getMainPolicyQuota();
+    clearMainAccountInfoCache();
+    observeMainQuotaIdentity(account);
+    const data = { plan_type: "business", spend_control: { reached: false, individual_limit: {
+      source: "group_based_spend_controls", used_percent: 20, reset_at: Date.now() / 1000 + 3600,
+    } } };
+    setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writer, parseMainPolicyUsageQuota(data));
+    expect(getMainPolicyQuota()).toEqual(before);
     expect(getMainAccountHardLockStatus({}).state).toBe("blocked");
   });
 

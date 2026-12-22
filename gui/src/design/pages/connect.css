@@ -98,6 +98,7 @@
 .connect-catalog-head > .connect-disable-all:hover:not(:disabled) { color: var(--ocx-danger); background: var(--ocx-danger-soft); }
 .connect-help-panel { margin: 0 0 12px; max-width: 72ch; }
 .integrations-overview > h3 { margin: 40px 0 12px; }
+.integrations-overview > .gateway-clients-overview { margin-top: 40px; }
 
 /* ---- overview: the API keys row, one quiet line -------------------------------- */
 .integrations-overview .integration-api-keys-row {

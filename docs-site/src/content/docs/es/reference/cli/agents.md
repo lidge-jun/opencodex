@@ -101,7 +101,7 @@ ocx effort set --subagent -
 
 Status conserva los valores de límite de entorno de ejecución/almacenados existentes e informa de los valores no admitidos en `warnings` (una matriz vacía cuando no se admite ninguna). Las mismas advertencias aparecen en la salida humana y nombran el campo que se ignora con un comando de corrección. El estado nunca repara o reescribe esos valores. Un campo de subagente ignorado no elimina un límite principal válido. `ocx effort clear` limpia ambos límites mientras retiene la configuración de esfuerzo de inyección separada. Véase [Superficies de los subagentes](/es/guides/sub-agent-surface/) para las superficies de solicitud donde se aplican los límites.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Administre el indicador de características Codex `multi_agent_v2` y el modo de superficie multiagente. Estos funcionan localmente por defecto. `--live` utiliza el proxy de ejecución seleccionado sin respaldo local; ambos objetivos admiten `--json`. Vuelva a leer el estado en el mismo objetivo después de un cambio y distinga la configuración almacenada del comportamiento de la nueva sesión.
 
@@ -110,10 +110,12 @@ Administre el indicador de características Codex `multi_agent_v2` y el modo de 
 | `status` (por defecto) | Reportar el indicador v2 actual, el modo multiagente y la concurrencia de subprocesos. |
 | `on` | Habilite la función global `multi_agent_v2`; los cambios locales vuelven a sincronizar el catálogo. Rechazado mientras el pin híbrido v2 está activo porque la anulación global lo derrotaría. |
 | `off` | Desactive la función `multi_agent_v2` y vuelva a sincronizar el catálogo. |
-| `mode v1` | Forzar a todos los modelos a v1, deshabilitar v2 nativo y preservar el límite de subproceso activo. |
-| `mode default` | Respete los pines de superficie del modelo aguas arriba. |
-| `mode v2` | Forzar los modelos a v2 y preservar el límite de rosca activa. Con `keep-native-v1` desactivado, habilite la v2 nativa global; con ella, deshabilite la anulación global y use pines de catálogo. |
-| `mode v2-plaintext` | Asigna V2 mediante el catálogo con la anulación global desactivada y activa la entrega experimental de tareas en texto sin cifrar. Requiere `--acknowledge-plaintext-agent-messages`. |
+| `mode v1` | Forzar a v1 todos los modelos sin una entrada propia de `model-mode`, deshabilitar v2 nativo y preservar el límite de subproceso activo. |
+| `mode default` | Respete los pines de superficie del modelo aguas arriba en los modelos sin una entrada propia de `model-mode`. |
+| `mode v2` | Forzar a v2 los modelos sin una entrada propia de `model-mode` y preservar el límite de rosca activa. Con `keep-native-v1` desactivado, habilite la v2 nativa global; con ella, deshabilite la anulación global y use pines de catálogo. |
+| `mode v2-plaintext` | Asigna V2 mediante el catálogo a los modelos sin una entrada propia de `model-mode`, con la anulación global desactivada, y activa la entrega experimental de tareas en texto sin cifrar. Requiere `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> v1\|v2\|v2-plaintext` | Asigne a un modelo del catálogo su propia superficie; los demás modelos siguen `mode`. `v1` también desactiva la anulación global de V2 (se rechaza bajo `mode default` mientras esa anulación esté activa). `v2-plaintext` requiere `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> default` | Elimine la entrada del modelo para que vuelva a seguir `mode`. |
 | `keep-native-v1 on\|off` | Bajo `mode v2`, mantenga los modelos nativos ChatGPT en v1 y los modelos enrutados en v2. Habilitarlo desactiva la anulación global de V2 antes de la sincronización del catálogo. |
 | `threads <n>` | Establezca el límite de hilo v1/v2 activo en un número entero de al menos 1. |
 | `mode-hint <text>` | Establezca la sugerencia de delegación proactiva (modo Ultra) para cada modelo y esfuerzo. |
@@ -125,13 +127,15 @@ ocx v2 mode v1
 ocx v2 mode default
 ocx v2 on
 ocx v2 threads 16
+ocx v2 model-mode opencode-go/deepseek-v4.1-flash v2
+ocx v2 model-mode opencode-go/deepseek-v4.1-flash default
 ocx v2 mode-hint "Proactive multi-agent delegation is active."
 ocx v2 mode-hint --clear
 ```
 
 El subcomando `mode` escribe `multiAgentMode` a la configuración opencodex y vuelve a sincronizar el catálogo Codex. Las transiciones de modo y bandera mueven el límite de subproceso numérico actual entre las teclas v1/v2 Codex válidas; una transición fallida restaura el `config.toml` original. Los cambios se aplican a las nuevas Codex sesiones, mientras que las sesiones en ejecución mantienen su superficie fija.
 
-Codex resuelve una anulación global habilitada de `multi_agent_v2` antes del pin de catálogo del modelo seleccionado. Por lo tanto, el contrato híbrido `keep-native-v1` mantiene esa anulación global apagada; de lo contrario, una fila nativa estampada `v1` aún comenzaría en V2 y produciría tareas secundarias cifradas en el backend.
+Codex resuelve una anulación global habilitada de `multi_agent_v2` antes del pin de catálogo del modelo seleccionado. Por lo tanto, el contrato híbrido `keep-native-v1` mantiene esa anulación global apagada; de lo contrario, una fila nativa estampada `v1` aún comenzaría en V2 y produciría tareas secundarias cifradas en el backend. Una entrada `model-mode` con valor `v1` es el mismo tipo de pin y sigue la misma regla: `on` se rechaza mientras exista una y `status` muestra todas las entradas. Los identificadores de modelo son los del catálogo y coinciden exactamente o, para un identificador enrutado, en su forma original o codificada; un identificador que no coincide con ningún modelo del catálogo se guarda y se notifica, porque no cambia nada hasta que ese modelo aparezca.
 
 `mode-hint` escribe `features.multi_agent_v2.multi_agent_mode_hint_text` en el `$CODEX_HOME/config.toml` de Codex incluso cuando `multi_agent_v2` está actualmente deshabilitado. El comando solo persiste la anulación; no habilita ni deshabilita la función, por lo que la sugerencia tiene efecto cuando una superficie coincidente Codex está activa. La sugerencia anula la política multiagente derivada de esfuerzo de codex-rs, por lo que cualquier modelo y cualquier esfuerzo de razonamiento recibe el mensaje de delegación proactiva. **no** cambia el esfuerzo de razonamiento en sí. Se rechaza un argumento faltante o un valor de solo espacio en blanco; solo `--clear` elimina la sugerencia. El modo Ultra **on** del panel de Subagents tiene una puerta más estricta: requiere la función nativa habilitada con una superficie v2 explícita (`ocx v2 mode v2`) o `v2-plaintext`, que usa asignaciones del catálogo con la anulación global desactivada; `ocx v2 on` por sí solo no satisface esa puerta del tablero.
 
@@ -173,7 +177,7 @@ ocx route combo set reliable --targets ark/model-a:2,openai/gpt-5.5
 
 `set` acepta `--strategy`, `--sticky`, `--effort`, `--alias`, `--rename-from`, `--native-alias` y `--display-name <label|->` (`-` borra la etiqueta). Un alias nativo captura solo un identificador de modelo OpenAI no calificado actualmente soportado. Bare `gpt-5.6-*` alias nativos utilizan Codex Pool / Direct credenciales. Las rutas con calificación de cuenta OpenAI siguen siendo distintas, mientras que las rutas con calificación de proveedor como `openai-apikey/gpt-5.6-*` usan su clave configurada API y nunca caen a través del alias nativo. Lea el contrato de seguridad y visibilidad en la guía antes de habilitar el par de compatibilidad. El método de decisión se elige mediante dos opciones mutuamente excluyentes únicamente cuando la estrategia efectiva es JEV: al indicar `--strategy jev` o al omitir `--strategy` en un combo JEV existente. `--decision-provider <provider|->` nombra una fila `jev-decision` configurada (por ejemplo, una Ollama `tev1` autoalojada) como un servidor compatible con System One. `--decision-model <route|->` nombra una ruta opencodex ordinaria (por ejemplo `ollama/qwen3:4b`) que responde a la misma opción que JSON; no puede ser este combo o cualquier combo JEV. Un combo JEV nuevo usa TypeSafe si se omiten ambas opciones; uno existente conserva su método de decisión hasta cambiarlo mediante una de ellas. `--decision-timeout <ms|->` establece el plazo de decisión (1000-120000, por defecto 4000); `-` elimina cualquiera de los tres.
 
-`ocx combo set <id> --decision-quota-signals on|off|-` controla la evidencia consultiva por combo. `--decision-quota-tiers '{"limited":80}'` configura umbrales parciales; `-` los borra. Ambas opciones son exclusivas de JEV. Si se omiten, se conservan al sustituir destinos con `--targets-file` o `--targets` y al renombrar. Si no se indica `--strategy`, un combo existente conserva su estrategia: JEV mantiene su método, cuotas y fijación de sesión; un combo nuevo usa failover por defecto. Si una política JEV conservada rechaza los destinos nuevos, el comando identifica esa política y no guarda nada. Desactivar las señales conserva los umbrales; salir de JEV elimina ambos ajustes. Esto aporta datos de cuota al backend elegido, sin añadir consultas a proveedores, selección de cuentas ni exclusiones obligatorias. Véase [valores predeterminados, vigencia y privacidad](/es/guides/combos/#advisory-quota-signals-for-jev).
+`ocx combo set <id> --decision-quota-signals on|off|-` controla la evidencia consultiva por combo. `--decision-quota-tiers '{"limited":80}'` configura umbrales parciales; `-` los borra. `--decision-trust-model-profiles on|off|-` controla si las notas `modelProfile` de los destinos llenan las entradas confiables `instructions.model_profiles` en TypeSafe y System One cuando no existe un perfil incorporado; los perfiles incorporados siguen siendo autoritativos y `-` borra el interruptor. Cuando está activado, Decisions usa el perfil resuelto en las descripciones de opciones y el backend de modelo lo añade a las descripciones de opciones. Las tres opciones son exclusivas de JEV. Si se omiten, se conservan al sustituir destinos con `--targets-file` o `--targets` y al renombrar. Si no se indica `--strategy`, un combo existente conserva su estrategia: JEV mantiene su método, cuotas, confianza en perfiles de modelo y fijación de sesión; un combo nuevo usa failover por defecto. Si una política JEV conservada rechaza los destinos nuevos, el comando identifica esa política y no guarda nada. Desactivar las señales conserva los umbrales; salir de JEV elimina ambos ajustes. Esto aporta datos de cuota al backend elegido, sin añadir consultas a proveedores, selección de cuentas ni exclusiones obligatorias. Véase [valores predeterminados, vigencia y privacidad](/es/guides/combos/#advisory-quota-signals-for-jev) y [perfiles de modelo del operador y niveles de costo](/es/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
 
 `ocx combo set <id> --session-pin <duration|->`, exclusivo de JEV, mantiene la sesión en el destino que JEV eligió mientras siga activa, permitiendo reutilizar la caché del proveedor. La duración es un plazo de inactividad: `90s`, `20m`, `1h` o milisegundos, entre un minuto y 24 horas. `-` lo desactiva. Véase [Fijación de sesión para JEV](/es/guides/combos/#session-pin-for-jev).
 
@@ -191,10 +195,10 @@ ocx combo show reliable --json
 Un documento `--targets-file` es una matriz ordenada no vacía, por ejemplo, esta forma con valores de proveedor/modelo reemplazados por candidatos configurados reales:
 
 ```json
-[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","lastResort":false}]
+[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","costTier":"low","lastResort":false}]
 ```
 
-Los campos opcionales son `weight`, `reasoningEfforts`, `modelProfile` y `lastResort`. `reasoningEfforts` acepta una lista no vacía, sin duplicados, de `low`, `medium`, `high`, `xhigh`, `max` o `ultra`. Omitir el campo lo deja sin configurar; una lista vacía se rechaza. Los valores especiales de modelos personalizados, como `none` y `minimal`, no se admiten aquí. Los archivos y la entrada canalizada mediante `-` tienen un límite de 4 MiB y un plazo de lectura de 30 segundos; el cuerpo serializado de administración también debe caber en 4 MiB. Los campos desconocidos se rechazan antes de guardar.
+Los campos opcionales son `weight`, `reasoningEfforts`, `modelProfile`, `costTier` y `lastResort`. `costTier` es `low`, `medium`, `high` o `null` para borrar un nivel guardado. `reasoningEfforts` acepta una lista no vacía, sin duplicados, de `low`, `medium`, `high`, `xhigh`, `max` o `ultra`. Omitir el campo lo deja sin configurar; una lista vacía se rechaza. Los valores especiales de modelos personalizados, como `none` y `minimal`, no se admiten aquí. Los archivos y la entrada canalizada mediante `-` tienen un límite de 4 MiB y un plazo de lectura de 30 segundos; el cuerpo serializado de administración también debe caber en 4 MiB. Los campos desconocidos se rechazan antes de guardar.
 
 ```bash
 ocx combo set reliable --targets-file targets.json --image-input auto --reasoning-effort-mode strict --json
@@ -339,11 +343,14 @@ ocx usage compare --range 7d --provider xai
 
 ```bash
 ocx logs history --provider xai --status 200 --limit 50 --json
+ocx logs history --conversation 'codex://threads/<thread-id>' --json
 ocx logs history --cursor '<nextCursor>' --json
 ocx logs get <request-id> --json
 ```
 
 `ocx observe logs history` y `ocx observe logs get` son las formas familiares equivalentes. Estos leen el índice de historial de solicitudes derivado, no el reciente anillo `ocx logs`. `--limit` es 1-100 (por defecto 50). `--from` y `--to` aceptan milisegundos de época o fechas ISO completas con una zona horaria y son inclusivos. `--json` devuelve `{entries,hasMore,nextCursor,index}`. `--jsonl` emite filas solamente; cuando existen más páginas, `nextCursor=…` se imprime en stderr para que un llamante pueda reanudar sin mezclar el token en el flujo de filas. Los partidos vacíos tienen éxito. `get` devuelve una fila canónica por ID de solicitud; `ocx logs explain` sigue siendo la vista de decisión de ruta para ese mismo ID.
+
+El filtro acepta el identificador de la conversación, su hash almacenado o un enlace de chat de Codex. Una conversación principal puede incluir solicitudes de sus subagentes. Añade un filtro de modelo o de tiempo para acotar los resultados.
 
 <a id="filter-a-bounded-log-snapshot"></a>
 
@@ -370,6 +377,8 @@ ocx usage --range 7d --search 'model-a' --json
 `--search` coincide con una subcadena recortada que no distingue entre mayúsculas y minúsculas en el modelo, proveedor o modelo resuelto después de leer el informe. Ordena las filas del modelo descendiendo tokens totales con empates estables y mantiene hasta 100 por defecto. JSON agrega `modelView:{query,matchedModelCount,returnedModelCount,limit:100,truncated}`; la salida humana etiqueta la vista y muestra las filas de modelos seleccionadas. Los totales de los informes, las filas proveedor/día/cuenta, los filtros exactos y los metadatos incompletos/ventana permanecen sin cambios. Ninguna coincidencia de modelo no significa que no se utilice el informe.
 
 Una consulta en blanco explícita (`--search=`) selecciona la vista top-100; la omisión de la búsqueda conserva el resultado existente. Exacto `--provider` / `--model` todavía alcance el informe subyacente. La búsqueda no amplía el auto alcance de la clave seleccionada o del cliente conectado y nunca se envía como un nuevo parámetro de consulta de Hub API.
+
+Los clientes de OpenViking pueden enviar el encabezado HTTP `originator` con el valor `openviking-vlm`, `openviking-planner` o `vikingbot`. El arreglo `apps` de `ocx usage --json` muestra el uso de cada etiqueta.
 
 `ocx usage --top 25` (también `ocx observe usage --top 25`) establece el límite de la tabla del modelo humano a un número entero de 1 a 1000. El valor predeterminado es 10, o 100 con `--search`; el límite se aplica después del filtrado de búsqueda. Solo cambia la visualización local: los totales de los informes, las filas de proveedores/cuentas y los parámetros API permanecen sin cambios. Con `--json`, se ignora un `--top` válido; JSON conserva su informe completo existente o vista de búsqueda de 100 filas. Límites no válidos devuelven el código de salida 2 antes de buscar.
 

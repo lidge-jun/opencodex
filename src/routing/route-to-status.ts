@@ -1,4 +1,12 @@
 import { ROUTE_CLIENT_IDS, routeClientIntentDigest, routeIntentDigest, type HomeRouteIntentDocument, type RouteClientId, type RouteClientOutcome } from "../link/route-intent";
+import { compareStrictSemver, parseStrictSemver } from "../lib/strict-semver";
+
+/** Route intent was re-landed in 2.100.3; an unknown version proves nothing. */
+export function routeIntentUpgradeReason(version: string | null | undefined): string | undefined {
+  const parsed = parseStrictSemver(version);
+  if (!parsed || compareStrictSemver(parsed, parseStrictSemver("2.100.3")!) >= 0) return undefined;
+  return `Child ocx ${version} predates route intent; upgrade the Child to 2.100.3 or newer`;
+}
 
 export interface RouteToClientStatus {
   client: RouteClientId;

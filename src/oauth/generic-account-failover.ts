@@ -26,6 +26,7 @@ import {
   exhaustedCooldownMs,
   hasHeadroomEvidence,
   isAccountQuotaExhausted,
+  isAccountSpentForRotation,
   rankAccountsByHeadroom,
   rankAccountsByResetFirst,
   classifyModelFamilyForQuota,
@@ -282,9 +283,13 @@ function accountListsModel(providerName: string, accountId: string, model: strin
  * never returned, so a field of only such accounts answers EMPTY rather than falling back to them.
  * Callers treat empty as "no account to move to", and the transport refuses the request through
  * {@link routeAntigravityModel}. Kiro listings remain a preference only.
+ *
+ * `admittedId` names an account whose own lease the request being judged already holds. That
+ * lease is discounted from the account's load, so a cap of N does not make the account that was
+ * just admitted look full to the very request holding the slot.
  */
 export function preferKiroModelSupport(
-  providerName: string, ids: string[], model?: string | null, config?: OcxConfig,
+  providerName: string, ids: string[], model?: string | null, config?: OcxConfig, admittedId?: string,
 ): string[] {
   if (!model) return ids;
   if (providerName === "google-antigravity") {
@@ -296,7 +301,7 @@ export function preferKiroModelSupport(
   if (providerName !== "kiro") return ids;
   const cap = config?.providers?.kiro?.oauthAccountFailover?.maxConcurrentPerAccount;
   const withRoom = typeof cap === "number" && Number.isInteger(cap) && cap >= 1 && cap <= 100
-    ? ids.filter(id => accountInFlight("kiro", id) < cap) : ids;
+    ? ids.filter(id => accountInFlight("kiro", id) - (id === admittedId ? 1 : 0) < cap) : ids;
   const positive = withRoom.filter(id => kiroAccountSupportsModel(id, model) === true);
   return positive.length ? positive : ids;
 }
@@ -450,8 +455,19 @@ export function hasEligibleGenericOAuthFailoverTarget(
   // Same model filter rotation applies, so an Antigravity sibling whose roster omits the
   // model is not advertised as a target rotation would then refuse to pick.
   const siblings = eligibleIdsIn(set, providerName, now, family).filter(id => id !== failedAccountId);
-  return (providerName === "google-antigravity"
-    ? preferKiroModelSupport(providerName, siblings, requestedModelId) : siblings).length > 0;
+  return withoutSpentAccounts(providerName, providerName === "google-antigravity"
+    ? preferKiroModelSupport(providerName, siblings, requestedModelId) : siblings, requestedModelId, now).length > 0;
+}
+
+/**
+ * Siblings that a measured, still-current spent quota does not rule out (#9304).
+ *
+ * Rotation after a refusal must not trade one 429 for another: an account already shown at
+ * 100% until a future reset cannot serve the retry, so returning the limit is the honest answer.
+ */
+function withoutSpentAccounts(providerName: string, ids: readonly string[], requestedModelId: string | null | undefined, now: number): string[] {
+  const rows = new Map((getAccountSet(providerName)?.accounts ?? []).map(account => [account.id, account]));
+  return ids.filter(id => !isAccountSpentForRotation(providerName, id, requestedModelId, rows.get(id), now));
 }
 
 /** Select a live Antigravity sibling using activation captured before the refused send. */
@@ -621,7 +637,10 @@ function pickFillFirstGenericAccount(
     return null;
   }
   const start = activeId ? stableAll.indexOf(activeId) : -1;
-  const ring = start >= 0 ? [...stableAll.slice(start + 1), ...stableAll.slice(0, start)] : stableAll;
+  const walk = start >= 0 ? [...stableAll.slice(start + 1), ...stableAll.slice(0, start)] : stableAll;
+  // A spent sibling is the last resort, never the next stop on the ring (#9304).
+  const live = new Set(withoutSpentAccounts(providerName, walk, requestedModelId, now));
+  const ring = [...walk.filter(id => live.has(id)), ...walk.filter(id => !live.has(id))];
   if (preferBelowThreshold) {
     const below = ring.find(id => id !== activeId && eligible.has(id)
       && !isOverAutoSwitchThreshold(providerName, id, threshold, requestedModelId, accountRows?.get(id)));
@@ -656,12 +675,8 @@ export function noteGenericPoolSelection(
   const family = classifyModelFamilyForQuota(providerName, requestedModelId);
   const poolKey = genericPoolKey(providerName, family);
   const limit = genericStickyLimit(config, providerName);
-  const eligible = preferKiroModelSupport(
-    providerName,
-    eligibleFailoverAccounts(providerName, Date.now(), family),
-    requestedModelId,
-    config,
-  );
+  // The Kiro lease for `accountId` is already held here; judge room as the proposal saw it.
+  const eligible = roundRobinCandidates(config, providerName, family, requestedModelId, Date.now(), accountId);
   const picked = pickRoundRobinAccount(poolKey, eligible, limit);
   // The resolver may have admitted a different account than the ring proposed: a removal, a
   // reauth verdict or a manual selection can land during credential resolution. Realign the
@@ -670,6 +685,19 @@ export function noteGenericPoolSelection(
   notePoolRotationSuccess(poolKey, accountId, limit);
 }
 
+/**
+ * The one candidate list round-robin both proposes from and commits against. The ring cursor is
+ * positional, so a peek and a pick over different lists would land on different accounts.
+ */
+function roundRobinCandidates(
+  config: OcxConfig, providerName: string, family: QuotaModelFamily | undefined,
+  requestedModelId: string | null | undefined, now: number, admittedId?: string,
+): string[] {
+  const modelReady = preferKiroModelSupport(providerName,
+    eligibleFailoverAccounts(providerName, now, family), requestedModelId, config, admittedId);
+  const live = withoutSpentAccounts(providerName, modelReady, requestedModelId, now);
+  return live.length ? live : modelReady;
+}
 
 /**
  * Cool the account that actually 429'd and name the next eligible one, or null.
@@ -752,6 +780,8 @@ export function rotateGenericOAuthAccountOnRefusal(
     if (withRoom.length > 0) candidates = withRoom;
   }
   candidates = preferKiroModelSupport(providerName, candidates, requestedModelId, config);
+  candidates = withoutSpentAccounts(providerName, candidates, requestedModelId, now);
+  if (candidates.length === 0) return null;
   // The 429 path branches too. Leaving it on the quota ranking would make a configured
   // strategy inert in practice the moment anything actually failed, which is the case the
   // operator chose the strategy for.
@@ -895,8 +925,7 @@ export function preferredInitialAccount(
   }
   if (strategy === "round-robin") {
     const family = classifyModelFamilyForQuota(providerName, requestedModelId);
-    const eligibleNow = preferKiroModelSupport(providerName,
-      eligibleFailoverAccounts(providerName, now, family), requestedModelId, config);
+    const eligibleNow = roundRobinCandidates(config, providerName, family, requestedModelId, now);
     if (eligibleNow.length === 0) return null;
     // PEEK, not pick: this proposal is discardable, and advancing the ring for an account the
     // resolver then rejects would skip a turn for nothing. noteGenericPoolSelection commits.

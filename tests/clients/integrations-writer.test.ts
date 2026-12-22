@@ -530,7 +530,7 @@ describe("apply", () => {
       expect(readIntegrationState(request)).toMatchObject({ state: "current" });
     });
 
-    test("an authenticated bind keeps the admission header and a loopback bind keeps the reference", () => {
+    test("an authenticated bind keeps the admission header and a default loopback bind gets the placeholder (#9293)", () => {
       const authenticatedPath = installOpencode();
       const authenticated = input({ clientId: "opencode", config: { ...CONFIG, hostname: "100.64.0.10" } as OcxConfig });
       expect(applyIntegration(authenticated).ok).toBe(true);
@@ -542,12 +542,16 @@ describe("apply", () => {
       expect(remote.providers.opencodex.headers).toEqual({ "x-opencodex-api-key": "{env:OPENCODEX_OPENCODE_API_KEY}" });
       expect(disableIntegration(authenticated).ok).toBe(true);
 
-      // Without the listener, a loopback base URL does not prove a keyless destination.
+      // A default loopback bind does not require admission (`shouldInjectApiAuthHeader` is false), so
+      // OpenCode gets the non-secret placeholder instead of an unset reference it refuses (#9293).
       expect(applyIntegration(input({ clientId: "opencode" })).ok).toBe(true);
       const loopback = read(authenticatedPath);
-      expect(loopback.provider.opencodex.options.apiKey).toBe("{env:OPENCODEX_OPENCODE_API_KEY}");
-      expect(loopback.providers.opencodex.settings.apiKey).toBe("{env:OPENCODEX_OPENCODE_API_KEY}");
-      expect(exportContextOf({ models: MODELS, config: CONFIG, port: 10100 }).keylessInference).toBeUndefined();
+      expect(loopback.provider.opencodex.options.apiKey).toBe("opencodex-loopback");
+      expect(loopback.providers.opencodex.settings.apiKey).toBe("opencodex-loopback");
+      expect(loopback.provider.opencodex.options.headers).toBeUndefined();
+      expect(loopback.providers.opencodex.headers).toBeUndefined();
+      expect(exportContextOf({ models: MODELS, config: CONFIG, port: 10100 }).keylessInference).toBe(true);
+      expect(exportContextOf({ models: MODELS, config: { ...CONFIG, hostname: "100.64.0.10" } as OcxConfig, port: 10100 }).keylessInference).toBeUndefined();
     });
   });
 
@@ -1044,6 +1048,16 @@ describe("Kimi source preservation (#9152)", () => {
     expect(readFileSync(configPath, "utf8")).toBe(`${original}\n${sibling}`);
   });
 
+  test("table-looking lines in a user's multiline Kimi string survive apply and disable", () => {
+    const text = `note = '''\n[providers.opencodex]\n# part of the note\n'''\n${original}`;
+    const configPath = installKimi(text);
+    const request = input({ clientId: "kimi" });
+    expect(applyIntegration(request).ok).toBe(true);
+    expect(readFileSync(configPath, "utf8").startsWith(text)).toBe(true);
+    expect(disableIntegration(request).ok).toBe(true);
+    expect(readFileSync(configPath, "utf8")).toBe(text);
+  });
+
   test("disable cleans up a file the whole-document writer left behind", () => {
     const configPath = installKimi(original);
     expect(applyIntegration(input({ clientId: "kimi" })).ok).toBe(true);
@@ -1100,6 +1114,35 @@ describe("Kimi source preservation (#9152)", () => {
     expect(disabled.ok).toBe(false);
     if (!disabled.ok) expect(disabled.reason).toBe("unsafe");
     expect(readFileSync(configPath, "utf8")).toBe(commented);
+  });
+
+  test.each(['"""', "'''"])("keeps comments after a %s string in a managed Kimi table", delimiter => {
+    const configPath = installKimi(original);
+    const request = input({ clientId: "kimi" });
+    expect(applyIntegration(request).ok).toBe(true);
+    const ownership = store.readRecords();
+    const applied = readFileSync(configPath, "utf8");
+    const edited = applied.replace('type = "openai"', `type = ${delimiter}\nopenai${delimiter} # keep my note`);
+    expect(edited).not.toBe(applied);
+    expect(Bun.TOML.parse(edited)).toEqual(Bun.TOML.parse(applied));
+    writeFileSync(configPath, edited);
+    expect(refreshIntegration(input({ clientId: "kimi", models: MODELS.slice(1) }))).toMatchObject({ ok: false, reason: "unsafe" });
+    expect(disableIntegration(request)).toMatchObject({ ok: false, reason: "unsafe" });
+    expect(readFileSync(configPath, "utf8")).toBe(edited);
+    expect(store.readRecords()).toEqual(ownership);
+  });
+
+  test("disables Kimi with a hash inside a managed multiline string", () => {
+    const configPath = installKimi(original);
+    const request = input({ clientId: "kimi", models: [{ ...MODELS[0]!, displayName: "Model #1" }] });
+    expect(applyIntegration(request).ok).toBe(true);
+    const applied = readFileSync(configPath, "utf8");
+    const edited = applied.replace('display_name = "Model #1"', 'display_name = """\nModel #1"""');
+    expect(edited).not.toBe(applied);
+    expect(Bun.TOML.parse(edited)).toEqual(Bun.TOML.parse(applied));
+    writeFileSync(configPath, edited);
+    expect(disableIntegration(request).ok).toBe(true);
+    expect(readFileSync(configPath, "utf8")).toBe(original);
   });
 
   test("preserves CRLF line endings, absent trailing newline, and surrounding blank lines", () => {

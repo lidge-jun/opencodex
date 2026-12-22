@@ -14,15 +14,19 @@ export async function handleDesktopCompatibilityRuntimeRoutes(ctx: ManagementCon
   if (ctx.req.method !== "GET" && ctx.req.method !== "POST") return jsonResponse({ error: "method_not_allowed" }, 405);
   if (ctx.req.method === "POST") { const denied = requireDesktopAuthorization(ctx); if (denied) return denied; }
   let action: "start" | "stop" | "observe" | "apply" | "launch" | undefined;
+  let scope: "account-ui-compatibility" | "routed-provider-capacity" = "account-ui-compatibility";
   if (ctx.req.method === "POST") {
     let body: unknown;
     try { body = await readManagementJsonBody(ctx.req); }
     catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid_json" }, 400); }
     if (!body || typeof body !== "object" || Array.isArray(body)) return jsonResponse({ error: "invalid_request" }, 400);
     const value = body as Record<string, unknown>;
-    if (Object.keys(value).some(key => !["action", "confirmed", "accountWideConsent"].includes(key)) || value.confirmed !== true
+    if (Object.keys(value).some(key => !["action", "confirmed", "accountWideConsent", "scope"].includes(key)) || value.confirmed !== true
       || typeof value.action !== "string" || !["start", "stop", "observe", "apply", "launch"].includes(value.action)) return jsonResponse({ error: "invalid_request" }, 400);
     if (value.action === "apply" ? value.accountWideConsent !== true : value.accountWideConsent !== undefined) return jsonResponse({ error: "invalid_consent_scope" }, 400);
+    if (value.scope !== undefined && (value.action !== "apply"
+      || (value.scope !== "account-ui-compatibility" && value.scope !== "routed-provider-capacity"))) return jsonResponse({ error: "invalid_consent_scope" }, 400);
+    if (value.scope !== undefined) scope = value.scope as typeof scope;
     action = value.action as typeof action;
   }
   const module = ctx.deps.desktopCompatibilityRuntime ? null : await import("../../codex/desktop-compatibility/service");
@@ -31,7 +35,7 @@ export async function handleDesktopCompatibilityRuntimeRoutes(ctx: ManagementCon
   if (module) ctx.deps.onDesktopCompatibilityShutdown?.(module.shutdownDesktopCompatibility);
   try {
     if (action === "apply") {
-      const result = await service.apply(true);
+      const result = await service.apply(true, scope);
       return jsonResponse({ ok: result.accepted, activation: result, runtime: service.status() }, result.accepted ? 202 : 409);
     }
     if (action === "launch") {

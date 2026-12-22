@@ -292,9 +292,11 @@ describe("T04-b local deadline provenance in the request row", () => {
         parseResponse: noParseResponse,
       });
       expect(out.row.status).toBe(504);
-      expect(warn.mock.calls.map(([line]) => String(line))).toContain(
-        "[opencodex] upstream failure status=504 type=server_error",
-      );
+      expect(
+        warn.mock.calls
+          .map(([line]) => String(line))
+          .some((line) => line.startsWith("[opencodex] upstream failure status=504 type=server_error")),
+      ).toBe(true);
     } finally {
       warn.mockRestore();
     }
@@ -351,8 +353,9 @@ describe("combo web-search deadline provenance", () => {
 
       const config: OcxConfig = {
         port: 0, defaultProvider: "fixture-routed",
-        // This case stalls after visible body bytes. Healthy responses use the normal header budget.
-        ...(stickyBodyDeadline ? {} : { connectTimeoutMs: HEADER_MS }),
+        // Only the hanging-header cases need a short deadline. A slow runner must still
+        // receive the fixture's 504 or body bytes before we check their provenance.
+        ...(!upstream && !stallOnBody ? { connectTimeoutMs: HEADER_MS } : {}),
         providers: {
           "fixture-routed": { adapter: "openai-chat", baseUrl: "https://routed.test/v1", authMode: "key", apiKey: "fixture" },
           ...(backup && { "fixture-backup": { adapter: "openai-chat", baseUrl: "https://backup.test/v1", authMode: "key", apiKey: "fixture" } as const }),

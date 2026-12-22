@@ -185,6 +185,9 @@ const INTENTIONAL_ENGLISH = new Set<TKey>([
   "integrations.tab.workbuddyAi",
   // T3 Code is a product name, identical in every locale.
   "integrations.tab.t3code",
+  // GitHub Copilot is a product name, identical in every locale.
+  "integrations.tab.githubCopilot",
+  "api.clientConfig.clientGithubCopilot",
   // Antigravity is a product name, identical in every locale.
   "gatewayClients.tab",
   "api.clientConfig.clientT3code",
@@ -358,6 +361,7 @@ describe("French auxiliary localization surfaces", () => {
       year: "numeric",
       hour: "2-digit",
       minute: "2-digit",
+      timeZoneName: "shortOffset",
     }).format(date);
 
     expect(formatCreditDate(iso, "fr-FR")).toBe(expectedDate);

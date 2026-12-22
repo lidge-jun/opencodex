@@ -29,12 +29,12 @@ moving the persisted selection. Kiro capacity retains wait/refusal semantics. Co
 are excluded. `tests/oauth/generic-session-affinity.test.ts` and
 `tests/server/server-generic-oauth-affinity.test.ts` exercise these boundaries with synthetic accounts.
 
-`src/types/provider.ts` declares the optional `sessionAffinity` mode; omission keeps existing behavior.
+`src/types/provider.ts` declares the optional `sessionAffinity` mode; omission keeps existing behavior. The OAuth provider table lives in `src/oauth/provider-table.ts` and remains exported from `src/oauth/index.ts`.
 
 ## Combo sibling probes
 
 Antigravity sibling discovery passes its root/cache authority through `src/oauth/index.ts` to
-generic refresh dispatch. After the account lock is acquired and newer credentials are adopted,
+generic refresh dispatch. `src/oauth/refresh-intent.ts` owns refresh intent and file-lock operations; `src/oauth/store.ts` preserves their public exports. `src/oauth/refresh-lock.ts` owns locked refresh execution, re-exported by the OAuth runtime. After the account lock is acquired and newer credentials are adopted,
 stale discovery stops before the token request without marking the account for reauthentication.
 A rotation already dispatched still persists its result under the existing credential CAS.
 An independent consumer sharing a discovery-cancelled flight releases its waiter permit before
@@ -50,6 +50,10 @@ account has an eligible sibling before cooling the whole target. This probe reco
 account's cooldown but passes `commit: false`, so it only peeks at a round-robin pool. An unsent
 sibling does not consume a sticky turn. Dispatching callers retain the default committed pick.
 `tests/oauth/generic-oauth-combo-account-cooldown.test.ts` covers this distinction.
+
+## Spent siblings
+
+Reactive rotation (`rotateGenericOAuthAccountOnRefusal`) and `hasEligibleGenericOAuthFailoverTarget` drop a sibling that `isAccountSpentForRotation` in `src/oauth/account-quota-rank.ts` reports as spent before any strategy picks, so a refused request returns the limit instead of retrying on an account already at 100%. A spent window with a future reset is authoritative until that reset; a spent reading without a reset time counts only while it is at most 30 minutes old, and an unmeasured account stays a target. Ranking and exhaustion checks ignore every window whose reset time has passed. First-attempt round-robin and fill-first prefer an unspent account and fall back to a spent one only when nothing else is eligible. `tests/oauth/generic-oauth-exhausted-sibling.test.ts` covers every strategy.
 
 ## Account diagnostics
 

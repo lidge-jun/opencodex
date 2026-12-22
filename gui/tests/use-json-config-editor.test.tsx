@@ -26,6 +26,9 @@ const config: Config = {
       hasApiKey: true,
       hasHeaders: true,
       vertexCredentialKind: "marker",
+      // Every display-only field the server adds must be stripped, including the two an
+      // OAuth row and the canonical ChatGPT forward row carry (PUT rejected them before).
+      canonicalOpenAiForward: true,
       initialModelSelection: { version: 1, registrationId: "aaaaaaaa-aaaa-4aaa-8aaa-aaaaaaaaaaaa", status: "pending" },
       note: "derived registry note",
     },
@@ -33,6 +36,7 @@ const config: Config = {
       adapter: "anthropic",
       baseUrl: "https://beta.example.test/v1",
       hasApiKey: false,
+      knownSubscriptionOAuth: true,
     },
   },
 } as Config;
@@ -52,10 +56,11 @@ let savedCallbacks: number;
 let addedProviderNames: string[];
 let notifications: Array<{ message: string; ok?: boolean }>;
 
-function Harness() {
+function Harness({ initialConfig }: { initialConfig: Config }) {
   const currentEditor = useJsonConfigEditor({
     apiBase: "/editor",
-    config,
+    vllmCatalogAdapter: "openai-chat",
+    config: initialConfig,
     notify: (message, ok) => { notifications.push({ message, ok }); },
     fetchConfig: async () => { configRefreshes += 1; },
     fetchProviderQuotas: async () => { quotaRefreshes += 1; },
@@ -66,11 +71,11 @@ function Harness() {
   return null;
 }
 
-async function mountHook(): Promise<void> {
+async function mountHook(initialConfig = config): Promise<void> {
   const { createRoot } = await import("react-dom/client");
   await act(async () => {
     root = createRoot(host);
-    root.render(<Harness />);
+    root.render(<Harness initialConfig={initialConfig} />);
   });
 }
 
@@ -159,6 +164,54 @@ test("Save sends one atomic provider PUT with baseline and next, then refreshes"
   expect(configRefreshes).toBe(1);
   expect(quotaRefreshes).toBe(1);
   expect(savedCallbacks).toBe(1);
+});
+
+test("a new vllm Responses adapter needs confirmation before the JSON editor writes", async () => {
+  await mountHook();
+  await act(async () => { editor!.openJsonEditor(); });
+  const next = JSON.parse(editor!.draft);
+  next.providers.vllm = { adapter: "openai-responses", baseUrl: "http://localhost:8000/v1" };
+  await act(async () => { editor!.setDraft(JSON.stringify(next)); });
+  await act(async () => { expect(await editor!.saveConfig()).toBe(false); });
+  expect(requests).toHaveLength(0);
+  expect(editor!.jsonSaving).toBe(false);
+  await act(async () => { editor!.vllmConfirmation!.onBack(); });
+  expect(editor!.vllmConfirmation).toBeNull();
+  expect(editor!.jsonIsDirty).toBe(true);
+  expect(requests).toHaveLength(0);
+
+  await act(async () => { editor!.requestCloseJsonEditor(); });
+  await act(async () => { expect(await editor!.saveConfig()).toBe(false); });
+  await act(async () => { editor!.vllmConfirmation!.onConfirm(); });
+  expect(editor!.vllmConfirmation).toBeNull();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.body).toMatchObject({ next });
+});
+
+test("a model override alone does not prompt for vllm's matching Chat default", async () => {
+  await mountHook();
+  await act(async () => { editor!.openJsonEditor(); });
+  const next = JSON.parse(editor!.draft);
+  next.providers.vllm = {
+    adapter: "openai-chat", baseUrl: "http://localhost:8000/v1", modelAdapters: { "org/model": "openai-responses" },
+  };
+  await act(async () => { editor!.setDraft(JSON.stringify(next)); });
+  await act(async () => { expect(await editor!.saveConfig()).toBe(true); });
+  expect(editor!.vllmConfirmation).toBeNull();
+  expect(requests).toHaveLength(1);
+});
+
+test("editing another provider leaves an existing vllm mismatch alone", async () => {
+  const vllm = { adapter: "openai-responses", baseUrl: "http://localhost:8000/v1" };
+  await mountHook({ ...config, providers: { ...config.providers, vllm } });
+  await act(async () => { editor!.openJsonEditor(); });
+  const next = JSON.parse(editor!.draft);
+  next.providers.alpha.defaultModel = "alpha-new";
+  await act(async () => { editor!.setDraft(JSON.stringify(next)); });
+  await act(async () => { expect(await editor!.saveConfig()).toBe(true); });
+  expect(editor!.vllmConfirmation).toBeNull();
+  expect(requests).toHaveLength(1);
+  expect(requests[0]?.body).toMatchObject({ next: { providers: { vllm } } });
 });
 
 test("successful batch registration reports new names for model-selection guidance", async () => {

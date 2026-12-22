@@ -59,7 +59,10 @@ test.each(["on", "off", "status"])("use-remaining %s resolves one account and ve
   const f = fixture(call => {
     if (call.path.startsWith("/api/codex-auth/accounts/use-remaining")) return {
       ok: true, id: "__main__", useRemainingQuota: action !== "off", autoSwitchThreshold: action === "off" ? 65 : 0,
-      mainAccountHardLock: { enabled: true, state: "ready", thresholds: { short: action === "off" ? 90 : 100, long: action === "off" ? 98 : 100 } },
+      // Use-remaining is an explicit bypass of the local lock: thresholds stay, the full window reads unlocked.
+      mainAccountHardLock: { enabled: true, state: action === "off" ? "blocked" : "ready", thresholds: { short: 98, long: 98 },
+        windows: [{ kind: "long", period: "weekly", state: action === "off" ? "blocked" : "unlocked", threshold: 98, percent: 100,
+          ...(action === "off" ? {} : { unlockedBy: "use-remaining" }) }] },
       token: PRIVATE,
     };
   });
@@ -67,6 +70,16 @@ test.each(["on", "off", "status"])("use-remaining %s resolves one account and ve
   expect(f.calls[1]!.method).toBe(action === "status" ? "GET" : "PUT");
   expect(f.calls[1]!.body).toEqual(action === "status" ? undefined : { id: "__main__", useRemainingQuota: action === "on" });
   expect(result().useRemainingQuota).toBe(action !== "off"); privateOutput();
+});
+
+test("use-remaining on main refuses a receipt whose lock still blocks", async () => {
+  const f = fixture(call => call.path.startsWith("/api/codex-auth/accounts/use-remaining") ? {
+    ok: true, id: "__main__", useRemainingQuota: true, autoSwitchThreshold: 0,
+    mainAccountHardLock: { enabled: true, state: "blocked", thresholds: { short: 98, long: 98 },
+      windows: [{ kind: "long", period: "weekly", state: "blocked", threshold: 98, percent: 100 }] },
+  } : undefined);
+  expect(await policy("use-remaining", ["openai", "main", "on", "--json"], f.deps)).toBe(1);
+  expect(stdout.mock.calls).toHaveLength(0);
 });
 
 test("use-remaining refuses a misleading receipt before claiming success", async () => {
@@ -202,6 +215,18 @@ describe("policy tasks and safe receipts", () => {
 });
 
 describe("pool field masks and actual policy projection", () => {
+  test("Codex preserve-long-quota is saved and survives the receipt DTO", async () => {
+    const dto = unifiedPoolSettingsDto({ port: 10100, providers: {}, defaultProvider: "openai" }, "openai", "codex");
+    const f = fixture(c => c.method === "GET" ? dto : { ...dto, ...c.body });
+    expect(await policy("pool", ["openai", "--strategy", "preserve-long-quota", "--json"], f.deps)).toBe(0);
+    expect(f.calls[1]!.body).toEqual({ provider: "openai", strategy: "preserve-long-quota" });
+    expect(result()).toMatchObject({ kind: "codex", strategy: "preserve-long-quota" });
+  });
+  test.each(["anthropic", "kiro", "gemini"])("%s rejects preserve-long-quota before discovery", async provider => {
+    const f = fixture();
+    expect(await policy("pool", [provider, "--strategy", "preserve-long-quota"], f.deps)).toBe(2);
+    expect(f.probes()).toBe(0);
+  });
   for (const [provider, kind] of [["openai", "codex"], ["anthropic", "anthropic"], ["kiro", "generic"], ["gemini", "generic"]] as const) {
     test(`${provider} read preserves null/effective without account availability guesses`, async () => {
       const config: OcxConfig = { port: 10100, defaultProvider: provider, providers: { [provider]: { adapter: "openai-chat", baseUrl: "https://example.test" } }, oauthAccountFailover: { enabled: true } };

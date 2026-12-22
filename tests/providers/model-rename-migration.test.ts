@@ -1,3 +1,4 @@
+import { PROVIDER_DEFAULT_MODELS_VERSION } from "../../src/config/default-model-versions";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -156,6 +157,64 @@ describe("registry model rename migration (#1610)", () => {
     expect(config.providers["alibaba-token-plan-intl"]!.models).toEqual(["qwen3.8-max", "qwen3.7-max"]);
   });
 
+  test("probe provenance moves with its declaration and never onto the target's own", () => {
+    const AT = "2026-11-01T00:00:00.000Z";
+    const moves = staleConfig();
+    const moving = moves.providers[RENAME.provider]!;
+    moving.modelCapabilities = { [RENAME.from]: { inputModalities: ["text", "image"] } };
+    moving.modelCapabilityProbes = { [RENAME.from]: { probedAt: AT, inputModalities: true, reasoningEfforts: true } };
+    expect(projectModelRenames(moves, [RENAME]).config.providers[RENAME.provider]!.modelCapabilityProbes)
+      .toEqual({ [RENAME.to]: { probedAt: AT, inputModalities: true, reasoningEfforts: true } });
+
+    // The target's saved modalities win the rename, so the retired modality flag must not label them.
+    const modalityOwned = staleConfig();
+    const partly = modalityOwned.providers[RENAME.provider]!;
+    partly.modelCapabilities = { [RENAME.from]: { inputModalities: ["text", "image"] }, [RENAME.to]: { inputModalities: ["text"] } };
+    partly.modelCapabilityProbes = { [RENAME.from]: { probedAt: AT, inputModalities: true, reasoningEfforts: true } };
+    expect(projectModelRenames(modalityOwned, [RENAME]).config.providers[RENAME.provider]!.modelCapabilityProbes)
+      .toEqual({ [RENAME.to]: { probedAt: AT, reasoningEfforts: true } });
+
+    const fullyOwned = staleConfig();
+    const owned = fullyOwned.providers[RENAME.provider]!;
+    owned.modelCapabilities = { [RENAME.to]: { inputModalities: ["text"] } };
+    owned.modelReasoningEfforts = { [RENAME.from]: ["low"], [RENAME.to]: ["high"] };
+    owned.modelCapabilityProbes = { [RENAME.from]: { probedAt: AT, inputModalities: true, reasoningEfforts: true } };
+    const migrated = projectModelRenames(fullyOwned, [RENAME]).config.providers[RENAME.provider]!;
+    expect(migrated.modelReasoningEfforts?.[RENAME.to]).toEqual(["high"]);
+    expect(migrated.modelCapabilityProbes).toBeUndefined();
+  });
+
+  test("seed refresh clears only the reasoning probe flag when replacing the ladder", () => {
+    const AT = "2026-11-01T00:00:00.000Z";
+    const transferred = { defaultProvider: "moonshot", providers: { moonshot: {
+      adapter: "openai-chat", baseUrl: "https://api.moonshot.ai/v1", defaultModel: "kimi-k2.5",
+      models: ["kimi-k2.5"], modelReasoningEfforts: { "kimi-k2.5": [] },
+      modelCapabilityProbes: { "kimi-k2.5": { probedAt: AT, inputModalities: true, reasoningEfforts: true } },
+    } } } as unknown as OcxConfig;
+    const transferredRow = projectModelRenames(transferred).config.providers.moonshot!;
+    expect(transferredRow.modelReasoningEfforts?.["kimi-k3.1-pro"]).toEqual(["low", "high", "max"]);
+    expect(transferredRow.modelCapabilityProbes).toEqual({ "kimi-k3.1-pro": { probedAt: AT, inputModalities: true } });
+
+    const targetOwned = { providers: { kimi: {
+      adapter: "openai-chat", baseUrl: "https://api.kimi.com/coding/v1", authMode: "oauth",
+      defaultModel: "kimi-k2.7-code", models: ["kimi-k2.7-code", "kimi-for-coding"],
+      modelReasoningEfforts: { "kimi-for-coding": [] },
+      modelCapabilityProbes: { "kimi-for-coding": { probedAt: AT, reasoningEfforts: true } },
+    } } } as unknown as OcxConfig;
+    const targetRow = projectModelRenames(targetOwned, MODEL_RENAMES).config.providers.kimi!;
+    expect(targetRow.modelReasoningEfforts?.["kimi-for-coding"]).toEqual(["low", "high", "max"]);
+    expect(targetRow.modelCapabilityProbes).toBeUndefined();
+
+    const preserved = { defaultProvider: "moonshot", providers: { moonshot: {
+      adapter: "openai-chat", baseUrl: "https://api.moonshot.ai/v1", defaultModel: "kimi-k2.5",
+      models: ["kimi-k2.5"], modelReasoningEfforts: { "kimi-k2.5": ["low"] },
+      modelCapabilityProbes: { "kimi-k2.5": { probedAt: AT, reasoningEfforts: true } },
+    } } } as unknown as OcxConfig;
+    const preservedRow = projectModelRenames(preserved).config.providers.moonshot!;
+    expect(preservedRow.modelReasoningEfforts?.["kimi-k3.1-pro"]).toEqual(["low"]);
+    expect(preservedRow.modelCapabilityProbes).toEqual({ "kimi-k3.1-pro": { probedAt: AT, reasoningEfforts: true } });
+  });
+
   test("does nothing when the provider is not configured", () => {
     const empty = { providers: {} } as unknown as OcxConfig;
     expect(projectModelRenames(empty, [RENAME]).changed).toBe(false);
@@ -170,6 +229,30 @@ describe("registry model rename migration (#1610)", () => {
       // A rename whose source id is still seeded would fight the registry.
       expect(entry?.models).not.toContain(rename.from);
     }
+  });
+
+  test("migrates a saved Google AI Studio Argon selection to Carbon", () => {
+    const stale = {
+      providers: { google: {
+        adapter: "google",
+        baseUrl: "https://generativelanguage.googleapis.com",
+        defaultModel: "gemini-4-argon",
+        models: ["gemini-4-argon"],
+        modelContextWindows: { "gemini-4-argon": 1_048_576 },
+        modelInputModalities: { "gemini-4-argon": ["text", "image"] },
+        modelReasoningEfforts: { "gemini-4-argon": ["low", "medium", "high"] },
+        modelReasoningEffortMap: { "gemini-4-argon": { low: "low", medium: "medium", high: "high" } },
+      } } } as unknown as OcxConfig;
+
+    const { config, changed } = projectModelRenames(stale);
+    const row = config.providers.google!;
+    expect(changed).toBe(true);
+    expect(row.defaultModel).toBe("gemini-4-carbon");
+    expect(row.models).toEqual(["gemini-4-carbon"]);
+    expect(row.modelContextWindows).toEqual({ "gemini-4-carbon": 1_048_576 });
+    expect(row.modelInputModalities?.["gemini-4-carbon"]).toEqual(["text", "image"]);
+    expect(row.modelReasoningEfforts?.["gemini-4-carbon"]).toEqual(["low", "medium", "high"]);
+    expect(projectModelRenames(structuredClone(config)).changed).toBe(false);
   });
 
   test.each(["https://api.moonshot.ai/v1", "https://api.moonshot.cn/v1/"])("migrates Moonshot K2.5 with API metadata on %s", baseUrl => {
@@ -440,6 +523,38 @@ describe("model rename startup persistence", () => {
     return { port: 10100, defaultProvider: "alibaba-token-plan-intl", ...staleConfig() } as OcxConfig;
   }
 
+  test.each([
+    ["orcarouter", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+    ["orcarouter-oauth", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+    ["aimlapi", "https://api.aimlapi.com/v1", "openai/gpt-5.6-terra", ["openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash", "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3"]],
+    ["bizrouter", "https://api.bizrouter.ai/v1", "openai/gpt-5.6-sol", ["openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"]],
+  ])("persists the %s roster and default upgrade", (provider, baseUrl, oldDefault, models) => {
+    isolate("ocx-gpt-roster-");
+    const live = { port: 10100, defaultProvider: provider, providers: { [provider]: {
+      adapter: "openai-chat", baseUrl, apiKey: "fixture-key", defaultModel: oldDefault, models: [...models],
+    } } } as unknown as OcxConfig;
+    saveConfig(live);
+    runModelRenameStartupMigration(live);
+    const saved = loadConfig().providers[provider]!;
+    expect(saved.defaultModel).toBe("openai/gpt-6.2-sol");
+    expect(saved.models).toContain("openai/gpt-6.2-sol");
+    expect(runModelRenameStartupMigration(live).providers[provider]!.defaultModel).toBe("openai/gpt-6.2-sol");
+  });
+
+  test.each([
+    ["openai-apikey", "openai-responses", "https://api.openai.com/v1", "gpt-5.5"],
+    ["tokenlab", "openai-chat", "https://api.tokenlab.sh/v1", "gpt-5.6-terra"],
+  ])("persists the %s default upgrade", (provider, adapter, baseUrl, oldDefault) => {
+    isolate("ocx-verified-default-");
+    const live = { port: 10100, defaultProvider: provider, providers: { [provider]: {
+      adapter, baseUrl, apiKey: "fixture-key", defaultModel: oldDefault, models: [oldDefault, "gpt-6.2-sol"],
+    } } } as unknown as OcxConfig;
+    saveConfig(live);
+    runModelRenameStartupMigration(live);
+    expect(loadConfig().providers[provider]!.defaultModel).toBe("gpt-6.2-sol");
+    expect(runModelRenameStartupMigration(live).providers[provider]!.defaultModel).toBe("gpt-6.2-sol");
+  });
+
   afterEach(() => {
     setPersistedConfigMutationBeforeCommitForTests(null);
     if (originalHome === undefined) delete process.env.OPENCODEX_HOME;
@@ -551,7 +666,8 @@ describe("model rename startup persistence", () => {
 
   test("a fresh install with nothing to rename neither writes nor warns about persistence", () => {
     isolate("ocx-model-rename-fresh-");
-    const clean = projectModelRenames(persistableStale()).config;
+    // As getDefaultConfig writes it: a new config starts past the one-time default moves.
+    const clean = { ...projectModelRenames(persistableStale()).config, providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION };
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       expect(runModelRenameStartupMigration(clean)).toBe(clean);

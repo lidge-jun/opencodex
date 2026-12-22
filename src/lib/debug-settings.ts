@@ -8,6 +8,11 @@
  * allowlist-scalar ring of inbound Anthropic request metadata, default OFF.
  * `/api/debug` and `ocx debug` override env defaults without restart.
  */
+import {
+  disarmCursorClientToolTrace,
+  getCursorClientToolTraceView,
+  type CursorClientToolTraceView,
+} from "../adapters/cursor/client-tool-trace";
 
 export const DEBUG_ENV = {
   debug: "OCX_DEBUG",
@@ -28,6 +33,7 @@ export interface DebugSettingsView {
   claude: boolean;
   runtimeOverride: Partial<Record<DebugFlag, boolean>>;
   env: Record<DebugFlag, boolean>;
+  cursorClientToolTrace: CursorClientToolTraceView;
 }
 
 const runtimeOverride: Partial<Record<DebugFlag, boolean>> = {};
@@ -80,6 +86,7 @@ export function getDebugSettings(): DebugSettingsView {
       injection: envFlag(DEBUG_ENV.injection),
       claude: envFlag(DEBUG_ENV.claude),
     },
+    cursorClientToolTrace: getCursorClientToolTraceView(),
   };
 }
 
@@ -99,6 +106,7 @@ export function clearDebugSettings(): DebugSettingsView {
   for (const key of ["debug", "usage", "injection", "claude"] as const) {
     delete runtimeOverride[key];
   }
+  disarmCursorClientToolTrace();
   return getDebugSettings();
 }
 

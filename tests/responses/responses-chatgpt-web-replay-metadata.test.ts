@@ -63,6 +63,43 @@ test("ordinary noncanonical Responses destinations strip input IDs when store: f
   expect(firstItem.role).toBe("user");
 });
 
+test("ordinary noncanonical Responses destinations keep a replayed web_search_call id when store: false (#9300)", () => {
+  // A Claude search as a Responses gateway (CLIProxyAPI) returns it. The gateway rebuilds the
+  // server_tool_use and web_search_tool_result pair from this id and drops a cell without one.
+  const cell = {
+    id: "ws_srvtoolu_01B1ZVKQAa49ANVWr6Ew94zM",
+    type: "web_search_call",
+    status: "completed",
+    action: { type: "search", query: "RFC 2606 reserved example domain names", queries: ["RFC 2606 reserved example domain names"] },
+    results: [{
+      type: "web_search_result",
+      title: "RFC 2606 - Reserved Top Level DNS Names",
+      url: "https://datatracker.ietf.org/doc/rfc2606/",
+      encrypted_content: "opaque-provider-ciphertext",
+      page_age: "1070 days ago",
+    }],
+  };
+  const { results: _results, ...cellAsCodexStoresIt } = { ...cell, id: "ws_srvtoolu_01Hnten9k4YHeTmniygHFgMe" };
+  const sent = sentBody(ORDINARY_NONCANONICAL_KEY, {
+    model: "claude-opus-5-5",
+    store: false,
+    tools: [{ type: "web_search" }],
+    input: [
+      { id: "msg_user_1", type: "message", role: "user", content: [{ type: "input_text", text: "Search once." }] },
+      cell,
+      { id: "msg_assistant_1", type: "message", role: "assistant", content: [{ type: "output_text", text: "DONE" }] },
+      { id: "fc_not_a_search_id", type: "web_search_call", status: "completed", action: { type: "search", query: "q", queries: ["q"] } },
+      cellAsCodexStoresIt,
+    ],
+  });
+  const items = sent.input as Record<string, unknown>[];
+  expect(items[1]).toEqual(cell);
+  expect(items[0]).not.toHaveProperty("id");
+  expect(items[2]).not.toHaveProperty("id");
+  expect(items[3]).not.toHaveProperty("id");
+  expect(items[4]).toEqual(cellAsCodexStoresIt);
+});
+
 test("opted-in provider preserves input IDs when store: false for launcher session replay (#6220)", () => {
   const sent = sentBody(CHATGPT_WEB_RELAY_KEY, sampleCodexClientBody());
   expect(sent.input).toBeArray();

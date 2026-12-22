@@ -8,6 +8,10 @@ import PoolSettingsDisclosure from "./PoolSettingsDisclosure";
 export type AutoSwitchFeedback = { tone: "ok" | "err"; message: string } | null;
 
 const AUTO_SWITCH_DESCRIPTION_KEYS = {
+  "preserve-long-quota": {
+    on: "accountPool.strategyHintPreserveLongQuota",
+    off: "codexAuth.autoSwitchQuotaOffDesc",
+  },
   "reset-first": {
     on: "accountPool.strategyHintResetFirst",
     off: "codexAuth.autoSwitchQuotaOffDesc",
@@ -45,6 +49,8 @@ export interface CodexAutoSwitchSettingProps {
   onCancel(): void;
   onToggle(): Promise<boolean>;
   onRetry(): void;
+  /** Effective main-account protection pair; null or absent while protection is off. */
+  mainHardLockThresholds?: { short: number; long: number } | null;
 }
 
 export function CodexAutoSwitchSetting({
@@ -61,6 +67,7 @@ export function CodexAutoSwitchSetting({
   onCancel,
   onToggle,
   onRetry,
+  mainHardLockThresholds = null,
 }: CodexAutoSwitchSettingProps) {
   const t = useT();
   const togglePointerIntentRef = useRef(false);
@@ -144,6 +151,7 @@ export function CodexAutoSwitchSetting({
           <div className="codex-auto-switch-copy">
             {!loadError && description}
             <div className="card-sub">{t("codexAuth.failureRecoveryNote")}</div>
+            {mainHardLockThresholds && <div className="card-sub">{t("codexAuth.autoSwitchMainProtectionNote", mainHardLockThresholds)}</div>}
             <div className="card-sub">{t("codexAuth.cacheWarning")}</div>
           </div>
           {enabled && (

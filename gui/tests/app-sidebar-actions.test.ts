@@ -80,6 +80,7 @@ test("mobile orbs keep a 44px touch target", () => {
  * one suite owns the sidebar restart surface.
  */
 const hook = await Bun.file(new URL("../src/use-codex-restart.ts", import.meta.url)).text();
+const codexRestart = await Bun.file(new URL("../src/codex-restart.ts", import.meta.url)).text();
 const { en } = await import("../src/i18n/en");
 
 test("the restart action is confirm-gated before any request leaves", () => {
@@ -92,13 +93,14 @@ test("the restart action is confirm-gated before any request leaves", () => {
 });
 
 test("each response code maps to its own message", () => {
+  expect(hook).toContain("describeCodexRestart(");
   for (const key of [
     "dash.codexRestartDone",
     "dash.codexRestartNothing",
     "dash.codexRestartUnknown",
     "dash.codexRestartPartial",
   ]) {
-    expect(hook).toContain(key);
+    expect(codexRestart).toContain(key);
   }
 });
 

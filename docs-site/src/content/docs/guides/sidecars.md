@@ -38,18 +38,37 @@ a missing credential produces no sidecar plan and the request takes the normal r
 
 ## Web-search sidecar
 
+On listeners that validate data-plane credentials, Codex's standalone search endpoint (`POST /v1/alpha/search`) accepts the same OpenCodex data-plane
+key in `Authorization: Bearer` that authenticates model requests. With the OpenAI provider in Pool
+mode, search uses the selected stored ChatGPT account; an account-qualified model uses only that
+account. OpenCodex never sends the Hub key upstream. The key's provider/model scopes and usage
+attribution still apply. If the selected account is unavailable, search fails without switching to
+another paid search backend. A proven routed session under a main-account hard lock can use its
+configured search backend. A key scoped only to that backend may run Pool selection to verify the
+refusal using current policy evidence. If selection finds an account, search returns the OpenAI scope
+denial before acquiring its credential. This verification cannot quarantine a shared login or consume
+a paced quota recovery probe.
+
+The default loopback listener requires no admission key. A dedicated `X-OpenCodex-API-Key` header
+on that listener does not enforce key scopes or enable key-based search usage attribution. Sending
+the Hub key in `Authorization` to the ChatGPT search relay there returns HTTP 401. Devin-routed
+models use the Devin search handler. On listeners that validate data-plane
+credentials, use the dedicated header to present the Hub key separately from caller-owned ChatGPT
+credentials. Unqualified Direct-mode searches require caller-owned ChatGPT credentials. An
+account-qualified model uses its named stored account even in Direct mode.
+
 Anthropic search-model calls and their connection-reset retries also consume the logical request's
 shared model-send and token allowances on routed Responses, including RunTurn adapters and the
 passthrough search bridge. `maxSearchesPerTurn` does not grant extra model sends. If admission is
 exhausted, that search returns an error result without contacting Anthropic. Helper admission does
 not spend the routed model's final-recovery reserve. Standalone `/v1/alpha/search` keeps its existing behavior.
 
-When Codex requests hosted `web_search` for a non-passthrough routed model, opencodex:
+When a Responses client requests hosted `web_search` or `web_search_preview` for a non-passthrough routed model, opencodex:
 
 1. **Drops** the hosted `web_search` tool and exposes a synthetic `web_search(query)` function tool
    to the routed model instead. The original hosted-tool options are retained for the sidecar call.
 2. Runs the routed model in a small **agentic loop**. When it calls `web_search`, opencodex uses the
-   selected sidecar backend: OpenAI runs hosted `web_search` with `gpt-5.6-luna` by default;
+   selected sidecar backend: OpenAI runs hosted `web_search` with `gpt-6-luna` by default;
    Anthropic runs `web_search_20250305` with `claude-sonnet-5` by default. The streamed answer and
    citations become a tool result. xAI runs Grok hosted `web_search` with `grok-4.6` by default and,
    when enabled, adds hosted `x_search` to the same request.
@@ -92,10 +111,22 @@ terminal event in buffered mode, and that bypass is unchanged — with or withou
 `streamRoutedModelOutput`, only search-decision events (tool calls and everything after the first
 tool-call boundary) remain buffered for the atomic `web_search` decision.
 
-The injected result is wrapped in an untrusted-data boundary, length-capped, and de-duplicated by
-source URL. In structured-output turns (`json_schema` / `json_object`) it is handed over as compact
-JSON instead of prose. For text-only routed models, the search model is also told to describe
+opencodex marks search results as untrusted data and limits their length. When a batch contains
+several queries, the same URL can appear in the results for each query. The separate citation list
+for the batch includes each URL once. In structured-output turns (`json_schema` / `json_object`),
+opencodex sends the results as compact JSON. For text-only routed models, the search model is also told to describe
 relevant images in words and include their source URLs.
+
+A turn that searches and then ends on a client tool call leaves Codex holding only the hosted
+`web_search_call` cell, without the result text. On the next request, opencodex puts the result it
+recorded for that cell back in front of the routed model, so it can use the result without
+searching again.
+Recorded results stay in memory only, within a fixed size limit and for at most one hour. They're
+scoped to the conversation and to the calling opencodex API key. A client that reaches a
+loopback-bound proxy without a key, which is how Codex connects by default, gets a separate keyless
+scope per conversation that keyed callers can't read. When no recorded result is available, for
+example after a restart, after expiry, or for a keyless caller outside loopback, the model sees the
+queries and sources with a note that the result text is unavailable.
 
 ```json
 {
@@ -176,9 +207,11 @@ With `imageInput: "auto"`, intersection combos advertise image input when every 
 and union combos advertise it when any member accepts it. Sidecar-backed image support counts toward
 both policies. Clients such as the Codex app use this catalog entry to enable attachments. When
 `visionSidecar.model` is absent or blank, the OpenAI execution path, Dashboard, and management API
-use the `gpt-5.6-luna` fallback. Startup still migrates an explicitly persisted legacy
-`gpt-5.4-mini` value to `gpt-5.6-luna`; that migration applies to a stored value, not to an absent
-model field.
+use the `gpt-6-luna` fallback. Startup still migrates an explicitly persisted legacy
+`gpt-5.4-mini` value to `gpt-6-luna`; that migration applies to a stored value, not to an absent
+model field. The fallback was `gpt-5.6-luna` before 2026-12-22. On upgrade, a stored `gpt-5.6-luna`
+in `webSearchSidecar.model`, `visionSidecar.model` or `tokenGuardian.codexWarmupModel` moves to
+`gpt-6-luna` once. If you choose `gpt-5.6-luna` again afterwards, it stays.
 Saving a multimodal combo from the dashboard enrolls its non-image members automatically: the
 Combos page sends them as `visionSidecarTargets` on `PUT /api/combos`, which writes the exact
 text-only declaration on the member's provider, so no manual config edit and reload is needed.
@@ -215,7 +248,7 @@ sidecar-backed by default; Zen routes are unchanged and were not probed in this 
   cached.
 
 The management API and Dashboard picker list models that can accept image input. When the matching
-backend is available, `gpt-5.6-luna` (OpenAI) and `claude-haiku-4-5` (Anthropic) are always offered
+backend is available, `gpt-6-luna` (OpenAI) and `claude-haiku-4-5` (Anthropic) are always offered
 as baseline options. `PUT /api/sidecar-settings` may retain an unknown custom/ahead-of-catalog id.
 A routed Vision Sidecar requires a resolvable model allowed by the caller and the proxy’s
 self-fetch credential. A custom model with unknown image capability can still be used when it
@@ -226,7 +259,7 @@ meets those conditions.
   "visionSidecar": {
     "enabled": true,
     "backend": "openai",
-    "model": "gpt-5.6-luna",
+    "model": "gpt-6-luna",
     "reasoning": "medium",
     "maxDescriptionsPerTurn": 8,
     "timeoutMs": 45000

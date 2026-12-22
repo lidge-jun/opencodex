@@ -314,7 +314,7 @@ describe("management route registry reconciliation", () => {
 
   test("data-key reveal is declared as a dashboard-session-only read", () => {
     expect(MANAGEMENT_ROUTES.find(route => route.method === "POST" && route.path === "/api/keys/reveal"))
-      .toMatchObject({ module: "server/management/oauth-account-routes", mutates: false, exempt: { reason: "session-only" } });
+      .toMatchObject({ module: "server/management/provider-key-routes", mutates: false, exempt: { reason: "session-only" } });
   });
 
   test("the constant-backed Hermes profile list is explicitly declared", () => {
@@ -615,7 +615,7 @@ describe("route exemptions stay honest", () => {
       const row = MANAGEMENT_ROUTES.find(r => r.method === "PUT" && r.path === path);
       expect(row?.mutates, path).toBe(true);
       expect(row?.exempt, path).toBeUndefined();
-      if (path === "/api/providers/keys/pause") expect(row?.module).toBe("server/management/oauth-account-routes");
+      if (path === "/api/providers/keys/pause") expect(row?.module).toBe("server/management/provider-key-routes");
     }
   });
 
@@ -679,6 +679,7 @@ describe("the sibling guard refuses only declared shared-state mutations", () =>
         ["PUT", "/api/native-integrations/grok"],
         ["POST", "/api/system/codex-restart"],
         ["PUT", "/api/codex-prompt/toggle"],
+        ["POST", "/api/claude-code/model-defaults"],
         // Archived-session storage lives in the shared CODEX_HOME.
         ["POST", "/api/storage/cleanup"],
         ["POST", "/api/storage/cleanup-policy/run"],

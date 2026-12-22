@@ -766,12 +766,11 @@ describe("client link connection contracts", () => {
     });
   });
 
-  test.each(["missing-confirmation", "pending-connect", "pending-appeared", "disconnect-receipt", "disconnect-in-progress", "connected", "connection-appeared", "config-changed", "config-aba", "client-runtime", "unknown-runtime", "token-replaced", "backup-appeared"])(
+  test.each(["missing-confirmation", "pending-appeared", "disconnect-receipt", "disconnect-in-progress", "connected", "connection-appeared", "config-changed", "config-aba", "client-runtime", "unknown-runtime", "token-replaced", "backup-appeared"])(
     "orphan recovery refuses %s without changing the token", async scenario => {
       await withLinkHome(async home => {
         const tokenPath = join(home, "service-api-token");
         writeFileSync(tokenPath, `${key}\n`, { mode: 0o600 });
-        if (scenario === "pending-connect") writeFileSync(join(home, "client-connect-pending"), `${"a".repeat(64)}\n`, { mode: 0o600 });
         if (scenario === "disconnect-receipt" || scenario === "disconnect-in-progress") {
           mkdirSync(join(home, "desktop-remote"), { mode: 0o700 });
           const receipt = scenario === "disconnect-receipt" ? {} : {
@@ -805,7 +804,7 @@ describe("client link connection contracts", () => {
           expect(result).not.toBe(0);
           const message = err.mock.calls.flat().join(" ");
           const reason: Record<string, string> = {
-            "missing-confirmation": "requires --yes", "pending-connect": "client connect is pending",
+            "missing-confirmation": "requires --yes",
             "pending-appeared": "client connect is pending",
             "disconnect-receipt": "disconnect is pending or unsafe", connected: "client state is not disconnected",
             "disconnect-in-progress": "disconnect is pending or unsafe", "connection-appeared": "client state is not disconnected",

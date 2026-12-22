@@ -18,9 +18,10 @@
 import { execFile } from "node:child_process";
 import { existsSync } from "node:fs";
 import { join } from "node:path";
+import { promisify } from "node:util";
 
 import { resolveTrustedWindowsPowerShellExe, resolveTrustedWindowsSystemDirectory } from "../lib/windows-elevation";
-import { windowsLauncherVbsPath, windowsServiceScriptPath } from "./state";
+import { windowsLauncherPaths, windowsServiceScriptPath } from "./state";
 import { commandLineHasPathToken } from "./windows-command-line-token";
 import type { WindowsProcessEntry } from "./windows-guarded-manager";
 import { windowsWrapperImage } from "./windows-stop-binding";
@@ -43,17 +44,23 @@ export interface WindowsEvidenceCommand {
   allowPartialOutput?: boolean;
 }
 
-/** Runs a command; only framed snapshots may retain stdout after a later command failure. */
+/** Runs a command. An execFile failure can carry the stdout captured before it failed. */
 export type WindowsEvidenceRunner = (command: WindowsEvidenceCommand) => Promise<string>;
 
 export interface WindowsEvidenceOptions {
   timeoutMs: number;
+  /** Checked-stop callers distinguish a known refusal or helper timeout from unreadable data. */
+  reportFailure?: boolean;
   /** Injected in tests. Unset on a simulated platform means no spawn at all. */
   run?: WindowsEvidenceRunner;
 }
 
 /** A process-table row with the creation time the binding rule requires (null = unreadable). */
 export type WindowsStopProcessEntry = WindowsProcessEntry & { startTime: number | null };
+
+export class WindowsSnapshotReadError extends Error {
+  constructor(readonly reason: "denied" | "timeout") { super(`Windows process enumeration: ${reason}`); }
+}
 
 const SNAPSHOT_MAX_BUFFER = 16 * 1024 * 1024;
 const SMALL_MAX_BUFFER = 64 * 1024;
@@ -74,24 +81,16 @@ function trustedProgram(program: WindowsEvidenceCommand["program"]): string {
   return sc;
 }
 
-const defaultRunner: WindowsEvidenceRunner = command => new Promise((resolve, reject) => {
-  let file: string;
-  try {
-    file = trustedProgram(command.program);
-  } catch (error) {
-    reject(error);
-    return;
-  }
-  execFile(file, command.args, {
+const execFileAsync = promisify(execFile);
+const defaultRunner: WindowsEvidenceRunner = async command => {
+  const { stdout } = await execFileAsync(trustedProgram(command.program), command.args, {
     encoding: "utf8",
     timeout: command.timeoutMs,
     maxBuffer: command.maxBufferBytes,
     windowsHide: true,
-  }, (error, stdout) => {
-    if (error && (!command.allowPartialOutput || !stdout.startsWith("OCX_PROCESS_SNAPSHOT "))) reject(error);
-    else resolve(stdout);
   });
-});
+  return stdout;
+};
 
 function runnerFor(options: WindowsEvidenceOptions): WindowsEvidenceRunner | null {
   if (options.run) return options.run;
@@ -115,7 +114,7 @@ export function windowsProcessSnapshotScript(timeoutMs: number): string {
   // A cap that is not a finite number admits no owner read; it never reaches the script text.
   const ownerCutoffMs = Number.isFinite(timeoutMs) ? Math.max(0, Math.floor(timeoutMs) - SNAPSHOT_OWNER_RESERVE_MS) : 0;
   // The helper's own command line must not contain either installation path as a token.
-  const paths = [windowsLauncherVbsPath(), windowsServiceScriptPath()]
+  const paths = [...windowsLauncherPaths(), windowsServiceScriptPath()]
     .map(path => Buffer.from(path, "utf8").toString("base64"));
   return [
     "[Console]::OutputEncoding = [Text.UTF8Encoding]::new($false);",
@@ -124,11 +123,14 @@ export function windowsProcessSnapshotScript(timeoutMs: number): string {
     "$currentSid = $null; try { $currentSid = [Security.Principal.WindowsIdentity]::GetCurrent().User.Value } catch { $currentSid = $null };",
     "$tokens = @('" + paths.join("','") + "') | ForEach-Object { [regex]::Escape([Text.Encoding]::UTF8.GetString([Convert]::FromBase64String($_))) };",
     "$homePath = '(?:^|[\\s\\x22\\x27])(?:' + ($tokens -join '|') + ')(?=$|[\\s\\x22\\x27])';",
-    "$rows = @(Get-CimInstance Win32_Process -ErrorAction Stop);",
+    "try { $rows = @(Get-CimInstance Win32_Process -ErrorAction Stop -Property Handle,ProcessId,ParentProcessId,Name,CommandLine,CreationDate) }",
+    "catch { for ($cause = $_.Exception; $cause; $cause = $cause.InnerException) {",
+    "  if ($cause.HResult -in @(-2147024891,-2147217405) -or ($cause -is [Microsoft.Management.Infrastructure.CimException] -and $cause.StatusCode -eq 2)) { 'OCX_PROCESS_ACCESS_DENIED'; return }",
+    "}; throw };",
     "function Write-ProcessSnapshot($owners) {",
-    "  $projected = @($rows | Select-Object ProcessId,ParentProcessId,Name,CommandLine,",
-    "    @{Name='CreationDate';Expression={ if ($_.CreationDate) { $_.CreationDate.ToUniversalTime().ToString('o') } else { $null } }},",
-    "    @{Name='CurrentUserSid';Expression={ $currentSid }}, @{Name='Owner';Expression={ $owners[$_.ProcessId] }});",
+    "  $projected = @(foreach ($row in $rows) { @{ ProcessId=$row.ProcessId; ParentProcessId=$row.ParentProcessId;",
+    "    Name=$row.Name; CommandLine=$row.CommandLine; CurrentUserSid=$currentSid; Owner=$owners[$row.ProcessId];",
+    "    CreationDate=if ($row.CreationDate) { $row.CreationDate.ToUniversalTime().ToString('o') } else { $null } } });",
     "  'OCX_PROCESS_SNAPSHOT ' + (ConvertTo-Json -InputObject $projected -Depth 3 -Compress) };",
     "Write-ProcessSnapshot @{}; [Console]::Out.Flush();",
     "$priority = @($rows | Where-Object { $_.CommandLine -match $homePath });",
@@ -148,7 +150,7 @@ export function windowsProcessSnapshotScript(timeoutMs: number): string {
     "      CreationDate = if ($after.CreationDate) { $after.CreationDate.ToUniversalTime().ToString('o') } else { $null } };",
     "  } catch { continue }",
     "};",
-    "Write-ProcessSnapshot $owners",
+    "if ($owners.Count) { Write-ProcessSnapshot $owners }",
   ].join(" ");
 }
 
@@ -261,7 +263,7 @@ function cimCreationTicks(created: unknown, ms: number): bigint | null {
 }
 
 function observeNativeSnapshot(native: WindowsProcessNativeApi, deadline: number): ObserveEntry {
-  const paths = [windowsLauncherVbsPath(), windowsServiceScriptPath()];
+  const paths = [...windowsLauncherPaths(), windowsServiceScriptPath()];
   const until = Math.min(deadline, performance.now() + OWNER_READ_BUDGET_MS);
   let remaining = OWNER_READ_LIMIT;
   const creationTime = (pid: number) => {
@@ -294,16 +296,35 @@ export async function windowsProcessSnapshot(options: WindowsEvidenceOptions): P
   if (!run) return null;
   const deadline = Number.isFinite(options.timeoutMs) ? performance.now() + options.timeoutMs : 0;
   try {
+    let helperError: unknown;
     const output = await run({
       program: "powershell",
       args: powershellArgs(windowsProcessSnapshotScript(options.timeoutMs)),
       timeoutMs: options.timeoutMs,
       maxBufferBytes: SNAPSHOT_MAX_BUFFER,
       allowPartialOutput: true,
+    }).catch((error: unknown) => {
+      const stdout = (error as { stdout?: unknown } | null)?.stdout;
+      if (typeof stdout !== "string" || !stdout.startsWith("OCX_PROCESS_SNAPSHOT ")) throw error;
+      helperError = error;
+      return stdout;
     });
+    if (output.trim() === "OCX_PROCESS_ACCESS_DENIED") throw new WindowsSnapshotReadError("denied");
+    // The real reader emits a framed table containing at least its own process. Missing
+    // stdout or a partial first frame cannot establish that the wrapper set is empty.
+    if (options.reportFailure && !output.startsWith("OCX_PROCESS_SNAPSHOT ")) return null;
     const native = windowsProcessNative();
-    return decodeSnapshot(output, native ? observeNativeSnapshot(native, deadline) : undefined);
-  } catch {
+    const table = decodeSnapshot(output, native ? observeNativeSnapshot(native, deadline) : undefined);
+    if (helperError && !table?.length) throw helperError;
+    return options.reportFailure && !table?.length ? null : table;
+  } catch (error) {
+    if (options.reportFailure) {
+      if (error instanceof WindowsSnapshotReadError) throw error;
+      const failure = error as NodeJS.ErrnoException & { killed?: boolean; signal?: string };
+      if (failure?.code === "EACCES" || failure?.code === "EPERM") throw new WindowsSnapshotReadError("denied");
+      if (failure?.code === "ERR_CHILD_PROCESS_STDIO_MAXBUFFER") return null;
+      if (failure?.code === "ETIMEDOUT" || (failure?.killed && performance.now() >= deadline)) throw new WindowsSnapshotReadError("timeout");
+    }
     return null;
   }
 }

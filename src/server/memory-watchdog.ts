@@ -1,16 +1,20 @@
 /**
- * Memory watchdog (#314 WP3 / #509) — warn-only observability for the Windows
- * native-memory growth reported upstream (Bun fetch buffers / socket handles).
+ * Memory watchdog (#314 WP3 / #509) — observability for the Windows
+ * native-memory growth reported upstream (Bun fetch buffers / socket handles),
+ * plus conservative idle GC for excess free JSC heap reserve.
  *
  * Samples process.memoryUsage() on an unref'd interval into a bounded ring and
- * logs ONE rate-limited warning when observed memory crosses the threshold. It never
+ * logs ONE rate-limited warning when observed memory crosses the threshold.
+ * When active-turn tracking is wired, it also checks bun:jsc heapStats and
+ * invokes Bun.gc(true) at most once per minute while zero turns are active and
+ * free JSC reserve (heapCapacity - heapSize) is at least 32 MiB. It never
  * restarts anything (threshold auto-restart is deliberately deferred; the
  * service managers' crash-respawn already covers hard failures). The active
  * instance is a module-level singleton so the management API can expose the
  * snapshot without threading server state through route contexts.
  *
- * Privacy: samples are scalar numbers only; the warn line never interpolates
- * paths, hostnames, or tokens.
+ * Privacy: samples and gcRuns are scalar numbers only; the warn line never
+ * interpolates paths, hostnames, or tokens.
  */
 
 export type MemorySampleBase = {
@@ -43,6 +47,13 @@ export type MemoryWatchdogState = {
   lastWarnAt: number | null;
   observedBytes: number;
   observedMetric: MemoryMetric;
+  /** Idle GC cycles invoked by this watchdog instance. */
+  gcRuns: number;
+};
+
+export type JscHeapReserveStats = {
+  heapSize: number;
+  heapCapacity: number;
 };
 
 export type MemoryWatchdog = {
@@ -54,9 +65,31 @@ const DEFAULT_INTERVAL_MS = 60_000;
 const DEFAULT_WARN_THRESHOLD_BYTES = 4 * 1024 ** 3; // 4 GiB
 const DEFAULT_RING_SIZE = 360; // ≈6h at 60s
 const WARN_INTERVAL_MS = 30 * 60_000;
+const DEFAULT_GC_RESERVE_THRESHOLD_BYTES = 32 * 1024 * 1024; // free JSC reserve that triggers an idle GC
+const GC_MIN_INTERVAL_MS = 60_000;
 const DOCS_URL = "https://opencodex.me/troubleshooting/windows-memory/";
 
 let active: MemoryWatchdog | null = null;
+let cachedHeapStats: (() => JscHeapReserveStats) | null | undefined;
+let heapStatsLoadPromise: Promise<(() => JscHeapReserveStats) | null> | null = null;
+
+function loadDefaultHeapStats(): Promise<(() => JscHeapReserveStats) | null> {
+  if (cachedHeapStats !== undefined) return Promise.resolve(cachedHeapStats);
+  if (!heapStatsLoadPromise) {
+    heapStatsLoadPromise = import("bun:jsc")
+      .then((mod) => {
+        cachedHeapStats = typeof mod.heapStats === "function"
+          ? mod.heapStats as () => JscHeapReserveStats
+          : null;
+        return cachedHeapStats;
+      })
+      .catch(() => {
+        cachedHeapStats = null;
+        return null;
+      });
+  }
+  return heapStatsLoadPromise;
+}
 
 export function observedMemoryCounter(sample: Pick<MemorySampleBase, "rss" | "external" | "arrayBuffers">): {
   observedBytes: number;
@@ -106,6 +139,10 @@ export function startMemoryWatchdog(opts?: {
   now?: () => number;
   sample?: () => MemorySampleBase;
   warn?: (msg: string) => void;
+  gcReserveThresholdBytes?: number;
+  getActiveTurnCount?: () => number;
+  heapStats?: () => JscHeapReserveStats;
+  forceGc?: () => void;
 }): MemoryWatchdog {
   active?.stop();
   const intervalMs = opts?.intervalMs ?? DEFAULT_INTERVAL_MS;
@@ -114,11 +151,42 @@ export function startMemoryWatchdog(opts?: {
   const now = opts?.now ?? Date.now;
   const sample = opts?.sample ?? (() => defaultSample(now));
   const warn = opts?.warn ?? ((msg: string) => console.warn(msg));
+  const gcReserveThresholdBytes = opts?.gcReserveThresholdBytes ?? DEFAULT_GC_RESERVE_THRESHOLD_BYTES;
 
   const samples: MemorySample[] = [];
   let lastWarnAt: number | null = null;
   let observedBytes = 0;
   let observedMetric: MemoryMetric = "rss";
+  let lastGcAt: number | null = null;
+  let gcRuns = 0;
+  let stopped = false;
+  let heapStatsPending = false;
+
+  const resolveGcRunner = (): (() => void) | null => {
+    if (opts?.forceGc) return opts.forceGc;
+    const bunGc = (globalThis as { Bun?: { gc?: (force?: boolean) => void } }).Bun?.gc;
+    return typeof bunGc === "function" ? () => bunGc(true) : null;
+  };
+
+  const maybeRunIdleGc = (statsFn: () => JscHeapReserveStats): void => {
+    if (stopped || !opts?.getActiveTurnCount) return;
+    try {
+      if (opts.getActiveTurnCount() !== 0) return;
+      const st = statsFn();
+      if (!Number.isFinite(st.heapCapacity) || !Number.isFinite(st.heapSize)) return;
+      const reserve = Math.max(0, st.heapCapacity - st.heapSize);
+      if (reserve < gcReserveThresholdBytes) return;
+      const tnow = now();
+      if (lastGcAt !== null && tnow - lastGcAt < GC_MIN_INTERVAL_MS) return;
+      const runGc = resolveGcRunner();
+      if (!runGc) return;
+      lastGcAt = tnow;
+      runGc();
+      gcRuns += 1;
+    } catch {
+      // GC must never break the server
+    }
+  };
 
   const tick = () => {
     let s: MemorySample;
@@ -137,6 +205,28 @@ export function startMemoryWatchdog(opts?: {
       const thresholdMb = Math.round(warnThresholdBytes / (1024 * 1024));
       warn(`⚠️  opencodex observed memory ${observedMb}MB (${s.observedMetric}) exceeds the ${thresholdMb}MB watch threshold. On Windows this is usually the upstream Bun runtime memory issue — see ${DOCS_URL}`);
     }
+    // Idle GC: reclaim excess free JSC reserve only with no active turn, at most once per minute.
+    if (opts?.getActiveTurnCount) {
+      if (opts.heapStats) {
+        maybeRunIdleGc(opts.heapStats);
+      } else if (cachedHeapStats !== undefined) {
+        if (cachedHeapStats) maybeRunIdleGc(cachedHeapStats);
+      } else if (!heapStatsPending) {
+        let idle = false;
+        try {
+          idle = opts.getActiveTurnCount() === 0;
+        } catch {
+          idle = false;
+        }
+        if (idle) {
+          heapStatsPending = true;
+          void loadDefaultHeapStats().then((fn) => {
+            heapStatsPending = false;
+            if (fn) maybeRunIdleGc(fn);
+          });
+        }
+      }
+    }
   };
 
   const timer = setInterval(tick, intervalMs);
@@ -144,11 +234,12 @@ export function startMemoryWatchdog(opts?: {
 
   const instance: MemoryWatchdog = {
     stop() {
+      stopped = true;
       clearInterval(timer);
       if (active === instance) active = null;
     },
     snapshot() {
-      return { samples: [...samples], warnThresholdBytes, lastWarnAt, observedBytes, observedMetric };
+      return { samples: [...samples], warnThresholdBytes, lastWarnAt, observedBytes, observedMetric, gcRuns };
     },
   };
   active = instance;

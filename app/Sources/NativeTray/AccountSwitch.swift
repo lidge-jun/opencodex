@@ -79,7 +79,7 @@ struct NativeTrayAccountHeader: View {
 
     static func blockedText(_ reason: String?) -> String {
         switch reason {
-        case "mainHardLock": return "Blocked by 98% protection"
+        case "mainHardLock": return "Blocked by main-account protection"
         case "validationPending": return "Validation pending"
         default: return "Paused"
         }

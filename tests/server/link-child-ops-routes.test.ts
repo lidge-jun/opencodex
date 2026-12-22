@@ -14,6 +14,7 @@ import { emptyChildObservations, patchChildObservation, readChildObservations } 
 import { resetSharedChildOpsEngineForTests, sharedChildOpsEngine } from "../../src/link/child-ops-engine";
 import { catalogEtag } from "../../src/server/catalog-download";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { packageVersion } from "../../src/lib/package-version";
 
 const HUB = "lnk_0123456789abcdef";
 const CLIENT = "lnk_fedcba9876543210";
@@ -163,7 +164,9 @@ describe("link child operations routes", () => {
     expect(job).toMatchObject({ op: "sync", trigger: "manual", restart: "none" });
     const done = await pollDone(h, job.jobId) as unknown as { items: Array<Record<string, unknown>> };
     expect(done.items[0]).toMatchObject({ linkId: HUB, state: "succeeded", reason: null, sync: { state: "synced", reason: null } });
-    expect(h.sshCalls.map(call => call.includes("'--expect-link' '" + HUB + "' '--json'"))).toEqual([true]);
+    // The pinned sync, then (no install facts cached yet) one read-only plan probe that records them.
+    expect(h.sshCalls[0]).toContain("'--expect-link' '" + HUB + "' '--json'");
+    expect(h.sshCalls.slice(1).map(call => call.includes("'--plan'"))).toEqual([true]);
     expect(readChildObservations().children[HUB]?.lastOperation).toMatchObject({ op: "sync", state: "succeeded" });
     const restart = await h.call("/api/link/children/operations", "POST", { op: "restart-codex", linkIds: [HUB] });
     const restartJob = ((await restart!.json()) as { job: { jobId: string; restart: string } }).job;
@@ -270,7 +273,8 @@ describe("link child operations routes", () => {
   test("a Windows observation cached as orchestrated before #9172 reads as a local update; POSIX keeps its route", async () => {
     const h = harness({ full: true, links: [link(HUB, { remotePlatform: "windows" }), link(CLIENT)] });
     const file = emptyChildObservations();
-    const cached = { source: "plan" as const, installedVersion: "2.95.0", installKind: "npm" as const, updateRoute: "orchestrated" as const, updateReason: null };
+    const cached = { source: "plan" as const, installedVersion: "2.95.0", installKind: "npm" as const, updateRoute: "orchestrated" as const, updateReason: null,
+      homeVersion: packageVersion("0.0.0") };
     patchChildObservation(file, HUB, cached, new Date(1_762_000_000_000));
     patchChildObservation(file, CLIENT, cached, new Date(1_762_000_000_000));
     writeFileSync(join(temp, "ocx", "link", "child-observations.json"), JSON.stringify(file));
@@ -282,7 +286,8 @@ describe("link child operations routes", () => {
     const LEGACY = "lnk_00000000000000aa";
     const h = harness({ full: true, links: [link(HUB, { remotePlatform: undefined }), link(CLIENT, { remotePlatform: undefined }), link(LEGACY, { remotePlatform: undefined })] });
     const file = emptyChildObservations();
-    const cached = { source: "plan" as const, installedVersion: "2.95.0", installKind: "npm" as const, updateRoute: "orchestrated" as const, updateReason: null };
+    const cached = { source: "plan" as const, installedVersion: "2.95.0", installKind: "npm" as const, updateRoute: "orchestrated" as const, updateReason: null,
+      homeVersion: packageVersion("0.0.0") };
     patchChildObservation(file, HUB, { ...cached, platform: "windows" }, new Date(1_762_000_000_000));
     patchChildObservation(file, CLIENT, { ...cached, platform: "posix" }, new Date(1_762_000_000_000));
     patchChildObservation(file, LEGACY, cached, new Date(1_762_000_000_000));

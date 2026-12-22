@@ -1,5 +1,6 @@
 import * as z from "zod/v4";
-import { EXPORT_CLIENT_IDS } from "../../clients/client-ids";
+import { isConcreteCodexDaybreakModelId } from "../../providers/model-discovery-limits";
+import { ROUTE_CLIENT_IDS } from "../../clients/client-ids";
 import { accountAutoPausePolicySchema, accountPauseDetailsSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
 import { join } from "node:path";
@@ -14,6 +15,7 @@ import {
   normalizeNonBlankStringArray,
   normalizeAutoReviewModelOverrides,
   modelCapabilitiesConfigError,
+  modelCapabilityProbesConfigError,
   providerInputModalitiesConfigError,
   contextTierRecordConfigError,
   mergeModelCapabilities,
@@ -41,7 +43,7 @@ import {
 import { fastWireDeclarationError } from "../../providers/fastwire";
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, providerModelWireDefault } from "../../providers/registry";
 import { resolveOpenAiVirtualModel } from "../../providers/openai-virtual-models";
-import { COST4_RATE_KEYS, isValidCost4Rate, isValidPromptLengthPricing, copyPromptLengthPricing } from "../../usage/user-cost-overlays";
+import { COST4_RATE_KEYS, isValidCost4Rate, isValidPriceMultiplier, isValidPromptLengthPricing, copyPromptLengthPricing } from "../../usage/user-cost-overlays";
 import { MAX_COST4_RATE } from "../../usage/expected-prices";
 import { isValidCreditPriceBound } from "../../usage/credit-billing";
 import {
@@ -60,6 +62,9 @@ export { chatgptDesktopConfigIssue, chatgptDesktopSchema } from "./chatgpt-deskt
 export function isUsableApiKeySecret(value: unknown): value is string {
   return typeof value === "string" && value.length > 0 && value === value.trim();
 }
+
+export const MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS = 8192;
+export const compactionAdditionalInstructionsSchema = z.string().transform(value => value.replace(/\r\n?/g, "\n")).pipe(z.string().max(MAX_COMPACTION_ADDITIONAL_INSTRUCTIONS));
 
 export const compactionRoutingSchema = z.object({
   model: z.string().trim().min(1),
@@ -117,6 +122,8 @@ export const retryOn429PolicySchema = z.object({
 export const transientRetryOn5xxPolicySchema = z.object({
   enabled: z.boolean().optional(),
   attempts: z.number().int().min(1).max(10).optional(),
+  holdMaxMs: z.number().int().min(1_000).max(120_000).optional(),
+  overloadBackoff: z.literal("extended").optional(),
 }).strict();
 
 /**
@@ -353,9 +360,14 @@ export const providerConfigSchema = z.object({
   apiKeyPool: z.array(z.object({ id: z.string(), key: z.string(), label: z.string().optional(), addedAt: z.number().optional(), disabled: z.boolean().optional(), pauseRevision: z.string().optional(), pauseDetails: accountPauseDetailsSchema.optional() }).passthrough()).optional(),
   anthropicAccountPool: anthropicAccountPoolSchema,
   anthropicImageContextRecovery: z.boolean().optional(),
+  anthropicStableImageHistory: z.boolean().optional(),
   // Raw diagnostics/writes reject malformed provenance; tolerant loads preserve the custom row.
   anthropicOAuthInstance: z.literal("anthropic2").optional().catch(undefined),
   modelCapabilities: modelCapabilitiesSchema.optional(),
+  modelCapabilityProbes: z.unknown().superRefine((value, ctx) => {
+    const error = modelCapabilityProbesConfigError(value);
+    if (error) ctx.addIssue({ code: "custom", message: error });
+  }).optional().transform(value => value as OcxProviderConfig["modelCapabilityProbes"]),
   inputModalities: z.unknown().superRefine((value, ctx) => {
     const error = providerInputModalitiesConfigError(value);
     if (error) ctx.addIssue({ code: "custom", message: error });
@@ -406,6 +418,7 @@ export const providerConfigSchema = z.object({
   annotateEmptyToolOutputs: z.boolean().optional(),
   foldDeveloperRoleToSystem: z.boolean().optional(),
   singleLeadingSystemMessage: z.boolean().optional(),
+  omitImageDetail: z.boolean().optional(),
   fastWire: fastWireSchema.nullable().optional(),
   responseTierAuthoritative: z.boolean().optional(),
   fastEnabled: z.boolean().optional(),
@@ -458,6 +471,9 @@ export const providerConfigSchema = z.object({
   retainModels: z.array(z.string().min(1))
     .transform(normalizeNonBlankStringArray)
     .optional(),
+  embeddingModels: z.array(z.string().min(1))
+    .transform(normalizeNonBlankStringArray)
+    .optional(),
   // Provider-level discovery compatibility (#7910), unrelated to the top-level persisted
   // `modelDiscovery` state. Degrades to "absent" (strict discovery) like the other default-off
   // opt-ins; the management write boundary still rejects a malformed block loudly.
@@ -475,6 +491,7 @@ export const providerConfigSchema = z.object({
   // management write boundary still rejects it loudly (`retryOnResetPolicyConfigError`).
   retryOnReset: retryOnResetPolicySchema.optional().catch(undefined),
   codexAccountMode: z.enum(["pool", "direct"]).optional(),
+  codexDaybreakModel: z.string().refine(isConcreteCodexDaybreakModelId, "Expected a concrete GPT model ID").optional(),
   // Validated rather than passed through: this schema ends in `.passthrough()`, so an
   // undeclared key survives verbatim. A misspelled `codexToolMode` therefore used to be
   // accepted, persisted, and then silently resolved to the `code_mode_only` default — the
@@ -559,6 +576,12 @@ export function providerModelCostsConfigError(value: unknown, field = "modelCost
     }
   }
   return null;
+}
+
+/** Validate `providers.<name>.priceMultiplier`: absent, or a finite number in (0, 1000]. */
+export function priceMultiplierConfigError(value: unknown, field = "priceMultiplier"): string | null {
+  if (value === undefined) return null;
+  return isValidPriceMultiplier(value) ? null : `${field} must be a finite number greater than 0 and at most 1000`;
 }
 
 /**
@@ -1035,7 +1058,7 @@ export const remoteGuiConfigSchema = z.object({
   allowInsecureHttp: z.boolean().optional(),
 }).strict();
 
-const connectedClientIdSchema = z.enum(["codex", "claude", "claude-desktop", "grok", ...EXPORT_CLIENT_IDS]);
+const connectedClientIdSchema = z.enum(ROUTE_CLIENT_IDS);
 const clientTimestampSchema = z.string().datetime({ offset: true });
 const clientTransportSchema = z.enum(["hub", "link"]);
 const linkTransportSchema = z.object({
@@ -1123,6 +1146,7 @@ export const clientConnectionSchema = z.object({
 export const codexAuthMethodSchema = z.enum(["auto", "device-only"]).optional();
 
 export const codexPoolSchema = z.object({
+  creditsLast: z.boolean().optional(),
   excludedPlans: z.array(z.string().trim().min(1)).optional(),
   startIdleWindows: z.boolean().optional(),
   requestOwnedAffinity: z.boolean().optional(),

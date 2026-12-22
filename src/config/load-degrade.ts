@@ -1,5 +1,5 @@
 import { isSubagentModelEntry, rawSubagentModelForce } from "./subagent-models";
-import { chmodSync, existsSync } from "node:fs";
+import { chmodSync, existsSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { compactionRecoveryConfigError } from "./schema/compaction-recovery";
 import { nativeReasoningRetentionConfigError } from "./schema/native-reasoning-retention";
@@ -7,21 +7,28 @@ import { workflowBudgetConfigError } from "./schema/workflow-budget";
 import { routedCatalogDefaultsConfigError } from "./schema/routed-catalog-defaults";
 import { desktopCompatibilityConfigError } from "./schema/desktop-compatibility";
 import { blockedModelRedirectsError } from "./schema/blocked-model-redirects";
+import { deniedModelsError } from "./schema/denied-models";
 import { mainAccountHardLockFallbackError } from "./schema/main-account-hard-lock-fallback";
+import { mainAccountHardLockConfigWarnings } from "./schema/main-account-hard-lock-config";
 import { fallbackPolicyError } from "./schema/fallback-policy";
 import { subscriptionReserveConfigError } from "./schema/subscription-reserve";
 import { anthropicSidecarConfigError } from "./schema/anthropic-account-pool";
 import { agyAcpProviderFieldIssues, agyAcpUnattendedTargetIssues } from "./schema/agy-acp-references";
+import { vibeAcpProviderFieldIssues, vibeAcpUnattendedTargetIssues } from "./schema/vibe-acp-references";
 import {
   modelPinnedEffortsConfigError,
+  isCanonicalCodexLoginConfig,
   pinnedReasoningEffortConfigError,
   autoReviewOverrideConfigError,
   autoReviewModelOverridesConfigError,
   autoReviewModelTargetConfigError,
   modelCapabilitiesConfigError,
+  modelCapabilityProbesConfigError,
   providerInputModalitiesConfigError,
   sanitizeModelCapabilitiesForLoad,
   modelDisplayNamesConfigError,
+  changedModelCapabilityProbeAxes,
+  pruneModelCapabilityProbes,
 } from "./provider-validation";
 import { UPSTREAM_HOST_CIRCUIT_MAX_THRESHOLD } from "../codex/upstream-host-health";
 import { hardenSecretPath } from "../lib/windows-secret-acl";
@@ -30,12 +37,17 @@ import { redactSecretString } from "../lib/redact";
 import { isValidProviderName } from "./provider-name";
 import { MODEL_ALIAS_PATTERN } from "../providers/default-aliases";
 import { aliasTemplateError } from "../providers/alias-template";
-import { MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
+import { isConcreteCodexDaybreakModelId, MODEL_DISCOVERY_MAX_MODELS } from "../providers/model-discovery-limits";
 import { getProviderRegistryEntry, providerMatchesRegistryTransport, registryModelServiceTierCapabilityApplies } from "../providers/registry";
 import { providerFastSwitchOff } from "../providers/fast-opt-in";
 import { isCodexReasoningEffort } from "../reasoning-effort";
+import {
+  CLAUDE_CLASSIFIER_EFFORTS,
+  isClaudeClassifierEffort,
+  normalizeClassifierStage1Target,
+} from "../claude/classifier-routing";
 import { refreshConfigDerivedRegistries } from "./derived-registries";
-import { type OcxClaudeCodeConfig, type OcxConfig } from "../types";
+import { type OcxClaudeCodeConfig, type OcxConfig, type OcxProviderConfig } from "../types";
 import {
   agentTaskRecoverySchema,
   asideProfileSyncSchema,
@@ -46,6 +58,7 @@ import {
   codexAuthMethodSchema,
   codexPoolSchema,
   codexAccountAutoSwitchThresholdsSchema,
+  priceMultiplierConfigError,
   providerModelCostsConfigError,
   credentialGroupsSchema,
   hubConfigSchema,
@@ -61,6 +74,7 @@ import {
   isValidCreditPriceUsd,
 } from "./schema/leaf-validators";
 import { hasWarnedInheritedFastWireConflict, markWarnedInheritedFastWireConflict } from "./warn-memo";
+import { multiAgentModeByModelProblem } from "./multi-agent-surface";
 
 export function hardenExistingSecret(path: string): void {
   if (existsSync(path) && !isPassiveRead()) {
@@ -69,12 +83,14 @@ export function hardenExistingSecret(path: string): void {
       // not establish a private DACL and can invalidate that observation before every load.
       hardenSecretPath(path, { required: false });
     } else {
-      try { chmodSync(path, 0o600); } catch { /* best-effort */ }
+      // Re-applying an unchanged mode still bumps ctime and emits a watch event, which made the
+      // local credential observer reconcile on every read (#9477). Repair only a drifted mode.
+      try { if ((statSync(path).mode & 0o7777) !== 0o600) chmodSync(path, 0o600); } catch { /* best-effort */ }
     }
   }
 }
 /** Load only: discard invalid optional pins without rewriting the file or losing providers. */
-export function sanitizeReasoningPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
+export function sanitizeModelPinsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return;
   const root = parsed as Record<string, unknown>;
   let degraded = false;
@@ -102,9 +118,18 @@ export function sanitizeReasoningPinsForLoad(parsed: unknown, warn: (message: st
   };
   sanitizeMap(root, "modelPinnedEfforts");
   if (root.providers && typeof root.providers === "object" && !Array.isArray(root.providers)) {
-    for (const value of Object.values(root.providers)) {
+    for (const [name, value] of Object.entries(root.providers)) {
       if (!value || typeof value !== "object" || Array.isArray(value)) continue;
       const provider = value as Record<string, unknown>;
+      if (Object.hasOwn(provider, "codexDaybreakModel")) {
+        if (!isCanonicalCodexLoginConfig(name, provider)) {
+          delete provider.codexDaybreakModel;
+          warn("Ignoring codexDaybreakModel outside the canonical Codex login provider in config.json");
+        } else if (!isConcreteCodexDaybreakModelId(provider.codexDaybreakModel)) {
+          delete provider.codexDaybreakModel;
+          warn("Invalid codexDaybreakModel in config.json. Daybreak will use Automatic until a valid model ID is set.");
+        }
+      }
       if (pinnedReasoningEffortConfigError(provider.pinnedReasoningEffort)) {
         delete provider.pinnedReasoningEffort;
         degraded = true;
@@ -153,6 +178,8 @@ export function warnDegradedTopLevelOptIns(rawParsed: unknown, validated: OcxCon
   if (compactionRecoveryConfigError(rawParsed)) console.warn("⚠️  invalid compactionRecovery disabled; the original compaction failure is preserved");
   if (desktopCompatibilityConfigError(rawParsed)) console.warn("Invalid desktopCompatibility startup preference ignored; no desktop compatibility service will start automatically.");
   if (blockedModelRedirectsError(rawParsed)) console.warn("⚠️  invalid blockedModelRedirects ignored; provider routing remains available");
+  if (deniedModelsError(rawParsed)) console.warn("⚠️  invalid deniedModels ignored; routing is unrestricted by the denylist");
+  for (const warning of mainAccountHardLockConfigWarnings(rawParsed)) console.warn(`⚠️  config.json ${warning}`);
   if (mainAccountHardLockFallbackError(rawParsed)) console.warn("⚠️  invalid codexMainAccountHardLockFallback ignored; the main-account hard lock still refuses while blocked");
   if (fallbackPolicyError(rawParsed)) console.warn("⚠️  invalid fallback leaves ignored; those scopes keep today's fallback behavior");
   if (subscriptionReserveConfigError(rawParsed)) console.warn("⚠️  invalid subscriptionReserve disabled; Claude subscription routing remains available");
@@ -160,6 +187,9 @@ export function warnDegradedTopLevelOptIns(rawParsed: unknown, validated: OcxCon
   if (chatgptDesktop) console.warn(`⚠️  config.json ${chatgptDesktop} — the whole chatgptDesktop block is ignored, so the ChatGPT desktop integration reads as off`);
   warnDegradedStreamMode(rawParsed, validated);
   warnDegradedCompactionRouting(rawParsed, validated);
+  if (rawConfigRecord(rawParsed)?.compactionAdditionalInstructions !== undefined && validated.compactionAdditionalInstructions === undefined) {
+    console.warn("⚠️  invalid compactionAdditionalInstructions ignored; using only the built-in compaction prompt");
+  }
   warnDegradedMemoryModels(rawParsed, validated);
   warnDegradedTelemetry(rawParsed);
   // The schema replaces a malformed policy with { allProfiles: false }, which silently turns every Aside profile off (#6757).
@@ -202,7 +232,7 @@ export function warnDegradedMemoryModels(rawParsed: unknown, validated: OcxConfi
   }
 }
 
-/** Repair ACP-specific provider fields and unattended selectors on disk reads. */
+/** Repair local ACP (Antigravity, Mistral Vibe) provider fields and unattended selectors on disk reads. */
 export function sanitizeAgyAcpForLoad(
   parsed: unknown,
   warn: (message: string) => void = message => console.warn(`⚠️  config.json ${message}`),
@@ -216,53 +246,59 @@ export function sanitizeAgyAcpForLoad(
       : segment).join(".");
     warn(path + ": " + issue.message + " " + repair);
   };
-  // Fallback issues are indexed into their original arrays. Remove later entries first.
-  for (const issue of agyAcpUnattendedTargetIssues(root).reverse()) {
-    const [section, field, index] = issue.path;
-    if (section === "memoryModels" && typeof field === "string") {
-      const memory = rawConfigRecord(root.memoryModels);
-      if (memory) delete memory[field];
-    } else if (section === "injectionModel") {
-      root.syncCodexSubagentDefaults = false;
-    } else if (section === "compactionRouting") {
-      const compaction = rawConfigRecord(root.compactionRouting);
-      if (compaction && Array.isArray(compaction.triggers)) {
-        const remaining = compaction.triggers.filter(trigger => trigger !== "auto");
-        if (remaining.length) compaction.triggers = remaining;
-        else delete root.compactionRouting;
+  // Each provider's issues are recomputed after the previous provider's repairs, so indices stay valid.
+  for (const [unattendedIssues, fieldIssues] of [
+    [agyAcpUnattendedTargetIssues, agyAcpProviderFieldIssues],
+    [vibeAcpUnattendedTargetIssues, vibeAcpProviderFieldIssues],
+  ] as const) {
+    // Fallback issues are indexed into their original arrays. Remove later entries first.
+    for (const issue of unattendedIssues(root).reverse()) {
+      const [section, field, index] = issue.path;
+      if (section === "memoryModels" && typeof field === "string") {
+        const memory = rawConfigRecord(root.memoryModels);
+        if (memory) delete memory[field];
+      } else if (section === "injectionModel") {
+        root.syncCodexSubagentDefaults = false;
+      } else if (section === "compactionRouting") {
+        const compaction = rawConfigRecord(root.compactionRouting);
+        if (compaction && Array.isArray(compaction.triggers)) {
+          const remaining = compaction.triggers.filter(trigger => trigger !== "auto");
+          if (remaining.length) compaction.triggers = remaining;
+          else delete root.compactionRouting;
+        }
+      } else if (section === "shadowCallIntercept") {
+        const shadow = rawConfigRecord(root.shadowCallIntercept);
+        if (shadow) shadow.enabled = false;
+      } else if (section === "subagentModelFallback" && Array.isArray(root.subagentModelFallback) && typeof field === "number") {
+        root.subagentModelFallback.splice(field, 1);
+      } else if (section === "subagentModelFallbackByModel" && typeof field === "string" && typeof index === "number") {
+        const byModel = rawConfigRecord(root.subagentModelFallbackByModel);
+        const fallback = byModel?.[field];
+        if (byModel && Array.isArray(fallback)) {
+          fallback.splice(index, 1);
+          if (fallback.length === 0) delete byModel[field];
+        }
       }
-    } else if (section === "shadowCallIntercept") {
-      const shadow = rawConfigRecord(root.shadowCallIntercept);
-      if (shadow) shadow.enabled = false;
-    } else if (section === "subagentModelFallback" && Array.isArray(root.subagentModelFallback) && typeof field === "number") {
-      root.subagentModelFallback.splice(field, 1);
-    } else if (section === "subagentModelFallbackByModel" && typeof field === "string" && typeof index === "number") {
-      const byModel = rawConfigRecord(root.subagentModelFallbackByModel);
-      const fallback = byModel?.[field];
-      if (byModel && Array.isArray(fallback)) {
-        fallback.splice(index, 1);
-        if (fallback.length === 0) delete byModel[field];
-      }
+      const repair = section === "injectionModel" ? "Disabling managed subagent default sync on load."
+        : section === "compactionRouting" ? "Ignoring the automatic compaction trigger on load."
+        : "Ignoring this target on load.";
+      report(issue, repair);
     }
-    const repair = section === "injectionModel" ? "Disabling managed subagent default sync on load."
-      : section === "compactionRouting" ? "Ignoring the automatic compaction trigger on load."
-      : "Ignoring this target on load.";
-    report(issue, repair);
-  }
-  const providers = rawConfigRecord(root.providers);
-  // Apply indexed removals from the end so earlier model entries retain their indices.
-  for (const issue of agyAcpProviderFieldIssues(root).reverse()) {
-    const [, name, field, entry] = issue.path;
-    if (typeof name !== "string" || typeof field !== "string") continue;
-    const provider = rawConfigRecord(providers?.[name]);
-    if (!provider) continue;
-    const value = provider[field];
-    if (field === "models" && Array.isArray(value) && typeof entry === "number") value.splice(entry, 1);
-    else if (field === "modelAliases" && typeof entry === "string") {
-      const aliases = rawConfigRecord(value);
-      if (aliases) delete aliases[entry];
-    } else delete provider[field];
-    report(issue, "Ignoring this provider setting on load.");
+    const providers = rawConfigRecord(root.providers);
+    // Apply indexed removals from the end so earlier model entries retain their indices.
+    for (const issue of fieldIssues(root).reverse()) {
+      const [, name, field, entry] = issue.path;
+      if (typeof name !== "string" || typeof field !== "string") continue;
+      const provider = rawConfigRecord(providers?.[name]);
+      if (!provider) continue;
+      const value = provider[field];
+      if (field === "models" && Array.isArray(value) && typeof entry === "number") value.splice(entry, 1);
+      else if (field === "modelAliases" && typeof entry === "string") {
+        const aliases = rawConfigRecord(value);
+        if (aliases) delete aliases[entry];
+      } else delete provider[field];
+      report(issue, "Ignoring this provider setting on load.");
+    }
   }
 }
 
@@ -433,6 +469,15 @@ function strictPolicyConfigError(
   return `${field}.${String(first.path[first.path.length - 1])} is invalid (${first.message})`;
 }
 
+// Remove both before either field's schema catch can turn a conflict into a valid opt-in.
+export function sanitizeBatchAccessForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
+  const raw = rawConfigRecord(parsed);
+  if (raw?.openaiBatch === undefined || raw.openaiBatchAccess === undefined) return;
+  delete raw.openaiBatch;
+  delete raw.openaiBatchAccess;
+  warn("config.json contains both openaiBatch and openaiBatchAccess. Batch is disabled.");
+}
+
 export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object") return;
   const providers = (parsed as Record<string, unknown>).providers;
@@ -444,12 +489,25 @@ export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (me
       warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed inputModalities; restricting input modalities to text`);
       provider.inputModalities = ["text"];
     }
+    // Probe provenance is a label, not a declaration: a malformed hand edit loses the label only.
+    if (modelCapabilityProbesConfigError(provider.modelCapabilityProbes) !== null) {
+      warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed modelCapabilityProbes; dropping probe provenance`);
+      delete provider.modelCapabilityProbes;
+    }
     if (provider.modelCapabilities === undefined) continue;
     if (modelCapabilitiesConfigError(provider.modelCapabilities) !== null) {
       warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed modelCapabilities; retaining valid axes and restricting malformed input modalities to text`);
+      const before = { modelCapabilities: provider.modelCapabilities } as OcxProviderConfig;
       const repaired = sanitizeModelCapabilitiesForLoad(provider.modelCapabilities);
       if (repaired) provider.modelCapabilities = repaired;
       else delete provider.modelCapabilities;
+      // A repaired input-modalities declaration came from the repair, not from a probe.
+      const probes = provider.modelCapabilityProbes as OcxProviderConfig["modelCapabilityProbes"];
+      if (probes) {
+        const after = { modelCapabilities: provider.modelCapabilities } as OcxProviderConfig;
+        const changed = changedModelCapabilityProbeAxes(probes, before, after).filter(([, axis]) => axis === "inputModalities");
+        if (changed.length > 0) pruneModelCapabilityProbes(provider as unknown as OcxProviderConfig, changed);
+      }
     }
   }
 }
@@ -474,6 +532,11 @@ export function sanitizeModelCostsForLoad(parsed: unknown, warn: (message: strin
     const safeProviderName = JSON.stringify(redactSecretString(name));
     if (!provider || typeof provider !== "object" || Array.isArray(provider)) continue;
     const p = provider as Record<string, unknown>;
+    // A malformed relay multiplier is dropped with a warning rather than failing the config parse.
+    if (priceMultiplierConfigError(p.priceMultiplier) !== null) {
+      delete p.priceMultiplier;
+      warn(`⚠️  config.json providers.${safeProviderName}.priceMultiplier is invalid — ignoring the multiplier`);
+    }
     const costs = p.modelCosts;
     if (costs === undefined) continue;
     if (!costs || typeof costs !== "object" || Array.isArray(costs)) {
@@ -748,7 +811,7 @@ export function warnDegradedApiKeys(rawParsed: unknown, validated: OcxConfig): v
   }
 }
 
-export const CLAUDE_SUBAGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const CLAUDE_SUBAGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max", "persistent"] as const;
 
 export function isClaudeSubagentEffort(value: unknown): value is NonNullable<OcxClaudeCodeConfig["subagentEffort"]> {
   return typeof value === "string" && CLAUDE_SUBAGENT_EFFORTS.includes(value as typeof CLAUDE_SUBAGENT_EFFORTS[number]);
@@ -799,6 +862,17 @@ export function normalizePersistedClaudeCode(claudeCode: unknown): OcxConfig["cl
     if (kept.length > 0) normalized.classifierFallbacks = kept;
     else delete normalized.classifierFallbacks;
   }
+  if (Object.hasOwn(normalized, "classifierStage1")) {
+    const stage1 = normalizeClassifierStage1Target(normalized.classifierStage1);
+    if (stage1) normalized.classifierStage1 = stage1;
+    else delete normalized.classifierStage1;
+  }
+  if (Object.hasOwn(normalized, "classifierEffort") && !isClaudeClassifierEffort(normalized.classifierEffort)) {
+    delete normalized.classifierEffort;
+  }
+  if (Object.hasOwn(normalized, "classifierStage1Effort") && !isClaudeClassifierEffort(normalized.classifierStage1Effort)) {
+    delete normalized.classifierStage1Effort;
+  }
   const desktopProfile = normalized.desktopProfile;
   if (desktopProfile && typeof desktopProfile === "object" && !Array.isArray(desktopProfile)) {
     const profile = { ...desktopProfile } as Record<string, unknown>;
@@ -815,6 +889,30 @@ export function normalizeClaudeSubagentEffort(config: OcxConfig, _rawParsed: unk
   // The specialized subagentEffort WARNING is a separate concern and stays exactly as it is.
   if (!config.claudeCode) return config;
   return { ...config, claudeCode: normalizePersistedClaudeCode(config.claudeCode) };
+}
+
+export function rawClaudeCodeField(rawParsed: unknown, field: string): unknown {
+  const raw = rawConfigRecord(rawParsed);
+  const claudeCode = raw?.claudeCode;
+  if (!claudeCode || typeof claudeCode !== "object" || Array.isArray(claudeCode)) return undefined;
+  return (claudeCode as Record<string, unknown>)[field];
+}
+
+export function malformedClaudeClassifierWarnings(rawParsed: unknown): string[] {
+  const warnings: string[] = [];
+  const rawStage1 = rawClaudeCodeField(rawParsed, "classifierStage1");
+  if (rawStage1 !== undefined && typeof rawStage1 !== "string") {
+    warnings.push("claudeCode.classifierStage1 ignored: expected a provider/model string or \"native\"");
+  }
+  const rawEffort = rawClaudeCodeField(rawParsed, "classifierEffort");
+  if (rawEffort !== undefined && !isClaudeClassifierEffort(rawEffort)) {
+    warnings.push(`claudeCode.classifierEffort ignored: expected one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`);
+  }
+  const rawStage1Effort = rawClaudeCodeField(rawParsed, "classifierStage1Effort");
+  if (rawStage1Effort !== undefined && !isClaudeClassifierEffort(rawStage1Effort)) {
+    warnings.push(`claudeCode.classifierStage1Effort ignored: expected one of ${CLAUDE_CLASSIFIER_EFFORTS.join(", ")}`);
+  }
+  return warnings;
 }
 
 export function warnDegradedClaudeSubagentEffort(rawParsed: unknown): void {
@@ -851,6 +949,16 @@ export function malformedPlaintextV2AgentMessagesWarning(value: unknown): string
 
 export function warnDegradedPlaintextV2AgentMessages(value: unknown): void {
   const warning = malformedPlaintextV2AgentMessagesWarning(value);
+  if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
+}
+
+export function malformedMultiAgentModeByModelWarning(value: unknown): string | null {
+  const problem = multiAgentModeByModelProblem(rawConfigRecord(value)?.multiAgentModeByModel);
+  return problem ? `multiAgentModeByModel partly ignored: ${problem}` : null;
+}
+
+export function warnDegradedMultiAgentModeByModel(value: unknown): void {
+  const warning = malformedMultiAgentModeByModelWarning(value);
   if (warning) console.warn(`⚠️  config.json ${warning}. Other settings were preserved.`);
 }
 

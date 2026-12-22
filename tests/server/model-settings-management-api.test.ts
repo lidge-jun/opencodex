@@ -470,6 +470,41 @@ describe("per-model settings API", () => {
     expect(row.reasoningOverridden).toBe(true);
   });
 
+  test("registry-enriched input modalities are labeled reported, not manual, until saved", async () => {
+    const h = harness();
+    // google-antigravity matches a registry seed that populates modelCapabilities/modelInputModalities during enrichment.
+    const config: OcxConfig = {
+      port: h.config.port,
+      providers: {
+        "google-antigravity": {
+          adapter: "google",
+          baseUrl: "https://daily-cloudcode-pa.googleapis.com",
+          authMode: "oauth",
+          googleMode: "cloud-code-assist",
+          models: ["gemini-3.8-flash"],
+        },
+      },
+    };
+    const roster: CatalogModel[] = [{
+      id: "gemini-3.8-flash",
+      provider: "google-antigravity",
+      inputModalities: ["text", "image"],
+      contextWindow: 1_048_576,
+    }];
+    const before = (await listManagementModelRows(config, { models: roster, entitlementWaitMs: 0 }))
+      .find(row => row.provider === "google-antigravity" && row.id === "gemini-3.8-flash")!;
+    expect(before.inputModalitiesDeclared).toContain("image");
+    expect(before.capabilitySources?.inputModalities).toBe("reported");
+
+    config.providers["google-antigravity"]!.modelCapabilities = {
+      "gemini-3.8-flash": { inputModalities: ["text"] },
+    };
+    const after = (await listManagementModelRows(config, { models: roster, entitlementWaitMs: 0 }))
+      .find(row => row.provider === "google-antigravity" && row.id === "gemini-3.8-flash")!;
+    expect(after.inputModalitiesDeclared).toEqual(["text"]);
+    expect(after.capabilitySources?.inputModalities).toBe("manual");
+  });
+
   /*
    * A ladder write can strand a stored default the model can no longer select. The caller said
    * nothing about the default, so only one that cannot survive the new ladder is cleared.

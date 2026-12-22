@@ -110,7 +110,8 @@ function discoveredCodexPath(path: string, posixPaths: boolean, realpath?: (path
 
 export type CodexShimAutoRestoreResult =
   | { status: "not-installed" | "healthy" | "disabled" }
-  | { status: "ineligible" | "deferred"; message?: string }
+  /** `legacy`: an in-place Unix shim from before the PATH overlay; automatic repair never migrates it. */
+  | { status: "ineligible" | "deferred"; message?: string; legacy?: true }
   | { status: "restored"; message: string };
 
 function commandNames(name: string): string[] {

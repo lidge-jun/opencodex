@@ -255,7 +255,34 @@ unsafe extern "C" {
     fn flock(fd: i32, operation: i32) -> i32;
     fn setsid() -> i32;
     fn kill(pid: i32, sig: i32) -> i32;
+    fn waitpid(pid: i32, status: *mut i32, options: i32) -> i32;
 }
+
+/// Reap `pid` if it is an exited child of this process, waiting at most `timeout`. A process that
+/// started its own relay (replant) must do this before another start checks the old PID is gone:
+/// an unreaped child still answers kill(pid, 0).
+#[cfg(unix)]
+pub fn reap_exited_child(pid: u32, timeout: std::time::Duration) {
+    const WNOHANG: i32 = 1;
+    let Ok(pid) = i32::try_from(pid) else { return };
+    if pid <= 0 {
+        return;
+    }
+    let deadline = std::time::Instant::now() + timeout;
+    loop {
+        let mut status = 0i32;
+        // SAFETY: waitpid with a valid out-pointer; WNOHANG never blocks. Returns -1 (ECHILD) when
+        // pid is not our child, which ends the loop.
+        let rc = unsafe { waitpid(pid, &mut status, WNOHANG) };
+        if rc != 0 || std::time::Instant::now() >= deadline {
+            return;
+        }
+        std::thread::sleep(std::time::Duration::from_millis(20));
+    }
+}
+
+#[cfg(not(unix))]
+pub fn reap_exited_child(_pid: u32, _timeout: std::time::Duration) {}
 
 #[cfg(windows)]
 #[repr(C)]
@@ -1217,6 +1244,9 @@ impl Drop for FileLock {
     }
 }
 
+#[cfg(windows)]
+mod windows_serve;
+
 /// Spawn `serve --foreground --lifecycle-start` and write `start_line` to its stdin, which
 /// stays open: the caller later writes the commit line or drops it to make the child exit.
 pub fn spawn_detached_serve(
@@ -1251,17 +1281,13 @@ pub fn spawn_detached_serve(
         }
     }
     #[cfg(windows)]
-    {
-        use std::os::windows::process::CommandExt;
-        const DETACHED_PROCESS: u32 = 0x0000_0008;
-        const CREATE_NEW_PROCESS_GROUP: u32 = 0x0000_0200;
-        const CREATE_BREAKAWAY_FROM_JOB: u32 = 0x0100_0000;
-        cmd.creation_flags(CREATE_BREAKAWAY_FROM_JOB | DETACHED_PROCESS | CREATE_NEW_PROCESS_GROUP);
-    }
+    windows_serve::configure(&mut cmd);
 
-    let mut child = cmd
-        .spawn()
-        .map_err(|e| format!("failed to spawn detached ocx-child serve: {e}"))?;
+    #[cfg(windows)]
+    let spawn_error = windows_serve::spawn_error;
+    #[cfg(not(windows))]
+    let spawn_error = |e| format!("failed to spawn detached ocx-child serve: {e}");
+    let mut child = cmd.spawn().map_err(spawn_error)?;
     let write_result = match child.stdin.as_mut() {
         Some(stdin) => stdin.write_all(start_line).and_then(|()| stdin.flush()),
         None => Err(std::io::Error::other("missing child stdin")),
@@ -1342,6 +1368,10 @@ pub enum PurgeExecutableOutcome {
 /// when it cannot. The binary is one per OS user, shared by every ocx-child home of that user.
 pub const PLANT_IN_USE_LOCK: &str = ".ocx-child-in-use.lock";
 
+/// Lock file beside the managed planted binary that serialises every change to it: replant and
+/// install-plant hold it for their whole run, purge before it removes the plant.
+pub const PLANT_TRANSACTION_LOCK: &str = ".ocx-child-replant.lock";
+
 /// Hold the planted binary's in-use lock shared when `exe_path` is the managed planted binary.
 /// Refuses while a purge holds it, so a relay never starts from a binary being removed. "Managed"
 /// is decided by the path (the managed directory and name), never by the file still existing: a
@@ -1402,7 +1432,7 @@ pub fn is_managed_plant_executable(
 
 /// `exe_path` names the managed planted binary (its directory and file name), whether or not the
 /// file is there.
-fn is_managed_plant_location(
+pub fn is_managed_plant_location(
     exe_path: &Path,
     user_home: &Path,
     local_appdata: Option<&Path>,
@@ -1447,6 +1477,10 @@ pub fn purge_managed_executable(
         .parent()
         .ok_or_else(|| "missing parent".to_owned())?
         .join(PLANT_IN_USE_LOCK);
+    // Serialised with replant and install-plant, so a purge never removes a plant mid-swap.
+    let transaction_path = in_use_path.with_file_name(PLANT_TRANSACTION_LOCK);
+    let _transaction = FileLock::acquire_in_existing_dir(&transaction_path, true)
+        .map_err(|_| "cannot open the planted ocx-child transaction lock".to_owned())?;
     let _exclusive = match FileLock::acquire_in_existing_dir(&in_use_path, false) {
         Ok(lock) => lock,
         Err(LockAcquireError::Busy) => return Ok(PurgeExecutableOutcome::InUse),

@@ -21,6 +21,7 @@ import { planAnthropicServerTools } from "../../src/adapters/anthropic/advisor-t
 import { videoWireFor } from "../../src/images/video-wire";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 import { loadConfig, saveConfig } from "../../src/config";
+import * as modelEntitlements from "../../src/codex/model-entitlements";
 import * as destinationPolicy from "../../src/lib/destination-policy";
 import { parseRequest } from "../../src/responses/parser";
 import { clearReasoningReplayCacheForTests } from "../../src/responses/reasoning-replay-cache";
@@ -35,6 +36,7 @@ import {
   type ProviderCompatCarryField,
 } from "../../src/server/management/provider-overwrite-carry";
 import type { OcxProviderConfig } from "../../src/types";
+import { providerInfersMessagePhase } from "../../src/server/responses-phase-inference";
 import { managementFetch as fetch } from "../helpers/management-auth";
 import { config } from "../helpers/management-relative-send-paths";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -78,6 +80,26 @@ function send(url: URL, path: string, method: "PATCH" | "POST", body: unknown): 
     body: JSON.stringify(body),
   });
 }
+
+test("the Fast switch follows a renamed official Anthropic API destination", async () => {
+  const official: OcxProviderConfig = { adapter: "anthropic", authMode: "key", baseUrl: "https://api.anthropic.com", liveModels: false };
+  await withServer({
+    "my-claude": official,
+    "third-party-claude": { ...official, baseUrl: "https://anthropic-compatible.example.test" },
+  }, async url => {
+    async function providers() {
+      const response = await fetch(new URL("/api/providers", url));
+      expect(response.status).toBe(200);
+      return await response.json() as { name: string; fastOptIn?: { enabled: boolean } }[];
+    }
+    const before = await providers();
+    expect(before.find(provider => provider.name === "my-claude")?.fastOptIn).toEqual({ enabled: false });
+    expect(before.find(provider => provider.name === "third-party-claude")).not.toHaveProperty("fastOptIn");
+    const update = await send(url, "/api/providers?name=my-claude", "PATCH", { fastEnabled: true });
+    expect(update.status).toBe(200);
+    expect((await providers()).find(provider => provider.name === "my-claude")?.fastOptIn).toEqual({ enabled: true });
+  });
+});
 
 function nativeBody(provider: OcxProviderConfig, raw: Record<string, unknown>): Record<string, unknown> {
   return JSON.parse(buildOpenAIChatPassthroughRequest(provider, { ...raw, model: MODEL }, MODEL, false).body) as Record<string, unknown>;
@@ -161,6 +183,12 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
       return { inputTypes: body.input.map(i => i.type), hasTools: Array.isArray(body.tools) && body.tools.length > 0 };
     },
   },
+  omitImageDetail: {
+    seed: { omitImageDetail: true },
+    probe: provider => (nativeBody(provider, {
+      messages: [{ role: "user", content: [{ type: "image_url", image_url: { url: "https://relay.example/cat.png", detail: "high" } }] }],
+    }).messages as Array<{ content: Array<{ image_url: unknown }> }>)[0]!.content[0]!.image_url,
+  },
   foldDeveloperRoleToSystem: {
     seed: { foldDeveloperRoleToSystem: true },
     probe: provider => (nativeBody(provider, {
@@ -221,6 +249,15 @@ const CASES: Record<ProviderCompatCarryField, CarryCase> = {
     seed: { videoApi: "openai" },
     // The bridge wire this row's video jobs use: the OpenAI wire finishes from /content, not a URL.
     probe: provider => videoWireFor(provider).requireUrl,
+  },
+  messagePhaseInference: {
+    seed: { messagePhaseInference: true },
+    // Whether this row's Responses passthrough streams get the phase-inference rewrite.
+    probe: provider => providerInfersMessagePhase(provider),
+  },
+  embeddingModels: {
+    seed: { embeddingModels: ["bge-m3"] },
+    probe: provider => provider.embeddingModels,
   },
 };
 
@@ -537,11 +574,39 @@ describe("PATCH and POST validate the settings they name", () => {
     });
   });
 
+  test("Daybreak model selection persists on Codex login and clears to automatic", async () => {
+    const login = { adapter: "openai-responses", authMode: "forward", baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "direct" } as const;
+    await withServer({ openai: login, relay: { adapter: "openai-responses", baseUrl: BASE_URL } }, async url => {
+      const path = "/api/providers?name=openai";
+      const update = (model: unknown) => send(url, path, "PATCH", { codexDaybreakModel: model });
+      expect((await update("gpt-6-sol")).status).toBe(200);
+      const refresh = spyOn(modelEntitlements, "ensureCodexEntitlementFreshness").mockResolvedValue(undefined);
+      try {
+        const rows = await (await fetch(new URL("/api/providers", url))).json() as Array<Record<string, unknown>>;
+        expect(rows.find(row => row.name === "openai")).toMatchObject({ codexDaybreakModel: "gpt-6-sol", supportsCodexDaybreakModelSelection: true });
+        expect(rows.find(row => row.name === "relay")).not.toHaveProperty("supportsCodexDaybreakModelSelection");
+        expect(refresh).not.toHaveBeenCalled();
+        const choices = await fetch(new URL("/api/providers/daybreak-models", url));
+        expect(choices.status).toBe(200);
+        expect(await choices.json()).toEqual({ models: [] });
+        expect(refresh.mock.calls.map(([config]) => config.codexAccounts)).toEqual([[]]);
+      } finally {
+        refresh.mockRestore();
+      }
+      expect((await send(url, "/api/providers", "POST", { name: "openai", provider: login })).status).toBe(200);
+      for (const invalid of ["gpt-daybreak-blue-latest", "other/gpt-6-sol", "", 6]) expect((await update(invalid)).status).toBe(400);
+      expect((await send(url, "/api/providers?name=relay", "PATCH", { codexDaybreakModel: "gpt-6-sol" })).status).toBe(400);
+      expect(loadConfig().providers.openai?.codexDaybreakModel).toBe("gpt-6-sol");
+      expect((await update(null)).status).toBe(200);
+      expect(loadConfig().providers.openai?.codexDaybreakModel).toBeUndefined();
+    });
+  });
+
   test("canonical ChatGPT retry settings survive a dashboard save and reload", async () => {
     await withServer({ openai: { adapter: "openai-responses", authMode: "forward",
       baseUrl: "https://chatgpt.com/backend-api/codex", codexAccountMode: "direct" } }, async url => {
       const path = "/api/providers?name=openai";
-      const policy = { attempts: 6 };
+      const policy = { attempts: 6, holdMaxMs: 60_000, overloadBackoff: "extended" };
       expect((await send(url, path, "PATCH", { transientRetryOn5xx: policy })).status).toBe(200);
       expect(loadConfig().providers.openai?.transientRetryOn5xx).toEqual(policy);
       const rows = await (await fetch(new URL("/api/providers", url))).json() as Array<Record<string, unknown>>;
@@ -549,10 +614,13 @@ describe("PATCH and POST validate the settings they name", () => {
       for (const invalid of [
         { attempts: 0 }, { attempts: 11 }, { attempts: 1.5 },
         { enabled: "true", attempts: 3 }, { attempts: 3, surprise: true },
+        { attempts: 6, overloadBackoff: "unknown" }, { attempts: 6, overloadBackoff: null },
       ]) {
         expect((await send(url, path, "PATCH", { transientRetryOn5xx: invalid })).status).toBe(400);
         expect(loadConfig().providers.openai?.transientRetryOn5xx).toEqual(policy);
       }
+      expect((await send(url, path, "PATCH", { transientRetryOn5xx: { attempts: 6 } })).status).toBe(200);
+      expect(loadConfig().providers.openai?.transientRetryOn5xx).toEqual({ attempts: 6 });
       expect((await send(url, path, "PATCH", { transientRetryOn5xx: null })).status).toBe(200);
       expect(loadConfig().providers.openai?.transientRetryOn5xx).toBeUndefined();
     });
@@ -581,6 +649,19 @@ describe("PATCH and POST validate the settings they name", () => {
     });
   });
 
+  test("PATCH writes, clears and refuses omitImageDetail", async () => {
+    await withServer({ relay: { adapter: "openai-chat", baseUrl: BASE_URL, apiKey: "sk-relay" } }, async url => {
+      expect((await send(url, "/api/providers?name=relay", "PATCH", { omitImageDetail: true })).status).toBe(200);
+      expect(loadConfig().providers.relay?.omitImageDetail).toBe(true);
+      const refused = await send(url, "/api/providers?name=relay", "PATCH", { omitImageDetail: "yes" });
+      expect(refused.status).toBe(400);
+      expect(await refused.json()).toMatchObject({ error: "omitImageDetail must be a boolean" });
+      expect(loadConfig().providers.relay?.omitImageDetail).toBe(true);
+      expect((await send(url, "/api/providers?name=relay", "PATCH", { omitImageDetail: null })).status).toBe(200);
+      expect(loadConfig().providers.relay).not.toHaveProperty("omitImageDetail");
+    });
+  });
+
   // A malformed retry block must never reach disk. The config schema rejects these at load, and a
   // rejected config is replaced by the default one, so a PATCH that stored one would not corrupt a
   // single field: it would take the whole provider table down on the next load.
@@ -605,6 +686,7 @@ describe("PATCH and POST validate the settings they name", () => {
     await withServer({}, async url => {
       for (const provider of [
         { foldDeveloperRoleToSystem: "yes" },
+        { omitImageDetail: "yes" },
         { reasoningWireFormat: "flat" },
         { preserveReasoningContentModels: "relay-thinker" },
       ]) {

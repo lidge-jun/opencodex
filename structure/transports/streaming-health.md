@@ -53,7 +53,7 @@ When the Responses-to-Chat converter receives that typed heartbeat, it emits the
 comment after ensuring the initial assistant-role chunk. Chat clients therefore keep receiving
 transport bytes during long reasoning without a fabricated content/tool/usage event. The comment
 does not reset a semantic-progress watchdog, and it does not alter the bridge's upstream stall or
-cancellation decisions.
+cancellation decisions. Translated streaming Chat Completions add client-facing SSE comments after 15 seconds without output via `src/lib/sse-idle-keepalive.ts`. The pull-driven wrapper emits only between complete events, stops comments after `[DONE]`, preserves one pending source read, and cancels its timer on termination. It sits after translation and request accounting; buffered Chat responses are unaffected. HTTP Responses SSE delivery also applies the wrapper after request logging and CORS, including passthrough and combo routes. WebSocket delivery and buffered JSON are unaffected; partial SSE frames cannot safely receive a comment.
 
 > Decision record: [ADR-5805](../decisions/ADR-5805-chat-completions-heartbeat-relay.md)
 
@@ -392,7 +392,7 @@ ends. Automatic successors are relayed without an extra create. A pending event 
 its `required_input` stubs; exactly one explicit same-parent/lane continuation may provide
 the saved results. Results may arrive before the pending event: completed output items and
 terminal output advertise the permitted call/approval IDs. Stub `name` is optional on a
-returned function output; a different supplied name is still refused. New user messages may
+returned function output; a different supplied name is still refused. A `local_shell_call` accepts `function_call_output` or `local_shell_call_output` for the same call id. New user messages may
 accompany results, but privileged messages, unrelated IDs and duplicate results cannot. This
 implementation pins routing, models and tools; validated generation overrides follow the
 [continuation-setting contract](#steering-settings-public-api-and-diagnostic-probe). A failed steer does not

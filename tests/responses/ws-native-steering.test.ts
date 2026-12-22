@@ -285,6 +285,22 @@ test("pending submissions have a hard count bound and disconnect releases them",
   detach(); expect(channel.hasOutstanding).toBe(false);
 });
 
+test("steering uses the attached socket's limit before recording a submission", () => {
+  const channel = new NativeSteeringChannel({ model: "fixture" });
+  const frame = { type: "response.steer", previous_response_id: "r", input: "x".repeat(17 * 1024 * 1024) };
+  const limit = Buffer.byteLength(JSON.stringify(frame));
+  let sent = 0;
+  channel.setTransportMessageLimit(limit);
+  const detach = channel.attach(() => { sent++; }, () => {});
+  try {
+    channel.observe({ type: "response.created", response: { id: "r" } });
+    expect(() => channel.steer({ ...frame, input: frame.input + "x" })).toThrow("byte limit");
+    expect(channel.hasOutstanding).toBe(false);
+    channel.steer(frame);
+    expect(sent).toBe(1);
+  } finally { detach(); }
+});
+
 test("foreign lane or successor parent is a non-replayable protocol failure", () => {
   const channel = new NativeSteeringChannel({ stream_id: "one" });
   const detach = channel.attach(() => {}, () => {});
@@ -508,6 +524,39 @@ test("pending stub name is optional on a function output but a different supplie
   expect(channel.continue(continuation)).toBe(true);
   expect(sent).toHaveLength(2);
   detach();
+});
+
+test("a local shell continuation accepts function_call_output and the explicit stub", () => {
+  const open = (output: Frame) => {
+    const channel = new NativeSteeringChannel({ model: "fixture" });
+    const sent: Frame[] = [];
+    const detach = channel.attach(frame => sent.push(frame), () => {});
+    channel.observe({ type: "response.created", response: { id: "r" } });
+    channel.steer({ type: "response.steer", previous_response_id: "r", input: "constraint" });
+    channel.observe({ type: "response.steer.accepted", steer: { id: "s", previous_response_id: "r" } });
+    channel.observe({ type: "response.completed", response: { id: "r", output: [output] } });
+    return { channel, sent, detach };
+  };
+  const shell = { type: "local_shell_call", call_id: "shell-1", action: { command: ["pwd"] } };
+  for (const resultType of ["function_call_output", "local_shell_call_output"]) {
+    const { channel, sent, detach } = open(shell);
+    const input = [{ type: resultType, call_id: "shell-1", output: "ok" }];
+    expect(channel.continue({ type: "response.create", previous_response_id: "r", input })).toBe(true);
+    expect(sent.at(-1)?.input).toEqual(input);
+    detach();
+  }
+  const wrong = open(shell);
+  expect(() => wrong.channel.continue({
+    type: "response.create", previous_response_id: "r",
+    input: [{ type: "function_call_output", call_id: "other", output: "ok" }],
+  })).toThrow();
+  wrong.detach();
+  const fn = open({ type: "function_call", call_id: "fn-1", name: "read", arguments: "{}" });
+  expect(() => fn.channel.continue({
+    type: "response.create", previous_response_id: "r",
+    input: [{ type: "local_shell_call_output", call_id: "fn-1", output: "ok" }],
+  })).toThrow();
+  fn.detach();
 });
 
 test("a steering failure cannot close an already submitted explicit continuation", async () => {

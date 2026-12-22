@@ -172,7 +172,7 @@ An ignored subagent field does not remove a valid main cap. `ocx effort clear` c
 while retaining the separate injection-effort setting. See [Sub-agent surfaces](/guides/sub-agent-surface/)
 for the request surfaces where caps apply.
 
-### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
+### `ocx v2 <status|on|off|mode <v1|default|v2|v2-plaintext>|model-mode <model> <v1|v2|v2-plaintext|default>|keep-native-v1 <on|off>|threads <n>|mode-hint <text|--clear>>`
 
 Manage the Codex `multi_agent_v2` feature flag and the multi-agent surface mode.
 These operate locally by default. `--live` uses the selected running proxy with no
@@ -184,10 +184,12 @@ after a change and distinguish stored settings from new-session behavior.
 | `status` (default) | Report the current v2 flag, multi-agent mode, and thread concurrency. |
 | `on` | Enable the global `multi_agent_v2` feature; local changes resync the catalog. Rejected while the v2 hybrid pin is active because the global override would defeat it. |
 | `off` | Disable the `multi_agent_v2` feature and resync the catalog. |
-| `mode v1` | Force all models to v1, disable native v2, and preserve the active thread limit. |
-| `mode default` | Respect upstream model surface pins. |
-| `mode v2` | Force models to v2 and preserve the active thread limit. With `keep-native-v1` off, enable global native v2; with it on, disable the global override and use catalog pins. |
-| `mode v2-plaintext` | Force models to v2 through catalog pins with the global override off and enable experimental plaintext task delivery. Requires `--acknowledge-plaintext-agent-messages`. |
+| `mode v1` | Force every model without its own `model-mode` entry to v1, disable native v2, and preserve the active thread limit. |
+| `mode default` | Respect upstream model surface pins for every model without its own `model-mode` entry. |
+| `mode v2` | Force every model without its own `model-mode` entry to v2 and preserve the active thread limit. With `keep-native-v1` off, enable global native v2; with it on, disable the global override and use catalog pins. |
+| `mode v2-plaintext` | Force every model without its own `model-mode` entry to v2 through catalog pins with the global override off and enable experimental plaintext task delivery. Requires `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> v1\|v2\|v2-plaintext` | Give one catalog model its own surface; every other model keeps following `mode`. `v1` also turns the global V2 override off (refused under `mode default` while that override is on). `v2-plaintext` requires `--acknowledge-plaintext-agent-messages`. |
+| `model-mode <model> default` | Remove the model's entry so it follows `mode` again. |
 | `keep-native-v1 on\|off` | Under `mode v2`, keep ChatGPT-native models on v1 and routed models on v2. Enabling it disables the global V2 override before catalog sync. |
 | `threads <n>` | Set the active v1/v2 thread limit to an integer of at least 1. |
 | `mode-hint <text>` | Set the Proactive delegation hint (Ultra mode) for every model and effort. |
@@ -199,6 +201,8 @@ ocx v2 mode v1
 ocx v2 mode default
 ocx v2 on
 ocx v2 threads 16
+ocx v2 model-mode opencode-go/deepseek-v4.1-flash v2
+ocx v2 model-mode opencode-go/deepseek-v4.1-flash default
 ocx v2 mode-hint "Proactive multi-agent delegation is active."
 ocx v2 mode-hint --clear
 ```
@@ -211,6 +215,10 @@ running sessions keep their pinned surface.
 Codex resolves an enabled global `multi_agent_v2` override before the selected model's catalog
 pin. The hybrid `keep-native-v1` contract therefore keeps that global override off; otherwise a
 native row stamped `v1` would still start on V2 and produce backend-encrypted child tasks.
+A `model-mode` entry set to `v1` is the same kind of pin and follows the same rule: `on` is rejected
+while one is stored, and `status` lists every entry. Model ids are catalog ids, matched exactly or,
+for a routed id, in its raw or encoded spelling; an id that matches no catalog model is stored and
+reported, since it changes nothing until that model appears.
 
 `mode-hint` writes `features.multi_agent_v2.multi_agent_mode_hint_text` in Codex's
 `$CODEX_HOME/config.toml` even when `multi_agent_v2` is currently disabled. The
@@ -287,13 +295,19 @@ decision deadline (1000–120000, default 4000); `-` clears any of the three.
 
 `ocx combo set <id> --decision-quota-signals on|off|-` controls per-Combo advisory evidence.
 `--decision-quota-tiers '{"limited":80}'` sets partial threshold overrides; `-` clears them.
-Both are JEV-only. Omitted policy survives `--targets-file` or `--targets` replacement and rename. Without
+`--decision-trust-model-profiles on|off|-` controls whether target `modelProfile` notes fill
+trusted `instructions.model_profiles` entries for TypeSafe and System One when no built-in profile
+exists; built-in profiles stay authoritative and `-` clears the switch. When enabled, Decisions uses
+the resolved profile in choice descriptions and the model backend appends it to option descriptions.
+All three are JEV-only. Omitted policy survives
+`--targets-file` or `--targets` replacement and rename. Without
 `--strategy`, replacing the targets of an existing Combo keeps its stored strategy, so a JEV Combo stays JEV with
-its decision method, quota settings and session pin; a new Combo defaults to failover. If the kept JEV
+its decision method, quota settings, model-profile trust and session pin; a new Combo defaults to failover. If the kept JEV
 policy rejects the new targets, the command fails, names that policy, and saves nothing. Off retains thresholds;
 switching away from JEV removes both settings. This adds quota data to the selected decision
 backend, not probes, new account selection or hard exclusions. See
-[quota defaults, freshness and privacy](/guides/combos/#advisory-quota-signals-for-jev).
+[quota defaults, freshness and privacy](/guides/combos/#advisory-quota-signals-for-jev) and
+[operator model profiles and cost tiers](/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
 
 `ocx combo set <id> --session-pin <duration|->` (JEV only) keeps each client session on the target
 JEV chose for it while the session stays active, so the provider prompt cache stays warm. The
@@ -318,10 +332,11 @@ A `--targets-file` document is a nonempty ordered array, for example this shape
 with provider/model values replaced by actual configured candidates:
 
 ```json
-[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","lastResort":false}]
+[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","costTier":"low","lastResort":false}]
 ```
 
-Optional fields are `weight`, `reasoningEfforts`, `modelProfile` and `lastResort`.
+Optional fields are `weight`, `reasoningEfforts`, `modelProfile`, `costTier` and `lastResort`.
+`costTier` is `low`, `medium`, `high`, or `null` to clear a stored tier.
 Efforts are a unique nonempty list of `low`, `medium`, `high`, `xhigh`, `max`, `ultra`;
 empty/none/minimal custom-model semantics do not apply. Files or explicit piped
 `-` have a 4 MiB limit and 30-second read deadline; the serialized management body
@@ -532,6 +547,7 @@ mismatch and asks you to retry instead of printing a comparison.
 
 ```bash
 ocx logs history --provider xai --status 200 --limit 50 --json
+ocx logs history --conversation 'codex://threads/<thread-id>' --json
 ocx logs history --cursor '<nextCursor>' --json
 ocx logs get <request-id> --json
 ```
@@ -545,6 +561,10 @@ more pages exist, `nextCursor=…` is printed on stderr so a caller can resume
 without mixing the token into the row stream. Empty matches succeed. `get`
 returns one canonical row by request ID; `ocx logs explain` remains the
 route-decision view for that same ID.
+
+Use the same conversation ID, stored digest, or copied Codex chat link as in the
+recent Logs filter. Requests attributed to the parent conversation can include
+subagent work. To narrow the page further, add a model or time filter.
 
 ### Filter a bounded log snapshot
 
@@ -597,6 +617,8 @@ An explicit blank query (`--search=`) selects the top-100 view; omitting search
 preserves the existing output. Exact `--provider`/`--model` still scope the
 underlying report. Search does not broaden selected-key or connected-client
 self scope and is never sent as a new Hub API query parameter.
+
+OpenViking clients can send the `originator` HTTP header with `openviking-vlm`, `openviking-planner`, or `vikingbot`. The `apps` array in `ocx usage --json` reports usage for each label.
 
 `ocx usage --top 25` (also `ocx observe usage --top 25`) sets the human model table limit to an integer from 1 to 1000. The default is 10, or 100 with `--search`; the limit applies after search filtering. It changes local display only: report totals, provider/account rows and API parameters stay unchanged. With `--json`, a valid `--top` is ignored; JSON retains its existing full report or 100-row search view. Invalid limits return exit 2 before fetching.
 

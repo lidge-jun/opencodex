@@ -23,6 +23,14 @@ const TRAY_VIBRANCY_DATASET: &str = "document.documentElement.dataset.trayVibran
 pub const ESCAPE_INITIALIZATION_SCRIPT: &str = r#"
 (() => {
   window.__OPENCODEX_TRAY_VISIBLE__ = false;
+  const syncHidden = () => {
+    document.documentElement?.toggleAttribute("data-host-hidden", !window.__OPENCODEX_TRAY_VISIBLE__);
+  };
+  if (document.documentElement) {
+    syncHidden();
+  } else {
+    document.addEventListener("DOMContentLoaded", syncHidden, { once: true });
+  }
   document.addEventListener("keydown", (event) => {
     if (event.key !== "Escape") return;
     event.preventDefault();
@@ -35,7 +43,16 @@ pub const ESCAPE_INITIALIZATION_SCRIPT: &str = r#"
 fn initialization_script() -> String {
     let tray_vibrancy = if VIBRANT_SURFACE { "on" } else { "off" };
     format!(
-        r#"{TRAY_VIBRANCY_DATASET} = "{tray_vibrancy}";
+        r#"(() => {{
+  const applyVibrancy = () => {{
+    if (document.documentElement) {{ {TRAY_VIBRANCY_DATASET} = "{tray_vibrancy}"; }}
+  }};
+  if (document.documentElement) {{
+    applyVibrancy();
+  }} else {{
+    document.addEventListener("DOMContentLoaded", applyVibrancy, {{ once: true }});
+  }}
+}})();
 {ESCAPE_INITIALIZATION_SCRIPT}"#
     )
 }
@@ -149,6 +166,7 @@ pub fn show(
     }
     let was_visible = popup.is_visible().unwrap_or(false);
     mark_shown();
+    window::set_webview_visible(&popup, true);
     popup.show()?;
     popup.set_focus()?;
     if !was_visible {
@@ -176,8 +194,12 @@ pub fn toggle(
 
 pub fn hide(app: &AppHandle) {
     if let Some(popup) = app.get_webview_window(LABEL) {
-        if popup.is_visible().unwrap_or(false) {
+        let was_visible = popup.is_visible().unwrap_or(false);
+        if was_visible {
             let _ = popup.hide();
+        }
+        window::set_webview_visible(&popup, false);
+        if was_visible {
             set_visibility(&popup, false);
         }
     }
@@ -229,6 +251,7 @@ fn ensure(app: &AppHandle, endpoint: ProxyEndpoint) -> tauri::Result<WebviewWind
         }
     }
     let popup = builder.build()?;
+    window::set_webview_visible(&popup, false);
     popup.on_window_event(move |event| match event {
         WindowEvent::Focused(false) if !within_focus_grace() => {
             hide(&app_handle);
@@ -337,7 +360,7 @@ fn dashboard_destination(url: &Url, session: &str) -> Url {
 
 fn set_visibility(popup: &WebviewWindow, visible: bool) {
     let script = format!(
-        "window.__OPENCODEX_TRAY_VISIBLE__ = {visible}; window.dispatchEvent(new CustomEvent('opencodex:tray-visibility', {{detail: {visible}}}));"
+        "window.__OPENCODEX_TRAY_VISIBLE__ = {visible}; document.documentElement?.toggleAttribute('data-host-hidden', !{visible}); window.dispatchEvent(new CustomEvent('opencodex:tray-visibility', {{detail: {visible}}}));"
     );
     let _ = popup.eval(script);
 }

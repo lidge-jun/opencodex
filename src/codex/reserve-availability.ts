@@ -1,3 +1,5 @@
+import { nativeUserIdClaims } from "./native-user-claims";
+export { nativeUserIdClaims } from "./native-user-claims";
 import { createHmac, randomBytes } from "node:crypto";
 import { readBoundedResponseBody } from "../lib/bounded-body";
 import {
@@ -6,9 +8,14 @@ import {
 import { NATIVE_RESERVE_MODEL } from "./catalog/native-models";
 import { WHAM_REQUEST_TIMEOUT_MS } from "./quota-recovery-timing";
 import type { WhamUsageResponse } from "./quota-types";
+import { codexPlanValue, extractChatgptPlanType } from "./plan";
+import { withWorkspaceCreditBalance } from "./workspace-credit-balance";
 
 const USAGE_URL = "https://chatgpt.com/backend-api/wham/usage";
 const AUTHORIZATION_TTL_MS = 60_000;
+/** Optional billing read. It must end before the shared WHAM deadline, and timing out must not abort that deadline. */
+const WORKSPACE_BALANCE_BUDGET_MS = 2_000;
+const WORKSPACE_BALANCE_DEADLINE_SLACK_MS = 100;
 const credentialSalt = randomBytes(32);
 type Token = { accessToken: string; chatgptAccountId: string };
 export interface MainReserveAuthorization {
@@ -20,6 +27,7 @@ type Input = {
   token: Token;
   writer: MainQuotaWriter | undefined;
   signal?: AbortSignal;
+  onDispatch?: () => void;
   observeOrdinaryQuota: (data: WhamUsageResponse, writer: MainQuotaWriter) => void;
 };
 type Slot = {
@@ -44,28 +52,6 @@ function owned(token: Token, writer: MainQuotaWriter): boolean {
 function record(value: unknown): value is Record<string, unknown> {
   return value !== null && typeof value === "object" && !Array.isArray(value);
 }
-/**
- * The ChatGPT per-user identity carried by a native credential, plus whether the token's own two
- * encodings of it disagree. Precedence stays on the RAW claims, so an empty or non-string
- * `chatgpt_user_id` still blocks the `user_id` fallback exactly as before; `conflict` is a
- * separate observation for callers that must fail closed on an ambiguous identity.
- */
-export function nativeUserIdClaims(token: string): { userId: string | undefined; conflict: boolean } {
-  const none = { userId: undefined, conflict: false };
-  try {
-    const payload: unknown = JSON.parse(Buffer.from(token.split(".")[1] ?? "", "base64url").toString("utf8"));
-    const auth = record(payload) ? payload["https://api.openai.com/auth"] : undefined;
-    if (!record(auth)) return none;
-    const named = (value: unknown): string | undefined =>
-      typeof value === "string" && value.length > 0 ? value : undefined;
-    const primary = named(auth.chatgpt_user_id);
-    const secondary = named(auth.user_id);
-    return {
-      userId: named(auth.chatgpt_user_id ?? auth.user_id),
-      conflict: primary !== undefined && secondary !== undefined && primary !== secondary,
-    };
-  } catch { return none; }
-}
 function userId(token: string): string | undefined {
   return nativeUserIdClaims(token).userId;
 }
@@ -83,6 +69,34 @@ function grantsReserve(data: WhamUsageResponse): boolean {
   const limits = reserveLimits(data);
   return data.rate_limit?.allowed === false && data.rate_limit_upsell?.banner_type === "luna_reserve"
     && limits.length === 1 && limits[0]?.rate_limit?.allowed === true;
+}
+
+/**
+ * Fill a missing Team balance without letting that optional read consume or abort the WHAM deadline.
+ * A parent abort still cancels it. A short remaining window skips it and keeps the parsed WHAM body.
+ * Any access-token plan fallback stays strictly on the lookup copy so parsed WHAM usage is never mutated.
+ */
+async function fillMissingTeamBalance(
+  data: WhamUsageResponse, token: Token, parent: AbortSignal, deadline: number,
+): Promise<WhamUsageResponse> {
+  const lookupPlan = codexPlanValue(data.plan_type) ?? extractChatgptPlanType(undefined, token.accessToken);
+  const lookupUsage: WhamUsageResponse = lookupPlan ? { ...data, plan_type: lookupPlan } : data;
+  const remaining = deadline - Date.now();
+  if (parent.aborted || remaining <= WORKSPACE_BALANCE_DEADLINE_SLACK_MS) return data;
+  const balance = new AbortController();
+  const abortBalance = () => balance.abort();
+  parent.addEventListener("abort", abortBalance, { once: true });
+  const budget = Math.min(WORKSPACE_BALANCE_BUDGET_MS, remaining - WORKSPACE_BALANCE_DEADLINE_SLACK_MS);
+  const timer = setTimeout(abortBalance, budget);
+  try {
+    const resolved = await withWorkspaceCreditBalance(lookupUsage, {
+      accessToken: token.accessToken, chatgptAccountId: token.chatgptAccountId,
+    }, fetch, balance.signal);
+    return resolved.credits !== lookupUsage.credits ? { ...data, credits: resolved.credits } : data;
+  } finally {
+    clearTimeout(timer);
+    parent.removeEventListener("abort", abortBalance);
+  }
 }
 
 /** An object copied/spread onto a refreshed credential is not an authorization for that credential. */
@@ -130,6 +144,7 @@ async function readAuthorization(slot: Slot, input: Input & { writer: MainQuotaW
     timer = setTimeout(() => controller.abort(), WHAM_REQUEST_TIMEOUT_MS);
   });
   const operation = (async () => {
+    input.onDispatch?.();
     const response = await fetch(USAGE_URL, {
       method: "GET", redirect: "error", signal: controller.signal,
       headers: {
@@ -153,7 +168,10 @@ async function readAuthorization(slot: Slot, input: Input & { writer: MainQuotaW
     if (!identityMatches(data, input.token)) return;
     // Keep malformed additional containers away from legacy ordinary parsers.
     if (data.additional_rate_limits != null && !Array.isArray(data.additional_rate_limits)) return;
-    input.observeOrdinaryQuota(data, input.writer);
+    if (!live()) return;
+    const usage = await fillMissingTeamBalance(data, input.token, controller.signal, deadline);
+    if (!live()) return;
+    input.observeOrdinaryQuota(usage, input.writer);
     if (!live() || !grantsReserve(data)) { slot.authorization = undefined; return; }
     const observedAt = Date.now();
     const authorization = Object.freeze({

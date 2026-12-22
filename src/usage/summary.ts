@@ -1,10 +1,10 @@
 import { baseProviderLabel } from "../providers/label";
 import { canonicalAntigravityUsageModel } from "../providers/antigravity-models";
 import { usageDisplayTotalTokens } from "./totals";
-import { usageApp, type UsageApp, type UsageAppSummary } from "./app-breakdown";
+import { foldUsageAppRows, MAX_PARTITION_APP_KEYS, usageAppIdentity, usageAppKey, type UsageAppSummary } from "./app-breakdown";
 import { isLegacyCodexUsage, matchesUsageSource, snapshotConfiguredKeyIds, type UsageSourceFilter } from "./source-filter";
 import type { UsageTimeWindow } from "./time-range";
-import { isUnresolvedRequestedModel, usageModelPriceOptions } from "./model-identity";
+import { isUnresolvedRequestedModel } from "./model-identity";
 import { cacheObservationFromUsage, cacheTokensFromUsage } from "./cache-provenance";
 import {
   isCodexUsageAccountLogLabel,
@@ -12,7 +12,19 @@ import {
   type PersistedUsageEntry,
   type UsageStatus,
 } from "./log";
-import { type AttemptCostEstimate, type CostEstimate, estimateAttemptCost, estimateRequestCost, isMeasuredStatus, serviceTierContext, type ServiceTierContext, tokensPerSecond } from "./cost";
+import {
+  addEstimatedCost,
+  calculateCacheHitRate,
+  computeEntryCost,
+  spentNothing,
+  type EntryCostInfo,
+} from "./entry-cost";
+export {
+  calculateCacheHitRate,
+  computeEntryCost,
+  type EntryCostInfo,
+};
+import { type AttemptCostEstimate, type CostEstimate, isMeasuredStatus, tokensPerSecond } from "./cost";
 
 export { cacheObservationFromUsage, cacheTokensFromUsage } from "./cache-provenance";
 
@@ -109,6 +121,13 @@ export interface UsageDayModel {
   hasUnresolvedRequestedModel?: true;
   requests: number;
   attemptCount: number;
+  /**
+   * Attributions among `attemptCount` whose display token total is known, measured zero
+   * included. Absent from older servers; absence is not zero known requests.
+   */
+  measuredAttempts?: number;
+  /** Token total from `measuredAttempts` only; recorded `totalTokens` includes unreported counts. */
+  measuredTotalTokens?: number;
   totalTokens: number;
   inputTokens?: number;
   outputTokens?: number;
@@ -128,6 +147,10 @@ export interface UsageModel {
   resolvedModel?: string;
   requests: number;
   attemptCount: number;
+  /** Attributions whose display token total is known (measured zero included). */
+  measuredAttempts?: number;
+  /** Token total from `measuredAttempts` only; recorded `totalTokens` includes unreported counts. */
+  measuredTotalTokens?: number;
   measuredRequests: number;
   reportedRequests: number;
   estimatedRequests: number;
@@ -155,6 +178,10 @@ export interface UsageProvider {
   provider: string;
   requests: number;
   attemptCount: number;
+  /** Attributions whose display token total is known (measured zero included). */
+  measuredAttempts?: number;
+  /** Token total from `measuredAttempts` only; recorded `totalTokens` includes unreported counts. */
+  measuredTotalTokens?: number;
   measuredRequests: number;
   reportedRequests: number;
   estimatedRequests: number;
@@ -249,61 +276,10 @@ export interface UsageFilterEcho {
   comboOverlap: boolean;
 }
 
-export interface EntryCostInfo {
-  tier: ServiceTierContext;
-  estimate: CostEstimate | null;
-  attemptEstimates?: (AttemptCostEstimate | null)[];
-  costTotal: number;
-  isPriced: boolean;
-}
-
-export function calculateCacheHitRate(
-  cacheObserved: boolean,
-  /** Observed input tokens only. Passing the row's whole input total averages unknowns as zeros. */
-  observedInputTokens: number,
-  cacheReadTokens: number,
-): number | null {
-  if (!cacheObserved || observedInputTokens <= 0) return null;
-  return Math.max(0, Math.min(1, cacheReadTokens / observedInputTokens));
-}
-
-export function computeEntryCost(entry: PersistedUsageEntry): EntryCostInfo {
-  const tier = serviceTierContext(entry);
-  if (entry.attempts?.length) {
-    const attemptEstimates = entry.attempts.map(attempt =>
-      estimateAttemptCost({ ...attempt, ...usageModelPriceOptions(entry, attempt) }, undefined, tier)
-    );
-    let costTotal = 0;
-    let isPriced = false;
-    for (const est of attemptEstimates) {
-      if (est) {
-        costTotal += est.cost.total;
-        isPriced = true;
-      }
-    }
-    // An unmeasured leg that may have generated billed tokens leaves the total unknown, not short.
-    const unknownCost = entry.attempts.some((attempt, index) =>
-      !attemptEstimates[index] && (!attempt.usage || !isMeasuredStatus(attempt.usageStatus)) && !spentNothing(attempt));
-    return { tier, estimate: null, attemptEstimates, costTotal, isPriced: isPriced && !unknownCost };
-  }
-  const estimate = estimateRequestCost({
-    ...usageModelPriceOptions(entry, entry),
-    provider: entry.provider,
-    model: entry.model,
-    usage: entry.usage,
-    usageStatus: entry.usageStatus,
-    serviceTier: tier,
-  });
-  return {
-    tier,
-    estimate,
-    costTotal: estimate ? estimate.cost.total : 0,
-    isPriced: estimate !== null,
-  };
-}
-
 const DAY_MS = 86_400_000;
 export const MAX_USAGE_MODEL_BREAKDOWN_ROWS = 256;
+/** Bumped when accumulator output adds fields cached aggregates cannot reconstruct. */
+export const USAGE_SUMMARY_SHAPE_VERSION = 2;
 
 export function parseRange(input: string | null | undefined): UsageRange {
   // `1d` normalises here rather than becoming a second union member: a second
@@ -566,7 +542,9 @@ function bumpStatus(totals: UsageSummaryTotals, status: UsageStatus): void {
 function addTokens(
   totals: UsageSummaryTotals,
   entry: Pick<PersistedUsageEntry, "usage" | "totalTokens">,
+  displayTotal: number | undefined,
 ): void {
+  if (displayTotal !== undefined) totals.totalTokens += displayTotal;
   if (!entry.usage) return;
   totals.inputTokens += entry.usage.inputTokens;
   totals.outputTokens += entry.usage.outputTokens;
@@ -577,7 +555,6 @@ function addTokens(
   }
   if (typeof creation === "number") totals.cacheCreationInputTokens += creation;
   if (typeof entry.usage.reasoningOutputTokens === "number") totals.reasoningOutputTokens += entry.usage.reasoningOutputTokens;
-  totals.totalTokens += usageDisplayTotalTokens(entry.usage, entry.totalTokens) ?? 0;
 }
 
 /**
@@ -645,34 +622,13 @@ function finalizeThroughput(totals: UsageSummaryTotals): void {
   totals.throughputTokensPerSec = tokensPerSecond(totals.throughputOutputTokens ?? 0, totals.throughputDurationMs!) ?? undefined;
 }
 
-function addEstimatedCost(
-  totals: UsageSummaryTotals,
-  entry: Pick<PersistedUsageEntry, "usageStatus" | "usage" | "attempts">,
-  costInfo: EntryCostInfo,
-): void {
-  // A row of attempts reads `unreported` when any leg lacks usage. Once one leg is measured the row
-  // is metered and the attempt-level pricing decides, matching the model and provider breakdowns.
-  const measuredAttempt = entry.attempts?.some(attempt => attempt.usage && isMeasuredStatus(attempt.usageStatus));
-  if (!measuredAttempt
-    && (entry.usageStatus === "unreported" || entry.usageStatus === "unsupported"
-      || (!entry.usage && !entry.attempts?.length))) {
-    totals.unmeteredRequests += 1;
-    return;
-  }
-  if (!costInfo.isPriced) {
-    totals.unpricedRequests += 1;
-    return;
-  }
-  totals.pricedRequests += 1;
-  totals.estimatedCostUsd += costInfo.costTotal;
-}
-
 const REQUEST_REPORTED = 1 << 0;
 const REQUEST_ESTIMATED = 1 << 1;
 const REQUEST_UNREPORTED = 1 << 2;
 const REQUEST_UNSUPPORTED = 1 << 3;
 const REQUEST_PRICED = 1 << 4;
 const REQUEST_UNPRICED = 1 << 5;
+const REQUEST_MEASURED = 1 << 6;
 const REQUEST_STATUS_MASK = REQUEST_REPORTED | REQUEST_ESTIMATED | REQUEST_UNREPORTED | REQUEST_UNSUPPORTED;
 
 type UsagePartitionSurface = Exclude<UsageSurface, "all"> | "other";
@@ -700,7 +656,11 @@ interface UsageModelAccumulator {
   firstSeen: number;
   attemptCount: number;
   dayTotalTokens: number;
+  dayMeasuredAttempts: number;
+  dayMeasuredTotalTokens: number;
   summaryTotalTokens: number;
+  summaryMeasuredAttempts: number;
+  summaryMeasuredTotalTokens: number;
   inputTokens: number;
   outputTokens: number;
   cacheReadInputTokens: number;
@@ -745,7 +705,8 @@ interface UsagePartition {
   oldestTimestamp: number | null;
   legacyUnclassifiedRequests: number;
   totals: UsageSummaryTotals;
-  apps: Map<UsageApp, UsageSummaryTotals>;
+  /** Keyed by `usageAppKey`: the closed category plus its name or legacy wire. */
+  apps: Map<string, UsageSummaryTotals>;
   models: Map<string, UsageModelAccumulator>;
   providers?: Map<string, UsageModelAccumulator>;
   accounts: Map<string, UsageAccountAccumulator>;
@@ -820,25 +781,10 @@ function blankRequestCounts(): UsageRequestCounts {
   };
 }
 
-/**
- * A usage-less attempt that provably cost nothing: it never reached upstream, or upstream refused it
- * with an HTTP error before any output (providers do not bill a pre-generation 429/401/5xx). One
- * whose stream began, aborted, or lost the connection before a confirmed status may have billed
- * tokens, so its cost stays unknown. A request made only of known zeros carries neither fact and counts unpriced.
- */
-function spentNothing(attempt: NonNullable<PersistedUsageEntry["attempts"]>[number] | undefined): boolean {
-  if (!attempt || attempt.usage) return false;
-  if (attempt.sendCount === 0 || attempt.locallyAnswered === true) return true;
-  // A client cancellation or ambiguous disconnect may leave generation running upstream.
-  return attempt.status >= 400 && attempt.status !== 499
-    && attempt.failureCause !== "transport-ambiguous" && attempt.streamAborted !== true
-    && attempt.firstOutputMs === undefined;
-}
-
 function bumpRequestCounts(counts: UsageRequestCounts, facts: number, amount = 1): void {
   counts.requests += amount;
   const status = statusFromRequestFacts(facts);
-  if (isMeasuredStatus(status)) counts.measuredRequests += amount;
+  if ((facts & REQUEST_MEASURED) !== 0) counts.measuredRequests += amount;
   if (status === "reported") counts.reportedRequests += amount;
   else if (status === "estimated") counts.estimatedRequests += amount;
   // Unpriced dominates: one unpriceable part makes the request's cost unknown, and counting it
@@ -921,7 +867,11 @@ function blankModelAccumulator(
     firstSeen,
     attemptCount: 0,
     dayTotalTokens: 0,
+    dayMeasuredAttempts: 0,
+    dayMeasuredTotalTokens: 0,
     summaryTotalTokens: 0,
+    summaryMeasuredAttempts: 0,
+    summaryMeasuredTotalTokens: 0,
     inputTokens: 0,
     outputTokens: 0,
     cacheReadInputTokens: 0,
@@ -952,7 +902,11 @@ function mergeModelAccumulator(target: UsageModelAccumulator, source: UsageModel
   }
   target.attemptCount += source.attemptCount;
   target.dayTotalTokens += source.dayTotalTokens;
+  target.dayMeasuredAttempts += source.dayMeasuredAttempts;
+  target.dayMeasuredTotalTokens += source.dayMeasuredTotalTokens;
   target.summaryTotalTokens += source.summaryTotalTokens;
+  target.summaryMeasuredAttempts += source.summaryMeasuredAttempts;
+  target.summaryMeasuredTotalTokens += source.summaryMeasuredTotalTokens;
   target.inputTokens += source.inputTokens;
   target.outputTokens += source.outputTokens;
   target.cacheReadInputTokens += source.cacheReadInputTokens;
@@ -1134,6 +1088,8 @@ function buildDayModels(
     ...(model.hasUnresolvedRequestedModel ? { hasUnresolvedRequestedModel: true as const } : {}),
     requests: requestCountsFor(model).requests,
     attemptCount: model.attemptCount,
+    measuredAttempts: model.dayMeasuredAttempts,
+    measuredTotalTokens: model.dayMeasuredTotalTokens,
     totalTokens: model.dayTotalTokens,
     inputTokens: model.inputTokens,
     outputTokens: model.outputTokens,
@@ -1163,6 +1119,8 @@ function buildUsageModels(
       ...(model.resolvedModel ? { resolvedModel: model.resolvedModel } : {}),
       requests,
       attemptCount: model.attemptCount,
+      measuredAttempts: model.summaryMeasuredAttempts,
+      measuredTotalTokens: model.summaryMeasuredTotalTokens,
       measuredRequests: counts.measuredRequests,
       reportedRequests: counts.reportedRequests,
       estimatedRequests: counts.estimatedRequests,
@@ -1208,6 +1166,8 @@ function buildUsageProviders(
         provider: provider.provider,
         requests,
         attemptCount: provider.attemptCount,
+        measuredAttempts: provider.summaryMeasuredAttempts,
+        measuredTotalTokens: provider.summaryMeasuredTotalTokens,
         measuredRequests: counts.measuredRequests,
         reportedRequests: counts.reportedRequests,
         estimatedRequests: counts.estimatedRequests,
@@ -1419,6 +1379,12 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
   ): void {
     if (attribution.hasUnresolvedRequestedModel) breakdown.hasUnresolvedRequestedModel = true;
     breakdown.attemptCount += 1;
+    const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
+    // Coverage uses the attribution unit and trusts the request log's status: a measured
+    // status with a defined display total counts even when that total is an explicit zero.
+    // Unreported/unsupported observations keep their numeric contribution where the legacy
+    // sums already included it, but never count as known coverage.
+    const measured = isMeasuredStatus(attribution.usageStatus) && displayTotal !== undefined;
     if (attribution.usage) {
       breakdown.inputTokens += attribution.usage.inputTokens;
       breakdown.outputTokens += attribution.usage.outputTokens;
@@ -1440,9 +1406,17 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       }
       if (typeof read === "number") breakdown.cacheReadInputTokens += read;
       if (typeof creation === "number") breakdown.cacheCreationInputTokens += creation;
-      breakdown.summaryTotalTokens += usageDisplayTotalTokens(attribution.usage, attribution.totalTokens) ?? 0;
     }
-    breakdown.dayTotalTokens += usageDisplayTotalTokens(attribution.usage, attribution.totalTokens) ?? 0;
+    breakdown.summaryTotalTokens += displayTotal ?? 0;
+    if (measured) {
+      breakdown.summaryMeasuredAttempts += 1;
+      breakdown.summaryMeasuredTotalTokens += displayTotal!;
+    }
+    breakdown.dayTotalTokens += displayTotal ?? 0;
+    if (measured) {
+      breakdown.dayMeasuredAttempts += 1;
+      breakdown.dayMeasuredTotalTokens += displayTotal!;
+    }
     if (estimate) breakdown.estimatedCostUsd = (breakdown.estimatedCostUsd ?? 0) + estimate.cost.total;
   }
 
@@ -1545,22 +1519,25 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       this.estimatedRetainedBytes += ESTIMATED_BREAKDOWN_BYTES + label.length * 2;
     }
     account.attemptCount += 1;
-    if (!attribution.usage || !isMeasuredStatus(attribution.usageStatus)) {
+    const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
+    if (displayTotal !== undefined) account.totalTokens += displayTotal;
+    if (!isMeasuredStatus(attribution.usageStatus) || displayTotal === undefined) {
       account.unmeteredAttempts += 1;
       return label;
     }
     account.measuredAttempts += 1;
     if (attribution.usageStatus === "reported") account.reportedAttempts += 1;
     else if (attribution.usageStatus === "estimated") account.estimatedAttempts += 1;
-    account.inputTokens += attribution.usage.inputTokens;
-    account.outputTokens += attribution.usage.outputTokens;
-    const { read, creation } = cacheTokensFromUsage(attribution.usage);
-    if (typeof read === "number") account.cacheReadInputTokens += read;
-    if (typeof creation === "number") account.cacheCreationInputTokens += creation;
-    if (typeof attribution.usage.reasoningOutputTokens === "number") {
-      account.reasoningOutputTokens += attribution.usage.reasoningOutputTokens;
+    if (attribution.usage) {
+      account.inputTokens += attribution.usage.inputTokens;
+      account.outputTokens += attribution.usage.outputTokens;
+      const { read, creation } = cacheTokensFromUsage(attribution.usage);
+      if (typeof read === "number") account.cacheReadInputTokens += read;
+      if (typeof creation === "number") account.cacheCreationInputTokens += creation;
+      if (typeof attribution.usage.reasoningOutputTokens === "number") {
+        account.reasoningOutputTokens += attribution.usage.reasoningOutputTokens;
+      }
     }
-    account.totalTokens += usageDisplayTotalTokens(attribution.usage, attribution.totalTokens) ?? 0;
     if (estimate) {
       account.pricedAttempts += 1;
       account.estimatedCostUsd = (account.estimatedCostUsd ?? 0) + estimate.cost.total;
@@ -1591,16 +1568,22 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     this.comboOverlap ||= projected.comboOverlap;
     const entry = projected.entry;
     const partition = this.partitionFor(entry);
-    if (this.filter?.sourceFilter && isLegacyCodexUsage(entry)) partition.legacyUnclassifiedRequests += 1;
+    if ((!this.filter || this.filter.sourceFilter) && isLegacyCodexUsage(entry)) partition.legacyUnclassifiedRequests += 1;
     const costInfo = computeEntryCost(entry);
+    const displayTotal = usageDisplayTotalTokens(entry.usage, entry.totalTokens);
     bumpStatus(partition.totals, entry.usageStatus);
+    if (isMeasuredStatus(entry.usageStatus) && displayTotal === undefined) partition.totals.measuredRequests -= 1;
     partition.totals.attemptCount += entry.attempts?.length ?? 1;
-    addTokens(partition.totals, entry);
+    addTokens(partition.totals, entry, displayTotal);
     addSpendTotals(partition.totals, entry);
     addCacheProvenanceTotals(partition.totals, entry);
     addThroughputTotals(partition.totals, entry);
     addEstimatedCost(partition.totals, entry, costInfo);
-    const client = usageApp(entry.client);
+    const identity = usageAppIdentity(entry);
+    // Names come from a request header, so a partition folds any new name past its share into plain unknown.
+    const namedKey = usageAppKey(identity);
+    const client = identity.name && !partition.apps.has(namedKey) && partition.apps.size >= MAX_PARTITION_APP_KEYS
+      ? usageAppKey({ client: identity.client }) : namedKey;
     let app = partition.apps.get(client);
     if (!app) {
       app = blankTotals();
@@ -1608,7 +1591,8 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       this.estimatedRetainedBytes += ESTIMATED_BREAKDOWN_BYTES;
     }
     bumpStatus(app, entry.usageStatus);
-    addTokens(app, entry);
+    if (isMeasuredStatus(entry.usageStatus) && displayTotal === undefined) app.measuredRequests -= 1;
+    addTokens(app, entry, displayTotal);
     addEstimatedCost(app, entry, costInfo);
 
     const requestKey = this.mode === "exact" ? this.requestKey(entry.requestId) : null;
@@ -1622,7 +1606,14 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
         ? costInfo.attemptEstimates?.[index] ?? null
         : costInfo.estimate;
       const ordinal = this.nextOrdinal++;
-      const facts = (entry.attempts?.length ? attemptStatusFact(entry.attempts[index]!) : requestStatusFact(attribution.usageStatus))
+      const displayTotal = usageDisplayTotalTokens(attribution.usage, attribution.totalTokens);
+      // Request facts OR repeated rows and rewrite them for combo overlap, so they need an
+      // explicit validated-measurement bit rather than deriving it from the raw status.
+      const measured = isMeasuredStatus(attribution.usageStatus) && displayTotal !== undefined;
+      const facts = (entry.attempts?.length
+        ? attemptStatusFact(entry.attempts[index]!)
+        : requestStatusFact(attribution.usageStatus))
+        | (measured ? REQUEST_MEASURED : 0)
         | (estimate ? REQUEST_PRICED : spentNothing(entry.attempts?.[index]) ? 0 : REQUEST_UNPRICED);
       const modelKey = this.addModelAttribution(partition, attribution, estimate, ordinal);
       modelFacts.set(modelKey, (modelFacts.get(modelKey) ?? 0) | facts);
@@ -1670,7 +1661,7 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
     const totals = blankTotals();
     const models = new Map<string, UsageModelAccumulator>();
     const providers = new Map<string, UsageModelAccumulator>();
-    const apps = new Map<UsageApp, UsageSummaryTotals>();
+    const apps = new Map<string, UsageSummaryTotals>();
     const accounts = new Map<string, UsageAccountAccumulator>();
     const dayAccumulators = new Map<string, UsageDayAccumulator>();
     const modelOverlaps: UsageModelOverlap[] = [];
@@ -1760,12 +1751,10 @@ class StreamingUsageSummaryAccumulator implements UsageSummaryAccumulator {
       days,
       models: buildUsageModels(models, totals.totalTokens, modelOverlaps),
       providers: buildUsageProviders(this.mode === "row-unique" ? providers : models, totals.totalTokens),
-      apps: [...apps].map(([client, app]) => ({ client, requests: app.requests, measuredRequests: app.measuredRequests,
-        totalTokens: app.totalTokens, ...(app.pricedRequests ? { estimatedCostUsd: app.estimatedCostUsd } : {}), pricedRequests: app.pricedRequests,
-        unpricedRequests: app.unpricedRequests + app.unmeteredRequests, shareRatio: totals.totalTokens === 0 ? 0 : Math.min(1, app.totalTokens / totals.totalTokens) })),
+      apps: foldUsageAppRows(apps, totals.totalTokens),
       accounts: buildUsageAccounts(accounts),
       ...(this.filter?.sourceFilter ? { sourceFilter: { client: this.filter.sourceFilter.client,
-        device: { ...this.filter.sourceFilter.device } }, legacyUnclassifiedRequests } : {}),
+        device: { ...this.filter.sourceFilter.device } }, legacyUnclassifiedRequests } : this.filter ? {} : { legacyUnclassifiedRequests }),
     };
     if (!this.filter) return summary;
     const matches = (provider: string, model: string): boolean =>
@@ -1858,8 +1847,11 @@ export function projectUsageSummary<T extends UsageSummary>(
   });
   for (const entry of entries ?? []) accumulator.add(entry);
   const projected = accumulator.summarize(summary.range, summary.generatedAt, summary.surface);
+  // The unfiltered count describes every row; a filtered projection carries it only when the
+  // filter is a source filter that recounted it, exactly as the accumulator's own output does.
+  const { legacyUnclassifiedRequests: _unfilteredLegacy, ...unfiltered } = summary;
   return {
-    ...summary,
+    ...unfiltered as T,
     summary: projected.summary,
     days: projected.days,
     models: projected.models,

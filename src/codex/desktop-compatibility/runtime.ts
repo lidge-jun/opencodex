@@ -10,6 +10,8 @@ import { inspectDesktopCompatibilityAuthority, loadDesktopCompatibilityAuthority
 import { inspectWindowsCertificateTrust } from "./windows-certificate-trust";
 import { createNativeIdentityReader } from "./native-identity";
 import { UsageRelayController, type UsageIdentity } from "./usage-controller";
+import type { ApplyScope } from "./usage-activation";
+import { createRoutedCapacityWatch, hasRoutedProviderCapacity } from "./routed-capacity";
 import { createUsageControlledFetch } from "./usage-controlled-fetch";
 import { startDesktopRelay } from "./relay-listener";
 import { launchWindowsCodexCompatibilityAsync } from "./windows-package-launch";
@@ -30,6 +32,8 @@ export interface DesktopRuntimeIo {
   upstreamFetch?: typeof fetch;
   connectionStore?: DesktopConnectionStore;
   routingSupported?: () => boolean;
+  /** Whether another OpenCodex provider still has usage; defaults to the provider quota reports. */
+  routedCapacity?: () => Promise<boolean>;
   /** Synthetic-test execution is admitted only with explicit fixture identity and CA seams. */
   testOnly?: boolean;
 }
@@ -37,6 +41,7 @@ export interface DesktopRuntimeIo {
 /** Optional runtime. Import/construction/status do not start listeners or touch credentials. */
 export function createDesktopCompatibilityRuntime(io: DesktopRuntimeIo = {}) {
   const platform = io.platform ?? process.platform;
+  const routedCapacity = io.routedCapacity ?? (() => hasRoutedProviderCapacity());
   let buildProbe: ReturnType<typeof createInstalledBuildProbe> | undefined;
   let previousBuildAssessment: DesktopBuildAssessment | null = null;
   let boundBuild: { probe: ReturnType<typeof createInstalledBuildProbe>; revision: number } | null = null;
@@ -141,7 +146,7 @@ export function createDesktopCompatibilityRuntime(io: DesktopRuntimeIo = {}) {
       const account: UsageIdentity | null = await identity.verifyFreshIdentity();
       if (!account) throw new Error("desktop_compatibility_native_identity_unverified");
       if (didRunOptionalShutdownHooks()) throw new Error("desktop_compatibility_stopping");
-      controller = new UsageRelayController(account, identity.readCurrentIdentity, identity.verifyFreshIdentity, Date.now, deadline, 180000, contextValid);
+      controller = new UsageRelayController(account, identity.readCurrentIdentity, identity.verifyFreshIdentity, Date.now, deadline, 180000, contextValid, routedCapacity);
       const trialController = controller;
       invalidateTrial = () => trialController.invalidateContext();
       relay = await startDesktopRelay({ leaf: issueServerLeaf(authority.authority, authority.commonName, ["chatgpt.com"]),
@@ -159,6 +164,12 @@ export function createDesktopCompatibilityRuntime(io: DesktopRuntimeIo = {}) {
       if (connection.id !== runId || connection.connectPort !== proxyPort || connection.pacPort !== pac.port) throw new Error("desktop_compatibility_connection_changed");
       if (didRunOptionalShutdownHooks()) throw new Error("desktop_compatibility_stopping");
       const active = controller; let ticking = false, deadlineHandled = false, lastContextCheck = Date.now();
+      // A routed policy follows capacity changes: closing bound usage streams makes the app
+      // fetch a snapshot that is corrected, or left original, for the current capacity.
+      const watchCapacity = createRoutedCapacityWatch(routedCapacity, () => active.refreshRouted(), () => {
+        const usage = active.snapshot();
+        return usage.mode === "routed" ? usage.generation : null;
+      });
       timer = setInterval(() => {
         if (ticking) return; ticking = true;
         const expired = Date.now() >= deadline;
@@ -168,6 +179,7 @@ export function createDesktopCompatibilityRuntime(io: DesktopRuntimeIo = {}) {
             lastContextCheck = Date.now();
             if (!await contextValid() && active.snapshot().mode === "apply") { await active.observeOnly(); return; }
           }
+          if (!expired) await watchCapacity(Date.now());
           await (expired && !deadlineHandled ? (deadlineHandled = true, active.observeOnly()) : active.expireIfNeeded());
         })();
         void work.catch(() => {}).finally(() => { ticking = false; });
@@ -194,14 +206,14 @@ export function createDesktopCompatibilityRuntime(io: DesktopRuntimeIo = {}) {
       throw error;
     }
   }
-  async function apply(accountWideConsent: boolean) {
+  async function apply(accountWideConsent: boolean, scope: ApplyScope = "account-ui-compatibility") {
     const current = owned;
     if (!current || phase !== "running") throw new Error("desktop_compatibility_not_running");
     const generation = current.controller.snapshot().generation, valid = await contextValid();
     if (owned !== current || phase !== "running") throw new Error("desktop_compatibility_not_running");
     if (!valid) { await current.controller.observeOnly(); throw new Error(`desktop_compatibility_${contextFailure}`); }
     if (generation !== current.controller.snapshot().generation) return { accepted: false, reason: "superseded", ...current.controller.snapshot() };
-    const result = await current.controller.activate({ scope: "account-ui-compatibility", accountWideConsent });
+    const result = await current.controller.activate({ scope, accountWideConsent });
     if (owned !== current || phase !== "running") { await current.controller.observeOnly(); return { ...result, accepted: false, reason: "runtime-stopped" }; }
     return result;
   }

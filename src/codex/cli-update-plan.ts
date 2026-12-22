@@ -333,6 +333,42 @@ export function createNpmConfigIsolation(dir?: string, boundEnv?: NodeJS.Process
   }
 }
 
+/** Codes Windows returns while a scanner or the indexer still holds a file npm just wrote. */
+const NPM_ISOLATION_TRANSIENT_REMOVE_CODES = new Set(["EBUSY", "EPERM", "ENOTEMPTY"]);
+
+/**
+ * Waits between removal attempts of an owned npm root, about three seconds in all. On Windows,
+ * Defender or the indexer can keep a file npm just wrote (cache, log, compile cache) open for a
+ * moment after npm exits, and a single failed removal used to leave the root behind. `rmSync`'s
+ * own `maxRetries` is not used: Bun does not apply it.
+ */
+export const NPM_ISOLATION_REMOVE_BACKOFF_MS: readonly number[] = Object.freeze([50, 100, 200, 400, 800, 800, 800]);
+
+/**
+ * Remove an owned npm isolation root, waiting out transient Windows release races only. Any other
+ * error, or a lock that outlasts the backoff, leaves the root and returns false: cleanup stays
+ * best-effort and never replaces the caller's plan result.
+ */
+export async function removeNpmConfigIsolation(dir: string, options: {
+  remove?: (path: string) => void;
+  sleep?: (milliseconds: number) => Promise<void>;
+  backoffMs?: readonly number[];
+} = {}): Promise<boolean> {
+  const remove = options.remove ?? (path => rmSync(path, { recursive: true, force: true }));
+  const sleep = options.sleep ?? (milliseconds => Bun.sleep(milliseconds));
+  const backoff = options.backoffMs ?? NPM_ISOLATION_REMOVE_BACKOFF_MS;
+  for (let attempt = 0; ; attempt += 1) {
+    try {
+      remove(dir);
+      return true;
+    } catch (error) {
+      const code = (error as NodeJS.ErrnoException | null)?.code;
+      if (attempt >= backoff.length || code === undefined || !NPM_ISOLATION_TRANSIENT_REMOVE_CODES.has(code)) return false;
+      await sleep(backoff[attempt]!);
+    }
+  }
+}
+
 /** Registry-pinned, config-isolated argv for one npm call. */
 function isolatedNpmArgs(args: readonly string[], isolation: NpmConfigIsolation): readonly string[] {
   return [
@@ -525,8 +561,7 @@ export async function resolveCodexCliUpdateTarget(
     return Object.freeze({ kind: "resolved" as const, version, integrity });
   } finally {
     // Cleanup is best-effort; a locked residue must not replace the plan result.
-    try { rmSync(isolation.dir, { recursive: true, force: true }); }
-    catch { /* the owned temporary root may remain, as documented */ }
+    await removeNpmConfigIsolation(isolation.dir);
   }
 }
 
@@ -559,7 +594,8 @@ export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdat
   } catch {
     return Object.freeze({ kind: "unresolved", reason: "main/platform artifact metadata unverified" });
   } finally {
-    if (isolation) { try { rmSync(isolation.dir, { recursive: true }); } catch { /* owned metadata residue */ } }
+    // Best-effort like the version resolver: a lasting lock leaves owned metadata residue.
+    if (isolation) await removeNpmConfigIsolation(isolation.dir);
   }
 }
 
@@ -612,8 +648,11 @@ export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}
 
   // Windows planning requires private evidence from the production handle-bound
   // predicate. A synthetic/copyable public managed flag cannot open this lane.
+  // A recognized standalone installer is never managed, so it refuses as not_managed below.
   const windowsEvidence = windowsCodexCliPlanEvidence(report);
-  if ((platform === "win32" && !windowsEvidence) || report.reason === "windows_inspection_deferred") {
+  const windowsStandalone = platform === "win32" && report.reason === "unverified_standalone";
+  if ((platform === "win32" && !windowsEvidence && !windowsStandalone)
+    || report.reason === "windows_inspection_deferred") {
     return refusedPlan("windows_inspection_deferred", report, channel, null, NOT_EVALUATED);
   }
   if (!report.managed || report.provenance !== "npm-global") {

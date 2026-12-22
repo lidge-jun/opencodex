@@ -3,6 +3,7 @@
  * (src/server/management/gateway-client-routes.ts). Every note, override and refusal carries a
  * code; the page translates the code and never shows the server's English sentence.
  */
+import { invalidateClientResource } from "../../client-resource";
 import { readJsonIfOk } from "../../fetch-json";
 
 export type GatewayClientId = "antigravity" | "agy";
@@ -12,6 +13,8 @@ export type GatewayNoteCode =
   | "restart-app" | "no-google-sign-in" | "agy-follows-app" | "settings-not-json" | "settings-not-object"
   | "no-restore-record" | "new-terminal" | "agy-version" | "windows-unverified" | "agy-env-exported";
 export type GatewayOverrideCode = "admin-gateway" | "admin-unreadable" | "env-gateway";
+
+const OVERRIDE_CODES = new Set<string>(["admin-gateway", "admin-unreadable", "env-gateway"]);
 
 export interface GatewayClientStatus {
   id: GatewayClientId;
@@ -39,13 +42,60 @@ export interface GatewayClientActionOutcome {
 }
 
 export async function loadGatewayClients(apiBase: string, signal?: AbortSignal): Promise<GatewayClientStatus[] | null> {
+  if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
   try {
     const response = await fetch(`${apiBase}/api/gateway-clients`, { signal });
     const body = await readJsonIfOk<{ clients?: unknown }>(response);
+    if (signal?.aborted) throw signal.reason ?? new DOMException("Aborted", "AbortError");
     return Array.isArray(body?.clients) ? body.clients as GatewayClientStatus[] : null;
-  } catch {
+  } catch (error) {
+    if (signal?.aborted) throw signal.reason ?? error;
     return null;
   }
+}
+
+type GatewayClientOverview = Partial<Record<GatewayClientId, { state: GatewayClientState; overridden: boolean }>>;
+
+function hasValidOverrides(value: unknown): value is { code: GatewayOverrideCode }[] {
+  return Array.isArray(value)
+    && value.every(entry => Boolean(entry) && typeof entry === "object" && typeof (entry as { code?: unknown }).code === "string" && OVERRIDE_CODES.has((entry as { code: string }).code));
+}
+
+function hasValidNotes(value: unknown): value is { code: string }[] {
+  return Array.isArray(value)
+    && value.every(entry => Boolean(entry) && typeof entry === "object" && typeof (entry as { code?: unknown }).code === "string");
+}
+
+/** The overview only consumes known IDs and state. It neither stores nor displays paths and details. */
+export async function loadGatewayClientOverview(apiBase: string, signal?: AbortSignal): Promise<GatewayClientOverview> {
+  const clients = await loadGatewayClients(apiBase, signal);
+  if (!clients) throw new Error("gateway client status unavailable");
+  const result: GatewayClientOverview = {};
+  const seen = new Set<GatewayClientId>();
+  for (const client of clients) {
+    if (!client || (client.id !== "antigravity" && client.id !== "agy")) continue;
+    if (seen.has(client.id)) {
+      delete result[client.id];
+      continue;
+    }
+    seen.add(client.id);
+    if (
+      (client.state === "connected" || client.state === "disconnected" || client.state === "drifted")
+      && hasValidOverrides(client.overrides)
+      && hasValidNotes(client.notes)
+    ) {
+      // The connected agy function sets these variables itself, so an exported URL does not win.
+      const wrapped = client.id === "agy" && client.state === "connected";
+      const overridden = client.overrides.some(override =>
+        override.code === "admin-gateway" || (override.code === "env-gateway" && !wrapped));
+      const adminUnreadable = client.overrides.some(override => override.code === "admin-unreadable");
+      // The server reports settings it can't parse as disconnected, but the app may still read them.
+      const unparsed = client.state === "disconnected"
+        && client.notes.some(note => note.code === "settings-not-json" || note.code === "settings-not-object");
+      if (overridden || (!unparsed && !adminUnreadable)) result[client.id] = { state: client.state, overridden };
+    }
+  }
+  return result;
 }
 
 const RESTORES = new Set(["exact", "path-wise", "none"]);
@@ -87,5 +137,8 @@ export async function runGatewayClientAction(
     return actionOutcome(true, await response.json() as ActionBody);
   } catch {
     return { reached: false, ok: false, code: null, message: null, profilePath: null, changed: false, restore: null };
+  } finally {
+    invalidateClientResource(`integration-gateway-overview:${apiBase}`);
+    invalidateClientResource(`integration-gateway-clients:${apiBase}`);
   }
 }

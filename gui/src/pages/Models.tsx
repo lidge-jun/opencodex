@@ -2,6 +2,7 @@ import { CodexStaleBanner } from "../components/codex-stale-banner";
 import ModelCatalogSettingsPanels from "../components/ModelCatalogSettingsPanels";
 import ModelDisplayNameDialog from "../components/ModelDisplayNameDialog";
 import ModelPriceDialog from "../components/ModelPriceDialog";
+import PriceSourceChip from "../components/PriceSourceChip";
 import ModelSettingsDialog from "../components/ModelSettingsDialog";
 import { fetchCodexAppServerState, type AppServerStateOutcome } from "../codex-app-server-state";
 import { ModelsReloadFocusBoundary } from "./models-reload-focus-boundary";
@@ -1409,8 +1410,8 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
     const capOn = contextCaps[provider] !== undefined;
     // Show the value the next enable will actually use, including a remembered selection.
     const capDisplayValue = contextCaps[provider] ?? contextCapValues[provider] ?? contextCapValue;
-    // The native group offers only the three windows GPT-5.6 actually has contracts for
-    // (272k live, 372k legacy, 1.05M measured); routed providers keep the generic ladder.
+    // The native group offers the three ChatGPT native windows (272k default, 500k Sol/Terra,
+    // 872k max); routed providers keep the generic ladder.
     // The set has to follow the list, or a saved value outside it loses its option.
     const capOptions = group.nativeProviderGroup ? NATIVE_CAP_OPTIONS : CAP_OPTIONS;
     const capOptionSet = group.nativeProviderGroup ? NATIVE_CAP_OPTION_SET : CAP_OPTION_SET;
@@ -1733,7 +1734,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
                     )}
                     {aliases.models[provider]?.[m.id]?.source === "builtin" && <span className="models-chip muted text-caption">{t("models.aliasAuto")}</span>}
                     {m.custom && <span className="models-chip muted mono text-caption">{t("models.customBadge")}</span>}
-                    {!m.native && m.provider !== "combo" && m.manualPricing === true && <span className="models-chip muted text-caption">{t("pricing.override.badge")}</span>}
+                    {!m.native && m.provider !== "combo" && <PriceSourceChip price={m.price} manualPricing={m.manualPricing} />}
                     {!m.custom && recentIds.has(m.id) && <span className="badge badge-amber">{t("models.newBadge")}</span>}
                     {m.contextCapped && <span className="models-chip muted mono text-caption">{t("models.contextCappedValue", { value: fmtK(m.contextCap ?? contextCapValue) })}</span>}
                     </span>
@@ -1952,7 +1953,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
           <Switch on={aliases.defaults.global} onClick={() => void setDefaultAliases(!aliases.defaults.global)} label={t("models.useDefaultAliasesGlobal")} />
           <button type="button" className="btn btn-ghost btn-sm" onClick={() => setShowAliases(value => !value)}>{t("models.aliases")}</button>
         </SettingsRow>
-        <ShadowCallSettingsRow shadowCall={shadowCall} saving={shadowCallSaving} modelOptions={shadowCallOptions} onSave={patch => void saveShadowCall(patch)} />
+        <ShadowCallSettingsRow shadowCall={shadowCall} saving={shadowCallSaving} modelOptions={shadowCallOptions} followModels={models} followModelOptions={shadowModelOptions} onSave={patch => void saveShadowCall(patch)} />
 
         <SettingsRow label={t("models.autoReviewOverride")} hint={<Tooltip content={t("models.autoReviewOverrideHint")} side="top" maxWidth={320}><span style={{ cursor: "help" }} aria-label={t("models.autoReviewOverrideHint")}>ⓘ</span></Tooltip>} busy={!autoReview}>
           <Switch on={autoReview?.enabled ?? false} onClick={() => void saveAutoReview({ enabled: !autoReview?.enabled })} disabled={!autoReview || autoReviewSaving} label={t("models.autoReviewOverride")} />
@@ -2728,7 +2729,7 @@ export default function Models({ apiBase, restartEpoch = 0, connected = false, c
       {priceModel && (
         <ModelPriceDialog
           key={`${apiBase}/${priceModel.namespaced}`}
-          model={priceModel}
+          model={models.find(row => row.namespaced === priceModel.namespaced) ?? priceModel}
           apiBase={apiBase}
           onRefresh={signal => load(true, signal)}
           onClose={() => {

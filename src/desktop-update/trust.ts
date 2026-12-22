@@ -1,5 +1,5 @@
 /**
- * Trust and transport constants for the headless Windows Desktop updater (#8246).
+ * Trust and transport constants for the headless Desktop updater (#8246).
  *
  * The public key and feed are the ones the Desktop GUI updater embeds in
  * `desktop/src-tauri/tauri.conf.json` (`plugins.updater`). They are restated here because a
@@ -26,9 +26,6 @@ export const DESKTOP_REDIRECT_HOSTS: readonly string[] = Object.freeze([
   "objects.githubusercontent.com",
 ]);
 
-/** The latest.json platform key the Windows x64 MSI is published under. */
-export const DESKTOP_WINDOWS_PLATFORM = "windows-x86_64";
-
 export const DESKTOP_ACQUIRE_LIMITS = Object.freeze({
   maxRedirects: 3,
   /** Implementation maximum for the installer; a Content-Length header is advisory only. */
@@ -39,7 +36,12 @@ export const DESKTOP_ACQUIRE_LIMITS = Object.freeze({
   totalMs: 20 * 60_000,
 });
 
-/** Exact asset URL a verified release record must name for this version. */
+/** Exact release asset URL for `name` in this version's release. */
+export function desktopAssetUrl(version: string, name: string): string {
+  return `${DESKTOP_RELEASE_ORIGIN}${DESKTOP_RELEASE_PATH_PREFIX}download/v${version}/${name}`;
+}
+
+/** Exact asset URL a verified release record must name for this version's Windows MSI. */
 export function desktopInstallerUrl(version: string): string {
-  return `${DESKTOP_RELEASE_ORIGIN}${DESKTOP_RELEASE_PATH_PREFIX}download/v${version}/OpenCodex-${version}-windows-x64.msi`;
+  return desktopAssetUrl(version, `OpenCodex-${version}-windows-x64.msi`);
 }

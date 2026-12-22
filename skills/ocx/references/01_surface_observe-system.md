@@ -24,11 +24,12 @@ Drives no management route.
 | `--yes` | boolean | Apply an orchestrated update with --json. |
 | `--json` | boolean | Emit a versioned plan or result. |
 | `--tag` | string | Select latest or preview for the legacy update or plan. |
-| `--version` | string | Select an exact version for a plan or apply. |
+| `--version` | string | Select an exact package version for a plan or apply. With --desktop, pin the published release or the installed version. An installed pin can report up-to-date even when a newer release exists. |
+| `--allow-downgrade` | boolean | With a package --plan or --yes and --version, permit an older version (minimum 2.97.0). |
 | `--expect-plan` | string | Require the apply plan to match this planToken. |
 | `--not-after` | string | Refuse mutation after this Unix millisecond deadline. |
-| `--desktop` | boolean | Update a Windows Desktop installation headlessly (signature-verified MSI). |
-| `--check` | boolean | With --desktop, report the published and serving versions without installing. |
+| `--desktop` | boolean | Update a Desktop installation headlessly (Windows MSI, macOS app, Linux deb; signature- and SHA-256-verified). |
+| `--check` | boolean | Check Desktop without installing. Omit --version to discover updates. A newer target reports available. For a target at or below the installed version, the updater reports old-runtime-serving if it identifies an older runtime serving this installation. |
 
 - Orchestrated exit codes: 0 verified or up-to-date; 10 refused; 11 previous version verified; 12 uncertain; 64 usage.
 - --desktop exit codes: 0 done or up to date; 1 nothing installed; 2 old runtime still serving or reboot pending; 3 installer uncertain; 64 usage.
@@ -1397,7 +1398,7 @@ State-changing: no. JSON mode: `envelope`.
 
 ### `ocx system settings`
 
-Usage: `ocx system settings [--auto-start <on|off>] [--stream-mode <auto|legacy-tee|eager-relay>] [--desktop-authless <on|off>] [--client-compaction <on|off>] [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>] [--ultra-fast-tier <on|off>] [--fast-rows <on|off>] [--reserve <on|off>] [--json]`
+Usage: `ocx system settings [--auto-start <on|off>] [--stream-mode <auto|legacy-tee|eager-relay>] [--desktop-authless <on|off>] [--client-compaction <on|off>] [--show-codex-credits <on|off>] [--account-picker <on|off>] [--main-account-hard-lock <on|off>] [--main-account-hard-lock-short <80-100>] [--main-account-hard-lock-long <80-100>] [--main-account-hard-lock-unlock <short|long|both>] [--main-account-hard-lock-resume <short|long|both>] [--ultra-fast-tier <on|off>] [--ultra-fast-accounts <all|none|id[,id...]>] [--fast-rows <on|off>] [--reserve <on|off>] [--json]`
 
 Read or update supported runtime settings.
 
@@ -1418,12 +1419,17 @@ State-changing: yes. JSON mode: `envelope`.
 | `--show-codex-credits` | string | on/off display preference only; never paid-credit permission. |
 | `--account-picker` | string | on/off Codex account picker visibility. |
 | `--main-account-hard-lock` | string | on/off routing ownership policy; does not rotate native login. |
+| `--main-account-hard-lock-short` | string | Short-window threshold, integer 80–100. |
+| `--main-account-hard-lock-long` | string | Long-window threshold, integer 80–100. |
+| `--main-account-hard-lock-unlock` | string | Temporarily unlock short, long, or both windows; send alone. |
+| `--main-account-hard-lock-resume` | string | Resume protection for short, long, or both windows; send alone. |
 | `--ultra-fast-tier` | string | on/off routing tier; confirmed by same-target read-back. |
+| `--ultra-fast-accounts` | string | all, none, or comma-separated account IDs; confirmed by read-back. |
 | `--fast-rows` | string | on/off Fast model rows, separate from provider Fast. |
 | `--reserve` | string | on/off Luna Reserve compatibility; independent of desktop authless, grants no entitlement. |
 
 - Mixed read/write: no setting flags reads; setting flags write only submitted fields. Stored, effective and config-apply states can differ.
-- New-option writes use narrow fields and actual observed values. ultraFastTier is read back because the PUT response omits it; missing/mismatching evidence stays saved-but-unverified and nonzero.
+- New-option writes use narrow fields and actual observed values. Ultra Fast tier and account selection are read back; missing/mismatching evidence stays saved-but-unverified and nonzero.
 - catalogRefreshPending is not a full catalog disposition. Native apply can remain deferred/refused separately. Old no-new-option settings output remains compatible.
 
 ### `ocx system startup health`

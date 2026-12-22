@@ -2,6 +2,7 @@ import { readFileSync, writeFileSync } from "node:fs";
 import { clearCodexAccountPin } from "../codex/account-priority";
 import { getConfigPath, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
 import { MALFORMED_CODEX_AUTH_METHOD_WARNING } from "../config/load-degrade";
+import { resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { readClientConnectionState } from "../client/state";
 import { getConfigDir, withConfigDirHardeningSettled } from "../config/paths";
 import { readCliConfigForMutation } from "./config-mutation";
@@ -223,8 +224,8 @@ function normalizeVisionConfig(config: OcxConfig): OcxConfig {
   const vision = config.visionSidecar;
   if (!vision || vision.reasoning === undefined) return config;
   // Keep CLI import/set semantics aligned with the execution path: an omitted or blank model means
-  // the bounded OpenAI vision default, gpt-5.6-luna, not the Dashboard's web-search default.
-  const model = vision.model || "gpt-5.6-luna";
+  // the bounded OpenAI vision default, gpt-6-luna, not the Dashboard's web-search default.
+  const model = vision.model || "gpt-6-luna";
   const normalized = normalizeVisionReasoningForModel(model, vision.reasoning);
   if (normalized === undefined) delete vision.reasoning;
   else vision.reasoning = normalized;
@@ -240,6 +241,12 @@ function validate(value: unknown): OcxConfig {
 function requireDedicatedPlaintextTransition(current: OcxConfig, candidate: OcxConfig): void {
   if (candidate.multiAgentMode === "v2-plaintext" && current.multiAgentMode !== "v2-plaintext") {
     throw new CliUsageError("Entering v2-plaintext requires ocx v2 mode v2-plaintext --acknowledge-plaintext-agent-messages. Task text may remain in history, provider requests and debug state. Complete that transition before restoring a config with this mode.");
+  }
+  const stored = resolveMultiAgentModeByModel(current);
+  for (const [model, mode] of resolveMultiAgentModeByModel(candidate)) {
+    if (mode === "v2-plaintext" && stored.get(model) !== "v2-plaintext") {
+      throw new CliUsageError("A v2-plaintext model entry requires ocx v2 model-mode <model> v2-plaintext --acknowledge-plaintext-agent-messages. Task text may remain in history, provider requests and debug state. Complete that transition before restoring a config with this entry.");
+    }
   }
 }
 
@@ -293,6 +300,9 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
       rejectArgs(args, USAGE);
       if (pathSegments(path)[0] === "telemetry") {
         throw new CliUsageError("telemetry cannot be modified via ocx config; use `ocx telemetry enable` or `ocx telemetry disable`", USAGE);
+      }
+      if (pathSegments(path)[0] === "agyDelegation") {
+        throw new CliUsageError("agyDelegation cannot be modified via ocx config; use `ocx agy-task enable`, `ocx agy-task disable`, or `ocx agy-task config`", USAGE);
       }
       // #1835/#1838: the read used to happen OUTSIDE the mutation lock, so a concurrent
       // edit landing between it and the save was reverted by this whole-snapshot write.
@@ -385,6 +395,10 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           delete (rawInput as Record<string, unknown>).telemetry;
           console.warn("Note: ignored telemetry block during config import; use `ocx telemetry` to manage telemetry consent.");
         }
+        if (rawInput && typeof rawInput === "object" && !Array.isArray(rawInput) && Object.hasOwn(rawInput, "agyDelegation")) {
+          delete (rawInput as Record<string, unknown>).agyDelegation;
+          console.warn("Note: ignored agyDelegation block during config import; use `ocx agy-task` to manage Antigravity task delegation consent.");
+        }
         const imported = validate(rawInput);
         // Do not hold the shared lock while reading stdin. Recheck the live mode and
         // the active client connection, then save in the same synchronous transaction;
@@ -401,7 +415,13 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
           } else {
             delete imported.telemetry;
           }
-          requireDedicatedPlaintextTransition(readCliConfigForMutation(), imported);
+          const inLockCurrent = readCliConfigForMutation();
+          if (inLockCurrent.agyDelegation !== undefined) {
+            imported.agyDelegation = structuredClone(inLockCurrent.agyDelegation);
+          } else {
+            delete imported.agyDelegation;
+          }
+          requireDedicatedPlaintextTransition(inLockCurrent, imported);
           saveConfig(imported);
         });
       });

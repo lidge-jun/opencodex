@@ -59,6 +59,8 @@ Los controles `/effort` y `--effort` de Grok Build solo funcionan con modelos cu
 
 Grok Build se comunica con opencodex mediante la API Responses. Cuando la ruta anuncia una escala de razonamiento, el paso directo de Responses reenvía `reasoning.summary` según la configuración, de modo que las trazas de razonamiento llegan a Grok de forma nativa como elementos de razonamiento de Responses. Establece `reasoning.summary: "none"` si el cliente quiere que el modelo razone sin devolver la traza. Un valor explícito de `reasoning.summary` tiene prioridad sobre el valor predeterminado de la ruta.
 
+Para que el decodificador estricto de flujos de Grok Build siga funcionando con modelos enrutados, opencodex elimina los eventos de metadatos no admitidos y los eventos keepalive con nombre del flujo Responses de Grok Build. Las solicitudes Responses normales siguen recibiendo estos eventos del upstream.
+
 <a id="authentication-note"></a>
 
 ## Nota de autenticación
@@ -80,6 +82,8 @@ abre los ajustes de privacidad de xAI/Grok y selecciona **Privacy Mode**. Despu�
 ejecutar `ocx provider test xai`. Este ajuste también bloquea la detección de modelos y las
 consultas de cuota. El registro del servicio OpenCodex muestra las mismas indicaciones. Puedes
 seguir usando la sesión OAuth actual.
+Si una solicitud de reemplazo recibe este error 403 después de iniciarse un flujo de Grok
+Responses, el flujo termina con `permission_denied` y la misma indicación sobre Privacy Mode.
 Si el modelo Grok forma parte de un combo de Responses, el combo puede probar otro modelo
 elegible. Si se agotan los modelos elegibles, un error confirmado de ventana de contexto o
 una respuesta de cuota aplicable tiene prioridad sobre la indicación de Privacy Mode.

@@ -1,6 +1,8 @@
 /**
  * Client/Desktop lifecycle exclusion. Lock order: D -> N -> L -> C; never acquire N inside L.
  * D (one disconnect attempt) is outermost and taken by nothing else.
+ * A (one connect attempt) is outermost for a connect, before the link apply lock and L; orphan
+ * recovery only ever probes it without waiting, so it cannot form a cycle with L.
  */
 import { Database } from "bun:sqlite";
 import { chmodSync, closeSync, lstatSync, mkdirSync, openSync } from "node:fs";
@@ -156,4 +158,62 @@ export async function withClientDisconnectAttempt<T>(work: () => Promise<T>, dep
   try { outcome = { ok: true, value: await work() }; }
   catch (error) { outcome = { ok: false, error }; }
   return finish(database, outcome);
+}
+
+const CONNECT_ATTEMPT_LOCK = "client-connect-attempt.sqlite";
+const CONNECT_ATTEMPT_SUFFIX = ".connect-attempt";
+
+/**
+ * A: one ocx connect attempt at a time, held across the whole attempt, including the network
+ * enrollment that runs outside L. The pending-connect marker is written and cleared only inside
+ * A, and the OS releases A when its process dies, so a marker seen while A is free belongs to a
+ * dead attempt (#9425).
+ */
+export async function withClientConnectAttempt<T>(work: () => Promise<T>, deps: ClientLifecycleLockDeps = {}): Promise<T> {
+  let database: Database;
+  try { database = acquire(deps, CONNECT_ATTEMPT_LOCK, CONNECT_ATTEMPT_SUFFIX); }
+  catch (error) {
+    if (errorCode(error) === "client_lifecycle_busy") {
+      throw new ClientLifecycleError("client_connect_busy: another ocx connect is running on this machine; let it finish, then retry");
+    }
+    throw error;
+  }
+  let outcome: Outcome<T>;
+  try { outcome = { ok: true, value: await work() }; }
+  catch (error) { outcome = { ok: false, error }; }
+  return finish(database, outcome);
+}
+
+/**
+ * Probe A without waiting. A held probe proves no connect attempt is running on this machine
+ * until it is released, and keeps a new one from starting; null means an attempt is running or
+ * the lock could not be taken, which never proves a pending marker stale.
+ */
+export function tryHoldClientConnectAttempt(deps: ClientLifecycleLockDeps = {}): { release(): void } | null {
+  let database: Database;
+  try { database = acquire(deps, CONNECT_ATTEMPT_LOCK, CONNECT_ATTEMPT_SUFFIX); }
+  catch { return null; }
+  return heldLease(database);
+}
+
+/**
+ * Probe an existing lock file of this kind (the link apply lock) without waiting or creating it.
+ * "absent" means no holder can exist; null means it is held or could not be probed.
+ */
+export function tryHoldExistingClientLockFile(lockPath: string): { release(): void } | "absent" | null {
+  try { lstatSync(lockPath); }
+  catch (error) { return errorCode(error) === "ENOENT" ? "absent" : null; }
+  let database: Database;
+  try { database = acquire({ lockPath }); }
+  catch { return null; }
+  return heldLease(database);
+}
+
+function heldLease(database: Database): { release(): void } {
+  let released = false;
+  return { release() {
+    if (released) return;
+    released = true;
+    finish(database, { ok: true, value: undefined });
+  } };
 }

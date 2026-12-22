@@ -1,7 +1,10 @@
+import { hasHumanDashboardSession } from "../../server/management/consent-session";
+import type { ManagementContext } from "../../server/management/context";
 import { handleCodexAccountPreservation } from "./account-preservation";
 import { persistCodexAccountSelection } from "./account-selection";
 import { CODEX_ACCOUNT_LOG_LABEL_RE, codexAccountLogLabel } from "../account-label";
 import { handleUseRemainingQuotaRoute } from "./use-remaining-route";
+import { handleCodexPoolWindowDiagnosticRoute } from "./pool-window-diagnostic-route";
 import { poolQuotaHistoryIdentity, readCodexAccountRecord } from "../account-store";
 import { estimateCodexQuotaCapacity, insufficientCodexCapacity } from "../quota-capacity";
 import type { CodexCapacityResult } from "../quota-capacity";
@@ -17,12 +20,13 @@ import { MAIN_CODEX_ACCOUNT_ID } from "../main-account";
 import { reconcileLiveStateStores } from "../../lib/state-store-registrations";
 import type { OcxConfig } from "../../types";
 import { CODEX_ACCOUNT_ID_RE, isSelectableCodexPoolAccount, isValidCodexAccountId } from "../account-id";
-import { isCodexResetCreditOperationId } from "../reset-credit-recovery";
+import { isCodexResetCreditId, isCodexResetCreditOperationId, isResetCreditAccountReceipt } from "../reset-credit-recovery";
 import { listCodexAuthAccounts, selectFallbackAfterPause, pauseExhaustedCodexAccounts } from "./account-list";
 import { jsonResponse, manualImportDisabledResponse } from "./http";
 import { convergeAccountNamespaceCatalog, handleCodexAuthLoginStart, handleCodexAuthLoginCode, handleCodexAuthLoginCancel, handleCodexAuthLoginStatus } from "./login-flow";
 import type { CodexAuthCatalogConvergence } from "./login-flow";
 import { PoolQuotaProbeBusyError } from "./pool-quota-probe";
+import { kickMainCreditsRefreshAfterPolicyChange } from "./pool-mode-gate";
 import { inspectResetCredits, consumeResetCredits } from "./reset-credit-service";
 import { getRuntimeConfig, saveRuntimeConfig, configuredPoolAccount } from "./runtime-config";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
@@ -35,7 +39,8 @@ export async function handleCodexAuthAPI(
   url: URL,
   config: OcxConfig,
   convergeCodexCatalog?: CodexAuthCatalogConvergence,
-  principal?: import("../../server/management-auth").ManagementPrincipal,
+  principal?: ManagementContext["principal"],
+  guiSessionIssuance: ManagementContext["guiSessionIssuance"] = null,
 ): Promise<Response | null> {
   if (url.pathname === "/api/codex-auth/preserve-signed-in" && (req.method === "GET" || req.method === "PUT")) {
     return handleCodexAccountPreservation(req, config);
@@ -52,7 +57,7 @@ export async function handleCodexAuthAPI(
     // Inference spends quota: only a dashboard session carries the consent
     // required by AGENTS_INSTALL.md. Raw-admin/CLI refreshes remain observational.
     return jsonResponse({ accounts: await listCodexAuthAccounts(config, true, {
-      validatePending: principal === "gui-session",
+      validatePending: hasHumanDashboardSession({ principal, guiSessionIssuance }),
       explicitRefresh: true,
     }) });
   }
@@ -182,6 +187,7 @@ export async function handleCodexAuthAPI(
         .map(account => account.id)];
       setAllCodexAccountsCreditsAfterLimit(runtimeConfig, ids, body.all);
       saveRuntimeConfig(config, runtimeConfig);
+      if (body.all) kickMainCreditsRefreshAfterPolicyChange(runtimeConfig);
       return jsonResponse({ ok: true, all: body.all, ids: runtimeConfig.creditCodexAccountIds ?? [] });
     }
     const id = typeof body.id === "string" ? body.id.trim() : "";
@@ -194,6 +200,7 @@ export async function handleCodexAuthAPI(
 
     setCodexAccountCreditsAfterLimit(runtimeConfig, id, body.creditsAfterLimit);
     saveRuntimeConfig(config, runtimeConfig);
+    if (id === MAIN_CODEX_ACCOUNT_ID && body.creditsAfterLimit) kickMainCreditsRefreshAfterPolicyChange(runtimeConfig);
     return jsonResponse({ ok: true, id, creditsAfterLimit: body.creditsAfterLimit });
   }
 
@@ -385,7 +392,7 @@ export async function handleCodexAuthAPI(
     if (body.strategy !== undefined) {
       const parsed = parseCodexAccountPoolStrategy(body.strategy);
       if (parsed === null) {
-        return jsonResponse({ error: 'strategy must be one of: quota, round-robin, fill-first, reset-first, reset-near-weighted' }, 400);
+        return jsonResponse({ error: 'strategy must be one of: quota, round-robin, fill-first, reset-first, reset-near-weighted, preserve-long-quota' }, 400);
       }
       nextStrategy = parsed;
     }
@@ -416,6 +423,10 @@ export async function handleCodexAuthAPI(
     runtimeConfig.upstreamFailoverThreshold = body.threshold;
     saveRuntimeConfig(config, runtimeConfig);
     return jsonResponse({ ok: true });
+  }
+
+  if (url.pathname === "/api/codex-auth/quota/pool-windows" && req.method === "GET") {
+    return handleCodexPoolWindowDiagnosticRoute(req, url, config);
   }
 
   if (url.pathname === "/api/codex-auth/quota/history" && req.method === "GET") {
@@ -469,38 +480,24 @@ export async function handleCodexAuthAPI(
     if (!accountId) return jsonResponse({ error: "accountId required" }, 400);
 
     try {
-      return await inspectResetCredits(config, accountId, req.signal);
+      return await inspectResetCredits(config, accountId, req.signal, url.searchParams.get("confirmAccount") === "1");
     } catch (e) {
       return jsonResponse({ error: e instanceof Error ? e.message : "Reset credit lookup failed" }, 500);
     }
   }
 
   if (url.pathname === "/api/codex-auth/reset-credits/consume" && req.method === "POST") {
-    const body = (await req.json().catch(() => ({}))) as {
-      accountId?: string;
-      operationId?: unknown;
-    };
-    if (!body.accountId) return jsonResponse({ error: "accountId required" }, 400);
-    const accountId = body.accountId;
-    // Optional caller-owned idempotency identity (#3375 axis D). Absent => legacy
-    // behavior: a fresh random redeem_request_id and no durable ledger row.
-    // The ledger throws TypeError on a malformed id, so the format check has to
-    // happen here rather than at the call site, or it surfaces as a 500.
-    const hasOperationId = body.operationId !== undefined;
-    if (hasOperationId && !isCodexResetCreditOperationId(body.operationId)) {
-      return jsonResponse({ error: "Invalid operationId format" }, 400);
-    }
-    const requestedOperationId = hasOperationId ? body.operationId as string : undefined;
-    try {
-      return await consumeResetCredits(config, accountId, requestedOperationId);
-    } catch (e) {
-      if (e instanceof PoolQuotaProbeBusyError) {
-        const response = jsonResponse({ error: "server_busy", code: "server_busy" }, 503);
-        response.headers.set("Retry-After", "1");
-        return response;
-      }
-      return jsonResponse({ error: e instanceof Error ? e.message : "Reset credit consume failed" }, 500);
-    }
+    return consumeResetCreditRoute(req, config, "generic", { principal, guiSessionIssuance });
+  }
+
+  // Targeted redemption has its own path because an older proxy ignores an unknown
+  // `creditId` on `/consume` and would spend whichever credit upstream chooses.
+  if (url.pathname === "/api/codex-auth/reset-credits/consume-selected" && req.method === "POST") {
+    return consumeResetCreditRoute(req, config, "selected", { principal, guiSessionIssuance });
+  }
+
+  if (url.pathname === "/api/codex-auth/reset-credits/consume-confirmed" && req.method === "POST") {
+    return consumeResetCreditRoute(req, config, "confirmed", { principal, guiSessionIssuance });
   }
 
   if (url.pathname === "/api/codex-auth/login" && req.method === "POST") {
@@ -520,4 +517,58 @@ export async function handleCodexAuthAPI(
   }
 
   return null;
+}
+
+async function consumeResetCreditRoute(
+  req: Request, config: OcxConfig, mode: "generic" | "selected" | "confirmed",
+  session: Pick<ManagementContext, "principal" | "guiSessionIssuance">,
+): Promise<Response> {
+  if (!hasHumanDashboardSession(session)) {
+    return jsonResponse({ error: { code: "session_required", message: "Spending a reset requires a dashboard session." } }, 403);
+  }
+  const body = (await req.json().catch(() => ({}))) as {
+    accountId?: string;
+    operationId?: unknown;
+    creditId?: unknown;
+    credit_id?: unknown;
+    accountReceipt?: unknown;
+  };
+  if (!body || typeof body.accountId !== "string" || !body.accountId) return jsonResponse({ error: "accountId required" }, 400);
+  const accountId = body.accountId;
+  let accountReceipt: string | undefined;
+  if (mode === "confirmed") {
+    if (!isResetCreditAccountReceipt(body.accountReceipt)) return jsonResponse({ error: "Invalid accountReceipt" }, 400);
+    accountReceipt = body.accountReceipt;
+  }
+  const selected = mode === "selected" || (mode === "confirmed" && body.creditId !== undefined);
+  // `/consume` stays the upstream-chooses route; a selector there would be silently
+  // dropped by an older proxy, so this server refuses it rather than honouring it.
+  if (!selected && (body.creditId !== undefined || body.credit_id !== undefined)) {
+    return jsonResponse({ error: "creditId is only accepted by /api/codex-auth/reset-credits/consume-selected" }, 400);
+  }
+  if (selected && body.creditId === undefined) return jsonResponse({ error: "creditId required" }, 400);
+  if (selected && !isCodexResetCreditId(body.creditId)) {
+    return jsonResponse({ error: "Invalid creditId format" }, 400);
+  }
+  const creditId = selected ? body.creditId as string : undefined;
+  // Optional caller-owned idempotency identity (#3375 axis D). Absent => legacy
+  // behavior: a fresh random redeem_request_id and no durable ledger row.
+  // The ledger throws TypeError on a malformed id, so the format check has to
+  // happen here rather than at the call site, or it surfaces as a 500.
+  const hasOperationId = body.operationId !== undefined;
+  if (selected && !hasOperationId) return jsonResponse({ error: "operationId required" }, 400);
+  if (hasOperationId && !isCodexResetCreditOperationId(body.operationId)) {
+    return jsonResponse({ error: "Invalid operationId format" }, 400);
+  }
+  const requestedOperationId = hasOperationId ? body.operationId as string : undefined;
+  try {
+    return await consumeResetCredits(config, accountId, requestedOperationId, creditId, accountReceipt);
+  } catch (e) {
+    if (e instanceof PoolQuotaProbeBusyError) {
+      const response = jsonResponse({ error: "server_busy", code: "server_busy" }, 503);
+      response.headers.set("Retry-After", "1");
+      return response;
+    }
+    return jsonResponse({ error: e instanceof Error ? e.message : "Reset credit consume failed" }, 500);
+  }
 }

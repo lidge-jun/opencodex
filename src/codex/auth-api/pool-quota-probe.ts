@@ -4,7 +4,7 @@ import { fetchCodexUsage } from "../quota-query-backoff";
 import type { CodexUsageOwner } from "../quota-query-backoff";
 import { capturePoolQuotaWriter, getValidCodexToken, isCodexAccountGenerationLive, forceRefreshCodexPoolToken, markCodexAccountValidated, markCodexAccountValidationFailed, readCodexAccountRecord, isTerminalCodexPoolRefreshFailure, CodexCredentialGenerationConflictError, CodexCredentialRefreshLockTimeoutError, CodexCredentialRefreshBusyError, CodexCredentialRefreshStaleError, TokenRefreshError } from "../account-store";
 import type { PoolQuotaWriter } from "../quota-types";
-import { isValidWhamHistoryObservation, getAccountQuota, isCompleteCodexQuotaRecoverySnapshot, parseUsageQuota, parseWhamCredits, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../quota";
+import { isValidWhamHistoryObservation, getAccountQuota, isCompleteCodexQuotaRecoverySnapshot, parseObservedUsageQuota, parseWhamCredits, poolQuotaRefreshObservedAt, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../quota";
 import type { StoredAccountQuota, WhamUsageResponse } from "../quota";
 import type { ManualResetRefreshLineage } from "../routing";
 import { clearAccountNeedsReauth, markAccountNeedsReauth } from "../account-runtime-state";
@@ -17,6 +17,7 @@ import { claimQuotaRecovery, fencePropagatedQuotaRecovery, quotaRecoveryTerminal
 import { seedLoginRowsForTests } from "./login-state";
 import { nonEmptyPlan } from "./runtime-config";
 import { CODEX_TERMINAL_AUTH_CODES } from "../quota-refresh-outcome";
+import { withWorkspaceCreditBalance } from "../workspace-credit-balance";
 
 export const POOL_CACHE_TTL = 5 * 60_000;
 export const POOL_QUOTA_REFRESH_CONCURRENCY = 4;
@@ -70,6 +71,10 @@ let quotaDispatchSequence = 0;
 // Shared native-main ownership permits concurrent usage readers. Only a later
 // successfully published response advances this fence; failed reads do not win.
 let mainQuotaPublishedSequence = 0;
+// Credits balances are ordered separately: every parsed ordinary main reading (usage or credits)
+// advances this fence, so a credits-only answer supersedes an older balance lookup without fencing
+// out an older Reserve or hard-lock usage measurement.
+let mainCreditsPublishedSequence = 0;
 
 export function nextQuotaDispatchSequence(): number {
   return ++quotaDispatchSequence;
@@ -84,7 +89,15 @@ export function isQuotaDispatchCurrent(sequence: number): boolean {
 }
 
 export function publishQuotaDispatch(sequence: number): void {
-  mainQuotaPublishedSequence = sequence;
+  if (sequence > mainQuotaPublishedSequence) mainQuotaPublishedSequence = sequence;
+}
+
+export function isMainCreditsDispatchCurrent(sequence: number): boolean {
+  return sequence >= mainCreditsPublishedSequence;
+}
+
+export function publishMainCreditsDispatch(sequence: number): void {
+  if (sequence > mainCreditsPublishedSequence) mainCreditsPublishedSequence = sequence;
 }
 
 export interface PoolQuotaProbeEvidence {
@@ -265,12 +278,13 @@ export async function recoverPoolQuotaFrom401(ctx: {
 
   const writerGeneration = captureConfigGeneration();
   const poolWriter = capturePoolQuotaWriter(accountId, refreshed);
+  const signal = AbortSignal.timeout(WHAM_REQUEST_TIMEOUT_MS);
   const replayRead = await fetchCodexUsage<PoolQuotaResult>(`pool:${accountId}:${writerGeneration}:${refreshed.generation}`, {
     headers: {
       Authorization: `Bearer ${refreshed.accessToken}`,
       "ChatGPT-Account-Id": refreshed.chatgptAccountId,
     },
-    signal: AbortSignal.timeout(WHAM_REQUEST_TIMEOUT_MS),
+    signal,
   }, () => markQuotaProbeAttempted(ctx.quotaProbeEvidence, refreshed.generation),
   ctx.recoveryProbeNow === undefined ? { poolAccountId: accountId, transport: codexAccountFetch(accountId) }
     : { poolAccountId: accountId, recoveryProbe: true, now: () => ctx.recoveryProbeNow!, transport: codexAccountFetch(accountId) });
@@ -305,6 +319,7 @@ export async function recoverPoolQuotaFrom401(ctx: {
     const result = await commitPoolQuotaResponse(replay, {
       accountId, existing, configuredPlan, generation: refreshed.generation, writerGeneration, poolWriter,
       mayPublish: ctx.quotaProbeEvidence.mayPublish,
+      resolveWorkspaceBalance: usage => withWorkspaceCreditBalance(usage, refreshed, codexAccountFetch(accountId), signal),
     });
     usableReplay = result.freshQuota !== undefined;
     return result.freshCredentialGeneration === refreshed.generation ? {
@@ -352,36 +367,45 @@ export async function commitPoolQuotaResponse(
     writerGeneration: number;
     poolWriter?: PoolQuotaWriter;
     mayPublish?: () => boolean;
+    resolveWorkspaceBalance?: (usage: WhamUsageResponse) => Promise<WhamUsageResponse>;
   },
 ): Promise<PoolQuotaResult> {
-  const { accountId, existing, configuredPlan, generation, writerGeneration } = ctx;
+  const { accountId, configuredPlan, generation, writerGeneration } = ctx;
   const data = (await resp.json()) as WhamUsageResponse;
   const observedAt = Date.now();
   if (ctx.mayPublish?.() === false) {
     return { quota: getAccountQuota(accountId), needsReauth: false, credentialGeneration: generation };
   }
   const freshPlan = nonEmptyPlan(data.plan_type) ?? undefined;
-  const usage = { ...data, plan_type: freshPlan ?? configuredPlan };
+  let usage: WhamUsageResponse = { ...data, plan_type: freshPlan ?? configuredPlan };
+  if (ctx.resolveWorkspaceBalance && ctx.poolWriter && writerGeneration === captureConfigGeneration()
+    && isCodexAccountGenerationLive(accountId, generation)) {
+    usage = await ctx.resolveWorkspaceBalance(usage);
+    if (ctx.mayPublish?.() === false || writerGeneration !== captureConfigGeneration()
+      || !isCodexAccountGenerationLive(accountId, generation)) {
+      return { quota: getAccountQuota(accountId), needsReauth: false, credentialGeneration: generation };
+    }
+  }
   if (ctx.poolWriter && isCodexAccountGenerationLive(accountId, generation)) {
     rememberCodexCredits(accountId, ctx.poolWriter.historyIdentity, parseWhamCredits(usage));
   }
-  const quota = parseUsageQuota(usage);
+  const quota = parseObservedUsageQuota(usage, observedAt);
   const freshResetCredits = quota?.resetCredits;
-  if (!quota) {
-    return {
-      quota: isCodexAccountGenerationLive(accountId, generation) ? existing ?? null : getAccountQuota(accountId),
-      needsReauth: false,
-      credentialGeneration: generation,
-      ...(freshPlan !== undefined ? { freshPlan, freshCredentialGeneration: generation } : {}),
-    };
-  }
   if (!isCodexAccountGenerationLive(accountId, generation)) {
     return { quota: null, needsReauth: false, credentialGeneration: generation };
   }
   const validPolicyObservation = isValidWhamHistoryObservation(usage);
   setAccountQuotaFromParsed(accountId, quota, writerGeneration, undefined, poolWhamPolicyObservation(usage, quota),
-    ctx.poolWriter && validPolicyObservation ? { writer: ctx.poolWriter, observedAt, source: "wham", raw: quota } : undefined,
-    true);
+    ctx.poolWriter && validPolicyObservation && quota ? { writer: ctx.poolWriter, observedAt, source: "wham", raw: quota } : undefined,
+    true, true, null, { data: usage, poolWriter: ctx.poolWriter });
+  if (!quota) {
+    return {
+      quota: getAccountQuota(accountId),
+      needsReauth: false,
+      credentialGeneration: generation,
+      ...(freshPlan !== undefined ? { freshPlan, freshCredentialGeneration: generation } : {}),
+    };
+  }
   return {
     quota: getAccountQuota(accountId),
     needsReauth: false,
@@ -415,10 +439,11 @@ export async function fetchFreshPoolAccountQuota(
       if (quotaProbeEvidence.mayDispatch?.(generation) === false) {
         return { quota: getAccountQuota(accountId), needsReauth: false, credentialGeneration: generation, quotaProbeSkipped: true };
       }
+      const signal = AbortSignal.timeout(WHAM_REQUEST_TIMEOUT_MS);
       const admission = await fetchCodexUsage<PoolQuotaResult>(
         `pool:${accountId}:${writerGeneration}:${generation}${afterDispatchSequence === undefined ? "" : `:post-reset:${afterDispatchSequence}`}`, {
         headers: { Authorization: `Bearer ${accessToken}`, "ChatGPT-Account-Id": chatgptAccountId },
-        signal: AbortSignal.timeout(8000),
+        signal,
       }, () => markQuotaProbeAttempted(quotaProbeEvidence, generation),
       recoveryProbeNow === undefined ? { poolAccountId: accountId, transport: codexAccountFetch(accountId) }
         : { poolAccountId: accountId, recoveryProbe: true, now: () => recoveryProbeNow, transport: codexAccountFetch(accountId) });
@@ -455,6 +480,7 @@ export async function fetchFreshPoolAccountQuota(
       const committed = await commitPoolQuotaResponse(resp, {
         accountId, existing, configuredPlan, generation, writerGeneration, poolWriter,
         mayPublish: quotaProbeEvidence.mayPublish,
+        resolveWorkspaceBalance: usage => withWorkspaceCreditBalance(usage, { accessToken, chatgptAccountId }, codexAccountFetch(accountId), signal),
       });
       readState.usable = committed.freshQuota !== undefined;
       return withQuotaProbeEvidence(committed, quotaProbeEvidence);
@@ -511,14 +537,15 @@ export async function fetchPoolAccountQuota(
   mayDispatch?: PoolQuotaProbeEvidence["mayDispatch"],
 ): Promise<PoolQuotaResult> {
   const existing = getAccountQuota(accountId);
-  if (afterDispatchSequence === undefined && !forceRefresh && existing && Date.now() - existing.updatedAt < POOL_CACHE_TTL) {
+  const record = readCodexAccountRecord(accountId);
+  if (afterDispatchSequence === undefined && !forceRefresh && existing
+    && Date.now() - poolQuotaRefreshObservedAt(existing, record) < POOL_CACHE_TTL) {
     return {
       quota: existing,
       needsReauth: false,
-      credentialGeneration: readCodexAccountRecord(accountId)?.generation,
+      credentialGeneration: record?.generation,
     };
   }
-  const record = readCodexAccountRecord(accountId);
   // The token endpoint already called this grant revoked or expired. Only a re-login or a
   // completed validation rewrites the record and drops the marker, so until then a passive read
   // (dashboard poll, listing, priming, recovery probe) would only POST the dead refresh token again

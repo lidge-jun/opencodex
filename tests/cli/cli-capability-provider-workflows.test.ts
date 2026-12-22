@@ -95,6 +95,28 @@ describe("provider/model discovery follows existing handlers", () => {
     expect(calls).toEqual([expected]);
   });
 
+  test.each([{ models: [] }, { models: ["gpt-6-sol"] }])("provider daybreak-models reads only the confirmed roster ($models)", async ({ models }) => {
+    const row = capability("provider daybreak-models");
+    expect(row.mutates).toBe(false);
+    expect(row.routes).toEqual([{ method: "GET", path: "/api/providers/daybreak-models" }]);
+    const calls: Request[] = [];
+    expect(await handleProviderRuntimeCommand("daybreak-models", ["--json"], fake(calls, { models }))).toBe(0);
+    expect(calls).toEqual(row.routes);
+    expect(JSON.parse(String(output.mock.calls[0]?.[0]))).toEqual({ models });
+  });
+
+  test("provider daybreak-models reports a malformed roster as an error without printing an empty result", async () => {
+    expect(await handleProviderRuntimeCommand("daybreak-models", [], fake([], {}))).not.toBe(0);
+    expect(errors.mock.calls.flat().join(" ")).toContain("Invalid Daybreak model roster response");
+    expect(output.mock.calls).toEqual([]);
+  });
+
+  test("provider daybreak-models prints one confirmed ID per line for terminal users", async () => {
+    const models = ["gpt-6.2-sol", "gpt-6-sol"];
+    expect(await handleProviderRuntimeCommand("daybreak-models", [], fake([], { models }))).toBe(0);
+    expect(output.mock.calls.map(([line]) => line)).toEqual(models);
+  });
+
   test.each([
     { key: "provider selected", handler: handleProviderRuntimeCommand },
     { key: "models selected", handler: handleModelsRuntimeCommand },
@@ -142,6 +164,9 @@ describe("provider/model discovery follows existing handlers", () => {
     { key: "models context all", args: ["context", "all", "off", "--json"], expected: { method: "PUT", path: "/api/provider-context-caps", body: { setAll: false } } },
     { key: "models shadow status", args: ["shadow", "status", "--json"], expected: { method: "GET", path: "/api/shadow-call-settings" } },
     { key: "models shadow set", args: ["shadow", "set", "-", "--enabled", "off", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { model: "", enabled: false } } },
+    { key: "models shadow set", args: ["shadow", "set", "--follow-conversation", "anthropic=anthropic/claude-haiku-5-5,openai=gpt-6-luna", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { followConversation: { anthropic: "anthropic/claude-haiku-5-5", openai: "gpt-6-luna" } } } },
+    { key: "models shadow set", args: ["shadow", "set", "--follow-conversation", "off", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { followConversation: null } } },
+    { key: "models shadow set", args: ["shadow", "set", "--follow-conversation", "__proto__=alt/x", "--json"], expected: { method: "PUT", path: "/api/shadow-call-settings", body: { followConversation: JSON.parse('{"__proto__":"alt/x"}') } } },
     { key: "models selected", args: ["selected", "fixture", "--clear", "--json"], expected: { method: "PUT", path: "/api/selected-models", body: { provider: "fixture", models: [] } } },
     { key: "models preset show", args: ["preset", "show", "--json"], expected: { method: "GET", path: "/api/model-presets" } },
     { key: "models preset apply", args: ["preset", "apply", "fixture", "--all", "--json"], expected: { method: "PUT", path: "/api/model-presets", body: { provider: "fixture", mode: "all" } } },

@@ -32,6 +32,7 @@ import type { NormalizedComboConfig } from "../../combos/types";
 import { providerDestinationResolvedError } from "../../lib/destination-policy";
 import { redactSecretString } from "../../lib/redact";
 import { pinnedNativeModelRows } from "./pinned-models";
+import { hasNativeCatalogRowShape, withDerivedBaseInstructions } from "./native-instructions";
 import { isPlainObject } from "../../lib/plain-data";
 
 
@@ -55,6 +56,7 @@ import {
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
   NATIVE_RESERVE_MODEL,
   NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS,
   NATIVE_OPENAI_MODELS,
@@ -85,6 +87,7 @@ export {
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
   NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS,
   NATIVE_OPENAI_MODELS,
   SELF_DESCRIBED_NATIVE_OPENAI_MODELS,
@@ -110,6 +113,7 @@ export const DOCUMENTED_NATIVE_OPENAI_ADDITIONS = [
   NATIVE_GPT61_TERRA_MODEL,
   NATIVE_GPT62_SOL_MODEL,
   NATIVE_GPT62_ASTRA_MODEL,
+  NATIVE_GPT63_ASTRA_MODEL,
 ];
 
 export function configuredNativeAliasSlugs(
@@ -176,13 +180,13 @@ export function isUnsupportedOpenAiNativeSlug(slug: string): boolean {
 export const NATIVE_GPT56_CONTEXT_WINDOW = 272_000;
 
 /**
- * Hard ceiling: the largest input the native GPT-5.6 family actually accepts (measured).
+ * ChatGPT Codex-login native ceiling for the GPT-5.6 family.
  *
- * Equal to the advertised window above rather than below it, because that window is already
- * capped under this ceiling. The clamp stays because routed and API-key rows carry the same
- * family at a 1,050,000 window, where 90% (945,000) WOULD overshoot this limit.
+ * Matches ChatGPT's live `/backend-api/codex/models` `max_context_window: 872000` (the same
+ * 872,000 ceiling every GPT-6.x native ships). API-key rows separately retain their 1,050,000 /
+ * 922,000 public API contract in the provider registry.
  */
-export const NATIVE_GPT56_MAX_INPUT_TOKENS = 922_000;
+export const NATIVE_GPT56_MAX_INPUT_TOKENS = 872_000;
 
 /** User-facing 1M opt-in: the largest window the native 5.6 family may advertise. */
 export const NATIVE_GPT56_OPT_IN_CONTEXT_WINDOW = NATIVE_GPT56_MAX_INPUT_TOKENS;
@@ -222,6 +226,7 @@ export const NATIVE_OPENAI_CONTEXT_OVERRIDES: Record<string, { contextWindow?: n
   [NATIVE_GPT61_TERRA_MODEL]: { ...NATIVE_GPT61_TERRA_CONTEXT },
   [NATIVE_GPT62_SOL_MODEL]: { ...NATIVE_GPT6_CONTEXT, contextWindow: 500_000 },
   [NATIVE_GPT62_ASTRA_MODEL]: { ...NATIVE_GPT6_CONTEXT },
+  [NATIVE_GPT63_ASTRA_MODEL]: { ...NATIVE_GPT6_CONTEXT },
   // Astra Minor borrows Astra's row, so it inherits Astra's numbers. No account we hold can reach
   // it, so this is inheritance, not a measurement.
   [NATIVE_GPT6_ASTRA_MINOR_MODEL]: { ...NATIVE_GPT6_CONTEXT },
@@ -670,27 +675,6 @@ function discoveredNativeCapabilityEntry(row: RawEntry): RawEntry {
   return entry;
 }
 
-/**
- * Backfill `base_instructions` from `model_messages.instructions_template` when upstream ships
- * only the latter.
- *
- * `gpt-6-astra` is the first pinned row to arrive without a top-level `base_instructions`; every
- * other native carries both. That field is not decorative here — `hasNativeCatalogRowShape`,
- * `findNativeTemplate` and `findSupportedNativeTemplate` all test for it, so a row missing it is
- * not recognized as a native catalog row at all. The two fields hold the same prompt upstream, so
- * deriving one from the other preserves upstream's content while keeping this codebase's row
- * shape intact. The pinned JSON is left byte-identical to upstream; only the projection fills in.
- */
-function withDerivedBaseInstructions(entry: RawEntry): RawEntry {
-  if (typeof entry.base_instructions === "string" && entry.base_instructions.length > 0) return entry;
-  const messages = entry.model_messages;
-  const template = messages && typeof messages === "object" && !Array.isArray(messages)
-    ? (messages as Record<string, unknown>).instructions_template
-    : undefined;
-  if (typeof template !== "string" || template.length === 0) return entry;
-  return { ...entry, base_instructions: template };
-}
-
 export const UPSTREAM_NATIVE_ENTRIES: Map<string, RawEntry> = new Map(
   [...NATIVE_OPENAI_MODELS, ...NATIVE_OPENAI_CAPABILITY_ALIAS_MODELS].flatMap(slug => {
     const entry = upstreamNativeEntryForSlug(slug);
@@ -775,7 +759,7 @@ export function shouldUpgradeToUpstreamEntry(entry: RawEntry): boolean {
 // field still holds what the earlier build wrote, so any user edit keeps the row: borrowed fields
 // must equal the template, and build-derived fields must hold the exact values those builds wrote
 // (checked against rows generated at c320932c19^, the commit before GPT-6.2 was pinned).
-const HISTORICAL_CONFIGURED_TEMPLATES = [NATIVE_GPT61_SOL_MODEL, NATIVE_GPT6_SOL_MODEL] as const;
+const HISTORICAL_CONFIGURED_TEMPLATES = [NATIVE_GPT62_SOL_MODEL, NATIVE_GPT61_SOL_MODEL, NATIVE_GPT6_SOL_MODEL] as const;
 const HISTORICAL_CONFIGURED_DESCRIPTION = /^OpenAI native model added through providers\.openai\.models; uses GPT-[0-9.]+-Sol capabilities\.$/;
 const IDENTITY_FALLBACK_FIELDS: ReadonlySet<string> = new Set(["slug", "display_name", "description"]);
 // A Map, so a persisted key such as `constructor` never resolves to an inherited property.
@@ -783,6 +767,8 @@ const HISTORICAL_DERIVED_FALLBACK_VALUES: ReadonlyMap<string, ReadonlyArray<unkn
   ["shell_type", ["unified_exec"]],
   ["effective_context_window_percent", [95]],
   ["opencodex_native_source_priority", [1]],
+  // Configured natives receive NATIVE_GPT6_CONTEXT (272k) even when the Sol template ships 500k.
+  ["context_window", [NATIVE_GPT6_CONTEXT.contextWindow]],
   // 90% of the 272,000-token window configured natives received.
   ["auto_compact_token_limit", [244_800]],
   // Written only when WebSockets were enabled, and then as the template's own value.
@@ -828,38 +814,6 @@ function isAccountBoundOpenAiNativeSlug(slug: string): boolean {
   return !slug.includes("/") && ACCOUNT_BOUND_OPENAI_NATIVE_PREFIX.test(slug);
 }
 
-/**
- * Shape/plausibility filter for a candidate account-native row. **This is not a trust control.**
- *
- * It checks that a row carries the field shape a real Codex catalog row has, which rejects
- * malformed and minimal hand-written rows. It cannot distinguish a genuine upstream observation
- * from a complete row typed by hand into `$CODEX_HOME/models_cache.json`: there is no signature,
- * source identity, or server attestation to check. A full-shape forged row is accepted, and
- * `observedFullShapeRowIsAccepted` in tests/codex-integration/native-model-toggle.test.ts pins that so nobody
- * later mistakes this predicate for a security boundary.
- *
- * That is acceptable here because the file is user-owned and written by Codex itself: anyone
- * able to rewrite it can already edit `config.json` or run `ocx` directly, and `router.ts`
- * accepts any bare `gpt-*` id under an account namespace regardless of this catalog. What the
- * filter buys is that garbage rows do not get advertised through discovery — not that an
- * advertised row is proven genuine.
- */
-function hasNativeCatalogRowShape(entry: RawEntry): boolean {
-  const levels = entry.supported_reasoning_levels;
-  const messages = entry.model_messages;
-  return typeof entry.base_instructions === "string"
-    && entry.base_instructions.length > 0
-    && (typeof entry.comp_hash === "string" || entry.comp_hash === null)
-    && (entry.shell_type === "unified_exec" || entry.shell_type === "shell_command")
-    && Array.isArray(levels)
-    && levels.length > 0
-    && levels.every(level => typeof level === "object" && level !== null
-      && typeof (level as { effort?: unknown }).effort === "string")
-    && typeof messages === "object"
-    && messages !== null
-    && !Array.isArray(messages);
-}
-
 function observedAccountBoundNativeSlug(entry: RawEntry): string | undefined {
   const accountBound = trustedAccountBoundNativeCatalogSlug(entry);
   const slug = accountBound ?? (typeof entry.slug === "string" ? entry.slug : "");
@@ -891,7 +845,7 @@ export function observedReserveCatalogSource(
     && mainSelectors.includes(entry.slug.slice(0, entry.slug.indexOf("/"))));
   const selected = bare ?? qualified;
   if (!selected) return null;
-  const source = structuredClone(selected);
+  const source = withDerivedBaseInstructions(structuredClone(selected));
   if (!bare) {
     const prefix = `${String(source.slug).split("/")[0]} / `;
     if (typeof source.display_name === "string" && source.display_name.startsWith(prefix)) {
@@ -925,7 +879,8 @@ export function observedAccountBoundNativeEntries(
       || SUPPORTED_NATIVE_OPENAI_SLUGS.has(slug)
       || seen.has(slug)) return [];
     seen.add(slug);
-    return [structuredClone(entry)];
+    // The carried row is written back to models_cache.json, which older Codex clients also read.
+    return [withDerivedBaseInstructions(structuredClone(entry))];
   });
 }
 

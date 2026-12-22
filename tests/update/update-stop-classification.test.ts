@@ -4,9 +4,337 @@ import * as childProcess from "node:child_process";
 import { readFileSync } from "node:fs";
 import { join } from "node:path";
 import { STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../../src/update/stop-contract.mjs";
-import { probeProxyLiveness } from "../../src/update/proxy-liveness-probe.mjs";
-import { decidePostStopUpdate } from "../../src/update/stop-decision.mjs";
+import { probeProxyEndpoint, probeProxyLiveness } from "../../src/update/proxy-liveness-probe.mjs";
+import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "../../src/update/stop-decision.mjs";
+import { DASHBOARD_STOP_ARG, dashboardStopFailureMessage, dashboardStopMarker, readDashboardProxyDown, readDashboardProxyRestored, readDashboardStopReason, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
+import { runGuiUpdateWorker, UPDATE_TIMEOUT_MS, updateJobPath, WINDOWS_SERVICE_REPAIR_TIMEOUT_MS } from "../../src/update/job";
+import { WINDOWS_NPM_INSTALL_TIMEOUT_MS } from "../../src/update/npm-install.mjs";
+import { WINDOWS_UPDATE_STOP_DEADLINE_MS } from "../../src/service/windows-stop-budget";
+import { createTempHome } from "../helpers/temp-home";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
+
+describe("a failed pre-update stop with the proxy down (#9273)", () => {
+  test("only a refused stop whose endpoint was proved dead gets the guidance", () => {
+    const failed = decidePostStopUpdate({ status: 1, hasRuntimeState: false, liveness: "dead" });
+    expect(stopFailedWithProxyDown(failed, "dead")).toBe(true);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: null, hasRuntimeState: false, liveness: "dead" }), "dead")).toBe(true);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: 0, hasRuntimeState: true, liveness: "dead" }), "dead")).toBe(true);
+    expect(stopFailedWithProxyDown(failed, "live")).toBe(false);
+    expect(stopFailedWithProxyDown(failed, "unknown")).toBe(false);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "dead", teardownOutstanding: true }), "dead")).toBe(false);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "unknown" }), "unknown")).toBe(false);
+    expect(stopFailedWithProxyDown(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "dead" }), "dead")).toBe(false);
+  });
+
+  test("the guidance names the restart for how the proxy was run and the native restore", () => {
+    expect(stoppedProxyGuidance({ hostname: "127.0.0.1", port: 10100, serviceInstalled: true })).toBe(
+      "The proxy on 127.0.0.1:10100 is no longer answering, and Codex may still be routed to it. Run 'ocx service restart' to serve again, or 'ocx stop' to return Codex to its native setup; then check 'ocx status' and retry the update.");
+    expect(stoppedProxyGuidance({ hostname: "127.0.0.1", port: 10100, serviceInstalled: false })).toContain("Run 'ocx start' to serve again");
+  });
+
+  test("settlement is read only from a matching, complete ocx-stop/1 report", () => {
+    const settlement = { version: 1, ownership: "verified", manager: "settled", teardown: "certified", endpoint: "dead" };
+    const report = { schema: "ocx-stop/1", ok: false, outcome: "failed", exitCode: 1, settlement };
+    expect(readStopSettlement(JSON.stringify(report), 1)).toEqual(settlement);
+    expect(readStopSettlement(JSON.stringify(report), 0)).toBeNull();
+    expect(readStopSettlement(JSON.stringify({ ...report, schema: "ocx-stop/2" }), 1)).toBeNull();
+    expect(readStopSettlement(JSON.stringify({ ...report, settlement: undefined }), 1)).toBeNull();
+    expect(readStopSettlement(JSON.stringify({ ...report, ok: true }), 1)).toBeNull();
+    expect(readStopSettlement(JSON.stringify({ ...report, settlement: { ...settlement, version: 2 } }), 1)).toBeNull();
+    for (const field of [
+      { teardown: "maybe" }, { manager: "idle" }, { endpoint: "gone" }, { ownership: "foreign" },
+    ]) {
+      expect(readStopSettlement(JSON.stringify({ ...report, settlement: { ...settlement, ...field } }), 1)).toBeNull();
+    }
+    expect(readStopSettlement("not json", 1)).toBeNull();
+    expect(readStopSettlement(JSON.stringify(report), null)).toBeNull();
+  });
+
+  test("only a certified settled Windows service stop may restore automatically", () => {
+    const settlement = { version: 1 as const, ownership: "verified" as const, manager: "settled" as const, teardown: "certified" as const, endpoint: "dead" as const };
+    const failed = decidePostStopUpdate({ status: 1, hasRuntimeState: false, liveness: "dead" });
+    expect(canRecoverServiceAfterStop(failed, "dead", settlement, true, false)).toBe(true);
+    const runtimeState = decidePostStopUpdate({ status: 0, hasRuntimeState: true, liveness: "dead" });
+    expect(canRecoverServiceAfterStop(runtimeState, "dead", settlement, true, false)).toBe(true);
+    expect(canRecoverServiceAfterStop(failed, "unknown", settlement, true, false)).toBe(false);
+    expect(canRecoverServiceAfterStop(failed, "live", settlement, true, false)).toBe(false);
+    expect(canRecoverServiceAfterStop(failed, "dead", settlement, false, false)).toBe(false);
+    expect(canRecoverServiceAfterStop(failed, "dead", settlement, true, true)).toBe(false);
+    expect(canRecoverServiceAfterStop({ proceed: true, reason: "ok" }, "dead", settlement, true, false)).toBe(false);
+    expect(canRecoverServiceAfterStop(decidePostStopUpdate({ status: 0, hasRuntimeState: false, liveness: "dead" }), "dead", settlement, true, false)).toBe(false);
+    expect(canRecoverServiceAfterStop(failed, "dead", null, true, false)).toBe(false);
+    for (const changed of [
+      { ownership: "unknown" }, { manager: "unsettled" }, { manager: "unknown" },
+      { teardown: "outstanding" }, { teardown: "unknown" },
+      { endpoint: "live" }, { endpoint: "foreign" }, { endpoint: "unknown" },
+    ]) {
+      expect(canRecoverServiceAfterStop(failed, "dead", { ...settlement, ...changed }, true, false)).toBe(false);
+    }
+    expect(canRecoverServiceAfterStop({ proceed: false, reason: "teardown-outstanding" }, "dead", settlement, true, false)).toBe(false);
+  });
+});
+
+describe("Windows dashboard pre-update stop reporting", () => {
+  const token = "a".repeat(32);
+  const report = { schema: "ocx-stop/1", exitCode: 1, ok: false, outcome: "failed", serviceStopReason: "evidence-unreadable" };
+  const failure = { status: 1, signal: null, stdout: JSON.stringify(report) };
+
+  test("only the worker launcher consumes the private argument", () => {
+    const argv = ["node", "launcher", "update", "--tag", "latest", "--update-worker-home", "same", "--update-worker-result"];
+    const requested = [...argv, DASHBOARD_STOP_ARG + token];
+    expect(takeDashboardStopToken([...requested], "linux")).toBeNull();
+    expect(takeDashboardStopToken([...argv.slice(0, -1), DASHBOARD_STOP_ARG + token], "win32")).toBeNull();
+    expect(takeDashboardStopToken([...argv, DASHBOARD_STOP_ARG + "invalid"], "win32")).toBeNull();
+    expect(takeDashboardStopToken(requested, "win32")).toBe(token);
+    expect(requested).toEqual(argv);
+  });
+
+  test("extracts only the four declared reasons from the failed stop", () => {
+    for (const reason of ["access-denied", "evidence-unreadable", "unbound-wrapper", "unverified-budget"]) {
+      const stdout = JSON.stringify({ ...report, serviceStopReason: reason, message: "private-message", detail: "private-detail" });
+      const marker = dashboardStopMarker(token, { ...failure, stdout });
+      expect(marker).not.toBeNull();
+      expect(marker).not.toContain("private");
+      expect(readDashboardStopReason(token, { ...failure, stdout: "launcher preamble\n" + marker + "\r\n" })).toBe(reason);
+      const message = dashboardStopFailureMessage(reason);
+      expect(message).toContain("before package replacement");
+      expect(message?.includes("--deadline-ms")).toBe(reason === "unverified-budget");
+      // A refused stop may already have ended the task or a wrapper; never promise it changed nothing.
+      expect(message).not.toMatch(/nothing\s+(?:was\s+|has\s+been\s+)?(?:changed|replaced)/i);
+    }
+    expect(dashboardStopFailureMessage("private-message")).toBeNull();
+    for (const extra of [{ schema: "other" }, { ok: true }, { outcome: "stopped" }, { exitCode: 0 },
+      { serviceStopReason: "timeout" }, { serviceStopReason: ["access-denied"] }, { message: "x".repeat(8192) }]) {
+      expect(dashboardStopMarker(token, { ...failure, stdout: JSON.stringify({ ...report, ...extra }) })).toBeNull();
+    }
+    expect(dashboardStopMarker(token, { ...failure, stdout: "vendor output\n" + failure.stdout })).toBeNull();
+  });
+
+  test("each Windows stop refusal carries its safe recovery step in the dashboard", () => {
+    // The dashboard withholds the stop child's raw message, so the fixed job error must carry
+    // the same reason-specific action the CLI documents instead of only "run ocx stop".
+    expect(dashboardStopFailureMessage("access-denied")).toContain(
+      "Run 'ocx stop' from an elevated terminal in the same Windows account.");
+    expect(dashboardStopFailureMessage("unbound-wrapper")).toContain(
+      "End the wscript.exe/cmd.exe wrapper running the service script for this installation, then run 'ocx stop' in the same Windows account.");
+    expect(dashboardStopFailureMessage("evidence-unreadable")).toContain(
+      "Check 'ocx service status' and the stop message, then run 'ocx stop' in the same Windows account.");
+    expect(dashboardStopFailureMessage("unverified-budget")).toContain(
+      "Run 'ocx stop --deadline-ms <ms>' with a longer total deadline from a terminal in the same Windows account.");
+    const down = dashboardStopFailureMessage("access-denied", "service")!;
+    expect(down).toContain("elevated terminal");
+    expect(down).toContain("ocx service restart");
+    expect(down.indexOf("elevated terminal")).toBeLessThan(down.indexOf("ocx service restart"));
+  });
+
+  test("a vendor line, another attempt, and abnormal exits keep the generic failure", () => {
+    const marker = dashboardStopMarker(token, failure)!;
+    for (const stdout of [failure.stdout, marker.replace(token, "b".repeat(32)), "vendor: " + marker,
+      marker + "\nmore output", marker.replace("evidence-unreadable", "unknown")]) {
+      expect(readDashboardStopReason(token, { ...failure, stdout })).toBeNull();
+    }
+    for (const exit of [{ status: 0 }, { status: 79 }, { status: 80 }, { status: 81 }, { status: 2 },
+      { status: null, signal: "SIGTERM" }, { signal: "SIGTERM" }, { error: new Error("spawn failure") }]) {
+      expect(dashboardStopMarker(token, { ...failure, ...exit })).toBeNull();
+      expect(readDashboardStopReason(token, { ...failure, stdout: marker, ...exit })).toBeNull();
+    }
+    expect(readDashboardStopReason(null, { ...failure, stdout: marker })).toBeNull();
+  });
+
+  // #9273: the dashboard withholds launcher output, so a failed stop that left the proxy proven
+  // down tells the worker on the same token-bound marker line, and the job error says so.
+  test("the stop marker carries a proven proxy-down beside the reason, or alone as unclassified", () => {
+    expect(dashboardStopMarker(token, failure, "service")).toBe(`ocx-dashboard-pre-stop/1 ${token} evidence-unreadable proxy-down=service`);
+    const bare = { status: 1, signal: null, stdout: "not a stop report" };
+    expect(dashboardStopMarker(token, bare, "direct")).toBe(`ocx-dashboard-pre-stop/1 ${token} unclassified proxy-down=direct`);
+    expect(dashboardStopMarker(token, { status: 0, signal: null, stdout: "" }, "service")).toBe(`ocx-dashboard-pre-stop/1 ${token} unclassified proxy-down=service`);
+    expect(dashboardStopMarker(token, bare)).toBeNull();
+    expect(dashboardStopMarker(token, bare, "elsewhere" as never)).toBeNull();
+    expect(dashboardStopMarker(null, failure, "service")).toBeNull();
+    expect(dashboardStopMarker(token, bare, null, "service")).toBe(`ocx-dashboard-pre-stop/1 ${token} unclassified proxy-restored=service`);
+    expect(dashboardStopMarker(token, failure, null, "service")).toBe(`ocx-dashboard-pre-stop/1 ${token} evidence-unreadable proxy-restored=service`);
+    expect(dashboardStopMarker(token, failure, "service", "service")).toBe(`ocx-dashboard-pre-stop/1 ${token} evidence-unreadable proxy-down=service proxy-restored=service`);
+  });
+
+  test("the worker reads the reason and proxy-down only from the exact token-bound line", () => {
+    const withDown = { ...failure, stdout: "launcher preamble\n" + dashboardStopMarker(token, failure, "service")! };
+    expect(readDashboardStopReason(token, withDown)).toBe("evidence-unreadable");
+    expect(readDashboardProxyDown(token, withDown)).toBe("service");
+    const unclassified = { ...failure, stdout: `ocx-dashboard-pre-stop/1 ${token} unclassified proxy-down=direct` };
+    expect(readDashboardStopReason(token, unclassified)).toBeNull();
+    expect(readDashboardProxyDown(token, unclassified)).toBe("direct");
+    expect(readDashboardProxyDown(token, { ...failure, stdout: dashboardStopMarker(token, failure)! })).toBeNull();
+    const restored = { ...failure, stdout: "launcher preamble\n" + dashboardStopMarker(token, failure, null, "service")! };
+    expect(readDashboardStopReason(token, restored)).toBe("evidence-unreadable");
+    expect(readDashboardProxyRestored(token, restored)).toBe("service");
+    expect(readDashboardProxyDown(token, restored)).toBeNull();
+    for (const line of [
+      `ocx-dashboard-pre-stop/1 ${token} unclassified`,
+      `ocx-dashboard-pre-stop/1 ${token} evidence-unreadable proxy-down=elsewhere`,
+      `ocx-dashboard-pre-stop/1 ${token} evidence-unreadable proxy-down=service extra`,
+      `ocx-dashboard-pre-stop/1 ${token} evidence-unreadable  proxy-down=service`,
+      `ocx-dashboard-pre-stop/1 ${token} evidence-unreadable proxy-down=service proxy-restored=service`,
+      `ocx-dashboard-pre-stop/1 ${token} evidence-unreadable proxy-restored=elsewhere`,
+      `ocx-dashboard-pre-stop/1 ${token} evidence-unreadable proxy-restored=service extra`,
+      `ocx-dashboard-pre-stop/1 ${"b".repeat(32)} unclassified proxy-down=service`,
+    ]) {
+      expect(readDashboardStopReason(token, { ...failure, stdout: line })).toBeNull();
+      expect(readDashboardProxyDown(token, { ...failure, stdout: line })).toBeNull();
+      expect(readDashboardProxyRestored(token, { ...failure, stdout: line })).toBeNull();
+    }
+  });
+
+  test("the dashboard failure names the restart and the native restore when the proxy is down", () => {
+    const down = (restart: string) => `The proxy is no longer answering, and Codex may still be routed to it. Run '${restart}' to serve again, or 'ocx stop' to return Codex to its native setup; then check 'ocx status' and retry the update.`;
+    expect(dashboardStopFailureMessage("evidence-unreadable", "service")).toBe(`${dashboardStopFailureMessage("evidence-unreadable")} ${down("ocx service restart")}`);
+    expect(dashboardStopFailureMessage(null, "direct")).toBe(`Update stopped before package replacement. ${down("ocx start")}`);
+    expect(dashboardStopFailureMessage(null, null)).toBeNull();
+    expect(dashboardStopFailureMessage("private-message", null)).toBeNull();
+    expect(dashboardStopFailureMessage(null, null, "service")).toBe(
+      "Update stopped before package replacement. The previous background service was restored and is healthy at the unchanged version; the package was not replaced. Run 'ocx update' again to install the update.");
+    expect(dashboardStopFailureMessage("evidence-unreadable", null, "service")).toBe(
+      "Update stopped before package replacement. OpenCodex could not read the Windows service or process state needed to verify the stop. The previous background service was restored and is healthy at the unchanged version; the package was not replaced. Run 'ocx update' again to install the update.");
+    expect(dashboardStopFailureMessage("evidence-unreadable", "service", "service")).toContain("previous background service was restored");
+    expect(dashboardStopFailureMessage("evidence-unreadable", "service", "service")).not.toContain("is no longer answering");
+  });
+
+  test("a dashboard job whose update stop left the proxy down shows the recovery", async () => {
+    const temp = createTempHome("ocx-stop-proxy-down-");
+    try {
+      await runGuiUpdateWorker("stop-proxy-down", "latest", true, {
+        checkForUpdateFn: () => ({
+          currentVersion: "2.7.40", latestVersion: "2.7.41", channel: "latest", installer: "pnpm",
+          updateAvailable: true, canUpdate: true, command: "node /old/bin/ocx.mjs update --tag latest",
+          releaseNotesUrl: "https://github.com/lidge-jun/opencodex/releases/latest",
+        }),
+        resolvePnpmOwnerFn: () => ({ ok: true as const, owner: {
+          commandPath: "/pnpm/owner/bin/pnpm", packagePath: "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex",
+          globalDir: "/pnpm/owner/global", globalRoot: "/pnpm/owner/global/v11", globalBinDir: "/pnpm/owner/bin",
+        } }),
+        resolvePnpmActiveLauncherFn: () => "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex/bin/ocx.mjs",
+        integrityFn: () => ({ ok: true as const, integrity: "sha512-testfixturevalue000000000" }),
+        serviceHomeAuthorityFn: () => ({ kind: "absent" }),
+        launcherSupportsUpdateHomeFn: () => true,
+        trayHandoffFn: () => ({ installed: false, running: false, stopBeforeReplacement: false,
+          refreshAfterReplacement: false, restoreOnFailure: false, installArgs: ["tray", "install", "--no-start"] }),
+        runCommandFn: () => ({ status: 1, signal: null, stopReason: null, proxyDown: "service" as const }),
+      });
+      const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
+      expect(job).toMatchObject({ status: "failed", exitCode: 1, error: dashboardStopFailureMessage(null, "service") });
+    } finally {
+      temp.remove();
+    }
+  });
+
+  test("a dashboard job keeps the unbound-wrapper recovery text through persisted job sanitization", async () => {
+    const temp = createTempHome("ocx-stop-unbound-wrapper-");
+    try {
+      await runGuiUpdateWorker("stop-unbound-wrapper", "latest", true, {
+        checkForUpdateFn: () => ({
+          currentVersion: "2.7.40", latestVersion: "2.7.41", channel: "latest", installer: "pnpm",
+          updateAvailable: true, canUpdate: true, command: "node /old/bin/ocx.mjs update --tag latest",
+          releaseNotesUrl: "https://github.com/lidge-jun/opencodex/releases/latest",
+        }),
+        resolvePnpmOwnerFn: () => ({ ok: true as const, owner: {
+          commandPath: "/pnpm/owner/bin/pnpm", packagePath: "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex",
+          globalDir: "/pnpm/owner/global", globalRoot: "/pnpm/owner/global/v11", globalBinDir: "/pnpm/owner/bin",
+        } }),
+        resolvePnpmActiveLauncherFn: () => "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex/bin/ocx.mjs",
+        integrityFn: () => ({ ok: true as const, integrity: "sha512-testfixturevalue000000000" }),
+        serviceHomeAuthorityFn: () => ({ kind: "absent" }),
+        launcherSupportsUpdateHomeFn: () => true,
+        trayHandoffFn: () => ({ installed: false, running: false, stopBeforeReplacement: false,
+          refreshAfterReplacement: false, restoreOnFailure: false, installArgs: ["tray", "install", "--no-start"] }),
+        runCommandFn: () => ({ status: 1, signal: null, stopReason: "unbound-wrapper" as const }),
+      });
+      const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
+      expect(job).toMatchObject({ status: "failed", exitCode: 1, error: dashboardStopFailureMessage("unbound-wrapper") });
+      expect(job.error).toContain("service script for this installation");
+      expect(job.error).not.toContain("<withheld");
+    } finally {
+      temp.remove();
+    }
+  });
+
+  test("a dashboard job whose update recovered the service reports the restored package-untouched outcome", async () => {
+    const temp = createTempHome("ocx-stop-service-restored-");
+    try {
+      await runGuiUpdateWorker("stop-service-restored", "latest", true, {
+        checkForUpdateFn: () => ({
+          currentVersion: "2.7.40", latestVersion: "2.7.41", channel: "latest", installer: "pnpm",
+          updateAvailable: true, canUpdate: true, command: "node /old/bin/ocx.mjs update --tag latest",
+          releaseNotesUrl: "https://github.com/lidge-jun/opencodex/releases/latest",
+        }),
+        resolvePnpmOwnerFn: () => ({ ok: true as const, owner: {
+          commandPath: "/pnpm/owner/bin/pnpm", packagePath: "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex",
+          globalDir: "/pnpm/owner/global", globalRoot: "/pnpm/owner/global/v11", globalBinDir: "/pnpm/owner/bin",
+        } }),
+        resolvePnpmActiveLauncherFn: () => "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex/bin/ocx.mjs",
+        integrityFn: () => ({ ok: true as const, integrity: "sha512-testfixturevalue000000000" }),
+        serviceHomeAuthorityFn: () => ({ kind: "absent" }),
+        launcherSupportsUpdateHomeFn: () => true,
+        trayHandoffFn: () => ({ installed: false, running: false, stopBeforeReplacement: false,
+          refreshAfterReplacement: false, restoreOnFailure: false, installArgs: ["tray", "install", "--no-start"] }),
+        runCommandFn: () => ({ status: 1, signal: null, stopReason: null, proxyRestored: "service" as const }),
+      });
+      const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
+      expect(job).toMatchObject({ status: "failed", exitCode: 1, error: dashboardStopFailureMessage(null, null, "service") });
+    } finally {
+      temp.remove();
+    }
+  });
+
+  test("the dashboard worker's limit covers the update's own steps in the order the launcher runs them", () => {
+    // The launcher stops the proxy, installs (the supervisor then confirms the process tree), runs
+    // one service repair and only then reads the updated status. A worker limit below that sum killed
+    // a slow host's update after the proxy had stopped and before recovery ran. The repair has no
+    // timeout of its own in the launcher, so it is counted at the worker's own repair cap.
+    expect(read("src/update/npm-install.mjs")).toContain("const JOIN_MS = 10000;");
+    expect(read("bin/ocx.mjs")).toContain("const UPDATED_STATUS_PROBE_MS = 60_000;");
+    expect(UPDATE_TIMEOUT_MS).toBeGreaterThanOrEqual(
+      WINDOWS_UPDATE_STOP_DEADLINE_MS + WINDOWS_NPM_INSTALL_TIMEOUT_MS + 10_000 + WINDOWS_SERVICE_REPAIR_TIMEOUT_MS + 60_000,
+    );
+    // Both Windows install entry points take their default from that one constant.
+    const npmInstall = read("src/update/npm-install.mjs");
+    expect(npmInstall.split("timeoutMs = WINDOWS_NPM_INSTALL_TIMEOUT_MS").length - 1).toBe(2);
+    expect(npmInstall).not.toMatch(/timeoutMs = \d/);
+  });
+
+  test("a dashboard job the worker had to stop at its limit says the proxy may be down and how to recover", async () => {
+    const temp = createTempHome("ocx-update-timed-out-");
+    try {
+      await runGuiUpdateWorker("update-timed-out", "latest", true, {
+        checkForUpdateFn: () => ({
+          currentVersion: "2.7.40", latestVersion: "2.7.41", channel: "latest", installer: "pnpm",
+          updateAvailable: true, canUpdate: true, command: "node /old/bin/ocx.mjs update --tag latest",
+          releaseNotesUrl: "https://github.com/lidge-jun/opencodex/releases/latest",
+        }),
+        resolvePnpmOwnerFn: () => ({ ok: true as const, owner: {
+          commandPath: "/pnpm/owner/bin/pnpm", packagePath: "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex",
+          globalDir: "/pnpm/owner/global", globalRoot: "/pnpm/owner/global/v11", globalBinDir: "/pnpm/owner/bin",
+        } }),
+        resolvePnpmActiveLauncherFn: () => "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex/bin/ocx.mjs",
+        integrityFn: () => ({ ok: true as const, integrity: "sha512-testfixturevalue000000000" }),
+        serviceHomeAuthorityFn: () => ({ kind: "absent" }),
+        launcherSupportsUpdateHomeFn: () => true,
+        trayHandoffFn: () => ({ installed: false, running: false, stopBeforeReplacement: false,
+          refreshAfterReplacement: false, restoreOnFailure: false, installArgs: ["tray", "install", "--no-start"] }),
+        // A killed spawn: no exit status, no token-bound stop line, only the timeout.
+        runCommandFn: () => ({ status: null, signal: "SIGTERM" as const, timedOut: true }),
+      });
+      const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
+      expect(job.status).toBe("failed");
+      expect(job.error).toBe(
+        `The update did not finish within the dashboard's ${UPDATE_TIMEOUT_MS / 1000} s limit and was stopped before it could finish or recover. `
+        + "If it had already stopped the proxy, it did not start it again, and Codex may still be routed to it. "
+        + "Run 'ocx status'; if the proxy is not answering, run 'ocx service restart' (or 'ocx start' without a background service) to serve again, "
+        + "or 'ocx stop' to return Codex to its native setup. Then run 'ocx update' in a terminal to see each step.",
+      );
+    } finally {
+      temp.remove();
+    }
+  });
+});
 
 const repoRoot = resolveRepoRoot();
 const read = (rel: string): string => readFileSync(join(repoRoot, rel), "utf8");
@@ -123,6 +451,7 @@ describe("stop failure classification (#3008)", () => {
       });
       try {
         expect(probeProxyLiveness(port)).toBe(expected);
+        expect(probeProxyEndpoint(port)).toBe(expected === "dead" ? "foreign" : expected);
       } finally {
         listener.kill();
         await new Promise<void>(resolve => listener.once("exit", () => resolve()));

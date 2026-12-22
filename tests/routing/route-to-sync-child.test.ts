@@ -4,10 +4,38 @@ import { remotePinnedSyncArgv } from "../../src/link/ssh-argv";
 import { parseSyncFanoutFlags } from "../../src/cli/sync-flags";
 import type { LinkRecord } from "../../src/link/store";
 import type { ManagementContext } from "../../src/server/management/context";
+import { homeLinkChildParity } from "../../src/link/child-parity";
+import { projectHomeRouteIntent } from "../../src/link/route-intent";
+import { routeToDeviceStatus } from "../../src/routing/route-to-status";
+import { createTempHome } from "../helpers/temp-home";
+import { readHomeRouteIntentStateAsideTolerant } from "../../src/routing/home-route-intent";
 
 const link: LinkRecord = { id: "lnk_0123456789abcdef", alias: "test-device", direction: "hub-initiated",
   hostKeyFingerprint: "SHA256:abcdefghijklmnop", tunnelPort: 41000, apiKeyId: "test-key", createdAt: new Date().toISOString(), remotePlatform: "posix" };
 describe("Route-to immediate sync", () => {
+  test("generic sync needs route proof and old selected versions are unsupported", async () => {
+    const home = createTempHome("route-sync-proof-");
+    const config = { port: 12345, providers: {} } as ManagementContext["config"];
+    let version = "2.100.3";
+    const ctx = { config, version: "2.100.12", deps: { sshRunner: { run: async () => ({ code: 0,
+      stdout: "ocx-fanout:stdout-begin\nRemote Link Home catalog synchronized.", stderr: `ocx-fanout:selected:${version}\n` }) },
+      linkKnownHostsPath: () => "/test/known_hosts" } } as unknown as ManagementContext;
+    try {
+      homeLinkChildParity.clear();
+      expect((await syncRouteToChild(link, ctx)).state).toBe("pending");
+      const doc = projectHomeRouteIntent(config, ctx.version, link.id, readHomeRouteIntentStateAsideTolerant(config).state);
+      const digest = routeToDeviceStatus(link.id, link.alias, doc, [], null).desiredDigest;
+      const record = (value: string, sequence: number) => homeLinkChildParity.record({ linkId: link.id, lastApplyAt: null,
+        runtimeStartedAt: 1_761_008_405_000, appliedCodexSettingsDigest: null, sequence,
+        appliedRouteIntentDigest: value, routeClientOutcomes: [] }, new Set([link.id]));
+      record("0".repeat(64), 1);
+      expect((await syncRouteToChild(link, ctx)).state).toBe("pending");
+      record(digest, 2);
+      expect((await syncRouteToChild(link, ctx)).state).toBe("synced");
+      version = "2.100.2";
+      expect(await syncRouteToChild(link, ctx)).toMatchObject({ state: "unsupported", reason: expect.stringContaining("2.100.3") });
+    } finally { homeLinkChildParity.clear(); home.remove(); }
+  });
   test("the explicit overwrite flag is per request and retains pinned link identity on both platforms", () => {
     const normal = remotePinnedSyncArgv(link.id);
     const forced = remotePinnedSyncArgv(link.id, "posix", true);

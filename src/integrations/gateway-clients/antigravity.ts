@@ -1,12 +1,12 @@
 /**
- * Antigravity desktop app (2.15+): ~/.antigravity/settings.json "gateway" block.
+ * Antigravity 2.30+ reads ~/.gemini/config/config.json; 2.15–2.29 reads ~/.antigravity/settings.json.
  * Field facts and the stash-and-restore idea follow Magpie (MIT, (c) yetone), internal/agent/antigravity.go.
  */
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import {
   GATEWAY_PLACEHOLDER_KEY, adminGatewayOverride, dropStash, envGatewayOverride, mkdirTracked, normalizeUrl,
   assertClientSize, checkedClientDestination, clientRefusal, inspectClientFile, inspectStashPresence, isRestoreFile, mutateClient,
-  readClientFile, readStash, removeCreatedClientFile, rmdirsIfEmpty, sha256, writeClientFile, writeStash,
+  readClientFile, readStash, removeCreatedClientFile, rmdirsIfEmpty, sha256, writeClientFile, writeStash, type ClientFile,
 } from "./io";
 import { GATEWAY_NOTE_TEXT, gatewayNote, type GatewayClientConnector, type GatewayClientContext, type GatewayClientResult, type GatewayClientStatus, type GatewayNoteCode, type GatewayTarget } from "./types";
 
@@ -27,12 +27,16 @@ interface Stash extends Written {
   prior: { gateway: Prior; defaultModelId: Prior; list: Prior; modelsPresent: boolean };
   pending?: Written;
   pathWiseOnly?: true;
+  restoredSha256?: string;
 }
 const statesOf = (stash: Stash): Written[] => [stash, ...(stash.pending ? [stash.pending] : [])];
 
 const ID = "antigravity";
 const BOM = String.fromCharCode(0xfeff);
-const settingsPath = (ctx: GatewayClientContext) => join(ctx.home, ".antigravity", "settings.json");
+const settingsPaths = (ctx: GatewayClientContext) => [
+  join(ctx.home, ".gemini", "config", "config.json"),
+  join(ctx.home, ".antigravity", "settings.json"),
+];
 const isObj = (v: unknown): v is Json => !!v && typeof v === "object" && !Array.isArray(v);
 const same = (a: unknown, b: unknown) => Bun.deepEquals(a, b, true);
 const prior = (o: Json | undefined, k: string): Prior => o && k in o ? { present: true, value: o[k] } : { present: false };
@@ -71,32 +75,53 @@ function ours(gw: unknown, target?: GatewayTarget): "match" | "other-url" | "no"
 }
 
 function status(ctx: GatewayClientContext, target?: GatewayTarget): GatewayClientStatus {
-  const path = settingsPath(ctx);
-  const file = inspectClientFile(ctx, path);
-  const parsed = parseSettings(file?.bytes ?? null);
-  const gw = typeof parsed === "string" ? undefined : parsed.doc.gateway;
+  const settings = settingsPaths(ctx).map(path => {
+    const file = inspectClientFile(ctx, path);
+    const parsed = parseSettings(file?.bytes ?? null);
+    const gw = typeof parsed === "string" ? undefined : parsed.doc.gateway;
+    return { path, file, parsed, match: ours(gw, target) };
+  });
   const hasRecord = inspectStashPresence(ctx, ID);
-  const match = ours(gw, target) === "match";
-  const state = match ? "connected" : hasRecord || file === undefined ? "drifted" : "disconnected";
+  const match = settings.every(s => s.match === "match");
+  const drifted = hasRecord || settings.some(s => s.file === undefined || s.match !== "no");
+  const state = match ? "connected" : drifted ? "drifted" : "disconnected";
   const overrides: GatewayClientStatus["overrides"] = [];
   const admin = adminGatewayOverride(ctx);
   if (admin) overrides.push(admin);
   const env = envGatewayOverride(ctx, target?.url);
   if (env) overrides.push(env);
   const notes = (["restart-app", "no-google-sign-in", "agy-follows-app"] as GatewayNoteCode[]).map(gatewayNote);
-  if (typeof parsed === "string") notes.push(gatewayNote(parsed));
+  for (const { parsed } of settings) {
+    if (typeof parsed === "string" && !notes.some(n => n.code === parsed)) notes.push(gatewayNote(parsed));
+  }
   if (match && !hasRecord) notes.push(gatewayNote("no-restore-record"));
-  const models = typeof parsed === "string" || !isObj(parsed.doc.models) ? undefined : parsed.doc.models;
-  const defaultModel = typeof models?.defaultModelId === "string" ? models.defaultModelId : undefined;
-  return { id: ID, label: "Antigravity", state, files: [{ path, role: "user settings", exists: file !== null }], overrides, notes, ...(defaultModel ? { defaultModel } : {}) };
+  const defaultModel = settings.map(({ parsed }) => {
+    const models = typeof parsed === "string" || !isObj(parsed.doc.models) ? undefined : parsed.doc.models;
+    return typeof models?.defaultModelId === "string" ? models.defaultModelId : undefined;
+  }).find(model => model !== undefined);
+  const files = settings.map(({ path, file }) => ({ path, role: "user settings", exists: file !== null }));
+  return { id: ID, label: "Antigravity", state, files, overrides, notes, ...(defaultModel ? { defaultModel } : {}) };
 }
 
-function checkedStash(ctx: GatewayClientContext, path: string): Stash | null {
-  const stash = readStash<Stash>(ctx, ID);
-  if (stash && (stash.path !== path || !isRestoreFile(ctx.home, path, stash))) {
-    throw new Error("Antigravity restore record does not name the expected settings file");
+function checkedStashes(ctx: GatewayClientContext): Map<string, Stash> {
+  const saved = readStash<Stash | { version: 1; files: Stash[] }>(ctx, ID);
+  // Releases before dual-file support saved one legacy settings record directly.
+  const records = saved === null ? [] : "files" in saved ? saved.files : [saved];
+  if (!Array.isArray(records)) throw new Error("Invalid Antigravity restore records");
+  const allowed = settingsPaths(ctx);
+  const stashes = new Map<string, Stash>();
+  for (const stash of records) {
+    if (!stash || !allowed.includes(stash.path) || stashes.has(stash.path) || !isRestoreFile(ctx.home, stash.path, stash)) {
+      throw new Error("Antigravity restore record does not name an expected settings file");
+    }
+    stashes.set(stash.path, stash);
   }
-  return stash;
+  return stashes;
+}
+
+function saveStashes(ctx: GatewayClientContext, stashes: Map<string, Stash>): void {
+  if (stashes.size === 0) dropStash(ctx, ID);
+  else writeStash(ctx, ID, { version: 1, files: [...stashes.values()] });
 }
 
 function assertSameTarget(stash: Stash | null, target: string | undefined): void {
@@ -105,25 +130,18 @@ function assertSameTarget(stash: Stash | null, target: string | undefined): void
   }
 }
 
-function connect(ctx: GatewayClientContext, target: GatewayTarget): GatewayClientResult {
-  const path = settingsPath(ctx);
-  const file = readClientFile(ctx, path);
+function planConnect(ctx: GatewayClientContext, target: GatewayTarget, path: string, file: ClientFile | null, parsed: Parsed, stash: Stash | null) {
   const bytes = file?.bytes ?? null;
-  const parsed = parseSettings(bytes);
-  if (typeof parsed === "string") return clientRefusal(GATEWAY_NOTE_TEXT[parsed], "unsupported-file");
   const { doc } = parsed;
-  let stash = checkedStash(ctx, path);
   assertSameTarget(stash, file?.target);
   const keep = stash !== null && ours(doc.gateway, undefined) === "match";
   const onDisk = keep && file ? statesOf(stash!).find(st => st.writtenSha256 === file.hash) : undefined;
   const models = isObj(doc.models) ? doc.models : undefined;
-  const dir = join(ctx.home, ".antigravity");
   const resolvedPath = checkedClientDestination(ctx, path, file);
   assertSameTarget(stash, resolvedPath);
-  const newDirs = mkdirTracked(dir);
   if (!keep) {
     stash = {
-      version: 1, path, resolvedPath, originalBytes: bytes ? bytes.toString("base64") : null, createdDirs: [...(stash?.createdDirs ?? []), ...newDirs],
+      version: 1, path, resolvedPath, originalBytes: bytes ? bytes.toString("base64") : null, createdDirs: stash?.createdDirs ?? [],
       prior: { gateway: prior(doc, "gateway"), defaultModelId: prior(models, "defaultModelId"), list: prior(models, "list"), modelsPresent: models !== undefined },
       // Until the new bytes land, the file on disk is the original; exact restoration of it is a no-op.
       written: { gateway: null, defaultModelId: null }, writtenSha256: file?.hash ?? "",
@@ -151,34 +169,49 @@ function connect(ctx: GatewayClientContext, target: GatewayTarget): GatewayClien
   const out = serialize(parsed);
   const outSha = sha256(out);
   const next = stash as Stash;
+  delete next.restoredSha256;
   const applied: Written = { written: { gateway, defaultModelId: target.defaultModel ?? (keep ? next.written.defaultModelId : null) }, writtenSha256: outSha };
   assertClientSize(out);
-  writeStash(ctx, ID, { ...next, pending: applied });
-  writeClientFile(ctx, path, file, out);
-  // The settings are applied; if this promotion fails, the journaled pending state still describes them.
-  try { writeStash(ctx, ID, { ...next, ...applied }); } catch { /* pending stays recognisable */ }
-  const unchanged = file?.hash === outSha;
-  return { ok: true, changed: !unchanged, changedFiles: unchanged ? [] : [path], message: "Antigravity now uses the OpenCodex gateway. Restart Antigravity to apply it.", notes: status(ctx, target).notes };
+  return { path, file, out, next, applied };
 }
 
-function disconnect(ctx: GatewayClientContext): GatewayClientResult {
-  const path = settingsPath(ctx);
-  const stash = checkedStash(ctx, path);
-  if (!stash) return { ok: true, changed: false, changedFiles: [], restore: "none", message: "Not connected by OpenCodex; nothing was changed.", notes: [] };
+function connect(ctx: GatewayClientContext, target: GatewayTarget): GatewayClientResult {
+  const stashes = checkedStashes(ctx);
+  const plans = [];
+  for (const path of settingsPaths(ctx)) {
+    const file = readClientFile(ctx, path);
+    const parsed = parseSettings(file?.bytes ?? null);
+    if (typeof parsed === "string") return clientRefusal(GATEWAY_NOTE_TEXT[parsed], "unsupported-file");
+    plans.push(planConnect(ctx, target, path, file, parsed, stashes.get(path) ?? null));
+  }
+  const changedFiles: string[] = [];
+  try {
+    for (const { path, file, out, next, applied } of plans) {
+      next.createdDirs = [...next.createdDirs, ...mkdirTracked(dirname(path))];
+      stashes.set(path, { ...next, pending: applied });
+      saveStashes(ctx, stashes);
+      writeClientFile(ctx, path, file, out);
+      if (file?.hash !== applied.writtenSha256) changedFiles.push(path);
+      // A failed promotion leaves the pending write available for disconnect or retry.
+      stashes.set(path, { ...next, ...applied });
+      try { saveStashes(ctx, stashes); } catch { /* pending stays recognisable */ }
+    }
+  } catch (error) { return clientRefusal((error as Error).message, "io-error", changedFiles); }
+  return { ok: true, changed: changedFiles.length > 0, changedFiles, message: "Antigravity now uses the OpenCodex gateway. Restart Antigravity to apply it.", notes: status(ctx, target).notes };
+}
+
+interface RestorePlan { stash: Stash; file: ClientFile | null; restore: "exact" | "path-wise" | "none"; out?: Buffer }
+
+function planRestore(ctx: GatewayClientContext, stash: Stash): RestorePlan | GatewayClientResult {
+  const { path } = stash;
   const file = readClientFile(ctx, path);
   assertSameTarget(stash, file?.target);
-  const done = (restore: "exact" | "path-wise" | "none", message: string, files: string[]): GatewayClientResult => {
-    try { dropStash(ctx, ID); }
-    catch (error) { return clientRefusal(`Could not remove the Antigravity restore record: ${(error as Error).message}`, "io-error", files); }
-    return { ok: true, changed: files.length > 0, changedFiles: files, restore, message, notes: [gatewayNote("restart-app")] };
-  };
+  if (file && file.hash === stash.restoredSha256) return { stash, file: null, restore: "none" };
   const states = statesOf(stash);
   if (file && !stash.pathWiseOnly && states.some(st => st.writtenSha256 === file.hash)) {
-    if (stash.originalBytes === null) { removeCreatedClientFile(ctx, path, file); rmdirsIfEmpty(ctx, stash.createdDirs); }
-    else writeClientFile(ctx, path, file, Buffer.from(stash.originalBytes, "base64"));
-    return done("exact", "Antigravity settings restored byte for byte.", [path]);
+    return { stash, file, restore: "exact", ...(stash.originalBytes === null ? {} : { out: Buffer.from(stash.originalBytes, "base64") }) };
   }
-  if (!file) return done("none", "The settings file is already gone; the restore record was cleared.", []);
+  if (!file) return { stash, file, restore: "none" };
   const parsed = parseSettings(file.bytes);
   if (typeof parsed === "string") return clientRefusal(`${GATEWAY_NOTE_TEXT[parsed]} The restore record was kept.`, "unsupported-file");
   const { doc } = parsed;
@@ -213,8 +246,39 @@ function disconnect(ctx: GatewayClientContext): GatewayClientResult {
   }
   const finalModels = isObj(doc.models) ? doc.models : undefined;
   if (finalModels && Object.keys(finalModels).length === 0 && !stash.prior.modelsPresent) delete doc.models;
-  writeClientFile(ctx, path, file, serialize(parsed));
-  return done("path-wise", `The file changed after OpenCodex wrote it, so only the gateway, models.defaultModelId and models.list entries were restored; your other edits were kept.`, [path]);
+  return { stash, file, restore: "path-wise", out: serialize(parsed) };
+}
+
+function disconnect(ctx: GatewayClientContext): GatewayClientResult {
+  const stashes = checkedStashes(ctx);
+  const plans: RestorePlan[] = [];
+  for (const stash of stashes.values()) {
+    const plan = planRestore(ctx, stash);
+    if ("ok" in plan) return plan;
+    plans.push(plan);
+  }
+  const changedFiles: string[] = [];
+  try {
+    for (const { stash, file, out } of plans) {
+      if (file) {
+        if (out) {
+          stashes.set(stash.path, { ...stash, restoredSha256: sha256(out) });
+          saveStashes(ctx, stashes);
+          writeClientFile(ctx, stash.path, file, out);
+        }
+        else removeCreatedClientFile(ctx, stash.path, file);
+        changedFiles.push(stash.path);
+      }
+      if (stash.originalBytes === null) rmdirsIfEmpty(ctx, stash.createdDirs);
+      stashes.delete(stash.path);
+      saveStashes(ctx, stashes);
+    }
+  } catch (error) { return clientRefusal((error as Error).message, "io-error", changedFiles); }
+  const restore = plans.some(p => p.restore === "path-wise") ? "path-wise" : plans.some(p => p.restore === "exact") ? "exact" : "none";
+  const message = restore === "path-wise"
+    ? "The settings changed after OpenCodex wrote them. Only the managed gateway and model entries were restored, keeping your other edits."
+    : restore === "exact" ? "Antigravity settings restored byte for byte." : "No recorded settings remain to restore.";
+  return { ok: true, changed: changedFiles.length > 0, changedFiles, restore, message, notes: [gatewayNote("restart-app")] };
 }
 
 export const ANTIGRAVITY_CONNECTOR: GatewayClientConnector = {

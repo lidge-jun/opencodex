@@ -1,4 +1,5 @@
 import { appendCheckpointContinuationNote, COMPACT_PROMPT, decodeCompactionSummary, isCompactionItemType, SUMMARY_PREFIX } from "./compaction";
+import { externalTaskInputOutput } from "./task-input";
 
 type InputRecord = Record<string, unknown>;
 const isRecord = (value: unknown): value is InputRecord =>
@@ -19,6 +20,27 @@ function plainUserText(item: unknown): string | null {
     texts.push(part.text);
   }
   return texts.join("\n");
+}
+
+function boundaryBlock(part: unknown, text: string): boolean {
+  return isRecord(part) && part.type === "input_text" && part.text === text;
+}
+
+function taskOutput(item: unknown) {
+  if (!isRecord(item) || item.type !== "function_call_output") return undefined;
+  // The request schema accepts every nonempty string call_id as a tool result, including whitespace.
+  if (typeof item.call_id === "string" && item.call_id.length > 0) return undefined;
+  return externalTaskInputOutput(item);
+}
+
+function frameContent(content: string | unknown[]): string | unknown[] {
+  if (typeof content === "string") {
+    const start = HISTORICAL_REQUEST_START + "\n";
+    const end = "\n" + HISTORICAL_REQUEST_END;
+    return content.startsWith(start) && content.endsWith(end) ? content : start + content + end;
+  }
+  if (boundaryBlock(content[0], HISTORICAL_REQUEST_START) && boundaryBlock(content.at(-1), HISTORICAL_REQUEST_END)) return content;
+  return [{ type: "input_text", text: HISTORICAL_REQUEST_START }, ...content, { type: "input_text", text: HISTORICAL_REQUEST_END }];
 }
 
 export function isLocalCompactionCheckpoint(input: unknown): boolean {
@@ -43,9 +65,12 @@ function isCheckpoint(item: unknown): boolean {
  * storage: canonical input, item identities and replay-prefix lengths must remain unchanged.
  * Native OpenAI forwarding does not call this projection.
  */
-export function frameCompactionHistory<T extends { input?: unknown; instructions?: unknown }>(body: T): T {
+export function frameCompactionHistory<T extends { input?: unknown; instructions?: unknown }>(
+  body: T, options?: { externalTasksOnly: boolean },
+): T {
   const input = body.input;
   if (!Array.isArray(input)) return body;
+  if (options?.externalTasksOnly && !input.some(item => taskOutput(item) !== undefined)) return body;
   // A remote compaction_trigger summary gets the same historical framing as the ordinary request
   // it extends, so its history keeps that request's prompt-cache prefix (#7307). It gets no
   // continuation note here; only a prefix-preserving route adds it (response-effects.ts).
@@ -64,17 +89,20 @@ export function frameCompactionHistory<T extends { input?: unknown; instructions
   let changed = false;
   const framed = input.map((item, index) => {
     if (index >= checkpointIndex) return item;
+    const output = taskOutput(item);
+    if (output !== undefined) {
+      const framedOutput = frameContent(output);
+      if (framedOutput === output) return item;
+      changed = true;
+      return { ...item, output: framedOutput };
+    }
+    if (options?.externalTasksOnly) return item;
     const text = plainUserText(item);
     if (text === null || !text.trim() || text.startsWith(SUMMARY_PREFIX) || isContext(text)
       || text.startsWith(HISTORICAL_REQUEST_START)) return item;
     const message = item as InputRecord;
     changed = true;
-    // Preserve original text blocks and their metadata verbatim, including block boundaries.
-    const content = typeof message.content === "string"
-      ? `${HISTORICAL_REQUEST_START}\n${message.content}\n${HISTORICAL_REQUEST_END}`
-      : [{ type: "input_text", text: HISTORICAL_REQUEST_START },
-        ...(message.content as unknown[]), { type: "input_text", text: HISTORICAL_REQUEST_END }];
-    return { ...message, content };
+    return { ...message, content: frameContent(message.content as string | unknown[]) };
   });
   if (!changed) return body;
   // Portable decoders already append the note; keep their existing instruction layout.

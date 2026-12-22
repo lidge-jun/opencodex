@@ -117,7 +117,7 @@ Así que `anthropic/claude-opus-5` funciona, y los niveles `max`/`ultra` de open
 
 ### "Max" es dos cosas diferentes
 
-El Cursor normal muestra un interruptor **Max** junto a algunos modelos. Ese es el modo Max, una ventana de contexto más grande, no un nivel de razonamiento. En la compilación del agente local la misma idea aparece como una entrada **Contexto** en el menú del modelo, y opencodex la habilita para la familia nativa GPT-5.6: **272K** (predeterminado) o **922K** (la opción de 1M, marcada como más costosa). El valor que elija limita el contexto de ese turno. Los modelos enrutados muestran una sola ventana y ninguna entrada Contexto; un límite de contexto del proveedor por debajo de 922K también elimina la entrada para las filas nativas.
+El Cursor normal muestra un interruptor **Max** junto a algunos modelos. Ese es el modo Max, una ventana de contexto más grande, no un nivel de razonamiento. En la compilación del agente local la misma idea aparece como una entrada **Contexto** en el menú del modelo, y opencodex la habilita para la familia nativa GPT-5.6: **272K** (predeterminado) o **872K** (la opción de contexto largo, marcada como más costosa). El valor que elija limita el contexto de ese turno. Los modelos enrutados muestran una sola ventana y ninguna entrada Contexto; un límite de contexto del proveedor por debajo de 872K también elimina la entrada para las filas nativas.
 
 El **Max** de esfuerzo de razonamiento (los `max` / `ultra` de opencodex) es el otro significado, y ese no es alcanzable: Cursor toma la escalera de esfuerzo de su propia tabla en lugar de la de la puerta de enlace, y la entrada de GPT-5.6 se detiene en Extra High.
 

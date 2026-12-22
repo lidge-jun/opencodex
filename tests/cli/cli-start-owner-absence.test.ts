@@ -50,7 +50,7 @@ for (const scenario of ["start", "ensure", "service", "supervised", "sibling", "
       import * as liveness from ${JSON.stringify(repoPath("src/server/proxy-liveness.ts"))};
       import { readAlivePid, readPidFileValue, removePidIfValueIs } from ${JSON.stringify(repoPath("src/config/process-state.ts"))};
       import { reconcileStartupJournal, markCrossHomeSibling } from ${JSON.stringify(repoPath("src/cli/cross-home-owner.ts"))};
-      import { recoverStartStateUnderOwnershipLease } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
+      import { recoverStartStateUnderOwnershipLease, startupOwnershipRefusal } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
       import { decideStartWithLiveOwner } from ${JSON.stringify(repoPath("src/cli/dispatch.ts"))};
       const events = [], messages = [];
       let probes = 0, attempts = 0, leased = false;
@@ -79,8 +79,8 @@ for (const scenario of ["start", "ensure", "service", "supervised", "sibling", "
         observeProxyLiveness: budget => liveness.observeProxyLiveness(probeIo(budget)),
         readPidFileValue, readRuntimePort: () => ({ pid, port: 10100 }),
         removePidIfValueIs: value => { events.push("pid-remove"); removePidIfValueIs(value); },
-        acquireOwnershipMutationLease: () => { leased = true; events.push("lease"); return { release() { leased = false; events.push("release"); } }; },
-        recoverStartStateUnderOwnershipLease, decideStartWithLiveOwner,
+        acquireHomeMutationLease: () => { leased = true; events.push("lease"); return { release() { leased = false; events.push("release"); } }; },
+        recoverStartStateUnderOwnershipLease, decideStartWithLiveOwner, startupOwnershipRefusal,
         serviceStatePaths: () => ({}), serviceChildOwnershipDecisionForClassifiedChild: () => ({ kind: "proceed" }),
         isSupervisedServiceChild: () => scenario === "supervised", serviceStayOutExitCode: () => 0,
         forgetUpdateTeardownHandover() {}, updateRestartChild: null,
@@ -89,6 +89,7 @@ for (const scenario of ["start", "ensure", "service", "supervised", "sibling", "
         honorSiblingMarker: () => null, consumeSiblingHandoff() {},
         takeRestartHandoffMarkers: () => scenario === "restart-parent" ? pid : null,
         probeOwnerPastRestartParent: probe => probe(), duplicateRuntimeMessage: () => "Proxy already running",
+        releaseStaleServiceOwner: async live => live,
         markSiblingStart: () => events.push("sibling"),
         markCrossHomeSibling: async () => { events.push("cross-home"); return markCrossHomeSibling(); },
         markLiveHomeSibling: async () => false,
@@ -152,7 +153,7 @@ test.each(["refused port", "Windows connect timeout", "Windows sibling discovery
   writeFileSync(script, `
     import { writeFileSync } from "node:fs";
     import { readAlivePid, removePidIfValueIs } from ${JSON.stringify(repoPath("src/config/process-state.ts"))};
-    import { recoverStartJournalAfterOwnerRecheck, recoverStartStateUnderOwnershipLease } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
+    import { recoverStartJournalAfterOwnerRecheck, recoverStartStateUnderOwnershipLease, startupOwnershipRefusal } from ${JSON.stringify(repoPath("src/cli/start-owner-fence.ts"))};
     import { observeProxyLiveness, START_OWNERSHIP_LIVENESS } from ${JSON.stringify(repoPath("src/server/proxy-liveness.ts"))};
     import { localConnectTimeoutFetch } from ${JSON.stringify(repoPath("tests/helpers/local-connect-timeout.ts"))};
     import { hasLiveStartupJournalOwner, markCrossHomeSibling, reconcileStartupJournal } from ${JSON.stringify(repoPath("src/cli/cross-home-owner.ts"))};
@@ -169,11 +170,11 @@ test.each(["refused port", "Windows connect timeout", "Windows sibling discovery
     const timeoutIo = { platform: "win32", timeoutMs: 100, sleepFn: async () => {},
       fetchFn: localConnectTimeoutFetch(host => host === "127.0.0.1" ? "timeout" : "refused") };
     const recover = scenario === "refused port" ? recoverStartJournalAfterOwnerRecheck : new Function(
-      "observeProxyLiveness", "START_OWNERSHIP_LIVENESS", "removePidIfValueIs", "markCrossHomeSibling", "reconcileStartupJournal", "hasLiveStartupJournalOwner",
+      "observeProxyLiveness", "START_OWNERSHIP_LIVENESS", "removePidIfValueIs", "markCrossHomeSibling", "reconcileStartupJournal", "hasLiveStartupJournalOwner", "startupOwnershipRefusal",
       ${JSON.stringify(executable)} + "; return recoverStartJournalAfterOwnerRecheck;"
     )(budget => observeProxyLiveness({ ...budget, ...timeoutIo }), START_OWNERSHIP_LIVENESS, removePidIfValueIs,
       () => markCrossHomeSibling({ io: { ...timeoutIo,
-        ...(scenario === "Windows sibling discovery refusal" ? { bindProofFn: async () => false } : {}) } }), reconcileStartupJournal, hasLiveStartupJournalOwner);
+        ...(scenario === "Windows sibling discovery refusal" ? { bindProofFn: async () => false } : {}) } }), reconcileStartupJournal, hasLiveStartupJournalOwner, startupOwnershipRefusal);
     if (scenario === "Windows sibling discovery refusal") {
       writeFileSync(${JSON.stringify(join(root, "grok", "config.toml"))},
         '# >>> opencodex managed block — do not edit (removed by \`ocx stop\`) >>>\\n[model_providers.opencodex]\\nbase_url = "http://127.0.0.1:' + port + '/v1"\\n# <<< opencodex managed block <<<\\n');
@@ -212,4 +213,48 @@ test.each(["refused port", "Windows connect timeout", "Windows sibling discovery
   expect(readFileSync(configPath, "utf8")).toBe(original);
   expect(existsSync(journalPath)).toBe(false);
   expect(existsSync(join(home, "ocx.pid"))).toBe(false);
+}, watchdogMs(30_000));
+
+test("an adopted update journal does not fence its own replacement process", async () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-adoption-"));
+  roots.push(root);
+  const codex = join(root, "codex"), home = join(root, "ocx");
+  mkdirSync(codex); mkdirSync(home);
+  const script = join(root, "adoption.ts");
+  writeFileSync(script, `
+    import { writeFileSync, readFileSync } from "node:fs";
+    import { reconcileJournal } from ${JSON.stringify(repoPath("src/codex/journal.ts"))};
+    import { hasLiveStartupJournalOwner } from ${JSON.stringify(repoPath("src/cli/cross-home-owner.ts"))};
+    const path = ${JSON.stringify(join(codex, "opencodex-journal.json"))};
+    writeFileSync(path, JSON.stringify({ version: 1, originalConfig: "", originalProfile: null,
+      pid: 2147483647, owner: { kind: "process", pid: 2147483647 }, timestamp: new Date().toISOString() }));
+    reconcileJournal({ adoptUpdateHandover: true });
+    const adopted = JSON.parse(readFileSync(path, "utf8"));
+    const fenced = hasLiveStartupJournalOwner();
+    writeFileSync(path, JSON.stringify({ ...adopted, owner: { ...adopted.owner, startTime: "different" } }));
+    const mismatch = hasLiveStartupJournalOwner();
+    writeFileSync(path, JSON.stringify({ ...adopted, owner: { ...adopted.owner, startTime: 42 } }));
+    const malformedStart = hasLiveStartupJournalOwner();
+    writeFileSync(path, JSON.stringify({ ...adopted, owner: { kind: "process", pid: ${process.pid} } }));
+    const foreign = hasLiveStartupJournalOwner();
+    writeFileSync(path, JSON.stringify({ ...adopted, owner: { kind: "process", pid: process.pid } }));
+    const unidentifiedSelf = hasLiveStartupJournalOwner();
+    console.log(JSON.stringify({ owner: adopted.owner, fenced, mismatch, malformedStart, foreign, unidentifiedSelf }));
+  `);
+  const child = Bun.spawn([process.execPath, script], { env: {
+    HOME: root, USERPROFILE: root, OPENCODEX_HOME: home, CODEX_HOME: codex,
+    OCX_OWNER_REGISTRY_DIR: join(root, "registry"), XDG_RUNTIME_DIR: root,
+  }, stdout: "pipe", stderr: "pipe" });
+  children.push(child);
+  const [exitCode, stdout, stderr] = await Promise.all([child.exited, new Response(child.stdout).text(), new Response(child.stderr).text()]);
+  expect(exitCode, stderr).toBe(0);
+  const result = JSON.parse(stdout.trim().split("\n").at(-1)!);
+  expect(result.owner.pid).toBe(child.pid);
+  expect(result.fenced).toBe(false);
+  expect(result.mismatch).toBe(true);
+  // A malformed start time is not an absent one, wherever this process can read its own.
+  if (result.owner.startTime !== undefined) expect(result.malformedStart).toBe(true);
+  expect(result.foreign).toBe(true);
+  // A same-PID owner without a recorded identity is not proof of self (CodeRabbit on #9992).
+  expect(result.unidentifiedSelf).toBe(true);
 }, watchdogMs(30_000));

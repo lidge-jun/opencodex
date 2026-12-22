@@ -13,7 +13,9 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
 
-`context` comparte contexto limitado; `question-only` envía solo la pregunta y pausa consultas automáticas; `full` amplía los límites y puede adjuntar una transcripción local coincidente si se indica una sesión, tarea o ruta permitida. El texto y los resultados de herramientas pueden enviarse al proveedor asesor; no se garantiza encontrar la transcripción.
+El servidor MCP independiente resuelve un `OPENCODEX_HOME` relativo a partir de su directorio de inicio. Si la preparación de Advisor agota el tiempo antes de enviar una pregunta nueva, la herramienta indica que no se envió ninguna solicitud y puedes reintentarlo. Para una consulta existente, repite la consulta del resultado con el mismo ID de consulta.
+
+`context` comparte contexto limitado. `question-only` envía solo la pregunta y pausa las consultas automáticas. Para adjuntar una transcripción local que coincida, el operador debe usar el modo `full` e indicar `--task-id` en la CLI, o bien `sessionId`, `taskId` o una ruta permitida en `transcriptPath` en la API de administración. En MCP, los ID solo sirven para aplicar el límite de consultas adaptativas. En MCP, incluye el material pertinente en `question` en el modo `question-only` y en `context` en los modos `context` y `full`. El texto de la transcripción y los resultados de las herramientas pueden enviarse al proveedor del asesor si se encuentra la transcripción.
 
 `timeoutMs` mide inactividad y los datos recibidos reinician el temporizador. El límite total es `max(4 × timeoutMs, 600000 ms)`; el valor predeterminado es 600000 ms y el máximo configurable es 1800000 ms.
 
@@ -49,6 +51,7 @@ En **Advisor**, bajo **Subagentes** en la barra lateral del dashboard, elige el 
 | --- | --- | --- | --- |
 | `enabled?` | `boolean` | `false` | Interruptor principal. Deshabilitado no añade comportamiento del asesor a las solicitudes. Habilitarlo no registra consentimiento. |
 | `model?` | `string` | — | Modelo experto. Admite un modelo nativo sin prefijo (`gpt-6-astra`), un `provider/model` explícito (`anthropic/claude-sonnet-4-6`, `xai/grok-...`) o un modelo nativo de una cuenta concreta. El asesor y el modelo principal pueden usar proveedores distintos. |
+| `fallbackModel?` | `string` | — | Modelo experto secundario, con el mismo formato que `model`. Solo se usa cuando `model` es el mismo modelo que el principal enrutado. Consulta [Mismo modelo que el principal](#same-model-workers). |
 | `effort?` | `string` | `"max"` | Esfuerzo de razonamiento de la consulta (`low` a `ultra`). |
 | `policy?` | `"manual" \| "preflight" \| "adaptive"` | `"manual"` | Cuándo se consulta al asesor. |
 | `contextMode?` | `"context" \| "full" \| "question-only"` | `"context"` | Intercambio de contexto. `question-only` exige una pregunta explícita del agente y suspende consultas automáticas. |
@@ -58,13 +61,43 @@ En **Advisor**, bajo **Subagentes** en la barra lateral del dashboard, elige el 
 
 Puedes administrarlo en **Advisor** —la casilla para compartir contexto empieza desmarcada— o con `ocx advisor status`, `ocx advisor on --ack-context-sharing`, `ocx advisor consent`, `ocx advisor consent --revoke`, `ocx advisor off` y `ocx advisor set --model <model> --effort <effort> --policy <manual|preflight|adaptive>`. Si falta consentimiento, `ocx advisor on` sin `--ack-context-sharing` muestra la explicación y se detiene sin habilitar el intercambio entre proveedores. `ocx advisor set` no concede consentimiento.
 
+<a id="same-model-workers"></a>
+
+## Mismo modelo que el principal
+
+En la página **Advisor**, elige otro modelo concreto en **Modelo alternativo** para los
+agentes que pasan por el proxy y usan el modelo principal de Advisor. Guarda los cambios.
+Si dejas este campo vacío, se omite esa consulta.
+La conexión automática de MCP es independiente. Las consultas externas de MCP usan el
+modelo principal de Advisor.
+
+Un asesor que es el mismo modelo que el principal no aporta una segunda opinión independiente, así que OpenCodex no consulta al modelo principal sobre su propio trabajo. Cuando `model` es el modelo principal enrutado, OpenCodex consulta `fallbackModel` en su lugar. Si no hay `fallbackModel`, o también es el modelo principal, el asesor se omite en esa solicitud: el modelo principal no recibe la herramienta `advisor`, ni consultas automáticas, ni el aviso del asesor. En la ruta traducida, el proxy también registra una sola línea `[advisor] skipped same-model`.
+
+```sh
+ocx advisor set --model anthropic/claude-opus-5-5 --fallback-model gpt-6-astra
+ocx advisor set --fallback-model ""   # clear the fallback
+```
+
+Una referencia corresponde al modelo principal cuando el enrutador la resuelve al mismo proveedor y modelo, incluidos los alias. Los selectores de combo y de política siguen siendo elegibles aunque su nombre coincida con el identificador del modelo principal. Solo cuando el enrutador no puede resolver el selector se compara, sin distinguir mayúsculas, el identificador del modelo principal o su forma `provider/model`. La comprobación se aplica a los turnos enrutados del modelo principal; `ocx advisor consult` y la herramienta MCP `consult_advisor` usan `model` tal como está configurado.
+
+Los turnos de Chat nativo y de Messages con clave de API usan la ruta traducida cuando hay un modelo alternativo utilizable, para que el modelo principal pueda consultarlo. Un fallo del alternativo pausa solo ese modelo efectivo; no impide que otro modelo principal consulte al asesor primario.
+
 <a id="policies"></a>
 
 ## Políticas
 
 - **`manual`**: solo se consulta cuando el modelo principal llama explícitamente a la herramienta sintética `advisor`. El proxy intercepta la llamada; el cliente no la ve y no se ejecuta como herramienta local.
-- **`preflight`**: OpenCodex intenta además una consulta automática por tarea. Después de la primera señal de orientación —una llamada a herramienta del asistente o un resultado de herramienta posterior al último mensaje del usuario—, consulta al asesor antes del siguiente turno del modelo principal. No requiere que este llame a la herramienta. El disparador es una aproximación determinista, no una detección semántica de que el modelo esté atascado. Si la consulta falla, la tarea continúa y el fallo no se trata como una recomendación válida. Se puede volver a consultar cuando caduque la entrada de fallo en el registro de deduplicación; así, una interrupción temporal no desactiva permanentemente la política.
+- **`preflight`**: OpenCodex intenta además una consulta automática por tarea. Después de la primera señal de orientación —una llamada a herramienta del asistente o un resultado de herramienta posterior al último mensaje del usuario—, consulta al asesor antes del siguiente turno del modelo principal. No requiere que este llame a la herramienta. El disparador es una aproximación determinista, no una detección semántica de que el modelo esté atascado. Si la consulta falla, la tarea continúa y el fallo no se trata como una recomendación válida. El tipo de fallo determina cuándo se puede volver a consultar.
 - **`adaptive`**: añade consultas tras una reparación fallida al intento inicial de `preflight`. Debe observar una validación que termine con error, una edición de archivo posterior que tenga éxito y una nueva ejecución del **mismo comando en el mismo directorio de trabajo** que vuelva a fallar. Una validación exitosa borra el estado de fallo. Una comprobación iniciada antes de la edición no cuenta como reintento posterior. Los intentos iniciales y los de reparación tienen registros de deduplicación separados. Solo los clientes con identidad de conversación estable reciben consultas adaptativas automáticas.
+
+<a id="advisor-with-code-mode"></a>
+
+### Asesor con Code Mode
+
+Llama directamente a la herramienta Advisor, no mediante `exec` de Code Mode. Tras dos intentos
+de buscar Advisor dentro de Code Mode, el proxy deja de repetir el recordatorio de enrutamiento
+hasta el siguiente mensaje del usuario. Esto no retira la herramienta Advisor ni cambia el
+presupuesto de consultas.
 
 <a id="adaptive-budget-and-evidence"></a>
 
@@ -101,7 +134,7 @@ Una consulta puede enviar:
 
 El proveedor del asesor puede ser distinto del proveedor del modelo principal.
 
-Las consultas respetan el ámbito de modelos capturado para la clave API del solicitante, su consentimiento para combos de pago y los límites de fallback del dispositivo. También respetan los límites del host definidos por la clave de admisión del propio Advisor: `OPENCODEX_API_AUTH_TOKEN` o el archivo de token del servicio, cuando estén configurados y este proxy los acepte; en caso contrario, la primera clave API configurada. Solo en ese último caso importa el orden: la primera clave debe poder acceder al modelo del asesor, o todas las consultas quedarán no disponibles. Si se configura un token de entorno o de servicio, ese token controla la consulta. Las mismas reglas se aplican a los combos, los modelos de decisión anidados y los reintentos. Si no se pueden cumplir, el modelo principal recibe un aviso de que la consulta no está disponible.
+Las consultas respetan el ámbito de modelos capturado para la clave API del solicitante, su consentimiento para combos de pago y los límites de fallback del dispositivo. También respetan los límites del host definidos por la clave de admisión del propio Advisor: `OPENCODEX_API_AUTH_TOKEN` o el archivo de token del servicio, cuando estén configurados y este proxy los acepte; en caso contrario, la primera clave API configurada. Solo en ese último caso importa el orden: la primera clave debe poder acceder al modelo del asesor, o todas las consultas quedarán no disponibles. Si se configura un token de entorno o de servicio, ese token controla la consulta. Las mismas reglas se aplican a los combos, los modelos de decisión anidados y los reintentos. Si no se pueden cumplir, el modelo principal continúa sin asesoramiento.
 
 Por ejemplo, una clave `laptop` con `allowMeteredComboTargets: false` no puede generar gasto en objetivos medidos de combos mediante Advisor; `fallback.devices.laptop.provider: false` también impide sus saltos de fallback entre proveedores. Un solicitante de loopback sin clave sigue necesitando `allowMeteredTargets: true` en el combo. Si ambas claves tienen `allowMeteredComboTargets: true` y el combo tiene `allowMeteredTargets: true`, Advisor puede usar sus objetivos medidos, incluso desde el listener de loopback de un enlace público. El servidor captura la política del solicitante al autenticar la solicitud, antes de esperar capacidad o leer el cuerpo; las ediciones posteriores de claves o fallback no pueden ampliar los permisos de esa consulta. Esto también abarca los auxiliares de visión enrutada, las solicitudes de compactación y sus modelos de decisión, y cada reintento candidato dentro de un turno WebSocket. Cada turno WebSocket nuevo captura su propia política.
 
@@ -145,7 +178,7 @@ El esfuerzo convertido describe lo que serializó el adaptador; no garantiza el 
 
 ## Comportamiento ante fallos
 
-Un fallo del asesor permite que la tarea continúe. Si una consulta ya enviada falla por modelo no disponible, proveedor mal configurado o plazo agotado, el modelo principal recibe un aviso breve de indisponibilidad: `<opencodex_advisor_unavailable>` para `preflight` o un resultado de herramienta con error para una consulta manual. Solo una consulta cancelada no añade ningún mensaje, porque quien la solicitó ya se desconectó. Si nunca se envió una consulta —asesor deshabilitado, sin modelo o sin consentimiento vigente—, no se añade un aviso `preflight`. Una llamada manual a `advisor()` sin consentimiento devuelve un resultado que lo solicita y no envía contexto. Estos fallos no hacen fallar la solicitud de programación ni cambian el modelo principal de la sesión.
+Ante un límite de uso o un rechazo de acceso o de modelo, OpenCodex suspende las consultas automáticas y la herramienta Advisor para la misma tarea y configuración durante al menos una hora. Si `Retry-After` indica más tiempo, espera ese plazo. El trabajador continúa sin avisos automáticos repetidos. Una llamada de herramienta ya solicitada recibe un resultado breve. Sin identidad estable la pausa dura solo la solicitud. Cambiar la configuración permite volver a consultar; las consultas explícitas por CLI o MCP siguen disponibles. Otros fallos, como un tiempo de espera agotado, conservan el aviso de indisponibilidad. Una consulta cancelada, deshabilitada, sin modelo o sin consentimiento vigente no añade avisos automáticos. Sin consentimiento, una llamada manual devuelve el requisito de consentimiento sin enviar contexto. El modelo principal se mantiene.
 
 <a id="limitations"></a>
 

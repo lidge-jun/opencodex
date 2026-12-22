@@ -69,7 +69,8 @@ function mockUsage(payload: unknown, url = "https://api.kimi.com/coding/v1/usage
   }) as typeof fetch;
 }
 
-const resetAt = "2026-12-01T00:00:00Z";
+// The passive pool only exposes windows whose reset is still in the future.
+const resetAt = new Date(Date.now() + 30 * 24 * 60 * 60 * 1000).toISOString();
 const monthlyRow = { used_ratio: 0.375, reset_at: resetAt };
 
 async function saveKimiFixture(): Promise<void> {

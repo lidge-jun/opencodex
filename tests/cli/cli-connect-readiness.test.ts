@@ -186,6 +186,19 @@ function runStatusProbe(options: {
     }
 
     const script = `
+      // Native npm installs and registered Windows Store packages are independent of HOME and PATH.
+      // Keep this subprocess hermetic without hiding any of its fixture executables.
+      const fs = require("node:fs");
+      const realExistsSync = fs.existsSync;
+      fs.existsSync = path => {
+        const text = String(path);
+        // A real Store CLI can supersede the fixture's unpinned discovery even with LOCALAPPDATA isolated.
+        if (process.platform === "win32" && text.includes("OpenAI.Codex_")
+          && text.endsWith("_2p2nqsd0c76g0\\\\app\\\\resources\\\\codex.exe")) return false;
+        if (["/usr/lib/node_modules/", "/usr/local/lib/node_modules/", "/opt/homebrew/lib/node_modules/"]
+          .some(root => text.startsWith(root)) && text.includes("/vendor/") && text.endsWith("/bin/codex")) return false;
+        return realExistsSync(path);
+      };
       const { collectClientConnectionStatus, handleConnectCommand } = require("./src/cli/connect");
       const { readFileSync } = require("node:fs");
       const { join } = require("node:path");

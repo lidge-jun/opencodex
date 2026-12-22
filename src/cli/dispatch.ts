@@ -54,6 +54,8 @@ export interface CliDispatchDeps {
   /** Spawn a detached proxy child (stdio ignore, unref'd, provenance env). */
   spawnDetached: (argv: readonly string[]) => void;
   handleStart: () => Promise<void>;
+  /** Test seam: the pacing a refused service start waits out (src/service/start-refusal-backoff.ts). */
+  waitBeforeServiceRefusalExit?: () => Promise<unknown>;
   handleStop: (approval?: StopApproval) => Promise<StopOutcome>;
   inspectDesktopSupervision?: typeof inspectDesktopSupervision;
   handleEnsure: (options?: { existingIsSuccess?: boolean }) => Promise<boolean>;
@@ -97,6 +99,12 @@ function desiredStateRefusal(desired: Extract<HomeIntegrationResult, { ok: false
     : `Codex desired state was not saved (${desired.reason}).`;
 }
 
+/** A service manager restarts a refused start within seconds; as a service, pace it (src/service/start-refusal-backoff.ts). */
+async function paceServiceStartRefusal(deps: CliDispatchDeps): Promise<void> {
+  if (!process.env.OCX_SERVICE) return;
+  await (deps.waitBeforeServiceRefusalExit ?? (await import("../service/start-refusal-backoff")).waitBeforeServiceRefusalExit)();
+}
+
 const commandRunners: Record<string, CommandRunner> = {
   init: async () => {
     const { runInit } = await import("./init");
@@ -110,9 +118,17 @@ const commandRunners: Record<string, CommandRunner> = {
     await reconcileClientJournalBeforeLifecycle(clientState);
     if (clientState.kind === "invalid" || clientState.kind === "mismatched") {
       console.error(`Client state is ${clientState.kind}: ${clientState.reason}`);
+      await paceServiceStartRefusal(deps);
       return 1;
     }
-    await deps.handleStart();
+    try {
+      await deps.handleStart();
+    } catch (error) {
+      if (!(await import("../service/start-refusal-backoff")).isPacedStartRefusal(error)) throw error;
+      console.error(`❌ ${error.message}`);
+      await paceServiceStartRefusal(deps);
+      return 1;
+    }
     return Number(process.exitCode ?? 0);
   },
   stop: async deps => {
@@ -162,7 +178,9 @@ const commandRunners: Record<string, CommandRunner> = {
     if (!deps.head.resolveArgs) return 64;
     return await deps.handleResolve(deps.head.resolveArgs);
   },
+  batch: async deps => (await import("./openai-batch")).handleOpenAiBatchCommand(deps.args.slice(1)),
   message: async deps => (await import("./message-command")).runMessageCommand(deps.args.slice(1)),
+  "agy-task": async deps => (await import("./agy-task-command")).runAgyTaskCommand(deps.args.slice(1)),
   restore: async deps => {
     const restoreArgs = deps.args.slice(1);
     const restoreJson = takeFlag(restoreArgs, "--json");
@@ -345,7 +363,8 @@ const commandRunners: Record<string, CommandRunner> = {
       console.error("ocx doctor does not support --json yet. Run `ocx doctor` for the human report, or use `ocx status --json` and `ocx ready --json` for machine-readable health.");
       return 2;
     }
-    const { RECOVER_ZERO_BYTE_COORDINATOR_FLAG, runDoctor, doctorFailed } = await import("./doctor");
+    const { RECOVER_ZERO_BYTE_COORDINATOR_FLAG } = await import("./doctor");
+    const { runDoctor, doctorFailed } = await import("./doctor-command");
     await runDoctor(doctorArgs);
     if (!doctorArgs.includes("--fix-codex-runtime") && !doctorArgs.includes(RECOVER_ZERO_BYTE_COORDINATOR_FLAG)) {
       console.log("");
@@ -488,9 +507,10 @@ const commandRunners: Record<string, CommandRunner> = {
     const jsonSafeLog = cacheJson
       ? { log: (...values: unknown[]) => console.error(...values), error: (...values: unknown[]) => console.error(...values) }
       : console;
+    let restartIncomplete = false;
     // Only warn/restart when models_cache was actually rewritten from a readable catalog.
     if (invalidated.kind === "completed" && invalidated.value === "written") {
-      await handleRestartScopeAfterWrite(restartScope, jsonSafeLog);
+      restartIncomplete = (await handleRestartScopeAfterWrite(restartScope, jsonSafeLog)).restartIncomplete === true;
     } else if (!cacheJson && invalidated.kind === "completed" && invalidated.value === "desired_disabled") {
       // Only when the OFF gate itself stopped the write does OFF explain the outcome. An
       // explicit sync-cache refreshes regardless of the toggle, so an unchanged cache, a
@@ -528,8 +548,9 @@ const commandRunners: Record<string, CommandRunner> = {
     if (cacheJson) {
       console.log(JSON.stringify({
         schemaVersion: 1,
-        ok,
+        ok: ok && !restartIncomplete,
         wrote,
+        ...(restartIncomplete ? { restartIncomplete: true } : {}),
         skipped: unchanged || contended || noCatalog,
         outcome: invalidated.kind,
         // `outcome` alone cannot separate a contended lock from a hard serialization
@@ -553,7 +574,7 @@ const commandRunners: Record<string, CommandRunner> = {
     } else if (!ok) {
       console.error(`Cache refresh did not complete (${invalidated.kind}). The Codex model cache was not rewritten.`);
     }
-    return ok ? 0 : 1;
+    return ok && !restartIncomplete ? 0 : 1;
   },
   gui: async deps => {
     const { runGuiCommand } = await import("./gui");
@@ -930,6 +951,10 @@ const commandRunners: Record<string, CommandRunner> = {
     if (deps.args[1] === "intercept") {
       const { handleClaudeInterceptCommand } = await import("./integrations");
       return await handleClaudeInterceptCommand(deps.args.slice(2));
+    }
+    if (deps.args[1] === "remote") {
+      const { handleClaudeRemoteCommand } = await import("./claude-remote");
+      return await handleClaudeRemoteCommand(deps.args.slice(2), { findLiveProxy: deps.findLiveProxy });
     }
     if (deps.args[1] === "config") {
       const { handleClaudeConfigCommand } = await import("./integrations");

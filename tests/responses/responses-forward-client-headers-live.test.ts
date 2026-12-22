@@ -20,6 +20,9 @@ const metadata = {
   "x-codex-app-version": "fixture-version",
   "x-codex-window-id": "caller-window-fixture",
   "x-codex-installation-id": "caller-installation-fixture",
+  "session-id": "caller-session-fixture",
+  "session_id": "caller-session-underscore-fixture",
+  "thread-id": "caller-thread-fixture",
 };
 const callerHeaders = { ...metadata, authorization: "Bearer local-admission-fixture",
   cookie: "session=caller-cookie-fixture", "chatgpt-account-id": "caller-account-fixture",
@@ -90,7 +93,7 @@ for (const authMode of ["key", "forward"] as const) {
       const cases: Array<{ name: string; provider: OcxProviderConfig; expected: Record<string, string> }> = [
         { name: "enabled", provider: { ...provider, forwardClientHeaders: Object.keys(metadata) }, expected: metadata },
         { name: "disabled", provider, expected: { "user-agent": metadata["user-agent"] } },
-        ...["x-codex-window-id", "x-codex-installation-id"].map((name, index) => ({
+        ...["x-codex-window-id", "x-codex-installation-id", "session-id", "session_id", "thread-id"].map((name, index) => ({
           name: `single-${index}`, provider: { ...provider, forwardClientHeaders: [name] },
           expected: { "user-agent": metadata["user-agent"], [name]: metadata[name as keyof typeof metadata] },
         })),

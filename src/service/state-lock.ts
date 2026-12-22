@@ -1,21 +1,19 @@
 import { randomUUID } from "node:crypto";
 import {
-  closeSync,
   existsSync,
-  fsyncSync,
   lstatSync,
   mkdirSync,
-  openSync,
   readFileSync,
   readdirSync,
   realpathSync,
   rmdirSync,
   unlinkSync,
-  writeFileSync,
   type BigIntStats,
 } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { statTimeMs } from "../lib/file-identity";
+import { publishOwnerDirectory } from "../lib/owner-directory.mjs";
+import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity, type ProcessHolderIo } from "../lib/process-holder.mjs";
 
 const SERVICE_STATE_LOCK_WAIT_MS = 2_000;
 const SERVICE_STATE_LOCK_POLL_MS = 20;
@@ -23,11 +21,18 @@ const SERVICE_STATE_LOCK_STALE_MS = 30_000;
 const PROCESS_INSTANCE = randomUUID();
 
 interface ServiceStateLockRecord {
-  readonly version: 1;
+  /**
+   * 2 from this version on: the record carries its holder's identity, and its owner file is named
+   * `v2-…`, which older readers do not parse and so never reclaim by a PID-only rule. 1: an older record.
+   */
+  readonly version: 1 | 2;
   readonly pid: number;
   readonly processInstance: string;
   readonly token: string;
   readonly createdAt: number;
+  /** The holder's creation identity and scope (src/lib/process-holder.mjs); absent in older records. */
+  readonly startTime?: string;
+  readonly ownerScope?: object;
 }
 
 interface ServiceStateLockSnapshot {
@@ -41,7 +46,10 @@ interface ServiceStateLockSnapshot {
 export interface ServiceStateLockHooks {
   readonly now?: () => number;
   readonly sleep?: (ms: number) => void;
+  /** Test seam: decides holder liveness by PID alone, overriding a recorded identity. */
   readonly processAlive?: (pid: number) => boolean;
+  /** Process identity readers (kill, procfs, scope) for a recorded holder. */
+  readonly holder?: ProcessHolderIo;
   readonly beforeStaleDelete?: (lockPath: string) => void;
   readonly beforeRelease?: (lockPath: string) => void;
 }
@@ -61,15 +69,19 @@ function lockPathForStatePath(statePath: string): string {
   }
 }
 
-function lockOwnerProcessAlive(pid: number): boolean {
-  try {
-    process.kill(pid, 0);
-    return true;
-  } catch (error) {
-    // EPERM means the process exists but this account cannot signal it. Unknown failures
-    // also fail closed: only ESRCH proves the holder is gone.
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
-  }
+/**
+ * Whether a recorded holder may still run. A record carrying its holder's identity (from this version on)
+ * is gone only on positive evidence: ESRCH or a differing creation identity in a proven PID space. An older
+ * record, or a PID read from an incomplete owner's file name, keeps the ESRCH rule: EPERM and unknown
+ * failures fail closed.
+ */
+function holderMayLive(
+  holder: { pid: number; startTime?: string; ownerScope?: object },
+  hooks: ServiceStateLockHooks,
+): boolean {
+  if (hooks.processAlive) return hooks.processAlive(holder.pid);
+  if (holder.ownerScope === undefined) return holderPidMayBeAlive(holder.pid, hooks.holder);
+  return observeRecordedHolder(holder, hooks.holder) !== "gone";
 }
 
 function sameIdentity(
@@ -80,14 +92,14 @@ function sameIdentity(
 }
 
 function ownerFileName(record: ServiceStateLockRecord): string {
-  return `v1-${record.pid}-${record.processInstance}-${record.token}.json`;
+  return `v${record.version}-${record.pid}-${record.processInstance}-${record.token}.json`;
 }
 
-function parseOwnerFileName(name: string): { pid: number; pathToken: string } | null {
-  const match = /^v1-([1-9][0-9]*)-([0-9a-f-]+)-([0-9a-f-]+)[.]json$/i.exec(name);
+function parseOwnerFileName(name: string): { version: 1 | 2; pid: number; pathToken: string } | null {
+  const match = /^v([12])-([1-9][0-9]*)-([0-9a-f-]+)-([0-9a-f-]+)[.]json$/i.exec(name);
   if (!match) return null;
-  const pid = Number(match[1]);
-  return Number.isSafeInteger(pid) && pid > 0 ? { pid, pathToken: `${match[2]}-${match[3]}` } : null;
+  const pid = Number(match[2]);
+  return Number.isSafeInteger(pid) && pid > 0 ? { version: match[1] === "2" ? 2 : 1, pid, pathToken: `${match[3]}-${match[4]}` } : null;
 }
 
 function readLockSnapshot(lockPath: string): ServiceStateLockSnapshot | null {
@@ -106,9 +118,12 @@ function readLockSnapshot(lockPath: string): ServiceStateLockSnapshot | null {
     const ownerIdentity = lstatSync(ownerPath, { bigint: true });
     if (!ownerIdentity.isFile() || ownerIdentity.size > 4096) return null;
     const value = JSON.parse(readFileSync(ownerPath, "utf8")) as Partial<ServiceStateLockRecord>;
-    if (value.version !== 1 || !Number.isSafeInteger(value.pid) || (value.pid ?? 0) <= 0
+    if ((value.version !== 1 && value.version !== 2) || !Number.isSafeInteger(value.pid) || (value.pid ?? 0) <= 0
       || typeof value.processInstance !== "string" || value.processInstance.length === 0
       || typeof value.token !== "string" || value.token.length === 0
+      || (value.startTime !== undefined && (typeof value.startTime !== "string" || value.startTime.length === 0 || value.startTime.length > 80))
+      || (value.ownerScope !== undefined && (typeof value.ownerScope !== "object" || value.ownerScope === null || Array.isArray(value.ownerScope)))
+      || (value.version === 2) !== (value.ownerScope !== undefined)
       || typeof value.createdAt !== "number" || !Number.isFinite(value.createdAt)) return null;
     const record = value as ServiceStateLockRecord;
     if (entries[0] !== ownerFileName(record)) return null;
@@ -132,7 +147,12 @@ function sameLock(left: ServiceStateLockSnapshot, right: ServiceStateLockSnapsho
     && left.ownerIdentity.size === right.ownerIdentity.size;
 }
 
-function parsedIncompleteOwner(lockPath: string): { ownerPath: string | null; pid: number | null; mtimeMs: number } | null {
+/**
+ * A lock directory without one complete owner record. Published whole from this version on, such a
+ * directory comes from an older writer, which keeps the older rule; a `v2-` owner file that cannot be
+ * read keeps the lock (`identified`).
+ */
+function parsedIncompleteOwner(lockPath: string): { ownerPath: string | null; pid: number | null; mtimeMs: number; identified?: true } | null {
   try {
     const lock = lstatSync(lockPath);
     if (!lock.isDirectory()) return null;
@@ -143,7 +163,8 @@ function parsedIncompleteOwner(lockPath: string): { ownerPath: string | null; pi
     if (!parsed) return null;
     const ownerPath = join(lockPath, entries[0]!);
     const owner = lstatSync(ownerPath);
-    return owner.isFile() ? { ownerPath, pid: parsed.pid, mtimeMs: owner.mtimeMs } : null;
+    if (!owner.isFile()) return null;
+    return { ownerPath, pid: parsed.pid, mtimeMs: owner.mtimeMs, ...(parsed.version === 2 ? { identified: true as const } : {}) };
   } catch {
     return null;
   }
@@ -151,16 +172,15 @@ function parsedIncompleteOwner(lockPath: string): { ownerPath: string | null; pi
 
 function reclaimStaleLock(lockPath: string, hooks: ServiceStateLockHooks): boolean {
   const now = hooks.now ?? Date.now;
-  const processAlive = hooks.processAlive ?? lockOwnerProcessAlive;
   const snapshot = readLockSnapshot(lockPath);
   const incomplete = snapshot ? null : parsedIncompleteOwner(lockPath);
   if (!snapshot && !incomplete) return false;
+  if (incomplete?.identified) return false;
   const ownerPath = snapshot?.ownerPath ?? incomplete!.ownerPath;
-  const ownerPid = snapshot?.record.pid ?? incomplete!.pid;
   const createdAt = snapshot ? Math.max(snapshot.record.createdAt, snapshot.mtimeMs) : incomplete!.mtimeMs;
-  if (now() - createdAt <= SERVICE_STATE_LOCK_STALE_MS || (ownerPid !== null && processAlive(ownerPid))) {
-    return false;
-  }
+  if (now() - createdAt <= SERVICE_STATE_LOCK_STALE_MS) return false;
+  const holder = snapshot ? snapshot.record : incomplete!.pid === null ? null : { pid: incomplete!.pid };
+  if (holder && holderMayLive(holder, hooks)) return false;
   if (snapshot) {
     const current = readLockSnapshot(lockPath);
     if (!current || !sameLock(snapshot, current)) return false;
@@ -186,30 +206,26 @@ function acquireOne(lockPath: string, hooks: ServiceStateLockHooks, waitMs: numb
   if (!existsSync(dirname(lockPath))) mkdirSync(dirname(lockPath), { recursive: true, mode: 0o700 });
   for (;;) {
     const record: ServiceStateLockRecord = {
-      version: 1,
+      version: 2,
       pid: process.pid,
       processInstance: PROCESS_INSTANCE,
       token: randomUUID(),
       createdAt: now(),
+      ...selfHolderIdentity(hooks.holder),
     };
     const ownerPath = join(lockPath, ownerFileName(record));
-    let createdDirectory = false;
-    let descriptor: number | null = null;
+    let published = false;
     try {
-      mkdirSync(lockPath, { mode: 0o700 });
-      createdDirectory = true;
-      descriptor = openSync(ownerPath, "wx", 0o600);
-      writeFileSync(descriptor, `${JSON.stringify(record)}\n`, "utf8");
-      fsyncSync(descriptor);
-      closeSync(descriptor);
-      descriptor = null;
+      published = publishOwnerDirectory(lockPath, ownerFileName(record), `${JSON.stringify(record)}\n`);
+      if (!published) throw Object.assign(new Error("service state lock is held"), { code: "EEXIST" });
       const snapshot = readLockSnapshot(lockPath);
-      if (!snapshot || snapshot.record.token !== record.token) throw new Error("service state lock ownership could not be verified");
+      // An older writer can enter a directory published over its own empty mkdir (rename replaces an
+      // empty directory): neither record then verifies, and both back off as for a held lock.
+      if (!snapshot || snapshot.record.token !== record.token) throw Object.assign(new Error("service state lock ownership could not be verified"), { code: "EEXIST" });
       heldLocks.set(lockPath, { depth: 1, snapshot });
       return snapshot;
     } catch (error) {
-      if (descriptor !== null) { try { closeSync(descriptor); } catch { /* best-effort */ } }
-      if (createdDirectory) {
+      if (published) {
         try { unlinkSync(ownerPath); } catch { /* incomplete owner may remain for dead-PID recovery */ }
         try { rmdirSync(lockPath); } catch { /* another entry or uncertain owner remains */ }
       }

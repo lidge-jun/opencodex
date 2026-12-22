@@ -7,7 +7,10 @@ import { startServer } from "../../src/server";
 import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
-import { interactionsRetainedStoreSnapshot } from "../../src/server/gemini-interactions-store";
+import {
+  KEYLESS_INTERACTION_OWNER, MAX_OWNER_INTERACTIONS, clearInteractionsForTests,
+  interactionsRetainedStoreSnapshot, recallInteraction, rememberInteraction,
+} from "../../src/server/gemini-interactions-store";
 
 const DATA_TOKEN = "ocx_data_interactionsfixture";
 const ADMIN_TOKEN = "admin-secret-for-interactions";
@@ -426,6 +429,67 @@ describe("Gemini Interactions state: ownership and chaining rules", () => {
       expect((await fetch(new URL("/v1beta/interactions/" + keyless.id, base))).status).toBe(200);
       expect((await fetch(new URL("/v1beta/interactions/" + keyless.id, base), { headers: { "x-goog-api-key": KEY_A } })).status).toBe(404);
     });
+  });
+
+  test("a full keyless store still returns the answer and preserves earlier interactions", async () => {
+    const path = "/v1beta/interactions";
+    const turn = { model: "fx/m1", input: "hi" };
+    clearInteractionsForTests();
+    try {
+      await withServer(async base => {
+        const first = await post(base, path, turn, {});
+        expect(first.headers.get("x-opencodex-interaction-stored")).toBe("true");
+        const { id: firstId } = await first.json() as { id: string };
+        const sibling = await post(base, path, { ...turn, input: "left branch", previous_interaction_id: firstId }, {});
+        expect(sibling.headers.get("x-opencodex-interaction-stored")).toBe("true");
+        const { id: siblingId } = await sibling.json() as { id: string };
+        for (let i = 2; i < MAX_OWNER_INTERACTIONS; i++) {
+          const id = `capacity-fixture-${i}`;
+          expect(rememberInteraction({ id, owner: KEYLESS_INTERACTION_OWNER, history: [], resource: { id } })).toBe(true);
+        }
+
+        const next = await post(base, path, turn, {});
+        expect(next.status).toBe(200);
+        expect(next.headers.get("x-opencodex-interaction-stored")).toBe("false");
+        const answer = await next.json() as { id: string; status: string };
+        expect(answer.status).toBe("completed");
+        const missing = await fetch(new URL(path + "/" + answer.id, base));
+        expect(missing.status).toBe(404);
+        await missing.text();
+        const prior = await fetch(new URL(path + "/" + firstId, base));
+        expect(prior.status).toBe(200);
+        expect(await prior.json()).toMatchObject({ id: firstId, status: "completed" });
+
+        const keyed = await post(base, path, turn, googKey);
+        expect(keyed.status).toBe(200);
+        expect(keyed.headers.get("x-opencodex-interaction-stored")).toBe("true");
+        await keyed.text();
+
+        // A keyless continuation retires only its own conversation's earlier turn to make room.
+        const chained = await post(base, path, { ...turn, input: "right branch", previous_interaction_id: firstId }, {});
+        expect(chained.headers.get("x-opencodex-interaction-stored")).toBe("true");
+        const { id: chainedId } = await chained.json() as { id: string };
+        const superseded = await fetch(new URL(path + "/" + firstId, base));
+        expect(superseded.status).toBe(404);
+        await superseded.text();
+        expect((await fetch(new URL(path + "/" + chainedId, base))).status).toBe(200);
+        const right = await post(base, path, { ...turn, previous_interaction_id: chainedId }, {});
+        expect(right.headers.get("x-opencodex-interaction-stored")).toBe("true");
+        const { id: rightId } = await right.json() as { id: string };
+        const priorSibling = await fetch(new URL(path + "/" + siblingId, base));
+        expect(priorSibling.status).toBe(200);
+        expect(await priorSibling.json()).toMatchObject({ id: siblingId, status: "completed" });
+        const left = await post(base, path, { ...turn, input: "continue left", previous_interaction_id: siblingId }, {});
+        expect(left.headers.get("x-opencodex-interaction-stored")).toBe("true");
+        expect(await left.json()).toMatchObject({ previous_interaction_id: siblingId, status: "completed" });
+        const messages = seen.at(-1)!.body.messages as { role: string; content: string }[];
+        expect(messages.filter(message => message.role === "user").map(message => message.content)).toEqual(["hi", "left branch", "continue left"]);
+        expect((await fetch(new URL(path + "/" + rightId, base))).status).toBe(200);
+        expect(recallInteraction("capacity-fixture-2", KEYLESS_INTERACTION_OWNER)).toBeDefined();
+      });
+    } finally {
+      clearInteractionsForTests();
+    }
   });
 
   test("a stored answer reports x-opencodex-interaction-stored and exposes it to browsers", async () => {

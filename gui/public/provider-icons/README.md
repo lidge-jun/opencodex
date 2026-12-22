@@ -411,6 +411,14 @@ committing it.
   The 40×40 artwork retains its green background, gradients and white mark;
   render it as an image in either theme. Used to identify the `workbuddy-ai`
   provider, with the same asset embedded by the native tray.
+## GitHub Copilot (2026-11-25)
+
+- `github-copilot.svg` — the `copilot` octicon, `icons/copilot-16.svg` from `primer/octicons`
+  (MIT, © GitHub Inc.), fetched 2026-11-25 from the repository's default branch and committed with
+  the fixed `width`/`height` dropped so the `viewBox` scales (1524 bytes). `viewBox="0 0 16 16"`,
+  one filled path and no ink of its own, so it is **masked** like `prime-agent.svg`: as an image the
+  default black fill vanishes on the dark tile.
+
 ## T3 Code (2026-10-22)
 
 - `t3code.svg` — `assets/prod/logo.svg` from `pingdotgg/t3code` (MIT, © T3 Tools Inc.), the
@@ -430,3 +438,19 @@ committing it.
   dark plate with a white glyph is the same two-neutral-ink plated case as `t3code.svg` and
   `qoder.svg` — masking would read the alpha, fill the tile and discard the glyph — and a
   dark plate would be wrong anyway; the art already reads on both surfaces as an image.
+
+## GOAT (2026-12-16)
+
+- `goat.svg` — `apps/mobile/assets/widget/GoatMark.svg` from `goat-si/goat` (MIT, © goat-si
+  contributors), the mark GOAT's own widget renders, last changed in commit `c8e1ace355` and
+  committed byte for byte (475 bytes, MD5 `69c727f380b5735c077be5750d25e77e`). `viewBox="2 2 20 20"`, two horns and a
+  chevron in a single black ink on a transparent ground. The Logs and Usage client marks list it as
+  monochrome, so dark themes invert it like the other single-ink client marks. Used for the `goat`
+  client.
+
+## GitHub Copilot Desktop App
+
+- `github-copilot-color.svg` — reused without modification from the existing
+  GitHub Copilot provider asset in this repository (`8dc2dea9`). The artwork
+  uses a single dark ink, so the client mark is masked to follow the theme.
+

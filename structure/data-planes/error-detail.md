@@ -1,6 +1,6 @@
 # Proxy-Owned Error Detail
 
-Request-log rows carry only error facts this proxy owns. `projectErrorDetail` in
+For Messages requests to the canonical OpenRouter endpoint, the adapter classifies a 404 stating that no endpoints exist for a configured or cached `:free` model as a retryable 529; other 404s retain their status and upstream text stays private. Request-log rows carry only error facts this proxy owns. `projectErrorDetail` in
 `src/usage/error-detail.ts` runs on the final row in `addFinalRequestLog` before any writer (an
 injected one included) and again first in `addRequestLog`, so the live ring, `/api/logs` and the
 `usage.jsonl` projection read one projected entry; `normalizeUsageEntry` applies `errorDetailFor` to every
@@ -9,16 +9,15 @@ of the attempts), so it bounds tiers and drops upstream fields itself even for a
 through the disk reader. A row keeps:
 
 - `errorCode` from the literal `LOG_ERROR_CODES` vocabulary or a proxy-formatted `http_NNN`; any other
-  value (an upstream code that reached a writer) collapses to the status fallback (`invalid_request_error`,
-  `invalid_api_key`, `permission_denied`, `rate_limit_exceeded`, `client_closed_request`,
-  `server_is_overloaded`, `upstream_server_error`, `http_NNN`, else `upstream_error`). Attempt codes are
+  value (an upstream code that reached a writer) collapses to the status fallback (`invalid_request_error`, `invalid_api_key`, `permission_denied`, `rate_limit_exceeded`, `client_closed_request`,
+  `server_is_overloaded`, `upstream_server_error`, `http_NNN`, else `upstream_error`). Both replay-refusal codes are in the vocabulary, so a [Chat refusal](replay-refusals.md#client-projection) delivered as an HTTP error keeps its code on the 429 row with `failureCause: transport-ambiguous` while the client body is typed `upstream_error`, not a rate limit;
+  only the in-process refusal marker makes that row's `terminalSource` `synthetic`, because a code read from a wire body is upstream evidence another process may have written. Attempt codes are
   normalized the same way, and upstream text fields removed from attempts, in place. `classifyError`
   keeps Meta's Muse Code subscription refusal in `subscription_required` rather than
   `permission_denied`: a 403 whose whole `error.message` is that sentence names a plan restriction on
   a valid key, so the row must not read as an expired credential that needs a re-login.
-  For the [xAI OAuth Legacy privacy mode refusal](../providers/xai-grok.md#legacy-privacy-mode-403),
-  the proved account policy supplies the `policy-refusal` failure cause. The client-facing
-  privacy refusal uses a fixed HTTP 403 `permission_denied` envelope.
+  The [xAI OAuth Legacy privacy mode refusal](../providers/xai-grok.md#legacy-privacy-mode-403)
+  records `policy-refusal` and returns a fixed HTTP 403 `permission_denied` envelope.
 - `upstreamCondition`, a member of the closed set in `src/lib/upstream-condition.ts`, derived only for a
   failed row with upstream evidence; a client close (499, `client_closed_request`, `client_cancelled`) gets
   none, and a stored condition is kept only under the same rules. Text set through
@@ -40,7 +39,7 @@ through the disk reader. A row keeps:
   upstream error and stores only the member on the context (`upstreamCondition`), so a native Anthropic
   overflow is recorded as `context_overflow`. `classifyUpstreamCondition` reads status, bounded structured
   tokens and, for 4xx only, fixed lowercase keyword sets. HTTP 401 is authoritative. The exact transport
-  codes `upstream_reset_replay_refused`, `upstream_closed_before_response` and `upstream_no_response`
+  codes `upstream_reset_replay_refused`, `upstream_response_refused`, `upstream_closed_before_response` and `upstream_no_response`
   then take precedence over other structured evidence, including Chat's generic `rate_limit_error`
   type, and map to `upstream_failed`. Other structured tokens come next, including the account
   usage-limit codes `usage_limit_exceeded` and `1308`, which map to billing exhaustion. Context overflow
@@ -49,7 +48,7 @@ through the disk reader. A row keeps:
   `src/combos/failover.ts`), including bounded provider wording that a conversation/input has reached or passed the model context limit, that a prompt is too long for that window, or that the window is full/exhausted/over its limit, and a string-valued JSON `error` field. A negator governing that wording, and capacity prose about the service, stay outside the verdict, so a validation error that quotes "prompt is too long" stays rejected, a 429 that
   names a rate limit stays `rate_limited` even when it also mentions quota, a 5xx stays a server failure
   whatever its text says, and a bare status maps to a fixed condition. It is presentation-only; routing,
-  retry and recovery keep their own classifiers in `src/lib/errors.ts`. `upstreamConditionMessage` holds the
+  retry and recovery share the structured error classes in `src/lib/recognized-upstream-error.ts`. `upstreamConditionMessage` holds the
   proxy-written sentence for each member and names only a well-formed configured provider id. Claude’s exact verification notice on HTTP 403 maps to `account_verification_required`; Messages serves a fixed Anthropic portal link, without upstream URL parameters or account IDs.
 - `rateLimitResetAt`, finite epoch milliseconds after the request and at most eight days later, derived
   server-side from the exact Meta Muse quota sentence on a Muse 429; the dashboard quota observation in
@@ -60,7 +59,7 @@ through the disk reader. A row keeps:
   `FAILURE_DETAIL_CODES`, `value` a safe integer (milliseconds or bytes) kept only for codes that take one,
   `type` a closed provider error class (the Anthropic envelope types or a canonical Google RPC status
   name such as `INVALID_ARGUMENT`) and `finishReason` a member of the Gemini/Vertex FinishReason enum,
-  both kept only on `provider_error`. `recordLocalFailureDetail` in
+  both kept only on `provider_error`. A [replay refusal](replay-refusals.md#client-projection) made here records `header_timeout` or `connection_reset` when its transport saw the cause. `recordLocalFailureDetail` in
   `src/server/request-log-failure-detail.ts` takes the detail beside the English text it leaves on the
   context; `incompleteReasonDetail` maps the known `incomplete_details.reason` values (`max_output_tokens`,
   `upstream_stall_timeout`, `adapter_eof`), and an unknown reason stays on the context only. A relayed error
@@ -125,14 +124,14 @@ A recorded response service tier is a member of `RESPONSE_SERVICE_TIERS` in
 `ultrafast`, case-folded); any other value is omitted. `boundedServiceTier` applies at capture (the
 Responses payload in `src/server/request-log.ts`, both FastWire observers in `src/providers/fastwire.ts`), in
 the live projection for the row and every nested `tierOutcome`, and in `normalizeUsageEntry`. Fast
-confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast
-without being recorded.
+confirmation still reads the raw observation, so a configured wire value outside the set confirms Fast without being recorded. Native Chat and Messages report [Auto at Standard](../transports/responses.md#routed-service-tier-capability) only when the physical send begins. Direct and Combo attempts record it on the attempt, caller-forward Messages on the request. A local queue refusal has no sent tier.
 
-An upstream-reported model is kept only when it equals a model id this proxy already knows, because no
-identifier grammar can tell a prefixless credential from a model name. `knownModelIdentity` in
+On Codex login, `src/usage/daybreak-program.ts` records a bounded `daybreakProgramReason` for an absent Blue selector, explicit standard selection, missing eligible account, no dispatch or omitted outbound selection. Each admitted Blue send (base model or alias) replaces that reason with a fresh `daybreakProgramOutcome` from the projected compact body or the adapter’s outbound flag. Only response metadata (`access_programs.cyber`) can change `unconfirmed` to `confirmed_blue`, `reported_standard` or `conflicting`. Logs and persisted usage accept only these closed values. A skipped policy candidate preserves the previous verdict. Observation never triggers a replay or changes HTTP status. See `tests/usage/request-log-identity-bounds.test.ts`, `tests/routing/routing-policy-fallback.test.ts` and `tests/responses/codex-ws-recovery-budget.test.ts`.
+
+An upstream-reported model is kept only when it equals a model id this proxy already knows, because no identifier grammar can tell a prefixless credential from a model name. `knownModelIdentity` in
 `src/lib/model-identity.ts` applies `boundedModelIdentity` (`[A-Za-z0-9._:/@-]`, at most 128 characters,
 unchanged by the secret redactor) and then requires an exact match with one of: the ids the route names
-(`routeKnownModels` in `src/usage/log.ts`: the routed model and its unprefixed form, the wire model, the
+(`routeKnownModels` in `src/usage/log-normalize.ts`: the routed model and its unprefixed form, the wire model, the
 requested model and alias, and every attempt's target), the bundled Codex catalog
 (`src/codex/catalog/pinned-models.ts`), or the bundled metadata catalog for the selected provider
 (`src/generated/model-metadata.ts`). It returns the proxy's copy of the matched id. `servedModel` and
@@ -165,10 +164,10 @@ retry advice through `formatClientRetryAfter`; models through `boundedModelIdent
 as non-negative integers (fractions round down, clamped to 10^12); rate-limit resets as integer seconds
 (rounded up, clamped to eight days) or Go-style durations rebuilt from whole seconds (whole milliseconds
 below one second); booleans, credit balances and quota percentages, windows and reset times as numbers
-this proxy formats. Codex quota windows are relayed for the ordinary family and the metered
-`bengalfox` family only (`CODEX_QUOTA_FAMILIES`): a header name is upstream text too, so any other family
-is dropped. Request ids, the models etag (the client reads this proxy's own catalog, which carries no
-validator), quota limit labels and free-text headers such as the promo message are not relayed.
+this proxy formats; the active limit as a known limit family, the reached type as a bounded snake-case token,
+the WebSocket maximum message size as a bounded integer. Quota windows are relayed for the ordinary and metered
+`bengalfox` families only (`CODEX_QUOTA_FAMILIES`); a header name is upstream text too, so others drop. Request
+ids, the models etag (the client reads this proxy's own catalog), quota labels and free text (promo) never relay.
 
 The turn-state token is the one value a client must send back: Codex replays `x-codex-turn-state` on
 later requests of the turn, and on the WebSocket upgrade, to keep the turn on one backend.
@@ -228,12 +227,13 @@ invalid request). Unknown codes use `invalid_api_key` for 401, `model_not_found`
 are prototype-safe. Model identifiers are never extracted from error text. A provider annotation
 accepts only the configured provider id with the shared 1–64 character id grammar.
 
-Explicit client contracts take precedence over diagnostic-sentence matching. In particular, an
-upstream incomplete event cannot select structural diagnostic wording by copying a sentence; only
+Explicit client contracts take precedence over diagnostic-sentence matching. See
+[Replay Refusals](replay-refusals.md) for terminal projection and resend policy.
+An upstream incomplete event cannot select structural diagnostic wording by copying a sentence; only
 producer provenance selects the legacy message path. Fixed contracts cover context overflow, cyber policy, terminal refusals, replay refusal, translation
-buffer limits, inconsistent refusal representations, undeclared tools, unsatisfied required tools,
-transport failure and incomplete streams. Context overflow uses the fixed context-window sentence;
-cyber policy uses `CYBER_POLICY_FALLBACK_MESSAGE`. No contract interpolates upstream fields.
+buffer limits, inconsistent refusal representations, undeclared tools, unsatisfied required tools, structured-output schema refusal and non-conformance,
+transport failure and incomplete streams. Context overflow uses the fixed context-window sentence; cyber policy uses `CYBER_POLICY_FALLBACK_MESSAGE`. No contract interpolates upstream fields.
+
 `src/lib/error-destination.ts` bounds any destination named by a local send-budget error. The
 constructor accepts an opaque branded label and revalidates it while building the message. URL
 labels contain only a parsed supported scheme, hostname and optional port; userinfo, path, query
@@ -270,24 +270,15 @@ rows to client or catalog model identities and validated provider ids, omitting 
 is interpolated into those local messages. No serialized flag, code or header mints identity. The combo ladder checks the resolved child route against both the ingress model scope and the current configured-key scope. A refused member is skipped for an eligible sibling first; when none remains, the local scope refusal uses the original client selector. Locally generated combo exhaustion returns HTTP 503 across all three wires. Chat Completions uses `server_error` with code `server_is_overloaded`. Messages uses `api_error` with code `combo_unavailable`, and Responses uses `server_error` with code `combo_unavailable`.
 The shared builders live in `src/combos/resolve.ts`, `src/server/admission-model-scope.ts`,
 `src/server/responses/input-admission.ts` and `src/oauth/generic-account-failover.ts`. See [combo output headroom](../transports/responses-failover.md#combo-output-headroom) for the strict pre-dispatch gate, including the input margin and reserve when `max_output_tokens` is omitted. Its `estimateInputTokens` charges media by decoded size from the string length: images at the tile proxy, audio at its own rate, and video at about 1,250 bytes per token (Gemini's ~100 tokens per second at roughly 1 Mbit/s), with a fetched video URL charged as one minute (6,000 tokens). Video size comes from the shared decoder in `src/lib/media-data-url.ts`; a data URL it refuses is charged its conservative upper bound, because native Responses passthrough forwards such a clip. The 50 MiB inline video cap is enforced at the [adapter guard](../adapters/registry.md#untranslated-input-media), not here.
-`src/lib/upstream-retry.ts` accepts finite numeric Retry-After seconds, including fractions, or dates
-accepted by `Date.parse`. Negative delays and past dates give zero.
-`fetchWithTransientRetry` stops on a transient 5xx whose bounded body prefix proves context overflow. It reads at most 16,384
-bytes from a clone within 250 ms or until cancellation, leaving the original body intact. Event streams and bodies without a
-verdict retain the normal retry. An observed verdict still stops retry if the body later stalls. Hypothetical, negated, question-form
-and configuration-failure mentions are excluded per sentence in the unwrapped provider message. A throttle worded only as "too
-many tokens" is insufficient. An explicit "prompt is too long" suffices in the absence of a throughput signal.
-Body inspection time does not count toward the upstream slow-attempt budget, and empty chunks cannot
-starve the deadline or cancellation. `tests/lib/upstream-retry.test.ts` covers retry and cancellation.
-Before a spend-guarded retry, paced responses release their body lease by retaining bounded raw bytes via an optional caller-supplied reader. The retained body carries read failures for the receiver's usual error policy, and retry accounting keeps the upstream status. The shared detector folds negation asides without repartitioning whitespace across optional patterns; `tests/lib/definite-overflow-verdict.test.ts` checks bounded-response classification and abort-timer responsiveness through the retry helper.
+`src/lib/upstream-retry.ts` owns [transient retry and bounded error inspection](replay-refusals.md#transient-retry-and-bounded-error-inspection).
 `InvalidSendBudgetError` displays only a finite non-negative number or `invalid`.
 `UpstreamRetryEvidenceError` uses fixed retry-evidence wording and retains the original rejection
 only as `Error.cause`. Chat request-read failures keep typed local size/encoding messages; other
 stream, decompression and parse exceptions use `Invalid JSON body`.
 The undeclared-tool guard records its fixed sentence in a WeakMap keyed by the request's
-log context. `UNDECLARED_TOOL_CALL_MESSAGE` contains no tool name: the shared guard, native Messages,
-Responses bridge and passthrough refusals all emit `routed provider emitted undeclared client tool; only request-declared tools may be called`.
-No upstream tool name enters that refusal or its request-log diagnostic. The converter accepts that exact message only in the same request with its registered type/code
+log context. `UNDECLARED_TOOL_CALL_MESSAGE` contains no tool name: the shared guard, native Messages, combo-attempt bridge and passthrough refusals all emit
+`routed provider emitted undeclared client tool; only request-declared tools may be called`, and no upstream tool name enters those refusals or their request-log diagnostic.
+Only the direct-request Responses bridge refusal (#9710) appends `(called tool: <name>)`, after classification on the fixed sentence, for a plain identifier of at most 64 `[A-Za-z0-9_.-]` characters that `redactSecretString` leaves unchanged and that has no 16+ character mixed letter-digit segment. The converter accepts that exact message only in the same request with its registered type/code
 (or the proxy classifier's corresponding field values); a copied message cannot authorize arbitrary
 error fields. The explicit
 collector sink carries its local ownership into buffered delivery. Recovery and continuation
@@ -298,11 +289,18 @@ child context record, including guard decisions made after commitment; combo fai
 carries local Response identity or verifies an exact message in that child record. An upstream error naming an
 undeclared tool does not enter that record. Buffered JSON guard refusals mark the constructed Response.
 
+Both Messages paths use the [Kiro validation message](../providers/kiro.md) only for a terminal marked by the validator in that request.
+
 Local send-budget, spend-storage, key-scope, usage-limit and workflow-ceiling context reasons also
 retain the legacy envelope. Reachable writers for these reasons make local admission or budget
 decisions; upstream attempt codes are separate. Account auto-pause identity selects fixed guidance
 for an upstream refusal after a persisted pause decision; it does not make that response's text local.
 Native local validation and admission sites retain their own messages by call-site provenance.
+Both Messages stream writers retain the fixed presentation for a classified context overflow, authentication or
+policy refusal, or a registered local refusal when the terminal also vetoes replay. The admitted terminal
+carries that veto into the buffered HTTP response. An unclassified veto withholds the provider diagnostic.
+A policy code preserves the existing refusal, replacing conflicting context-limit guidance with the fixed policy message.
+Without an explicit wire veto, that stop preserves the collector’s HTTP status and sends `x-should-retry: false`.
 Synthetic incomplete events carry producer provenance: the direct adapter driver marks its watchdog
 and EOF terminal objects by identity. The watchdog resets on parsed adapter events. The Zed adapter marks only its generated EOF event. The
 Responses bridge and native terminal repair register their generated reasons in a request-scoped
@@ -397,14 +395,14 @@ terminal objects retain their prior decisions. Tests cover these boundaries in
 | Table | Proxy literal members |
 | --- | --- |
 | OpenAI types | `invalid_request_error`, `authentication_error`, `permission_error`, `not_found_error`, `rate_limit_error`, `server_error`, `upstream_error`, `insufficient_quota`, `client_cancelled`, `cyber_policy`, `model_not_allowed_for_key`, `api_error`, `overloaded_error` |
-| OpenAI codes | `spend_ledger_storage_unavailable`, `previous_response_not_found`, `client_cancelled`, `client_closed_request`, `cyber_policy`, `input_admission_refused`, `inbound_body_too_large`, `context_length_exceeded`, `tool_catalog_too_large`, `rate_limit_exceeded`, `insufficient_quota`, `request_send_budget_exhausted`, `origin_rejected`, `upstream_server_error`, `invalid_api_key`, `permission_denied`, `location_not_supported`, `subscription_required`, `server_is_overloaded`, `invalid_request_error`, `usage_limit_reached`, `slow_down`, `misalignment_policy_violation`, `invalid_prompt`, `bio_policy`, `model_not_in_plan`, `upstream_reset_replay_refused`, `upstream_no_response`, `upstream_closed_before_response`, `claude_subscription_cooldown`, `model_not_found`, `model_not_allowed_for_key`, `undeclared_tool_call`, `required_tool_contract_unsatisfied`, `translation_buffer_limit`, `invalid_refusal`, `unsupported_feature`, `agent_assertion_unsupported`, `upstream_error`, `upstream_sse_truncated`, `upstream_sse_error`, `upstream_sse_unterminated`, `upstream_sse_invalid`, `upstream_stream_incomplete`, `upstream_stream_error`, `upstream_stall_timeout`, `upstream_incomplete`, `server_busy`, `outbound_body_too_large`, `codex_no_account`, `memory_model_target_unavailable`, `intercept_target_unavailable`, `observation_barrier_timeout`, `claude_thread_unsupported`, `claude_compatibility_configuration`, `claude_compatibility_unsupported`, `unsupported_credential_domain`, `unsupported_synthetic_selector`, `unsupported_shadow_rewrite`, `workflow_sends_exhausted`, `workflow_children_exhausted`, `workflow_concurrency_exhausted`, `workflow_spend_exhausted`, `workflow_tracking_exhausted`, `workflow_send_replayed`, `workflow_pool_history_unresolved`, `workflow_spend_undurable` |
+| OpenAI codes | `spend_ledger_storage_unavailable`, `previous_response_not_found`, `client_cancelled`, `client_closed_request`, `cyber_policy`, `input_admission_refused`, `inbound_body_too_large`, `context_length_exceeded`, `tool_catalog_too_large`, `rate_limit_exceeded`, `insufficient_quota`, `request_send_budget_exhausted`, `origin_rejected`, `upstream_server_error`, `invalid_api_key`, `permission_denied`, `location_not_supported`, `subscription_required`, `server_is_overloaded`, `invalid_request_error`, `usage_limit_reached`, `slow_down`, `misalignment_policy_violation`, `invalid_prompt`, `bio_policy`, `model_not_in_plan`, `upstream_reset_replay_refused`, `upstream_no_response`, `upstream_closed_before_response`, `upstream_response_refused`, `claude_subscription_cooldown`, `model_not_found`, `model_not_allowed_for_key`, `undeclared_tool_call`, `required_tool_contract_unsatisfied`, `structured_output_not_conforming`, `structured_output_schema_invalid`, `translation_buffer_limit`, `invalid_refusal`, `unsupported_feature`, `agent_assertion_unsupported`, `upstream_error`, `upstream_sse_truncated`, `upstream_sse_error`, `upstream_sse_unterminated`, `upstream_sse_invalid`, `upstream_stream_incomplete`, `upstream_stream_error`, `upstream_stall_timeout`, `upstream_incomplete`, `server_busy`, `outbound_body_too_large`, `codex_no_account`, `memory_model_target_unavailable`, `intercept_target_unavailable`, `observation_barrier_timeout`, `claude_thread_unsupported`, `claude_compatibility_configuration`, `claude_compatibility_unsupported`, `unsupported_credential_domain`, `unsupported_synthetic_selector`, `unsupported_shadow_rewrite`, `workflow_sends_exhausted`, `workflow_children_exhausted`, `workflow_concurrency_exhausted`, `workflow_spend_exhausted`, `workflow_tracking_exhausted`, `workflow_send_replayed`, `workflow_pool_history_unresolved`, `workflow_spend_undurable` |
 | Anthropic types | `invalid_request_error`, `authentication_error`, `permission_error`, `not_found_error`, `request_too_large`, `rate_limit_error`, `api_error`, `overloaded_error`, `billing_error`, `timeout_error`, `conflict_error`, `send_budget_exhausted` |
-| Anthropic codes | `invalid_request_error`, `authentication_error`, `permission_error`, `not_found_error`, `request_too_large`, `rate_limit_error`, `api_error`, `overloaded_error`, `billing_error`, `timeout_error`, `conflict_error`, `send_budget_exhausted`, `spend_ledger_storage_unavailable`, `previous_response_not_found`, `client_cancelled`, `client_closed_request`, `cyber_policy`, `input_admission_refused`, `inbound_body_too_large`, `context_length_exceeded`, `tool_catalog_too_large`, `rate_limit_exceeded`, `insufficient_quota`, `request_send_budget_exhausted`, `origin_rejected`, `upstream_server_error`, `invalid_api_key`, `permission_denied`, `location_not_supported`, `subscription_required`, `server_is_overloaded`, `usage_limit_reached`, `slow_down`, `misalignment_policy_violation`, `invalid_prompt`, `bio_policy`, `model_not_in_plan`, `upstream_reset_replay_refused`, `upstream_no_response`, `upstream_closed_before_response`, `claude_subscription_cooldown`, `model_not_found`, `model_not_allowed_for_key`, `undeclared_tool_call`, `required_tool_contract_unsatisfied`, `translation_buffer_limit`, `invalid_refusal`, `unsupported_feature`, `agent_assertion_unsupported`, `upstream_error`, `upstream_sse_truncated`, `upstream_sse_error`, `upstream_sse_unterminated`, `upstream_sse_invalid`, `upstream_stream_incomplete`, `upstream_stream_error`, `upstream_stall_timeout`, `upstream_incomplete`, `server_busy`, `outbound_body_too_large`, `codex_no_account`, `memory_model_target_unavailable`, `intercept_target_unavailable`, `observation_barrier_timeout`, `claude_thread_unsupported`, `claude_compatibility_configuration`, `claude_compatibility_unsupported`, `unsupported_credential_domain`, `unsupported_synthetic_selector`, `unsupported_shadow_rewrite`, `workflow_sends_exhausted`, `workflow_children_exhausted`, `workflow_concurrency_exhausted`, `workflow_spend_exhausted`, `workflow_tracking_exhausted`, `workflow_send_replayed`, `workflow_pool_history_unresolved`, `workflow_spend_undurable`, `desktop_model_mapping_unavailable`, `thread_unsupported_request` |
+| Anthropic codes | `invalid_request_error`, `authentication_error`, `permission_error`, `not_found_error`, `request_too_large`, `rate_limit_error`, `api_error`, `overloaded_error`, `billing_error`, `timeout_error`, `conflict_error`, `send_budget_exhausted`, `spend_ledger_storage_unavailable`, `previous_response_not_found`, `client_cancelled`, `client_closed_request`, `cyber_policy`, `input_admission_refused`, `inbound_body_too_large`, `context_length_exceeded`, `tool_catalog_too_large`, `rate_limit_exceeded`, `insufficient_quota`, `request_send_budget_exhausted`, `origin_rejected`, `upstream_server_error`, `invalid_api_key`, `permission_denied`, `location_not_supported`, `subscription_required`, `server_is_overloaded`, `usage_limit_reached`, `slow_down`, `misalignment_policy_violation`, `invalid_prompt`, `bio_policy`, `model_not_in_plan`, `upstream_reset_replay_refused`, `upstream_no_response`, `upstream_closed_before_response`, `upstream_response_refused`, `claude_subscription_cooldown`, `model_not_found`, `model_not_allowed_for_key`, `undeclared_tool_call`, `required_tool_contract_unsatisfied`, `translation_buffer_limit`, `invalid_refusal`, `unsupported_feature`, `agent_assertion_unsupported`, `upstream_error`, `upstream_sse_truncated`, `upstream_sse_error`, `upstream_sse_unterminated`, `upstream_sse_invalid`, `upstream_stream_incomplete`, `upstream_stream_error`, `upstream_stall_timeout`, `upstream_incomplete`, `structured_output_not_conforming`, `structured_output_schema_invalid`, `server_busy`, `outbound_body_too_large`, `codex_no_account`, `memory_model_target_unavailable`, `intercept_target_unavailable`, `observation_barrier_timeout`, `claude_thread_unsupported`, `claude_compatibility_configuration`, `claude_compatibility_unsupported`, `unsupported_credential_domain`, `unsupported_synthetic_selector`, `unsupported_shadow_rewrite`, `workflow_sends_exhausted`, `workflow_children_exhausted`, `workflow_concurrency_exhausted`, `workflow_spend_exhausted`, `workflow_tracking_exhausted`, `workflow_send_replayed`, `workflow_pool_history_unresolved`, `workflow_spend_undurable`, `desktop_model_mapping_unavailable`, `thread_unsupported_request` |
 
 The Anthropic code set is the union of Anthropic types, OpenAI codes,
 `desktop_model_mapping_unavailable` and `thread_unsupported_request`. The locally constructed
 thread refusal retains `thread_unsupported_request` only in `error.details.error_code`; the
-normalized general envelope does not copy that reserved extension into `error.code`.
+normalized general envelope does not copy that reserved extension into `error.code`. On caller-forward native passthrough for a threaded request, an upstream 4xx response carrying the exact closed `error.details.error_code === "thread_unsupported_request"` retains that fixed literal in `error.details.error_code`, while unrecognized detail codes and non-4xx responses remain stripped.
 
 ## Messages error bodies and headers
 
@@ -439,25 +437,27 @@ records, by the collector's recorded event identity rather than the payload shap
 and non-object payloads keep their original collector/status result as internal evidence; their
 client envelope is rebuilt too. A record's original client-visible message or serialized payload
 selects recovery wording even when its status is 200. Incomplete translated JSON uses its original
-formatter message
-before selecting the fixed incomplete or compaction sentence. Internal overflow decisions and HTTP
-status stay separate
-from this client-message check: a coded raw-collector throughput refusal still answers 400 without
+formatter message before selecting the fixed incomplete or compaction sentence. Internal overflow
+decisions and HTTP status stay separate from this client-message check. A coded raw-collector throughput refusal still answers 400 without
 selecting the compaction sentence. The shared `isContextOverflowError` adds `upstream_server_error`
 to the generic codes and ignores conditional context-window matches while still checking later matches;
 its remaining source and the #8128 suite stay byte-identical, enforced by
 `tests/claude-integration/messages-overflow-baseline-contract.test.ts`. The executable overflow golden compares actual client recovery-phrase recognition,
 HTTP status and the original internal decisions independently on every fixture/path row.
-The direct Messages writer also applies that shared verdict to the emitted code: a definite generic-coded overflow carries `context_length_exceeded`, the fixed compaction sentence and HTTP 400 on collection, even with `retryable: true`; original error evidence and proxy/transport metadata remain separate. `tests/helpers/messages-overflow-assertions.ts` records the affected fixture ids only on direct-stream/direct-fold as explicit expected changes to the immutable golden. All other paths keep their baseline comparisons; the fixture data is not regenerated.
+The direct Messages writer applies the shared verdict to the emitted code. A definite generic-coded overflow carries `context_length_exceeded`, the fixed compaction sentence and HTTP 400 on collection even with `retryable: true`. Original error evidence and proxy/transport metadata remain separate.
+`tests/helpers/messages-overflow-assertions.ts` specifies the direct-stream and direct-fold changes in the immutable golden. Reviewed deltas also cover generic 5xx/plain-text overflow and the three explicit replay-refusal fixtures on passthrough, count_tokens, native-http, translated-http, translated-json, translated-fold, direct-stream and direct-fold.
+Each delta verifies the original baseline before asserting the current contract. Replay-refusal rows require the fixed sentence and exact code; buffered replies with the default policy require HTTP 429 and the no-retry header, while committed streams retain HTTP 200. For translated and direct folding, head-only observers record the terminal branch's actual `overflow: false` decision. Missing observations fail. Four policy fixtures on both stream writers and their folds also pin the original HTTP status, error type and overflow decisions. The wire carries the fixed policy sentence and forbids replay, without the former client compaction indication. All other rows and golden data stay intact.
 The translated non-2xx plain-text path classifies up to 16,384 characters before selecting the bounded
 400-character display text, so an overflow visible to the retry peek is not lost to display truncation.
 Adapter response-body inactivity emits the guard's bounded duration sentence and `upstream_stall_timeout` code for streamed initial, recovery and continuation errors. Terminal status classification records 504 for that code, while the duration sentence supplies the closed `body_stall` failure detail. A request-local continuation marker survives event spreads and empty-completion retry handling, and selects HTTP 504 for a buffered continuation stall; other buffered failures and provider-supplied codes retain their prior HTTP status. Initial buffered adapter timeouts also return 504 and the same detail sentence. `tests/server/terminal-guard-server.test.ts` covers stream, buffered continuation and marker isolation; `tests/server/error-fidelity.test.ts` distinguishes a stall from a 502.
+
+Terminal continuation failures with an explicit or inconclusive replay veto use the fixed diagnostic and client retry policy described in [Terminal continuation delivery](replay-refusals.md#terminal-continuation-delivery). Both Messages collectors retain the error status when their admitted stream terminal carries that uncoded veto.
 The direct encoder retains original adapter fields by terminal identity independently of shared
-classification. Buffered passthrough and count_tokens preserve the upstream status and closed
-type/code. The type chosen
+classification. Buffered passthrough and count_tokens preserve the upstream status and closed type/code, with an exception for recognized replay refusals.
+Those carry the exact refusal code and fixed wording with the [projected status and retry directive](replay-refusals.md#client-projection) and no `Retry-After`. The type chosen
 by that writer survives collection independently of the final HTTP status: a converted rate-limit
 error can retain `rate_limit_error` inside a 502. `src/claude/failure-verdict.ts` carries delivered legacy
-records into the collector without serializing them; publication follows successful frame admission. The sink records error-event dispatch independently
+records into the collector without serializing them; publication follows successful frame admission. A matching admitted direct refusal carries its code and client retry policy into the collector response. Other legacy mappings remain. The sink records error-event dispatch independently
 of JSON parsing, so scalar, array, malformed and empty payloads cannot suppress projection.
 The direct sink in `src/protocols/encoders/adapter-events.ts` acknowledges successful enqueue through an
 optional callback. Failure admission charges the legacy frame size, keeping buffer-limit decisions
@@ -589,7 +589,7 @@ media types use application/octet-stream. Rebuilt error bodies always use litera
 `tests/fixtures/messages-overflow-decisions.json`. Its explicit baseline generator observes the
 existing branch verdicts without changing their results or client bytes. Normal tests run head only
 and require no git history; client recovery-phrase recognition, HTTP status and internal decisions
-must each match the baseline.
+must each match the baseline or its explicitly reviewed fixture/path delta.
 
 The overflow comparison is divided among six sibling test files using
 `tests/helpers/messages-overflow-assertions.ts`. Each test executes at most 64 rows in one child;

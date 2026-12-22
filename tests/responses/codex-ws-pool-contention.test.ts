@@ -2,9 +2,9 @@ import { afterEach, expect, test } from "bun:test";
 import { setCodexWsReuseAcrossTurns } from "../../src/config/codex-ws-reuse-setting";
 import { CODEX_RESPONSES_HTTP_URL, prepareCodexWsRequest } from "../../src/server/responses/codex-ws-request";
 import { codexWsExchange } from "../../src/server/responses/codex-ws-exchange";
-import { CodexWsPool, codexWsReuseIdentity } from "../../src/server/responses/codex-ws-pool";
+import { CodexWsPool, codexWsPool, codexWsReuseIdentity } from "../../src/server/responses/codex-ws-pool";
 import { MAX_CODEX_WS_SESSION_EXCHANGES } from "../../src/server/responses/codex-ws-session";
-import { planCodexWsDial } from "../../src/server/responses/ws-upstream";
+import { codexWsUpstreamFetch, planCodexWsDial } from "../../src/server/responses/ws-upstream";
 import { setCodexWsIncrementalUpload, prepareIncrementalFrame, completeIncrementalFrame } from "../../src/server/responses/codex-ws-incremental";
 
 class Socket extends EventTarget {
@@ -55,6 +55,7 @@ const pools: CodexWsPool[] = [];
 afterEach(() => {
   setCodexWsIncrementalUpload(false);
   setCodexWsReuseAcrossTurns(false);
+  codexWsPool.dispose();
   for (const pool of pools) pool.dispose();
   pools.length = 0;
   for (const socket of Socket.all) socket.close();
@@ -304,4 +305,83 @@ test("reuse drops turn headers from the handshake", () => {
   const stripped = planCodexWsDial(ws, { "x-codex-turn-state": "original", authorization: "Bearer t" }, undefined, {});
   expect(stripped?.headers["x-codex-turn-state"]).toBeUndefined();
   expect(stripped?.headers.authorization).toBe("Bearer t");
+});
+
+test("acquireWaiting with an already-aborted signal returns null without dialing or reserving a socket", async () => {
+  setCodexWsReuseAcrossTurns(true);
+  const retained = pool();
+  const id = identity("turn-a")!;
+  const aborted = AbortSignal.abort(new DOMException("already aborted", "AbortError"));
+  expect(await retained.acquireWaiting(id, CODEX_RESPONSES_HTTP_URL, headers, undefined, aborted)).toBeNull();
+  expect(Socket.all).toHaveLength(0);
+  expect(retained.snapshot()).toEqual({ size: 0, active: 0, timer: false });
+});
+
+test("aborting across codexWsUpstreamFetch acquireWaiting disposes the reserved pooled socket", async () => {
+  setCodexWsReuseAcrossTurns(true);
+  globalThis.WebSocket = Socket as unknown as typeof WebSocket;
+  const fallback = (() => { throw new Error("unexpected HTTP fallback"); }) as unknown as typeof fetch;
+
+  // Case 1: immediate claim inside acquireWaiting followed by synchronous abort before await resumes.
+  const immediateController = new AbortController();
+  const immediateInit: RequestInit = {
+    method: "POST",
+    headers,
+    signal: immediateController.signal,
+    body: frame("turn-immediate"),
+  };
+  const immediatePromise = codexWsUpstreamFetch(
+    CODEX_RESPONSES_HTTP_URL,
+    immediateInit,
+    fallback,
+    "1.4.4",
+  );
+  immediateController.abort(new DOMException("cancelled-immediately", "AbortError"));
+  await expect(immediatePromise).rejects.toThrow("cancelled-immediately");
+  expect(codexWsPool.snapshot()).toEqual({ size: 0, active: 0, timer: false });
+  expect(Socket.all.every(socket => socket.readyState === 3)).toBe(true);
+
+  // Case 2: queued waiter receives handoff from release(), then aborts before its await microtask resumes.
+  Socket.all = [];
+  const wsUrl = "wss://chatgpt.com/backend-api/codex/responses";
+  const turnBody = frame("turn-handoff");
+  const prepared = prepareCodexWsRequest(CODEX_RESPONSES_HTTP_URL, { method: "POST", headers, body: turnBody })!;
+  const dial = planCodexWsDial(wsUrl, prepared.headers, undefined)!;
+  const reuseId = codexWsReuseIdentity(CODEX_RESPONSES_HTTP_URL, dial.headers, prepared.frameText, dial.proxy, dial.url)!;
+  const first = codexWsPool.acquire(reuseId, dial.url, dial.headers, dial.proxy)!;
+  await opened();
+
+  const handoffController = new AbortController();
+  const handoffPromise = codexWsUpstreamFetch(
+    CODEX_RESPONSES_HTTP_URL,
+    { method: "POST", headers, signal: handoffController.signal, body: turnBody },
+    fallback,
+    "1.4.4",
+  );
+  await Promise.resolve();
+  expect(codexWsPool.snapshot()).toEqual({ size: 1, active: 1, timer: false });
+
+  first.release("response-1");
+  handoffController.abort(new DOMException("cancelled-at-handoff", "AbortError"));
+  await expect(handoffPromise).rejects.toThrow("cancelled-at-handoff");
+  expect(codexWsPool.snapshot()).toEqual({ size: 0, active: 0, timer: false });
+  expect(first.closed).toBe(true);
+});
+
+test("closing a busy pooled socket wakes queued waiters immediately instead of stalling", async () => {
+  setCodexWsReuseAcrossTurns(true);
+  globalThis.WebSocket = Socket as unknown as typeof WebSocket;
+  const retained = new CodexWsPool({ waitMs: 5_000 });
+  pools.push(retained);
+  const id = identity("turn-close")!;
+  const first = retained.acquire(id, CODEX_RESPONSES_HTTP_URL, headers)!;
+  await opened();
+  const waiting = retained.acquireWaiting(id, CODEX_RESPONSES_HTTP_URL, headers, undefined);
+  await Promise.resolve();
+  first.dispose();
+  const outcome = await Promise.race([
+    waiting.then(session => ({ settled: true as const, session })),
+    Bun.sleep(500).then(() => ({ settled: false as const, session: null })),
+  ]);
+  expect(outcome).toEqual({ settled: true, session: null });
 });

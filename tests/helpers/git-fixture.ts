@@ -2,7 +2,7 @@
  * Git for tests: throwaway fixture repositories and reads of this checkout.
  *
  * Always pass one of these environments. Bun.spawn / Bun.spawnSync WITHOUT an `env` option use
- * the environment the process started with and ignore later process.env edits (Bun 1.4.4), so the
+ * the environment the process started with and ignore later process.env edits (Bun 1.5.0), so the
  * preload's scrub cannot reach them: a default-env git call in a bare `bun test` launched from a
  * hook or a `--git-dir/--work-tree` wrapper still runs against the inherited repository. See
  * scripts/git-repository-env.ts for what that does to a developer's checkout.

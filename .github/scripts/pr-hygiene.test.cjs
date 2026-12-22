@@ -43,6 +43,28 @@ describe("assessHygiene", () => {
     assert.equal(failures[0].code, "missing_regression_test");
   });
 
+  it("accepts a prose edit to the source contributor guide", () => {
+    const patch = "@@ -1 +1 @@\n-Old guidance\n+Review the mapped documents.";
+    const guide = { filename: "src/AGENTS.md", status: "modified", patch };
+    assert.deepEqual(assessHygiene({ files: [{ ...guide, filename: "AGENTS.md" }, guide] }), []);
+    const runtime = { filename: "src/router.ts", status: "modified", patch: "+dispatch();" };
+    assert.deepEqual(assessHygiene({ files: [guide, runtime] }).map(f => f.code), ["missing_regression_test"]);
+  });
+
+  it("retains coverage for other source markdown, path changes and unavailable guide diffs", () => {
+    const guide = { filename: "src/AGENTS.md", status: "modified", patch: "@@ -1 +1 @@\n-old\n+new" };
+    for (const file of [
+      { ...guide, filename: "src/prompts/advisor.md" },
+      { ...guide, filename: "src/prompts/AGENTS.md" },
+      { ...guide, status: "renamed", previous_filename: "src/router.ts" },
+      { ...guide, status: "renamed", previous_filename: guide.filename, filename: "docs/old.md" },
+      { ...guide, status: "removed" },
+      { ...guide, patch: undefined },
+    ]) {
+      assert.deepEqual(assessHygiene({ files: [file] }).map(f => f.code), ["missing_regression_test"]);
+    }
+  });
+
   it("accepts behavior changes with tests or approved exception", () => {
     assert.deepEqual(assessHygiene({ files: [
       { filename: "src/router.ts", patch: "+change" },

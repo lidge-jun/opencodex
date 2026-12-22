@@ -1,3 +1,4 @@
+import { relayUsageAppAccept } from "../../usage/app-breakdown";
 import type { OcxConfig } from "../../types";
 import { hasOwnProvider, isValidProviderName } from "../../config/provider-name";
 import { runPassiveRead } from "../../lib/passive-read";
@@ -23,9 +24,11 @@ export async function dispatchPassiveManagementRead(
   method: string, target: string, config: OcxConfig, deps: ManagementApiDeps,
   sessionControl?: ManagementSessionControl,
   hubRelay?: { enrollment?: { keyId: string; stillAdmitted: () => boolean } },
+  usageAccept: string | null = null,
 ): Promise<Response> {
   const local = new URL(target, "http://127.0.0.1");
-  const inner = new Request(local.href, { headers: { accept: "application/json", host: "127.0.0.1" } });
+  const accept = local.pathname === "/api/usage" ? relayUsageAppAccept(usageAccept) : "application/json";
+  const inner = new Request(local.href, { headers: { accept, host: "127.0.0.1" } });
   const enrollment = hubRelay?.enrollment;
   const response = await runPassiveRead(async () => {
     if (hubRelay && local.pathname === "/api/providers/keys") {
@@ -33,7 +36,7 @@ export async function dispatchPassiveManagementRead(
     }
     if (enrollment && local.pathname === "/api/usage") {
       const { serveKeyScopedHubUsage } = await import("../hub-usage");
-      return serveKeyScopedHubUsage(local.searchParams, enrollment.keyId, enrollment.stillAdmitted);
+      return serveKeyScopedHubUsage(local.searchParams, enrollment.keyId, enrollment.stillAdmitted, accept);
     }
     return handleManagementAPI(inner, local, config, deps, undefined, sessionControl, { trustedLoopback: false });
   });

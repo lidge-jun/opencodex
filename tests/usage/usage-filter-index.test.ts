@@ -36,7 +36,10 @@ import {
   USAGE_SOURCE_CLIENTS,
   type UsageSourceFilter,
 } from "../../src/usage/source-filter";
+import { getUsageSourceFacets } from "../../src/server/management/usage-source-facets";
+import { createSourceFacetAccumulator } from "../../src/usage/source-facets";
 import {
+  readUsageSourceGroups,
   setUsageFilterIndexTestHooksForTests,
   USAGE_FILTER_INDEX_INSERT_BATCH,
   usageFilterCandidatePlan,
@@ -44,6 +47,7 @@ import {
   UsageFilterIndexPageError,
 } from "../../src/usage/filter-index";
 import * as filterIndexModule from "../../src/usage/filter-index";
+import { UsageFilterIndexPageError as ContractPageError } from "../../src/usage/filter-index-contract";
 import {
   currentUsageLogRevision,
   resetUsageReadCacheForTests,
@@ -366,6 +370,39 @@ describe("filtered usage candidate index", () => {
       const result = await expectMatchesFullScan(filter);
       expect(result.filterIndex!.candidateRows).toBeGreaterThan(0);
       expect(result.filterIndex!.candidateRows).toBeLessThan(300);
+    }
+  });
+
+  test("the client roster is pinned to the index schema version", () => {
+    // The projection stores normalized client labels. A binary with a different roster normalizes
+    // an unknown label to "unknown", so a roster change must bump the schema: a mismatch rebuilds
+    // the projection in both directions, after an upgrade and after a downgrade.
+    expect({ schemaVersion: filterIndexModule.USAGE_FILTER_INDEX_SCHEMA_VERSION, clients: [...USAGE_CLIENTS] }).toEqual({
+      schemaVersion: 6,
+      clients: [
+        "codex_cli", "codex_desktop", "codex_ide", "claude_code", "claude_desktop", "grok", "opencode", "hermes", "aside",
+        "antigravity", "agy", "t3code", "goat", "openviking-vlm", "openviking-planner", "vikingbot", "other", "unknown",
+      ],
+    });
+  });
+
+  test("a projection written before goat and t3code existed is rebuilt before it answers their filters", async () => {
+    writeRows([
+      { ...syntheticRow(0), requestId: "goat-row", client: "goat" },
+      { ...syntheticRow(1), requestId: "t3code-row", client: "t3code" },
+      syntheticRow(2),
+    ] as PersistedUsageEntry[]);
+    await getFilteredUsageAggregate({ provider: "openai" });
+    // What a schema 5 binary leaves behind: it indexed the labels it did not know as "unknown".
+    const db = new Database(usageFilterIndexPath(testDir));
+    db.query("UPDATE usage_rows SET client = 'unknown' WHERE client IN ('goat', 't3code')").run();
+    db.query("UPDATE usage_filter_index_meta SET value = '5' WHERE key = 'schema_version'").run();
+    db.close();
+    resetUsageAggregateCacheForTests();
+
+    for (const client of ["goat", "t3code"] as const) {
+      const result = await expectMatchesFullScan({ sourceFilter: { client, device: { kind: "all" } } });
+      expect({ client, requests: summary(result).summary.requests }).toEqual({ client, requests: 1 });
     }
   });
 
@@ -1579,6 +1616,9 @@ describe("filtered usage index availability", () => {
         let caught: unknown;
         try { read!.nextPage(); } catch (error) { caught = error; }
         expect(caught).toBeInstanceOf(UsageFilterIndexPageError);
+        // Both import paths must identify the same runtime error so caller fallbacks catch it.
+        expect(UsageFilterIndexPageError).toBe(ContractPageError);
+        expect(caught).toBeInstanceOf(ContractPageError);
         expect(String((caught as UsageFilterIndexPageError).pageError)).toContain("no such table");
         expect(rolledBack).toBe(true);
       } finally {
@@ -1871,5 +1911,66 @@ describe("filtered usage index selection evidence", () => {
         }).toEqual({ client, device, candidates: expected, requests: expected });
       }
     }
+  });
+  test("source facets from the index equal a streaming fold for every source combination", async () => {
+    const rows: PersistedUsageEntry[] = [];
+    let ordinal = 0;
+    for (const client of [...USAGE_CLIENTS, undefined] as Array<UsageClient | undefined>) {
+      for (const surface of [undefined, "claude", "grok"] as const) {
+        for (const [admissionKind, apiKeyId] of [[undefined, undefined], ["configured", "key-a"], ["configured", "former"], ["loopback", undefined]] as const) {
+          ordinal += 1;
+          const { client: _client, apiKeyId: _key, admissionKind: _admission, ...row } = syntheticRow(ordinal);
+          rows.push({ ...row, requestId: `facet-${ordinal}`, timestamp: Date.now() - ordinal,
+            ...(client ? { client } : {}), ...(surface ? { surface } : {}),
+            ...(admissionKind ? { admissionKind } : {}), ...(apiKeyId ? { apiKeyId } : {}) });
+        }
+      }
+    }
+    // Outside the 30-day window: neither path may count it.
+    rows.push({ ...syntheticRow(0), requestId: "old", timestamp: Date.now() - 40 * 86_400_000 });
+    writeRows(rows);
+    const scan = spyOn(ledgerScannerModule, "scanUsageLedgerCooperatively");
+    try {
+      for (const filter of [{ client: "all", device: { kind: "all" } }, { client: "codex", device: { kind: "key", id: "key-a" } },
+        { client: "unknown", device: { kind: "no-key" } }, { client: "claude_code", device: { kind: "unconfigured" } }] as UsageSourceFilter[]) {
+        const facets = await getUsageSourceFacets(filter, ["key-a"]);
+        const oracle = createSourceFacetAccumulator(filter, ["key-a"], facets.window);
+        for (const row of rows) oracle.add(row);
+        expect({ filter, ...oracle.snapshot() }).toEqual({ filter, apps: facets.apps, devices: facets.devices,
+          legacyUnclassifiedRequests: facets.legacyUnclassifiedRequests, unavailableConfiguredKeys: facets.unavailableConfiguredKeys });
+        expect(facets.usageIncomplete).toBe(false);
+      }
+      // One ingest builds the projection; every facet read after it is answered without a scan.
+      expect(scan).toHaveBeenCalledTimes(1);
+    } finally {
+      scan.mockRestore();
+    }
+    appendFileSync(ledgerPath(), "{invalid}\n");
+    expect((await getUsageSourceFacets({ client: "all", device: { kind: "all" } }, [])).usageIncomplete).toBe(true);
+    // A passive read never writes the projection; it keeps the streaming fold and the same answer.
+    const passive = await runPassiveRead(() => getUsageSourceFacets({ client: "all", device: { kind: "all" } }, []));
+    expect(passive.devices[0]).toEqual({ device: { kind: "all" }, requests: rows.length - 1 });
+    expect(await readUsageSourceGroups({ since: 0, until: 1 })).toEqual(expect.objectContaining({ groups: [] }));
+  });
+
+  test("a last line the writer finishes later stops counting as invalid", async () => {
+    const all: UsageSourceFilter = { client: "all", device: { kind: "all" } };
+    const torn = `${JSON.stringify({ ...syntheticRow(1), timestamp: Date.now() })}`;
+    writeFileSync(ledgerPath(), `${JSON.stringify({ ...syntheticRow(0), timestamp: Date.now() })}\n${torn}`);
+    expect((await getUsageSourceFacets(all, [])).usageIncomplete).toBe(true);
+    appendFileSync(ledgerPath(), "\n");
+    const finished = await getUsageSourceFacets(all, []);
+    expect(finished.usageIncomplete).toBe(false);
+    expect(finished.devices[0]).toEqual({ device: { kind: "all" }, requests: 2 });
+    // A projection from before the torn suffix was recorded, holding a stale count, rebuilds once
+    // even on an idle ledger instead of keeping the warning.
+    const db = new Database(usageFilterIndexPath(testDir));
+    db.query("UPDATE usage_filter_index_meta SET value = '1' WHERE key = 'invalid_rows'").run();
+    db.query("DELETE FROM usage_filter_index_meta WHERE key = 'torn_suffix'").run();
+    db.close();
+    expect((await getUsageSourceFacets(all, [])).usageIncomplete).toBe(false);
+    // A real malformed line still marks the counts incomplete after later appends.
+    appendFileSync(ledgerPath(), `{invalid}\n${JSON.stringify({ ...syntheticRow(2), timestamp: Date.now() })}\n`);
+    expect((await getUsageSourceFacets(all, [])).usageIncomplete).toBe(true);
   });
 });

@@ -3,6 +3,103 @@
 `src/codex/catalog/effort.ts` projects each catalog onto the selected Codex runtime's supported
 efforts. This projection runs on each sync; its diagnostic is an observation, not a heartbeat.
 
+The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
+Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
+GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `persistent` for
+both sync and client compatibility checks. Accepting `persistent` in the supported set does not
+add `persistent` to arbitrary models; for older or unknown versions, a nonempty ladder that omits
+`persistent` makes a downloaded catalog using it incompatible, while an absent bundle or one
+listing no efforts keeps client compatibility `unverified`.
+
+On macOS, both full and fast discovery add a probe for the native executable at
+`Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` only when a saved non-app
+CLI with `origin: "discovered"` probes below 0.177.0. Fresh homes keep their normal discovery paths.
+Only a conventional app location that passes the existing identity and execution checks and
+reports 0.177.0 or later can supersede it. The selected CLI supplies both version and bundle.
+An explicit override, a pin, or a deferred probe cannot trigger this handover. Refreshing the
+same pinned command preserves its origin. See `tests/codex-integration/codex-runtime-macos-desktop.test.ts`.
+
+Client catalog writes that prove the selected CLI incompatible may select a strictly newer
+installed CLI only after observing a compatible ladder. A nonblank `CODEX_CLI_PATH` precludes automatic recovery;
+otherwise the selected runtime's incompatibility is re-proven after the selection bytes and override
+are captured, and they must still match under both selection locks before the
+replacement is persisted. Discovery includes native npm vendors and the app-server-daemon/standalone
+`current` links; release directories are added only for full discovery and limited to the three
+newest per root even if those executables fail to probe. Under full discovery, a configured runtime
+that no longer runs, pinned or not, hands over to the newest working candidate; a priority-only
+resolve may first select an earlier valid candidate such as a PATH CLI. Connected sync and
+readiness probe the runtime without saving the selection, so a temporary override cannot
+overwrite a pin before recovery takes its snapshot. On a compatible catalog, the default
+connected sync gate shares absolute discoveries with later launches, including on a fresh
+profile. It preserves an unchanged configured command (including an existing bare command),
+requires absolute paths for new selections and overrides, and confirms the effective
+CLI without the temporary override. If an installed contender supersedes the saved discovery,
+its ladder must also accept the catalog. Readiness never commits a selection. The gate passes the version
+observed with the rejected ladder to recovery. Hub and Link enrollment in `src/cli/connect.ts`
+leaves compatible ordinary PATH choices alone. Creating a discovery on first enrollment
+would allow a later full resolver to supersede it. Overrides still require confirmation
+without the temporary environment before the client can share a catalog. A preselected status
+runtime can be reused for readiness but cannot authorize a catalog write. After recovery,
+readiness resolves the current CLI again. Any replacement must be strictly newer
+than that version, even when limited discovery finds a compatible installation first. With no
+runnable configured selection and no observed version, recovery refuses the handover.
+For recovery, `src/codex/runtime-recovery.ts` limits both discovery and
+confirmation to absolute paths. Explicit pins are retained as operator choices. Other candidates
+require a verified ownership chain before probing. A saved discovery whose ownership or version
+cannot be verified blocks recovery unless its absolute path is missing. Shim records, PATH launchers, PATH-derived
+npm roots and the bare fallback are excluded. On Windows, discovery reads `LOCALAPPDATA` and
+`APPDATA` regardless of key casing. Recovery runs priority-only resolution against a proposed
+discovery in memory. The proposed command and version must still verify, and the effective
+runtime must accept the catalog. If an existing install could supersede the proposed discovery
+but fails ownership verification, recovery refuses confirmation without probing that install.
+Runtime selection writes take the process-local CLI update gate and a nonblocking advisory
+file lock on `codex-runtime.json`. Pin, clear and conditional replacement share that lock
+across cooperating processes. Recovery holds both from the selection comparison through
+confirmation of the effective CLI and any rollback. It restores the previous selection or
+absence only if the file still matches the bytes it wrote. A nonparticipating editor can
+still race a final filesystem operation. Neither lock spans asynchronous publication.
+If publication fails and the previous catalog is intact or restored, `src/client/connect.ts`
+can undo its own confirmed selection once. The undo reacquires both locks and compares
+the exact selection bytes again. A different operator choice or a replacement catalog survives.
+The recovery and race cases are covered by `tests/codex-integration/codex-runtime-recovery.test.ts`.
+
+Both catalog writers restore `persistent` on a retained native GPT-6.3 Astra row when the
+selected runtime supports it and the saved Persistent instructions and budget are structurally valid
+and the remaining reasoning levels match the shipped row as a set. Account-bound native clones
+receive the same repair. The default effort and other metadata stay intact, and routed, alias,
+budgetless, and customized ladders are not repaired.
+`tests/codex-integration/gpt63-configured-fallback-promotion.test.ts` and
+`tests/codex-integration/codex-convergence-account-selectors.test.ts` cover recovery after a
+runtime upgrade or lagging 0.177.1 bundle, repeated projection, and exclusion of routed and
+customized rows.
+
+Routed rows advertise Persistent only when the provider's per-model ladder explicitly opts in
+and the matching native pin supplies valid Persistent metadata. Only the two Persistent message
+fields are copied, and the runtime compatibility clamp removes the level on older clients.
+
+## Claude Code Persistent turns
+
+Claude Code has no Persistent effort, so `src/claude/persistent-mode.ts` gives the Claude ingress
+two ways to ask for it: a `<selector>--persistent` model id and `persistent` in the generated-agent
+effort directive. The suffix is decoded only when the full id names no real model (a model-map
+entry, a Desktop alias, a native catalog row, or an id `knownEffortRowIds` in
+`src/server/effort-row.ts` reserves from the synthetic suffix grammars, model aliases included) and
+the router's destination for the base (`previewRouteModel`, with the same
+`resolveWireProtocolOverride` the Messages send path applies) can run Persistent by the same rule as
+`supportsPersistent`, `noReasoningModels` included. Discovery lists
+the sibling only for readable native ids that the catalog pins with Persistent.
+
+The Persistent texts are added per physical attempt, not at ingress. On an Anthropic Messages turn
+(`_anthropicInbound`) bound for the canonical ChatGPT destination,
+`src/adapters/openai-responses/persistent-mode-input.ts` adds the pinned `persistent_instructions`
+and turn-budget developer messages after the leading developer messages only when the final wire
+effort is `disabled`. A combo child or policy-fallback hop therefore receives the texts exactly when
+it sends Persistent. The deadline starts at the current refresh window so the prefix stays
+cacheable, and `count_tokens` appends the same texts when the destination supports Persistent.
+`tests/claude-integration/claude-persistent-mode.test.ts`,
+`tests/claude-integration/claude-messages-persistent-effort.test.ts` and
+`tests/responses/persistent-mode-input.test.ts` cover decoding, collisions, placement and parity.
+
 `persistEffortClamp` in `src/codex/runtime.ts` compares the existing diagnostic's runtime path and
 version and the order-independent sets of removed efforts and affected models before writing.
 An unchanged observation preserves file bytes and its timestamp and returns false; a new nonempty
@@ -14,9 +111,13 @@ The catalog caller emits the clamp notice only for a changed persisted observati
 Injected command-candidate fixtures do not persist diagnostics and keep per-call notifications.
 The sync clamp notice does not suggest doctor: supported-effort projection is not a broken
 installation. Runtime-selection failure and status diagnostics keep their existing behavior.
+On Windows, `src/codex/windows-store-codex.ts` resolves the current user's registered Microsoft Store `OpenAI.Codex` package (`OpenAI.Codex_2p2nqsd0c76g0`, Store publisher, `Status: Ok`, non-development, reparse-free ancestry) and exposes its bundled `app\resources\codex.exe` as an `installed` candidate in `src/codex/runtime.ts` during version-probed sync and async discovery. When an unpinned discovered runtime expires (such as after a Store package update) or when multiple Windows `installed` candidates are probed, a strictly newer verified version is preferred while `CODEX_CLI_PATH` overrides and valid operator pins keep their precedence; deferred exec-free resolution (`probeVersion: false`) performs no Store package subprocess lookup (`tests/codex-integration/codex-runtime-windows-store.test.ts`).
 
 `tests/codex-integration/codex-clamp-notice.test.ts` checks unchanged persistence, changed identity
 fields, order-independent sets, callbacks, repeat notices, and clearing/recurrence with fake CLI
 responses and disposable homes. It does not run the native CLI or verify live client rendering.
 
 > Decision record: [ADR-7004](decisions/ADR-7004-effort-clamp-observation.md)
+> Decision record: [ADR-6973](decisions/ADR-6973-macos-persistent-runtime.md)
+> Decision record: [ADR-9832](decisions/ADR-9832-catalog-runtime-confirmation.md)
+> Decision record: [ADR-9280](decisions/ADR-9280-catalog-runtime-authorization.md)

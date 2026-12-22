@@ -3,7 +3,7 @@
  * clamped to the earliest known recovery of another stored pool account.
  */
 import { afterEach, beforeEach, describe, expect, mock, test } from "bun:test";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -26,6 +26,12 @@ import { nextCodexPoolRecoveryAt } from "../../src/codex/routing/pool-recovery";
 import { setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { handleSearch } from "../../src/server/search";
+import { handleContextHistory } from "../../src/server/context-history";
+import { recordContextSessionOwner, clearContextSessionOwnersForTests } from "../../src/codex/context-owner";
+import { resetContextRelayActivationForTests } from "../../src/codex/context-compat";
+import { saveConfig } from "../../src/config";
+import { requestPolicyView, resolveApiAuth, resolveContextPrincipal } from "../../src/server/auth-cors";
 
 const MAIN = mainAccount.MAIN_CODEX_ACCOUNT_ID;
 const accountId = "hard-lock-usage-main-fixture";
@@ -110,6 +116,111 @@ async function body(response: Response): Promise<Record<string, unknown>> {
 }
 
 describe("hard-lock refusal contract", () => {
+  test("search returns the unknown-reset hard-lock refusal", async () => {
+    const cfg = config();
+    lockMain();
+    const response = await handleSearch(new Request("http://localhost/v1/alpha/search", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt-5", query: "fixture" }),
+    }), cfg, { model: "web_search", provider: "unknown" });
+    expect(response.status).toBe(429);
+    expect(response.headers.get("retry-after")).toBe("60");
+    const error = await body(response);
+    expect(error).toMatchObject({ type: "usage_limit_reached", code: "usage_limit_reached" });
+    expect(String(error.message)).toContain("OpenCodex paused the ChatGPT main account");
+    expect(error).not.toHaveProperty("resets_at");
+  });
+  test("owned context history returns the unknown-reset hard-lock refusal", async () => {
+    writeFileSync(join(home, "config.toml"), "[features]\ncontext_management.experimental_mode = true\n");
+    resetContextRelayActivationForTests();
+    const cfg = config();
+    const destination = cfg.providers.openai!.baseUrl!;
+    const headers = new Headers({ "content-type": "application/json", "session-id": "hard-lock-session" });
+    const outbound = new Headers({ authorization: `Bearer ${bearer()}`, "chatgpt-account-id": accountId });
+    recordContextSessionOwner("fixture-principal", headers, destination, { kind: "main" } as never, outbound, true);
+    lockMain();
+    try {
+      const response = await handleContextHistory(new Request("http://localhost/v1/alpha/notes/v2/read_file", {
+        method: "POST", headers, body: JSON.stringify({ context: { session_id: "hard-lock-session" } }),
+      }), cfg, { model: "context_history", provider: "unknown" }, "alpha/notes/v2/read_file", undefined,
+      { kind: "configured", keyId: "fixture", source: "bearer", contextPrincipalId: "fixture-principal" });
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe("60");
+      const error = await body(response);
+      expect(error).toMatchObject({ type: "usage_limit_reached", code: "usage_limit_reached" });
+      expect(String(error.message)).toContain("OpenCodex paused the ChatGPT main account");
+      expect(error).not.toHaveProperty("resets_at");
+    } finally { clearContextSessionOwnersForTests(); resetContextRelayActivationForTests(); }
+  });
+  test("Responses WebSocket delivers the unknown-reset refusal", async () => {
+    const cfg = config();
+    cfg.websockets = true;
+    cfg.codexAutoStart = false;
+    const apiKey = "ocx_data_" + "b".repeat(40);
+    cfg.apiKeys = [{ id: "context-fixture", name: "context-fixture", key: apiKey, createdAt: "2026-01-01T00:00:00Z" }];
+    writeFileSync(join(home, "config.toml"), "[features]\ncontext_management.experimental_mode = true\n");
+    resetContextRelayActivationForTests();
+    saveConfig(cfg);
+    const { startServer } = await import("../../src/server");
+    const server = startServer(0, { inspectNativeCodexOwnership: () => ({ ownership: "owned" as const }) });
+    await (await import("../../src/codex/native-profile-startup")).waitForNativeMainStartupGate();
+    lockMain();
+    let ws: WebSocket | undefined;
+    try {
+      for (const [path, bodyValue] of [
+        ["/v1/responses", { model: "gpt-5", input: "fixture" }],
+        ["/v1/alpha/search", { model: "gpt-5", query: "fixture" }],
+      ] as const) {
+        const response = await fetch(new URL(path, server.url), { method: "POST",
+          headers: { "content-type": "application/json" }, body: JSON.stringify(bodyValue) });
+        expect(response.status).toBe(429);
+        expect(response.headers.get("retry-after")).toBe("60");
+        const error = await body(response);
+        expect(error).toMatchObject({ type: "usage_limit_reached", code: "usage_limit_reached" });
+        expect(error).not.toHaveProperty("resets_at");
+      }
+      const messages = await fetch(new URL("/v1/messages", server.url), { method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "gpt-5", max_tokens: 16, messages: [{ role: "user", content: "fixture" }] }) });
+      expect(messages.status).toBe(429);
+      expect(messages.headers.get("retry-after")).toBe("60");
+      const messagesBody = await messages.json() as { type: string; error: { type: string; message: string } };
+      expect(messagesBody).toMatchObject({ type: "error", error: { type: "rate_limit_error" } });
+      expect(messagesBody.error.message).toContain("OpenCodex paused the ChatGPT main account");
+      const contextHeaders = new Headers({ "content-type": "application/json", "x-opencodex-api-key": apiKey, "session-id": "listener-context" });
+      const contextRequest = new Request(new URL("/v1/alpha/notes/v2/read_file", server.url), { method: "POST", headers: contextHeaders,
+        body: JSON.stringify({ context: { session_id: "listener-context" } }) });
+      const admission = resolveApiAuth(contextRequest, requestPolicyView(cfg, "127.0.0.1"));
+      const principal = resolveContextPrincipal(contextRequest, cfg, admission ?? undefined);
+      expect(principal).toBeDefined();
+      recordContextSessionOwner(principal, contextHeaders, cfg.providers.openai!.baseUrl!, { kind: "main" } as never,
+        new Headers({ authorization: `Bearer ${bearer()}`, "chatgpt-account-id": accountId }), true);
+      const context = await fetch(contextRequest);
+      expect(context.status).toBe(429);
+      expect(context.headers.get("retry-after")).toBe("60");
+      const contextError = await body(context);
+      expect(contextError).toMatchObject({ type: "usage_limit_reached", code: "usage_limit_reached" });
+      expect(String(contextError.message)).toContain("OpenCodex paused the ChatGPT main account");
+      expect(contextError).not.toHaveProperty("resets_at");
+      ws = new WebSocket(new URL("/v1/responses", server.url).href.replace("http:", "ws:"));
+      const socket = ws;
+      const frame = await new Promise<any>((resolve, reject) => {
+        const timer = setTimeout(() => reject(new Error("WebSocket refusal timed out")), 5000);
+        socket.onopen = () => socket.send(JSON.stringify({ type: "response.create", model: "gpt-5", input: "fixture" }));
+        socket.onerror = () => { clearTimeout(timer); reject(new Error("WebSocket error")); };
+        socket.onmessage = event => { clearTimeout(timer); resolve(JSON.parse(String(event.data))); };
+      });
+      expect(frame.status).toBe(429);
+      expect(frame.error).toMatchObject({ type: "usage_limit_reached", code: "usage_limit_reached" });
+      expect(frame.error.message).toContain("OpenCodex paused the ChatGPT main account");
+      expect(frame.error).not.toHaveProperty("resets_at");
+      expect(frame.headers["retry-after"]).toBe("60");
+      const rows = readFileSync(join(home, "usage.jsonl"), "utf8").trim().split("\n").map(line => JSON.parse(line));
+      expect(rows.filter(row => row.status === 429).map(row => row.errorCode)).toEqual([
+        "usage_limit_reached", "usage_limit_reached", "usage_limit_reached", "usage_limit_reached", "usage_limit_reached",
+      ]);
+    } finally { ws?.close(); await server.stop(true); clearContextSessionOwnersForTests(); resetContextRelayActivationForTests(); }
+  });
   test("the reported incident: a weekly reset becomes a terminal usage limit with the same deadline", async () => {
     const now = 1_800_000_000_000;
     const response = cooldownErrorResponse(new CodexMainAccountHardLockError(now + 446_329_000), now);
@@ -118,16 +229,16 @@ describe("hard-lock refusal contract", () => {
     const error = await body(response);
     expect(error).toMatchObject({ type: "usage_limit_reached", code: "usage_limit_reached",
       resets_at: Math.ceil((now + 446_329_000) / 1000) });
-    expect(String(error.message)).toContain("main-account quota policy");
+    expect(String(error.message)).toContain("OpenCodex paused the ChatGPT main account");
     expect(error).not.toHaveProperty("plan_type");
   });
 
-  test("an unknown, past or non-finite reset carries neither Retry-After nor resets_at", async () => {
+  test("an unknown, past or non-finite reset carries a retry hint but no resets_at", async () => {
     const now = 1_800_000_000_000;
     for (const resetAt of [undefined, now - 1, Number.NaN, Number.POSITIVE_INFINITY]) {
       const response = cooldownErrorResponse(new CodexMainAccountHardLockError(resetAt), now);
       expect(response.status).toBe(429);
-      expect(response.headers.has("retry-after")).toBe(false);
+      expect(response.headers.get("retry-after")).toBe("60");
       const error = await body(response);
       expect(error.type).toBe("usage_limit_reached");
       expect(error).not.toHaveProperty("resets_at");

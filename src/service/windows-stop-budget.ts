@@ -6,7 +6,8 @@
  * refuses (unverified-budget, nothing changed) when the time left cannot hold it. Every
  * step after admission that waits on the machine has a cap, and these constants are those
  * caps. Opening the bind-time watches and the caller's authorizer are not capped; the
- * authorizer runs inside the terminateAndWait window and is bounded by its caller.
+ * authorizer normally runs inside terminateAndWait. Scheduler restarts can apply unused
+ * deadline slack to registration rechecks without extending the termination work itself.
  *
  * Pure arithmetic; the callers own the clock.
  */
@@ -17,6 +18,8 @@ export const WINDOWS_STOP_CAPS = {
   enumeration: 5_000,
   scheduleServicePid: 2_000,
   taskEnd: 2_000,
+  /** Maximum for a cold evidence read when its caller can reserve the later steps. */
+  coldEvidenceCeiling: 10_000,
   winswStopCommand: 2_000,
   winswPollMargin: 2_000,
   /** Terminate calls and the bind-time handle wait share this window. */
@@ -45,6 +48,15 @@ export const DEFAULT_WINSW_STOP_TIMEOUT_MS = 20_000;
 export const DEFAULT_SHUTDOWN_TIMEOUT_MS = 5_000;
 /** Deadline of a caller that passes none (a terminal, a script, an older Desktop). */
 export const DEFAULT_WINDOWS_STOP_DEADLINE_MS = 60_000;
+/**
+ * Deadline of the stop a package update runs before it replaces files, when that stop is given
+ * neither --deadline-ms nor OCX_STOP_DEADLINE_MS (#9270). The registered-scheduler worst case is
+ * 53.5 s plus 3 s per distinct inherited endpoint, so the 60 s default refused a host with three
+ * of them before it changed anything. 75 s holds three with margin and matches the Desktop drain
+ * budget; the dashboard worker's update timeout counts it in full ahead of the install (#9273), so
+ * package replacement keeps the time it had.
+ */
+export const WINDOWS_UPDATE_STOP_DEADLINE_MS = 75_000;
 
 export interface WindowsStopBudgetInput {
   /** What Part A's registration probe found. */

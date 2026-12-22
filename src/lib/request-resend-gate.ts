@@ -1,3 +1,4 @@
+import { sealTurnReplay } from "./turn-replay-gate";
 /**
  * Whether one leg of a logical request may send it again, asked in the #5266 vocabulary.
  *
@@ -112,13 +113,19 @@ export function authorizeResend(
   }
   if (permission === "refused-committed") return { ...base, allowed: false, refusal: "committed" };
   if (permission === "refused-futile") return { ...base, allowed: false, refusal: "futile" };
-  if (!allowance) return { ...base, allowed: false, refusal: "ambiguous-no-policy" };
+  // From here the send's outcome is unknown and it is not being replaced: the turn is sealed
+  // unless the operator allowance grants this one replacement (src/lib/turn-replay-gate.ts).
+  const stands = (refusal: "ambiguous-no-policy" | "ambiguous-request-not-replayable" | "ambiguous-allowance-spent"): ResendDecision => {
+    sealTurnReplay("non-replayable");
+    return { ...base, allowed: false, refusal };
+  };
+  if (!allowance) return stands("ambiguous-no-policy");
   if (!allowance.selfContained) {
-    return { ...base, allowed: false, refusal: "ambiguous-request-not-replayable" };
+    return stands("ambiguous-request-not-replayable");
   }
   // Claimed last, and only here. Asking earlier would spend the request's one replacement on a
   // question whose answer was already no.
-  if (!allowance.claim()) return { ...base, allowed: false, refusal: "ambiguous-allowance-spent" };
+  if (!allowance.claim()) return stands("ambiguous-allowance-spent");
   return { ...base, allowed: true, sendClass: resendSendClass(cause), spentOperatorAllowance: true };
 }
 

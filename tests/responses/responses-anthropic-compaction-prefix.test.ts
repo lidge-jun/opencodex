@@ -13,14 +13,14 @@ import { createAnthropicAdapter } from "../../src/adapters/anthropic";
 import { createTranslatorBudget, releaseTranslatedEvent, retainTranslatedEvent } from "../../src/lib/translator-budget";
 import { guardCompactionSummary } from "../../src/responses/compaction-summary";
 import { handleResponses } from "../../src/server/responses/core";
-import { decodeCompactionSummary } from "../../src/responses/compaction";
+import { COMPACT_PROMPT, decodeCompactionSummary } from "../../src/responses/compaction";
 import type { AdapterEvent, OcxConfig, OcxParsedRequest } from "../../src/types";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { drainCompactionResponseState, installCompactionRoutingAclFixture, removeCompactionFixture } from "../helpers/compaction-routing-fixtures";
 
 const tools = [{ name: "read", description: "Read a file", parameters: { type: "object", properties: {} } }];
-function applyEffects(preserveCompactionPrefix: boolean, hosted = false, toolChoice: unknown = "auto") {
+function applyEffects(preserveCompactionPrefix: boolean, hosted = false, toolChoice: unknown = "auto", compactionAdditionalInstructions?: string) {
   const parsed = {
     options: { toolChoice, parallelToolCalls: false },
     context: { tools: structuredClone(tools), systemPrompt: ["stable system"], messages: [] },
@@ -29,7 +29,7 @@ function applyEffects(preserveCompactionPrefix: boolean, hosted = false, toolCho
   } as unknown as OcxParsedRequest;
   type Args = Parameters<typeof createResponsesEffects>;
   createResponsesEffects(
-    { options: {}, req: new Request("http://localhost/v1/responses"), config: {} } as Args[0],
+    { options: {}, req: new Request("http://localhost/v1/responses"), config: { compactionAdditionalInstructions } } as Args[0],
     {} as Args[1], { parsed, route: { provider: {} } } as Args[2],
     { routedCompaction: true, preserveCompactionPrefix } as Args[3],
   );
@@ -44,6 +44,23 @@ test("Anthropic compaction preserves client tool and system cache prefixes and t
   expect(parsed.options.parallelToolCalls).toBe(false);
   expect(parsed._webSearch).toBeUndefined();
   expect(parsed.context.messages.at(-1)?.content).toContain("Do not call tools");
+});
+
+test("Anthropic preserves the exact default on blank and keeps the tool prohibition last with extra instructions", () => {
+  const suffix = "\n\nReturn only the handoff summary. Do not call tools or continue the task.";
+  const marker = "retain unverified decisions";
+  for (const extra of [undefined, " \t", marker]) {
+    const parsed = applyEffects(true, true, "required", extra);
+    const prompt = parsed.context.messages.at(-1)?.content;
+    if (extra !== marker) expect(prompt).toBe(COMPACT_PROMPT + suffix);
+    else {
+      expect(String(prompt).startsWith(COMPACT_PROMPT)).toBe(true);
+      expect(String(prompt).endsWith(suffix)).toBe(true);
+      expect(String(prompt).split(marker)).toHaveLength(2);
+    }
+    expect(parsed.context.tools).toEqual(tools);
+    expect(parsed._summaryProhibitsToolCalls).toBe(true);
+  }
 });
 
 test("hosted server declarations stay cacheable but their execution is explicitly prohibited", () => {
@@ -398,6 +415,30 @@ describe("Anthropic compaction through Responses delivery", () => {
       key === "cache_control" ? undefined
         : key === "content" && typeof value === "string" ? [{ type: "text", text: value }] : value));
     expect(content(after.messages).slice(0, before.messages.length)).toEqual(content(before.messages));
+  });
+
+  test("additional instructions leave the Anthropic wire prefix and mandatory-tool guard unchanged", async () => {
+    const configWithInstructions = config();
+    const marker = "retain the unresolved decisions";
+    configWithInstructions.compactionAdditionalInstructions = marker;
+    const seen: Array<Record<string, any>> = [];
+    globalThis.fetch = (async (_input, init) => {
+      seen.push(JSON.parse(String(init?.body)));
+      return upstream(false);
+    }) as typeof fetch;
+    await (await send({ ...body(false, false), tool_choice: "required" }, configWithInstructions)).text();
+    const response = await send({ ...body(false), tool_choice: "required" }, configWithInstructions);
+    expect((await response.json()).status).toBe("completed");
+    expect(seen).toHaveLength(2);
+    expect(seen[1]!.system).toEqual(seen[0]!.system);
+    expect(seen[1]!.tools).toEqual(seen[0]!.tools);
+    expect(seen[1]!.tool_choice).toEqual({ type: "none" });
+    expect(JSON.stringify(seen[0])).not.toContain(marker);
+    expect(JSON.stringify(seen[1]).split(marker)).toHaveLength(2);
+    const content = seen[1]!.messages.at(-1).content;
+    const prompt = typeof content === "string" ? content : content.find((part: { type: string }) => part.type === "text")?.text;
+    expect(prompt).toStartWith(COMPACT_PROMPT);
+    expect(prompt).toEndWith(`${marker}\n\nReturn only the handoff summary. Do not call tools or continue the task.`);
   });
 
   test("hosted search is prohibited upstream, the search sidecar never executes, and the summary keeps the ordinary catalog", async () => {

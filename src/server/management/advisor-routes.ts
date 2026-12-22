@@ -46,6 +46,8 @@ const INVALID_BODY = Symbol("invalid-body");
 interface AdvisorPatch {
   enabled?: boolean;
   model?: string;
+  /** "" clears the secondary model. */
+  fallbackModel?: string;
   effort?: AdvisorEffort;
   policy?: AdvisorPolicy;
   contextMode?: AdvisorContextMode;
@@ -63,6 +65,7 @@ type ParsedPatch = { ok: true; patch: AdvisorPatch } | { ok: false; code: string
 const PATCH_KEYS = new Set([
   "enabled",
   "model",
+  "fallbackModel",
   "effort",
   "policy",
   "contextMode",
@@ -85,7 +88,7 @@ export function parseAdvisorSettingsPatch(body: unknown): ParsedPatch {
   if (Object.keys(body).length === 0) return { ok: false, code: "empty_body", message: "body must set at least one supported advisor setting or reset" };
   for (const key of Object.keys(body)) {
     if (!PATCH_KEYS.has(key)) {
-      return { ok: false, code: "unknown_field", message: "body accepts only enabled, model, effort, policy, contextMode, timeoutMs, maxConsultationsPerTask, contextSharingConsent, autoMountMcp, mcpClients and reset" };
+      return { ok: false, code: "unknown_field", message: "body accepts only enabled, model, fallbackModel, effort, policy, contextMode, timeoutMs, maxConsultationsPerTask, contextSharingConsent, autoMountMcp, mcpClients and reset" };
     }
   }
   const patch: AdvisorPatch = {};
@@ -111,6 +114,16 @@ export function parseAdvisorSettingsPatch(body: unknown): ParsedPatch {
       };
     }
     patch.model = body.model.trim();
+  }
+  if (body.fallbackModel !== undefined) {
+    if (typeof body.fallbackModel !== "string" || body.fallbackModel.trim().length > 200) {
+      return {
+        ok: false,
+        code: "invalid_fallback_model",
+        message: "fallbackModel must be a string whose trimmed value is at most 200 characters; an empty value clears the fallback model",
+      };
+    }
+    patch.fallbackModel = body.fallbackModel.trim();
   }
   if (body.effort !== undefined) {
     if (!isValidAdvisorEffort(body.effort)) {
@@ -205,6 +218,8 @@ function applyPatchInMemory(config: ManagementContext["config"], patch: AdvisorP
   const current: Rec = isRec(config.advisor) ? { ...config.advisor } : {};
   if (patch.enabled !== undefined) current.enabled = patch.enabled;
   if (patch.model !== undefined) current.model = patch.model;
+  if (patch.fallbackModel === "") delete current.fallbackModel;
+  else if (patch.fallbackModel !== undefined) current.fallbackModel = patch.fallbackModel;
   if (patch.effort !== undefined) current.effort = patch.effort;
   if (patch.policy !== undefined) current.policy = patch.policy;
   if (patch.contextMode !== undefined) current.contextMode = patch.contextMode;

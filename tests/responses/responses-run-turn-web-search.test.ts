@@ -336,6 +336,45 @@ test("superseded 429 attempt cannot restore stale route state", async () => {
   expect(owner(attempts[1])).not.toBe("stale-superseded");
 });
 
+for (const scenario of ["failed", "missing", "cancel"] as const) {
+  test(`buffered search handles ${scenario} and releases the probe`, async () => {
+    releasedFixtureProbe = false;
+    const abort = new AbortController();
+    let cancelled = false;
+    fixtureSidecarResponse = new Response(new ReadableStream<Uint8Array>({
+      start(controller) {
+        if (scenario === "cancel") return;
+        const event = scenario === "failed"
+          ? { type: "response.failed", response: { status: "failed", error: { type: "rate_limit_error", code: "rate_limit_exceeded", message: "limited" } } }
+          : { type: "response.created", response: { status: "in_progress" } };
+        controller.enqueue(new TextEncoder().encode(`data: ${JSON.stringify(event)}\n\n`));
+        controller.close();
+      },
+      cancel() { cancelled = true; },
+    }), { headers: { "content-type": "text/event-stream" } });
+    const config = {
+      port: 0, defaultProvider: "fetchonly", webSearchSidecar: { backend: "exa", exaApiKey: "fixture-search-key" },
+      providers: { fetchonly: { adapter: "fetchonly", baseUrl: "https://fetchonly.test/v1", apiKey: "fixture-key", models: ["model"] } },
+    } as OcxConfig;
+    const pending = handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", signal: abort.signal, headers: { "content-type": "application/json", "x-fixture-probe": "held" },
+      body: JSON.stringify({ model: "fetchonly/model", input: "search", stream: false, tools: [{ type: "web_search" }] }),
+    }), config, { model: "", provider: "" });
+    if (scenario === "cancel") setTimeout(() => abort.abort(), 20);
+    const response = await pending;
+    // A failed terminal is a final Response object (HTTP 200), as on the adapter's own stream:false path.
+    expect(response.status).toBe(scenario === "failed" ? 200 : scenario === "missing" ? 502 : 499);
+    expect(response.headers.get("content-type")).toContain("application/json");
+    expect(releasedFixtureProbe).toBe(true);
+    if (scenario === "cancel") expect(cancelled).toBe(true);
+    else if (scenario === "failed") {
+      const body = await response.json() as { status?: string };
+      expect(body.status).toBe("failed");
+      expect(JSON.stringify(body)).toContain("rate_limit_exceeded");
+    } else expect(JSON.stringify(await response.json())).toContain("valid terminal");
+  });
+}
+
 for (const settlement of ["complete", "cancel", "error"] as const) {
   test(`a non-success sidecar body retains its probe until ${settlement}`, async () => {
     releasedFixtureProbe = false;

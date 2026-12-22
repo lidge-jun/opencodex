@@ -38,11 +38,14 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
-import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "./native-models";
+import { nativeModelSupportsPersistent, repairPersistentLevel } from "./persistent-reasoning";
+import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
+import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
-import { loadBundledCodexCatalog } from "./bundled";
+import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
 import {
+  codexVersionSupportsPersistent,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -56,6 +59,10 @@ import {
 export function nativeEffortClamp(slug: string, effort: string | undefined): string | null {
   if (!effort) return null;
   if (slug.includes("/")) return null; // routed models map efforts in their adapters
+  if (effort === "persistent" || effort === "disabled") {
+    if (nativeModelSupportsPersistent(slug)) return effort === "persistent" ? "disabled" : null;
+    return nativeEffortClamp(slug, "max") ?? "max";
+  }
   // `ultra` is a client-facing catalog choice (max reasoning plus proactive delegation) that
   // codex-rs converts to `max` before any request (core/src/client.rs
   // `reasoning_effort_for_request`). The ChatGPT backend rejects it with HTTP 400 even for a
@@ -68,12 +75,12 @@ export function nativeEffortClamp(slug: string, effort: string | undefined): str
     : [];
   if (levels.length === 0) {
     if (wire !== "max") return null;
-    // Not snapshot-covered. gpt-5.6 natives have a REAL max rung (ensureGpt56ReasoningLevels
-    // restores it even off-snapshot) -> never clamp. Every other bare native (gpt-5.5,
-    // a retired slug a client still asks for, and future old-ladder slugs)
-    // really stops at xhigh — the ChatGPT backend error names exactly none..xhigh — so clamp
-    // the synthetic top tier.
-    if (!isGpt56NativeSlug(slug)) return "xhigh";
+    // No row to read. Discovered and configured natives have one, so this is a model nothing has
+    // described yet, or a retired slug a client still asks for. Every GPT-5.6 or newer row
+    // upstream ships lists a real max rung, so a newer id keeps it: folding it to xhigh would
+    // silently weaken a model released after this build. Older ids (gpt-5.5, gpt-5.4) really
+    // stop at xhigh, where the ChatGPT backend error names exactly none..xhigh.
+    if (!isGpt56NativeSlug(slug) && !isMaxRungGeneration(slug)) return "xhigh";
     return effort === wire ? null : wire;
   }
   const supported = levels.flatMap(l => typeof l.effort === "string" ? [l.effort] : []);
@@ -83,6 +90,14 @@ export function nativeEffortClamp(slug: string, effort: string | undefined): str
   if (requestedRank < 0) return null;
   const available = supported.filter(e => rank.includes(e)).sort((a, b) => rank.indexOf(a) - rank.indexOf(b));
   return available.filter(e => rank.indexOf(e) <= requestedRank).at(-1) ?? available[0] ?? null;
+}
+
+/** `gpt-<major>[.<minor>]` at 5.6 or later. Unversioned and look-alike ids (gpt-4o, gpt-60b) are not. */
+function isMaxRungGeneration(slug: string): boolean {
+  const version = /^gpt-(\d{1,2})(?:\.(\d{1,2}))?(?:-|$)/.exec(slug);
+  if (!version) return false;
+  const major = Number(version[1]);
+  return major > 5 || (major === 5 && Number(version[2] ?? 0) >= 6);
 }
 
 export function shouldApplyNativeEffortClamp(
@@ -138,9 +153,15 @@ export function catalogEntryEfforts(entry: RawEntry): string[] {
 
 export const ROUTED_REASONING_LEVELS = [...CODEX_REASONING_LEVELS];
 
-export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel): void {
+export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel, exactCombo = false): void {
   if (!model) return;
   applyClientReasoningCapabilities(entry, model);
+  if (model.agyThoughtLevels) {
+    entry.opencodex_acp_thought_levels = true;
+    if (!model.defaultReasoningEffort) delete entry.default_reasoning_level;
+  } else {
+    delete entry.opencodex_acp_thought_levels;
+  }
   if (model.supportsThinkingToggle === true && model.supportsReasoningEffort === false
     && Array.isArray(entry.supported_reasoning_levels)) {
     entry.supported_reasoning_levels = entry.supported_reasoning_levels.map(level => ({
@@ -191,6 +212,7 @@ export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel)
   if (typeof model.supportsReasoningSummaries === "boolean") {
     entry.supports_reasoning_summaries = model.supportsReasoningSummaries;
   }
+  if (exactCombo) clearComboServiceTiers(entry);
   if (model.supportsServiceTier === true) {
     const eligibleRoutedFlex = model.supportsFlexTier === true
       && model.provider !== COMBO_NAMESPACE && model.nativeAlias !== true;
@@ -201,13 +223,17 @@ export function applyCatalogModelMetadata(entry: RawEntry, model?: CatalogModel)
     entry.service_tiers = [{
       id: "priority",
       name: "Fast",
-      description: model.fastTierDescription ?? nativeFast?.description ?? "1.5x speed, increased usage",
+      description: exactCombo ? "Increased speed and usage" : model.fastTierDescription ?? nativeFast?.description ?? "1.5x speed, increased usage",
     }, ...(eligibleRoutedFlex ? [{
       id: "flex",
       name: "Flex",
       description: "Capacity-dependent processing; availability and latency may vary",
     }] : [])];
     entry.additional_speed_tiers = eligibleRoutedFlex ? ["fast", "flex"] : ["fast"];
+  }
+  if (exactCombo && model.supportsUltraFastTier === true) {
+    entry.default_service_tier = null;
+    applyConfiguredUltraFast(entry, undefined, true, false);
   }
   stampCapabilityProvenance(entry, model);
 }
@@ -406,9 +432,10 @@ export function ensureUltraReasoningLevel(entry: RawEntry): void {
   entry.supported_reasoning_levels = levels;
 }
 
-/** Derive the installed Codex effort vocabulary from caller-observed bundled catalog bytes. */
+/** Derive the installed Codex effort vocabulary from the observed bundle and its runtime. */
 export function supportedCodexReasoningEffortsFromObservedCatalog(
   catalog: ReadonlyRawCatalog | null,
+  version: string | null = null,
 ): ReadonlySet<string> | null {
   if (!catalog) return null;
   const efforts = new Set<string>();
@@ -421,13 +448,14 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     }
     if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
   }
-  return efforts.size > 0 ? efforts : null;
+  if (!efforts.size) return null;
+  if (codexVersionSupportsPersistent(version)) efforts.add("persistent");
+  return efforts;
 }
 
 export function codexSupportedReasoningEfforts(deps: BundledCatalogDeps = {}): ReadonlySet<string> | null {
-  return supportedCodexReasoningEffortsFromObservedCatalog(
-    deps.observedCatalog !== undefined ? deps.observedCatalog : loadBundledCodexCatalog(deps),
-  );
+  const { observedCatalog, observedVersion } = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
+  return supportedCodexReasoningEffortsFromObservedCatalog(observedCatalog ?? null, observedVersion);
 }
 
 export function clampedDefaultEffort(original: string, surviving: readonly string[]): string {
@@ -460,12 +488,14 @@ export function clampEntryToCodexSupportedEfforts(
     // `catalogEffortCompatibility` below.
     const kept = levels.filter(level => typeof level?.effort === "string"
       && (supported.has(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
-    if (requiresExactReserveEfforts(entry)) {
+    repairPersistentLevel(entry, supported, kept);
+    if (requiresExactReserveEfforts(entry) || entry.opencodex_acp_thought_levels === true) {
       entry.supported_reasoning_levels = kept;
       if (kept.length === 0) {
         // The list-level clamp removes this incompatible row; never invent another ladder.
         delete entry.default_reasoning_level;
-      } else if (!kept.some(level => level.effort === entry.default_reasoning_level)) {
+      } else if ((entry.opencodex_acp_thought_levels !== true || typeof entry.default_reasoning_level === "string")
+        && !kept.some(level => level.effort === entry.default_reasoning_level)) {
         entry.default_reasoning_level = clampedDefaultEffort(
           typeof entry.default_reasoning_level === "string" ? entry.default_reasoning_level : "",
           kept.map(level => level.effort!),
@@ -622,7 +652,7 @@ export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: Bundl
   if (deps.observedCatalog !== undefined && !deps.commandCandidates) {
     const snapshot = getCodexRuntimeSnapshot();
     runtimePath = snapshot.runtime.command;
-    runtimeVersion = snapshot.runtime.version;
+    runtimeVersion = deps.observedVersion !== undefined ? deps.observedVersion : snapshot.runtime.version;
   } else if (!deps.commandCandidates) {
     try {
       const resolved = resolveAndPersistCodexRuntime({

@@ -56,10 +56,15 @@ if (probe) {
     catch (error) { return ["ECONNREFUSED", "ConnectionRefused"].includes((error as NodeJS.ErrnoException).code ?? ""); }
   }));
   let refused = false;
+  let failure: string | undefined;
   try { await recover(); }
-  catch (error) { refused = (error as Error).message.includes("ownership is unverified"); }
+  catch (error) {
+    refused = (error as Error).message.includes("ownership is unverified");
+    // Any other failure (the lease itself, say) is named, so a red run says why it did not refuse.
+    if (!refused) failure = String((error as Error)?.message ?? error);
+  }
   console.log(JSON.stringify({ refused, pidUnchanged: before === readPidFileValue(),
-    observed: observed.kind, endpointsRefused }));
+    observed: observed.kind, endpointsRefused, ...(failure ? { failure } : {}) }));
   process.exit(refused ? 0 : 2);
 }
 

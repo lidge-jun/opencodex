@@ -27,7 +27,7 @@ import { decodeWindowsTextBytes } from "../lib/windows-text";
 import { parseScQcBinaryPathName, scBinaryPathNamesExecutable } from "../service-manager-probe";
 import { parseListenPidsFromNetstat, type ListenPidScan } from "../server/port-reclaim";
 import { dropWindowsTcpRowsForLocalPort } from "../server/windows-tcp-drop";
-import { TASK, windowsLauncherVbsPath, windowsServiceScriptPath } from "./state";
+import { TASK, windowsLauncherPaths, windowsServiceScriptPath } from "./state";
 import { ancestorWrapperPids } from "./windows-guarded-manager";
 import type { WindowsCheckedStopDeps, WindowsTaskEndResult, WindowsWinswScmState, WindowsWinswStopResult } from "./windows-checked-stop";
 import {
@@ -179,13 +179,13 @@ export const liveWindowsStopCommandRunner: WindowsStopCommandRunner = (program, 
  * resources, and the PowerShell fallback cannot start inside Part A's 1 s manager-state cap on a
  * cold machine (#8863), so the words observed from shipped resources are read here: zh-CN, zh-TW,
  * ja-JP and ko-KR from their System32 locale directories, ko-KR running/ready also from two machines,
- * zh-TW running/ready/disabled also from one.
+ * zh-TW running/ready/disabled also from one. #9728 reports the same timeout on es-ES.
  * Any other word stays unknown here and falls back to the numeric TASK_STATE read through the
  * Schedule.Service COM object, which is locale-independent and imports no module.
  */
 // A queued instance can launch after Part A. Only ready and disabled prove inactivity.
-const TASK_CSV_ACTIVE = new Set(["running", "queued", "正在运行", "已排队", "執行中", "已排入佇列", "실행 중", "대기", "実行中", "キューに登録済み"]);
-const TASK_CSV_NOT_RUNNING = new Set(["ready", "disabled", "就绪", "已禁用", "就緒", "已停用", "준비", "사용 안 함", "準備完了", "無効"]);
+const TASK_CSV_ACTIVE = new Set(["running", "queued", "en ejecución", "en ejecucion", "en cola", "正在运行", "已排队", "執行中", "已排入佇列", "실행 중", "대기", "実行中", "キューに登録済み"]);
+const TASK_CSV_NOT_RUNNING = new Set(["ready", "disabled", "listo", "deshabilitado", "就绪", "已禁用", "就緒", "已停用", "준비", "사용 안 함", "準備完了", "無効"]);
 
 export function parseTaskCsvState(csv: string): "running" | "not-running" | "unknown" {
   for (const line of csv.split(/\r?\n/)) {
@@ -231,7 +231,7 @@ export function winswStatusFromScState(state: WindowsWinswScmState): WinswStatus
 }
 
 export function windowsStopCanonicalPaths(): string[] {
-  return [windowsLauncherVbsPath(), windowsServiceScriptPath()];
+  return [...windowsLauncherPaths(), windowsServiceScriptPath()];
 }
 
 /**
@@ -256,7 +256,7 @@ export function wholeTimeoutMs(timeoutMs: number): number | null {
 /** The evidence snapshot with a floored timeout; 0 ms reads nothing (null, unreadable). */
 export function windowsStopSnapshot(timeoutMs: number): Promise<WindowsStopProcessEntry[] | null> {
   const whole = wholeTimeoutMs(timeoutMs);
-  return whole === null ? Promise.resolve(null) : windowsProcessSnapshot({ timeoutMs: whole });
+  return whole === null ? Promise.resolve(null) : windowsProcessSnapshot({ timeoutMs: whole, reportFailure: true });
 }
 
 /**
@@ -373,7 +373,7 @@ export function windowsCheckedStopLiveDeps(options: WindowsCheckedStopLiveOption
       if (!gate() || !(timeoutMs >= 1) || options.signal?.aborted) return finish("failed", false);
       const deadline = performance.now() + Math.floor(timeoutMs);
       const withinDeadline = () => performance.now() < deadline && gate();
-      const launcher = windowsLauncherVbsPath();
+      const launcher = windowsLauncherPaths();
       const identity = options.taskEngineIdentity ?? (run === liveWindowsStopCommandRunner ? windowsProcessNative()?.sameUserIdentity : undefined);
       const script = Buffer.from(windowsTaskInstanceStopScript(identity !== undefined), "utf16le").toString("base64");
       let approved = false, dispatched = false, observedMutation = false;
@@ -402,9 +402,10 @@ export function windowsCheckedStopLiveDeps(options: WindowsCheckedStopLiveOption
       if (refusal) throw refusal.cause;
       const lines = ended.stdout.trim().split(/\r?\n/);
       const attempted = observedMutation || lines.includes("stop-attempted");
-      if (ended.timedOut || ended.status !== 0) return finish("failed", attempted || dispatched);
+      if (ended.timedOut) return finish("timed-out", attempted || dispatched);
+      if (ended.status !== 0) return finish("failed", attempted || dispatched);
       const verdict = lines.at(-1);
-      if (verdict === "unverified-registration" || verdict === "denied") return finish(verdict, attempted);
+      if (verdict === "unverified-registration" || verdict === "denied" || verdict === "timed-out") return finish(verdict, attempted);
       if (approved && (verdict === "ended" || verdict === "not-running") && (!identity || verdict === expectedVerdict)) {
         return finish(verdict, attempted || verdict === "ended");
       }

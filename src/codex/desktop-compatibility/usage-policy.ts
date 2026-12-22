@@ -1,3 +1,4 @@
+import { isDesktopUsagePersonalPlan } from '../plan';
 /** Pure response policy. Real quota windows, credits and spending restrictions stay unchanged. */
 export interface UsageRewriteContext {
   enabled: boolean;
@@ -7,7 +8,7 @@ export interface UsageRewriteContext {
   account: {
     id: string;
     userId: string;
-    plan: 'plus' | 'pro';
+    plan: string;
     structure: 'personal';
   } | null;
 }
@@ -29,7 +30,7 @@ export function evaluateUsageRewrite(value: unknown, context: UsageRewriteContex
   if (context.status !== 200) return unchanged('non-success-response');
   if (!['/backend-api/wham/usage', '/backend-api/wham/usage/stream'].includes(context.pathname)) return unchanged('unowned-path');
   const account = context.account;
-  if (!account || !account.id || !account.userId || account.structure !== 'personal' || !['plus', 'pro'].includes(account.plan)) return unchanged('unsupported-account');
+  if (!account || !account.id || !account.userId || account.structure !== 'personal' || !isDesktopUsagePersonalPlan(account.plan)) return unchanged('unsupported-account');
   if (!record(value) || value.account_id !== account.id || value.user_id !== account.userId || value.plan_type !== account.plan) return unchanged('identity-mismatch');
   const rate = value.rate_limit;
   if (!record(rate) || rate.allowed !== false || rate.limit_reached !== true) return unchanged('not-explicitly-exhausted');
@@ -52,8 +53,11 @@ export function evaluateUsageRewrite(value: unknown, context: UsageRewriteContex
     && additional.some(limit => record(limit) && limit.limit_name === 'gpt-reserve'
       && record(limit.rate_limit) && limit.rate_limit.allowed === true)) return unchanged('reserve-active');
   if (context.mode !== 'apply') return { value, changed: false, eligible: true, reason: 'observe-only' };
+  // Codex Desktop 26.1120 also blocks Send while `rate_limit_reached_type` is non-null, even
+  // when `rate_limit` allows usage. Only the plain quota reason reaches this point.
+  const clearedReason = reason != null ? { rate_limit_reached_type: null } : {};
   return {
-    value: { ...value, rate_limit: { ...rate, allowed: true, limit_reached: false } },
+    value: { ...value, rate_limit: { ...rate, allowed: true, limit_reached: false }, ...clearedReason },
     changed: true, eligible: true, reason: 'personal-usage-only',
   };
 }

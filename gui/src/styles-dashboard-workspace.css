@@ -678,3 +678,7 @@
 .compaction-sources-block { margin-top: var(--space-3); }
 .compaction-sources-block .compaction-sources-title { margin-bottom: var(--space-1-5); }
 .compaction-sources-block .source-scope-groups { margin-top: 0; }
+
+.compaction-prompt-settings { margin-top: var(--space-3); }
+.compaction-prompt-settings textarea { display: block; width: 100%; resize: vertical; }
+.compaction-prompt-settings pre { white-space: pre-wrap; overflow-wrap: anywhere; }

@@ -27,6 +27,8 @@ export function newClientId(): string {
   return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
 }
 
+export type ClaudeClassifierEffort = "none" | "minimal" | "low" | "medium" | "high" | "xhigh" | "max";
+
 export interface ClaudeCodeState {
   enabled: boolean;
   cliFirstParty: boolean;
@@ -70,6 +72,10 @@ export interface ClaudeCodeState {
   model?: string;
   injectAgents: boolean;
   smallFastModel: string;
+  classifierModel?: string;
+  classifierStage1?: string;
+  classifierEffort?: ClaudeClassifierEffort | null;
+  classifierStage1Effort?: ClaudeClassifierEffort | null;
   tierModels?: { opus?: string; sonnet?: string; haiku?: string; fable?: string };
   effectiveModelEnv: Record<string, string>;
   available: string[];

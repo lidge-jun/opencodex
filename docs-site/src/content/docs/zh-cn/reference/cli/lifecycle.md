@@ -74,6 +74,8 @@ ocx eject back
 
 这是范围很广且具有破坏性的重标记：所有包含用户消息且当前标记为 `opencodex` 的线程都会改标为 `openai`，`exec` 会规范化为 `cli`，并设置事件标记。正常的专用提供方历史记录也在范围内。请先备份状态，并且仅在确实需要这一完整范围时执行。
 
+如果某个线程的历史记录只剩 `.jsonl.zst` 文件、最后一条记录末尾没有换行符，或从文件末尾读取最多 16 MiB 仍无法判定末尾记录的格式，预检会报告 `history_rollout_uninspectable`，并在更改标签前停止。请保留现有文件。此命令不会重建移动应用的对话索引。
+
 ### `ocx recover-history --ocx-compaction <thread-id> --yes`
 
 在通过原生 Codex 恢复某个曾由路由提供方压缩的任务前，修复该任务的历史记录。此命令按 UUID 精确选择一个任务，先保存私有的逐字节备份，然后仅将 OpenCodeX 自有的 `ocx1:`/`ocx2:` 压缩状态转换为原生 Codex 可重放的普通摘要。原生加密内容和其他任务保持不变。运行前请关闭所选任务；如果 rollout 在处理期间发生变化，恢复会停止且不会替换原文件。
@@ -232,7 +234,7 @@ macOS 代理使用 `ProcessType=Interactive`，以避免默认 daemon 类别的 
 
 若最初的 launchd 状态探测不可用，repair 会在写入新 plist 或备份之前拒绝操作。若更改后定义的 bootstrap 被拒绝且状态可检查，repair 会尝试恢复先前定义。若 bootstrap 后的立即探测无法检查状态，则不会再次移除任务或回滚：bootstrap 被接受时会警告重载尚未验证，被拒绝时则失败。对于未更改的定义，如果恢复 kickstart 成功但随后无法探测状态，仍可能再次移除任务。重试前请运行 `launchctl print gui/$(id -u)/com.opencodex.proxy` 检查任务。新安装会移除孤立的恢复文件，完整卸载也会在 plist 不存在时移除它们。新安装的恢复文件清理、待确认标记删除及卸载清理仅忽略文件已不存在的情况。这些步骤的其他错误会报告失败，且不会删除安装状态。经过验证的修复写入安装状态后，`.prev` 备份的删除是尽力而为的；该删除失败不会改变修复成功的结果。
 
-在此变更之前安装的定义仍带有旧的带版本路径，无法自行迁移——一旦旧可执行文件被删除，就没有 opencodex 代码运行来修复它。升级后请运行一次 `ocx service repair`。之后 Linux 服务启动会跟随启动器；macOS 的 repair 会把新的包路径写入 launchd 定义。外部升级不会替换已在运行的代理：当已安装的 CLI 比运行中的代理更新时，运行 `ocx service restart` 让新构建提供服务。在 macOS 上，此处的 `repair` 并不够：定义没有变化，而不改变任何内容的 repair 不会重新加载任何内容。反之若代理更新，请按 [`ocx status`](#ocx-status---json) 中的说明检查 CLI 安装与 `PATH`。
+在此变更之前安装的定义仍带有旧的带版本路径，无法自行迁移——一旦旧可执行文件被删除，就没有 opencodex 代码运行来修复它。升级后请运行一次 `ocx service repair`。之后 Linux 服务启动会跟随启动器；macOS 的 repair 会把新的包路径写入 launchd 定义。外部升级不会替换已在运行的代理：当已安装的 CLI 比运行中的代理更新时，运行 `ocx service restart` 让新构建提供服务。但在通过 Remote Link 连接、由任务计划程序运行的 Windows Child 上，`ocx service restart` 会被拒绝；此时请按 `ocx status` 给出的步骤操作。在 macOS 上，此处的 `repair` 并不够：定义没有变化，而不改变任何内容的 repair 不会重新加载任何内容。反之若代理更新，请按 [`ocx status`](#ocx-status---json) 中的说明检查 CLI 安装与 `PATH`。
 
 | 子命令 | 操作 |
 | --- | --- |
@@ -259,7 +261,11 @@ ocx service uninstall
 
 在 Windows 上，`ocx service status` 会单独报告 Task Scheduler 注册状态和已身份验证的 OpenCodex 代理可达性。它不会打印本地化的 `schtasks` 表格，因此在不同 Windows 代码页下摘要仍然可读。
 
-在 Windows 上，创建 Task Scheduler 条目需要提升权限。识别到本地化的访问被拒绝文本时，会沿用现有的指导路径。如果该文本不可读，则回退要求命令形态为 `/create /tn opencodex-proxy /xml <non-empty-path> /f`，状态为 1，并且令牌明确为非提升权限；这时仪表盘的 Startup Safety 操作可以自动请求 UAC。如果该回退无法判断令牌状态，它会保留原始调度器错误。外部任务和操作绝不会发出自动提升标记。请批准仪表盘的 UAC 提示，或在提升权限的 PowerShell 窗口中重新运行 `ocx service install`。
+在 Windows 上使用任务计划程序全新安装时，CLI 会先尝试以当前权限注册任务。如果访问被拒绝，可在以管理员身份打开的 PowerShell 中运行 `ocx service install --scheduler`，或运行 `ocx service install --scheduler --allow-uac`，允许 Windows 请求提升权限。省略该选项时，注册任务和安装失败后的清理均不会触发 UAC 提示。如果回滚时尝试删除任务，且能够验证删除结果，CLI 会报告任务是否仍已注册。每次安装失败后，请先运行 `ocx service status` 查看状态，再重试。该选项仅适用于显式执行的任务计划程序 `service install` 命令。提升权限仍需批准，安装也可能失败。
+
+如果 Windows 任务计划程序中没有 OpenCodex 的任务，OpenCodex 会在不加 `/f` 的情况下注册任务。`ocx service install` 识别到访问被拒绝时会报告错误，不会弹出 UAC 提示。在仪表盘中为任务计划程序选择**安装**会运行 `ocx service install --allow-uac`，允许 CLI 在 Windows 拒绝注册时请求提升权限。
+
+使用 `/f` 替换自己的现有任务时，如果确认进程未提升权限，OpenCodex 也可以将退出码 1 判定为访问被拒绝。仪表盘只会为**安装**单独尝试提升权限并重试。**修复**会自行处理所需的权限提升。
 
 如果启动时报告 `another process owns the runtime mutation lease`，或者 `ocx service status` 显示 `Runtime mutation lease busy`，说明即使代理没有在运行，这个租约也在阻止启动或服务变更。消息中包含锁路径、记录的 PID、该 PID 当前是否存活、能获取时的可执行文件名，以及租约已持有的时长。进程身份未经验证：PID 可能已被复用，因此存活状态和可执行文件名描述的是当前占用该 PID 的进程。请等待操作结束后重试；不要仅凭这个 PID 删除锁或终止进程。当租约时长超过 30 秒且记录的 PID 已不再存活时，之后的变更操作可以回收这个过期租约；`ocx service status` 只查看它，不会回收。
 

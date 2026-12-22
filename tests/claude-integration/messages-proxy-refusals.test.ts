@@ -8,14 +8,14 @@ const expected: Record<string, [number, string | null]> = {
   config: [400, null], "workflow-unbound": [429, null],
   "pool-refresh": [529, null],
   "native-pacing-send": [429, null], "native-pacing-preflight": [429, null],
-  "cooldown-unpinned": [429, null], "hard-lock": [429, null], recovery: [429, null],
+  "cooldown-unpinned": [429, null], "hard-lock": [429, null], "hard-lock-direct": [429, null], recovery: [529, null],
   "combo-count": [503, "combo_unavailable"],
   copilot: [403, null],
   "chat-roster": [403, "permission_denied"], provider: [403, null], "body-overflow": [502, null], "body-overflow-count": [502, null], "body-stall": [504, null],
   "scope-direct": [403, null], discovery: [401, null], muse: [401, null], "native-usage": [429, null],
   roster: [403, null], "roster-count": [200, null], "oauth-login": [401, null], pacing: [429, null], scope: [403, null], combo: [503, "combo_unavailable"], workflow: [429, null], cooldown: [429, null], input: [400, "context_length_exceeded"], outbound: [413, null], inbound: [413, null], send: [429, null], model: [400, null], storage: [529, null],
 };
-for (const kind of ["kiro-continuation", "config", "workflow-unbound", "pool-refresh", "native-pacing-send", "native-pacing-preflight", "cooldown-unpinned", "hard-lock", "recovery", "combo-count", "copilot", "chat-roster", "provider", "body-overflow", "body-overflow-count", "body-stall", "scope-direct", "discovery", "muse", "native-usage", "roster", "roster-count", "oauth-login", "pacing", "scope", "combo", "workflow", "cooldown", "input", "outbound", "inbound", "send", "model", "storage"]) test(`Messages fixed refusal ${kind}`, async () => {
+for (const kind of ["kiro-continuation", "config", "workflow-unbound", "pool-refresh", "native-pacing-send", "native-pacing-preflight", "cooldown-unpinned", "hard-lock", "hard-lock-direct", "recovery", "combo-count", "copilot", "chat-roster", "provider", "body-overflow", "body-overflow-count", "body-stall", "scope-direct", "discovery", "muse", "native-usage", "roster", "roster-count", "oauth-login", "pacing", "scope", "combo", "workflow", "cooldown", "input", "outbound", "inbound", "send", "model", "storage"]) test(`Messages fixed refusal ${kind}`, async () => {
   const home = mkdtempSync(join(tmpdir(), "ocx-local-refusal-")); mkdirSync(join(home, "ocx")); mkdirSync(join(home, "codex"));
   try {
     const red = kind === "config" || kind === "native-pacing-preflight" ? join(home, "red") : undefined;
@@ -55,6 +55,14 @@ for (const kind of ["kiro-continuation", "config", "workflow-unbound", "pool-ref
     else { expect(result.text).not.toContain(result.absent); expect(result.status).toBeGreaterThanOrEqual(400); }
     if (kind === "copilot") { expect(result.copilotCalls).toEqual(["/models", "/models/session"]); expect(result.text).not.toContain("zq7Vb2LmN4pX9tR1sK8wD3fH6jY0cA5e"); }
     if (kind === "roster") { expect(result.status).toBe(403); expect(result.code).toBeNull(); }
+    if (kind.startsWith("hard-lock")) {
+      const payload = JSON.parse(result.text);
+      expect(payload.type).toBe("error");
+      expect(payload.error.type).toBe("rate_limit_error");
+      expect(payload.error.message).toContain("OpenCodex paused the ChatGPT main account");
+      expect(payload.error.message).toBe(result.localMessage);
+      expect(Number(result.retryAfter)).toBeGreaterThan(0);
+    }
   } finally { rmSync(home, { recursive: true, force: true }); }
 }, 30000);
 

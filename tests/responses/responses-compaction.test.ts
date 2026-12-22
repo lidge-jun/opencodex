@@ -16,7 +16,15 @@ import {
 import type { AdapterEvent, OcxMessage } from "../../src/types";
 import { COMPACTION_IMAGE_NOTE, omitEarlierCompactionImages } from "../../src/responses/compaction-images";
 import { withTestTranslatorBudget } from "../helpers/translator-budget";
-import { bufferCompactResponse, COMPACT_RESPONSE_MAX_BYTES } from "../../src/server/responses/compact";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { saveConfig } from "../../src/config";
+import { bufferCompactResponse, COMPACT_RESPONSE_MAX_BYTES, handleResponsesCompact } from "../../src/server/responses/compact";
+import { bufferCompactResponseWithBytes } from "../../src/server/responses/compact-response-body";
+import type { RequestLogContext } from "../../src/server/request-log";
+import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { carryReplayRefusal, hasUpstreamReplayRefusal, isAutomaticReplayBlocked, observedReplayRefusalCode } from "../../src/lib/upstream-retry";
 
 const createResponsesPassthroughAdapter = (...args: Parameters<typeof createResponsesPassthroughAdapterProduction>) =>
   withTestTranslatorBudget(createResponsesPassthroughAdapterProduction(...args));
@@ -99,6 +107,37 @@ function compactBodySource(onCancel?: () => void) {
 }
 
 describe("native compact response body deadline", () => {
+  test("a known no-retry directive survives a compact body stall", () => withCompactBodyClock(async () => {
+    const source = compactBodySource();
+    const pending = bufferCompactResponse(new Response(source.body, {
+      status: 503, headers: { "x-should-retry": "false", "retry-after": "2" },
+    }), new AbortController().signal, 2);
+    try {
+      await source.waitingForRead();
+      jest.advanceTimersByTime(2_000);
+      const response = await pending;
+      expect(response.status).toBe(504);
+      expect(response.headers.get("x-should-retry")).toBe("false");
+      expect(response.headers.get("retry-after")).toBeNull();
+      expect(isAutomaticReplayBlocked(response)).toBe(true);
+      expect(source.cancellationReasons).toHaveLength(1);
+    } finally { source.close(); await pending; }
+  }));
+
+  test("an observed wire refusal survives a compact body read failure", async () => {
+    const code = "upstream_response_refused";
+    const observed = Response.json({ error: { code } }, { status: 503 });
+    expect(await hasUpstreamReplayRefusal(observed)).toBe(true);
+    const upstream = carryReplayRefusal(observed, new Response(new ReadableStream({
+      start(controller) { controller.error(new Error("fixture body broke")); },
+    }), { status: 503 }));
+    const response = await bufferCompactResponse(upstream, new AbortController().signal, 2);
+    expect(response.status).toBe(502);
+    expect(isAutomaticReplayBlocked(response)).toBe(true);
+    expect(observedReplayRefusalCode(response)).toBe(code);
+    void observed.body?.cancel();
+  });
+
   test("headers followed by silence expire at the default 300 seconds without waiting for cancel", () => withCompactBodyClock(async () => {
     const source = compactBodySource();
     const pending = bufferCompactResponse(new Response(source.body), new AbortController().signal);
@@ -215,6 +254,124 @@ describe("native compact response body deadline", () => {
       expect(source.cancellationReasons).toHaveLength(1);
     } finally { source.close(); await pending; }
   }));
+
+  test("bufferCompactResponseWithBytes returns exact bytes for empty, BOM, and multibyte bodies while keeping response readable", async () => {
+    const cases: Array<{ label: string; bytes: Uint8Array; expectedText: string }> = [
+      { label: "empty", bytes: new Uint8Array(0), expectedText: "" },
+      {
+        label: "UTF-8 BOM",
+        bytes: Uint8Array.from([0xef, 0xbb, 0xbf, ...new TextEncoder().encode('{"id":"resp_bom","ok":true}')]),
+        expectedText: '{"id":"resp_bom","ok":true}',
+      },
+      {
+        label: "multibyte UTF-8",
+        bytes: new TextEncoder().encode('{"id":"resp_utf8","text":"한글😀é"}'),
+        expectedText: '{"id":"resp_utf8","text":"한글😀é"}',
+      },
+    ];
+    for (const { bytes, expectedText } of cases) {
+      const result = await bufferCompactResponseWithBytes(
+        new Response(bytes, { status: 200, headers: { "content-type": "application/json" } }),
+        new AbortController().signal,
+      );
+      expect(result.bytes).toBeInstanceOf(Uint8Array);
+      expect(result.bytes).toEqual(bytes);
+      // Decoding the returned bytes for inspection must match Response.text() and leave response unread.
+      expect(new TextDecoder().decode(result.bytes)).toBe(expectedText);
+      expect(result.response.bodyUsed).toBe(false);
+      expect(await result.response.text()).toBe(expectedText);
+    }
+  });
+
+  test("bufferCompactResponseWithBytes omits bytes on null-body, cancelled, oversized, stalled, and failed reads", () => withCompactBodyClock(async () => {
+    const nullBody = await bufferCompactResponseWithBytes(new Response(null, { status: 204 }), new AbortController().signal);
+    expect(nullBody.response.status).toBe(204);
+    expect(nullBody.bytes).toBeUndefined();
+
+    const aborted = new AbortController();
+    aborted.abort(new Error("stop"));
+    const cancelled = await bufferCompactResponseWithBytes(new Response('{"ok":true}'), aborted.signal);
+    expect(cancelled.response.status).toBe(499);
+    expect(cancelled.bytes).toBeUndefined();
+
+    const oversized = await bufferCompactResponseWithBytes(
+      new Response(new Uint8Array(16), { headers: { "content-length": String(COMPACT_RESPONSE_MAX_BYTES + 1) } }),
+      new AbortController().signal,
+    );
+    expect(oversized.response.status).toBe(502);
+    expect(oversized.bytes).toBeUndefined();
+
+    const source = compactBodySource();
+    const stalledPending = bufferCompactResponseWithBytes(new Response(source.body), new AbortController().signal, 2);
+    try {
+      await source.waitingForRead();
+      jest.advanceTimersByTime(2_000);
+      const stalled = await stalledPending;
+      expect(stalled.response.status).toBe(504);
+      expect(stalled.bytes).toBeUndefined();
+    } finally { source.close(); await stalledPending; }
+
+    const failingStream = new ReadableStream<Uint8Array>({
+      pull() { return Promise.reject(new Error("boom")); },
+    });
+    const failed = await bufferCompactResponseWithBytes(new Response(failingStream), new AbortController().signal);
+    expect(failed.response.status).toBe(502);
+    expect(failed.bytes).toBeUndefined();
+  }));
+
+  test("handleResponsesCompact inspects buffered response bytes without calling Response.prototype.clone()", async () => {
+    const previousHome = process.env.OPENCODEX_HOME;
+    const home = mkdtempSync(join(tmpdir(), "ocx-compact-no-clone-"));
+    process.env.OPENCODEX_HOME = home;
+    const releaseOwner = acquireOwnedSpendHome();
+    const compactPayload = {
+      id: "resp_compact_no_clone",
+      object: "response.compaction",
+      output: [{ type: "compaction", encrypted_content: "enc_payload_123" }],
+      usage: { input_tokens: 42, output_tokens: 17, total_tokens: 59 },
+    };
+    const config = {
+      port: 0,
+      defaultProvider: "openai-apikey",
+      providers: {
+        "openai-apikey": {
+          adapter: "openai-responses",
+          baseUrl: "https://api.openai.com/v1",
+          authMode: "key",
+          apiKey: "fixture-key-compact-no-clone",
+        },
+      },
+    } as unknown as OcxConfig;
+    saveConfig(config);
+    const realFetch = globalThis.fetch;
+    const origClone = Response.prototype.clone;
+    const clonedResponses: Response[] = [];
+    globalThis.fetch = (async () => Response.json(compactPayload)) as typeof fetch;
+    Response.prototype.clone = function (this: Response) {
+      clonedResponses.push(this);
+      return origClone.call(this);
+    };
+    try {
+      const logCtx: RequestLogContext = { model: "", provider: "" };
+      const req = new Request("http://localhost/v1/responses/compact", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model: "openai-apikey/gpt-5.4", input: [{ role: "user", content: "hi" }] }),
+      });
+      const response = await handleResponsesCompact(req, config, logCtx);
+      expect(response.status).toBe(200);
+      expect(clonedResponses).toEqual([]);
+      expect(logCtx.usage).toEqual({ inputTokens: 42, outputTokens: 17, totalTokens: 59 });
+      expect(await response.json()).toEqual(compactPayload);
+    } finally {
+      globalThis.fetch = realFetch;
+      Response.prototype.clone = origClone;
+      releaseOwner();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      rmSync(home, { recursive: true, force: true });
+    }
+  });
 
   test("declared and observed oversize bodies retain the 32 MiB limit without waiting for cancel", () => withCompactBodyClock(async () => {
     for (const declared of [true, false]) {

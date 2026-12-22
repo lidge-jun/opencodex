@@ -2,7 +2,8 @@ import { expect, spyOn, test } from "bun:test";
 import { brotliCompressSync, deflateSync, gzipSync } from "node:zlib";
 import {
   BOOTSTRAP_MAX_DECODED_BYTES, injectPickerModels, isPickerBootstrapRequest,
-  narrowBootstrapAcceptEncoding, rewriteBootstrapBody, rewrittenHeaders,
+  isPickerModelSelectorRequest, narrowBootstrapAcceptEncoding, pickerCatalogRequestKind,
+  PICKER_SURFACE_IDS, rewriteBootstrapBody, rewrittenHeaders,
 } from "../../src/claude/intercept/picker-bootstrap";
 
 const models = [{ id: "ocx-model", name: "Routed", contextWindow: 128_000 }];
@@ -208,5 +209,46 @@ test("UTF-8 and JSON escapes count toward retained field limits", () => {
     const body = { model_selector_config: [{ id: "code", models: [{ id: "claude-native", metadata: value }] }] };
     expect(injectPickerModels(body, models)).toBe(0);
     expect(body.model_selector_config[0]!.models).toHaveLength(1);
+  }
+});
+
+test("Recent Claude Desktop code_projects_coordinator and code_projects_threads surfaces receive routes while ccr and cowork stay untouched", () => {
+  expect([...PICKER_SURFACE_IDS]).toEqual(["ccd", "code", "code_projects_coordinator", "code_projects_threads"]);
+  const native = { id: "claude-native", name: "Native", section: "main" };
+  const body = {
+    model_selector_config: [
+      { id: "ccd", revision: 12, models: [{ ...native }] },
+      { id: "code", revision: 12, models: [{ ...native }] },
+      { id: "code_projects_coordinator", revision: 12, models: [{ ...native }] },
+      { id: "code_projects_threads", revision: 12, models: [{ ...native }] },
+      { id: "ccr", revision: 12, models: [{ ...native }] },
+      { id: "cowork", revision: 12, models: [{ ...native }] },
+    ],
+  };
+  expect(injectPickerModels(body, models)).toBe(4);
+  const byId = new Map(body.model_selector_config.map(s => [s.id, s.models.map(m => m.id)]));
+  expect(byId.get("ccd")).toEqual(["claude-native", "ocx-model"]);
+  expect(byId.get("code")).toEqual(["claude-native", "ocx-model"]);
+  expect(byId.get("code_projects_coordinator")).toEqual(["claude-native", "ocx-model"]);
+  expect(byId.get("code_projects_threads")).toEqual(["claude-native", "ocx-model"]);
+  expect(byId.get("ccr")).toEqual(["claude-native"]);
+  expect(byId.get("cowork")).toEqual(["claude-native"]);
+});
+
+test("model_selector matcher accepts only GET local Desktop surfaces and classifies catalog kinds", () => {
+  for (const prefix of ["api", "edge-api"]) {
+    for (const surface of PICKER_SURFACE_IDS) {
+      const path = `/${prefix}/organizations/org-123/model_selector/${surface}`;
+      expect(isPickerModelSelectorRequest("GET", path)).toBe(true);
+      expect(isPickerModelSelectorRequest("GET", `${path}/`)).toBe(true);
+      expect(pickerCatalogRequestKind("GET", path)).toBe("model_selector");
+      expect(isPickerModelSelectorRequest("POST", path)).toBe(false);
+    }
+    for (const excluded of ["ccr", "cowork", "chat", "cc", "unknown"]) {
+      expect(isPickerModelSelectorRequest("GET", `/${prefix}/organizations/org-123/model_selector/${excluded}`)).toBe(false);
+      expect(pickerCatalogRequestKind("GET", `/${prefix}/organizations/org-123/model_selector/${excluded}`)).toBeNull();
+    }
+    expect(isPickerModelSelectorRequest("GET", `/${prefix}/organizations//model_selector/ccd`)).toBe(false);
+    expect(pickerCatalogRequestKind("GET", `/${prefix}/bootstrap`)).toBe("bootstrap");
   }
 });

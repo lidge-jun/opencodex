@@ -122,6 +122,31 @@ function selectBreakdown(list: unknown): Record<string, unknown> | null {
   return null;
 }
 
+/**
+ * Bonus pools granted on top of the plan (#9307), e.g. `FIRST_UPGRADE_TRIAL` credits.
+ *
+ * Only an ACTIVE pool that has not expired counts: a redeemed-but-expired grant can no longer
+ * be spent, and counting it would keep a spent account in rotation.
+ */
+function activeBonusCredits(list: unknown, now: number): { used: number; limit: number; expiresAt?: number } | null {
+  if (!Array.isArray(list)) return null;
+  let used = 0;
+  let limit = 0;
+  let expiresAt: number | undefined;
+  for (const row of list.map(asRecord)) {
+    if (!row || String(row.status ?? "").trim().toUpperCase() !== "ACTIVE") continue;
+    const expiry = normalizeResetAt(row.expiresAt);
+    if (expiry !== undefined && expiry <= now) continue;
+    const rowUsed = preciseNumber(row, "currentUsageWithPrecision", "currentUsage");
+    const rowLimit = preciseNumber(row, "usageLimitWithPrecision", "usageLimit");
+    if (rowUsed === undefined || rowUsed < 0 || rowLimit === undefined || rowLimit <= 0) continue;
+    used += Math.min(rowUsed, rowLimit);
+    limit += rowLimit;
+    if (expiry !== undefined) expiresAt = Math.min(expiresAt ?? expiry, expiry);
+  }
+  return limit > 0 ? { used, limit, ...(expiresAt !== undefined ? { expiresAt } : {}) } : null;
+}
+
 function parseKiroUsage(body: unknown): KiroUsageSnapshot | null {
   const payload = asRecord(body);
   if (!payload) return null;
@@ -133,22 +158,44 @@ function parseKiroUsage(body: unknown): KiroUsageSnapshot | null {
   if (used === undefined || !Number.isFinite(used) || used < 0
     || limit === undefined || !Number.isFinite(limit) || limit <= 0) return null;
 
-  const percent = normalizePercent((used / limit) * 100);
-  if (percent === undefined) return null;
-
-  const nextResetAt = normalizeResetAt(payload.nextDateReset);
+  const now = Date.now();
+  const bonus = activeBonusCredits(breakdown.bonuses, now);
   const customWindows: ProviderQuotaWindow[] = [];
 
-  // A trial allowance is a separate pool: folding it into the plan window would understate
-  // what the account can actually spend.
+  // A trial allowance is a separate pool the account can draw on while it is active.
   const trial = asRecord(breakdown.freeTrialInfo);
+  let activeTrial: { used: number; limit: number } | null = null;
   if (trial) {
     const trialUsed = preciseNumber(trial, "currentUsageWithPrecision", "currentUsage");
     const trialLimit = preciseNumber(trial, "usageLimitWithPrecision", "usageLimit");
-    if (trialUsed !== undefined && trialLimit !== undefined && trialLimit > 0) {
+    if (trialUsed !== undefined && trialUsed >= 0 && trialLimit !== undefined && trialLimit > 0) {
       const trialPercent = normalizePercent((trialUsed / trialLimit) * 100);
-      if (trialPercent !== undefined) customWindows.push({ label: "Free trial", percent: trialPercent });
+      // Like the bonus window below: a spent trial at 100% would park a plan that still has credits.
+      if (trialPercent !== undefined && trialPercent < 100) customWindows.push({ label: "Free trial", percent: trialPercent });
+      const status = String(trial.freeTrialStatus ?? "ACTIVE").trim().toUpperCase();
+      const expiry = normalizeResetAt(trial.freeTrialExpiry);
+      if (status === "ACTIVE" && (expiry === undefined || expiry > now))
+        activeTrial = { used: Math.min(trialUsed, trialLimit), limit: trialLimit };
     }
+  }
+
+  // Routing reads one percentage, so it must describe everything the account can still spend:
+  // a spent plan with bonus or trial credits left is not 100% used.
+  const extras = [bonus, activeTrial].filter((pool): pool is { used: number; limit: number } => pool !== null);
+  const spendable = limit + extras.reduce((sum, pool) => sum + pool.limit, 0);
+  const spent = Math.min(used, limit) + extras.reduce((sum, pool) => sum + pool.used, 0);
+  const pooled = extras.length ? (spent / spendable) * 100 : (used / limit) * 100;
+  const percent = normalizePercent(extras.length && spent < spendable ? Math.min(pooled, 99.99) : pooled);
+  if (percent === undefined) return null;
+
+  const nextResetAt = normalizeResetAt(payload.nextDateReset);
+  // Shown only while it can still be spent. A bonus is additive to the plan, but every custom
+  // window is an independent limit to quota routing, so a spent bonus at 100% would park an
+  // account whose plan still has credits.
+  if (bonus && bonus.used < bonus.limit) {
+    const bonusPercent = normalizePercent(Math.min((bonus.used / bonus.limit) * 100, 99.99));
+    if (bonusPercent !== undefined) customWindows.push({ label: "Bonus credits", percent: bonusPercent,
+      ...(bonus.expiresAt !== undefined ? { resetAt: bonus.expiresAt } : {}) });
   }
 
   const quota: ProviderQuota = {
@@ -157,7 +204,7 @@ function parseKiroUsage(body: unknown): KiroUsageSnapshot | null {
     kiroCreditsLimit: limit,
     ...(nextResetAt !== undefined ? { monthlyResetAt: nextResetAt } : {}),
     ...(customWindows.length > 0 ? { customWindows } : {}),
-    updatedAt: Date.now(),
+    updatedAt: now,
   };
 
   // Enterprise accounts with overage enabled keep serving past the included limit, so
@@ -167,7 +214,9 @@ function parseKiroUsage(body: unknown): KiroUsageSnapshot | null {
 
   return {
     quota,
-    exhausted: used >= limit && overageStatus === "DISABLED",
+    // Spent means every pool the account may draw from is spent: plan, active bonuses and an
+    // active free trial. Overage keeps the account serving past all of them.
+    exhausted: used >= limit && extras.every(pool => pool.used >= pool.limit) && overageStatus === "DISABLED",
     ...(nextResetAt !== undefined ? { nextResetAt } : {}),
   };
 }

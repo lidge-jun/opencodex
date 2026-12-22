@@ -1,0 +1,246 @@
+import { afterEach, expect, spyOn, test } from "bun:test";
+import { mkdtempSync, rmSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { createAdvisorRuntimePlan } from "../../src/advisor/runtime";
+import { createAdvisorActivityStore } from "../../src/advisor/activity";
+import { createAdvisorPreflightLedger } from "../../src/advisor/state";
+import { createAdvisorTaskBudget } from "../../src/advisor/budget";
+import {
+  advisorModelMatchesWorker,
+  resolveAdvisorSettings,
+  resolveEffectiveAdvisorModel,
+} from "../../src/advisor/settings";
+import { parseAdvisorSettingsPatch } from "../../src/server/management/advisor-routes";
+import { handleAdvisorCommand } from "../../src/cli/advisor";
+import { parseRequest } from "../../src/responses/parser";
+import { previewRouteModel } from "../../src/router";
+import type { OcxConfig } from "../../src/types";
+
+const originalFetch = globalThis.fetch;
+afterEach(() => {
+  globalThis.fetch = originalFetch;
+});
+
+const opus = { providerName: "anthropic", modelId: "claude-opus-5-5" };
+
+function config(advisor: Record<string, unknown>): OcxConfig {
+  return {
+    port: 10100,
+    providers: {},
+    advisor: { enabled: true, effort: "xhigh", policy: "manual", contextSharingConsent: "v1", ...advisor },
+  } as OcxConfig;
+}
+
+function plan(cfg: OcxConfig, activities = createAdvisorActivityStore(), worker = opus) {
+  return createAdvisorRuntimePlan({
+    config: cfg,
+    workerIdentity: `${worker.modelId} (provider ${worker.providerName})`,
+    workerModelId: worker.modelId,
+    workerProviderName: worker.providerName,
+    ledger: createAdvisorPreflightLedger(),
+    activities,
+    baseUrlOverride: "http://advisor.test",
+  });
+}
+
+function parsed() {
+  const request = parseRequest({ model: "claude-opus-5-5", stream: false, input: [{ role: "user", content: "Review this change" }] });
+  request._codexOwnThreadId = "same-model-thread";
+  return request;
+}
+
+function loopback() {
+  const models: unknown[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    models.push((JSON.parse(String(init?.body)) as Record<string, unknown>).model);
+    return Response.json({ choices: [{ message: { content: "independent advice" } }] });
+  }) as typeof fetch;
+  return models;
+}
+
+test("bare and provider-qualified references are compared with the worker route", () => {
+  expect(advisorModelMatchesWorker("anthropic/claude-opus-5-5", opus)).toBe(true);
+  expect(advisorModelMatchesWorker("  Anthropic/Claude-Opus-5-5 ", opus)).toBe(true);
+  expect(advisorModelMatchesWorker("claude-opus-5-5", opus)).toBe(true);
+  expect(advisorModelMatchesWorker("openrouter/claude-opus-5-5", opus)).toBe(false);
+  expect(advisorModelMatchesWorker("anthropic/claude-sonnet-5-5", opus)).toBe(false);
+  expect(advisorModelMatchesWorker("gpt-6-astra", opus)).toBe(false);
+  // An upstream id that itself contains a slash matches as a whole string.
+  expect(advisorModelMatchesWorker("anthropic/claude-opus-5-5", { providerName: "openrouter", modelId: "anthropic/claude-opus-5-5" })).toBe(true);
+  // Without a provider name only the bare model id can match.
+  expect(advisorModelMatchesWorker("anthropic/claude-opus-5-5", { modelId: "claude-opus-5-5" })).toBe(false);
+  expect(advisorModelMatchesWorker("", opus)).toBe(false);
+});
+
+test("the fallback model is used only when the primary names the worker and differs from it", () => {
+  const settings = (advisor: Record<string, unknown>) => resolveAdvisorSettings(config(advisor));
+  expect(resolveAdvisorSettings({}).fallbackModel).toBe("");
+  expect(settings({ model: "gpt-6-astra", fallbackModel: "x/y" }).fallbackModel).toBe("x/y");
+  expect(resolveEffectiveAdvisorModel(settings({ model: "gpt-6-astra", fallbackModel: "x/y" }), opus)).toBe("gpt-6-astra");
+  expect(resolveEffectiveAdvisorModel(settings({ model: "anthropic/claude-opus-5-5", fallbackModel: " gpt-6-astra " }), opus)).toBe("gpt-6-astra");
+  expect(resolveEffectiveAdvisorModel(settings({ model: "anthropic/claude-opus-5-5" }), opus)).toBeNull();
+  expect(resolveEffectiveAdvisorModel(settings({ model: "anthropic/claude-opus-5-5", fallbackModel: "claude-opus-5-5" }), opus)).toBeNull();
+  expect(resolveEffectiveAdvisorModel(settings({ model: "anthropic/claude-opus-5-5", fallbackModel: 7 }), opus)).toBeNull();
+});
+
+test("a same-model Advisor without a usable fallback stays off the request", () => {
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  try {
+    expect(plan(config({ model: "anthropic/claude-opus-5-5" }))).toBeNull();
+    expect(plan(config({ model: "claude-opus-5-5", fallbackModel: "anthropic/claude-opus-5-5" }))).toBeNull();
+    expect(warn.mock.calls.map(call => String(call[0]))).toEqual([
+      "[advisor] skipped same-model worker=claude-opus-5-5",
+      "[advisor] skipped same-model worker=claude-opus-5-5",
+    ]);
+  } finally {
+    warn.mockRestore();
+  }
+});
+
+test("a same-model Advisor consults the fallback model and records it", async () => {
+  const models = loopback();
+  const activities = createAdvisorActivityStore();
+  const runtime = plan(config({ model: "anthropic/claude-opus-5-5", fallbackModel: "gpt-6-astra" }), activities);
+  expect(runtime).not.toBeNull();
+  const outcome = await runtime!.consult(parsed(), "manual", "Is this design sound?");
+  expect(outcome.ok).toBe(true);
+  expect(models).toEqual(["gpt-6-astra"]);
+  expect(activities.snapshot().map(entry => entry.advisorModel)).toEqual(["gpt-6-astra"]);
+});
+
+function routedConfig(advisor: Record<string, unknown>): OcxConfig {
+  return {
+    ...config(advisor),
+    defaultProvider: "custom",
+    providers: {
+      custom: { adapter: "openai-chat", baseUrl: "https://custom.invalid", apiKey: "fixture", models: ["foo", "bar", "baz"] },
+      other: { adapter: "openai-chat", baseUrl: "https://other.invalid", apiKey: "fixture", models: ["foo"] },
+    },
+  };
+}
+
+test.each(["combo", "policy", "other-provider"])("a %s selector equal to the worker id still consults its routed destination", async kind => {
+  const cfg = routedConfig({ model: "foo" });
+  if (kind === "combo") cfg.combos = { expert: { alias: "foo", targets: [{ provider: "custom", model: "bar" }] } };
+  if (kind === "policy") cfg.routingProfiles = { expert: { alias: "foo", candidates: [{ provider: "custom", model: "bar" }] } };
+  if (kind === "other-provider") cfg.providers = { other: cfg.providers.other!, custom: cfg.providers.custom! };
+  const destination = previewRouteModel(cfg, "foo");
+  if (kind === "other-provider") expect(destination.providerName).toBe("other");
+  else expect(destination.routeKind).toBe(kind);
+  const models = loopback();
+  for (const advisor of [{ model: "foo" }, { model: "custom/foo", fallbackModel: "foo" }]) {
+    cfg.advisor = { ...cfg.advisor, ...advisor };
+    const runtime = plan(cfg, undefined, { providerName: "custom", modelId: "foo" });
+    expect(runtime).not.toBeNull();
+    expect((await runtime!.consult(parsed(), "manual", "Check the design")).ok).toBe(true);
+  }
+  expect(models).toEqual(["foo", "foo"]);
+});
+
+test("resolved aliases to the worker select the fallback or skip when the fallback is also the worker", async () => {
+  const cfg = routedConfig({ model: "expert", fallbackModel: "custom/bar" });
+  cfg.providers.custom!.modelAliases = { foo: "expert" };
+  expect(previewRouteModel(cfg, "expert")).toMatchObject({ providerName: "custom", modelId: "foo" });
+  const worker = { providerName: "custom", modelId: "foo" };
+  const models = loopback();
+  expect((await plan(cfg, undefined, worker)!.consult(parsed(), "manual", "Check this")).ok).toBe(true);
+  expect(models).toEqual(["custom/bar"]);
+  cfg.advisor = { ...cfg.advisor, model: "custom/foo", fallbackModel: "expert" };
+  expect(plan(cfg, undefined, worker)).toBeNull();
+});
+
+test("a fallback failure pauses that model without suppressing the primary on another worker", async () => {
+  const cfg = routedConfig({ model: "custom/foo", fallbackModel: "custom/bar", policy: "preflight" });
+  const models: string[] = [];
+  globalThis.fetch = (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    const model = (JSON.parse(String(init?.body)) as { model: string }).model;
+    models.push(model);
+    return model === "custom/bar"
+      ? new Response(null, { status: 429 })
+      : Response.json({ choices: [{ message: { content: "independent advice" } }] });
+  }) as typeof fetch;
+  const make = (modelId: string) => plan(cfg, undefined, { providerName: "custom", modelId })!;
+  const fallback = make("foo");
+  expect((await fallback.consult(parsed(), "manual", "Check this")).blocked).toBe("cooldown");
+  expect(fallback.coolingDown(parsed())).toBe(true);
+  expect((await make("foo").consult(parsed(), "manual", "Retry this")).blocked).toBe("cooldown");
+  const primary = make("baz");
+  expect(primary.coolingDown(parsed())).toBe(false);
+  const oriented = parseRequest({ model: "custom/baz", input: [
+    { role: "user", content: "Review this change" },
+    { type: "function_call", call_id: "read", name: "shell", arguments: "{}" },
+    { type: "function_call_output", call_id: "read", output: "read complete" },
+  ] });
+  oriented._codexOwnThreadId = "same-model-thread";
+  expect(await primary.preflightInject(oriented)).toBe(true);
+  expect((await make("baz").consult(parsed(), "manual", "Check this")).ok).toBe(true);
+  expect(models).toEqual(["custom/bar", "custom/foo", "custom/foo"]);
+});
+
+test("a live model change that makes the Advisor the worker refuses without sending", async () => {
+  const models = loopback();
+  const cfg = config({ model: "gpt-6-astra" });
+  const runtime = plan(cfg)!;
+  expect(runtime).not.toBeNull();
+  cfg.advisor = { ...cfg.advisor!, model: "anthropic/claude-opus-5-5" };
+  const outcome = await runtime.consult(parsed(), "manual", "Check this");
+  expect(outcome.blocked).toBe("settings");
+  expect(outcome.content).toContain("advisor model is the worker model");
+  expect(models).toEqual([]);
+  // Adding a different fallback restores consultation on the same plan.
+  cfg.advisor = { ...cfg.advisor!, fallbackModel: "gpt-6-astra" };
+  expect((await runtime.consult(parsed(), "manual", "Check this")).ok).toBe(true);
+  expect(models).toEqual(["gpt-6-astra"]);
+});
+
+test("management and CLI accept and clear fallbackModel", async () => {
+  expect(parseAdvisorSettingsPatch({ fallbackModel: " gpt-6-astra " })).toEqual({ ok: true, patch: { fallbackModel: "gpt-6-astra" } });
+  expect(parseAdvisorSettingsPatch({ fallbackModel: "" })).toEqual({ ok: true, patch: { fallbackModel: "" } });
+  for (const value of [null, 3, "x".repeat(201)]) {
+    expect(parseAdvisorSettingsPatch({ fallbackModel: value })).toMatchObject({ ok: false, code: "invalid_fallback_model" });
+  }
+  const bodies: unknown[] = [];
+  const deps = { baseUrl: "http://proxy.test", fetchImpl: (async (_input: RequestInfo | URL, init?: RequestInit) => {
+    bodies.push(JSON.parse(String(init?.body)));
+    return Response.json({ settings: {} });
+  }) as typeof fetch };
+  expect(await handleAdvisorCommand(["set", "--fallback-model", "gpt-6-astra", "--json"], deps)).toBe(0);
+  expect(await handleAdvisorCommand(["set", "--fallback-model", "", "--json"], deps)).toBe(0);
+  expect(bodies).toEqual([{ fallbackModel: "gpt-6-astra" }, { fallbackModel: "" }]);
+});
+
+test("a fallback consultation that spends the last task allowance withdraws the Advisor for that task", async () => {
+  const dir = mkdtempSync(join(tmpdir(), "ocx-advisor-fallback-budget-"));
+  try {
+    const budget = createAdvisorTaskBudget(join(dir, "advisor-budget.sqlite"));
+    const models = loopback();
+    const activities = createAdvisorActivityStore();
+    const cfg = config({ model: "anthropic/claude-opus-5-5", fallbackModel: "gpt-6-astra", policy: "adaptive", maxConsultationsPerTask: 1 });
+    const make = () => createAdvisorRuntimePlan({
+      config: cfg, workerIdentity: "claude-opus-5-5 (provider anthropic)", workerModelId: opus.modelId,
+      workerProviderName: opus.providerName, ledger: createAdvisorPreflightLedger(), activities, budget,
+      baseUrlOverride: "http://advisor.test",
+    })!;
+    const first = make();
+    expect(first.coolingDown(parsed())).toBe(false);
+    expect((await first.consult(parsed(), "manual", "Is this design sound?")).ok).toBe(true);
+    // The fallback took the only allowance, so the same plan and a later worker request withdraw the tool.
+    expect(first.coolingDown(parsed())).toBe(true);
+    const later = make();
+    expect(later.coolingDown(parsed())).toBe(true);
+    const refused = await later.consult(parsed(), "manual", "Anything else?");
+    expect(refused.blocked).toBe("budget");
+    expect(models).toEqual(["gpt-6-astra"]);
+    // Newest first: the refusal and the consultation both name the effective fallback model.
+    expect(activities.snapshot().map(entry => [entry.advisorModel, entry.status])).toEqual([
+      ["gpt-6-astra", "blocked"],
+      ["gpt-6-astra", "ok"],
+    ]);
+    // Switching the live policy to manual makes the same plan offer the Advisor again.
+    cfg.advisor = { ...cfg.advisor!, policy: "manual" };
+    expect(later.coolingDown(parsed())).toBe(false);
+  } finally {
+    rmSync(dir, { recursive: true, force: true });
+  }
+});

@@ -52,7 +52,17 @@ function validJournal(value: unknown): value is Record<string, unknown> {
       && isAbsolute(journal.opencodexHome) && !journal.opencodexHome.includes("\0")));
 }
 
-/** Bounded, regular-file-only observation. Failure never supplies cleanup authority. */
+/**
+ * Bounded, regular-file-only observation. Failure never supplies cleanup authority.
+ *
+ * One exception reads as missing: a single-link regular file that is empty or entirely NUL bytes.
+ * An unclean Windows shutdown leaves the journal at full length with every byte NUL (the size
+ * reached the disk, the data did not; #9425). Journals are only published by an atomic rename,
+ * so such a file is never a write in progress, and it names no owner and holds no snapshot. It
+ * used to read as unknown and refuse every Codex write until someone moved it by hand. Read as
+ * missing, the next writer replaces it with the same atomic rename; nothing is moved meanwhile,
+ * so no reader ever sees the path empty.
+ */
 export function readCodexHomeJournal(journalPath: string): CodexHomeJournalInspection {
   let fd: number | undefined;
   try {
@@ -71,7 +81,11 @@ export function readCodexHomeJournal(journalPath: string): CodexHomeJournalInspe
     const after = lstatSync(journalPath, { bigint: true });
     if (BigInt(length) !== opened.size || !after.isFile() || !sameFileIdentity(after, opened)
       || after.size !== opened.size || after.mtimeNs !== opened.mtimeNs || after.ctimeNs !== opened.ctimeNs) return { kind: "unknown" };
-    const journal: unknown = JSON.parse(bytes.subarray(0, length).toString("utf8"));
+    const content = bytes.subarray(0, length);
+    if (content.every(byte => byte === 0)) {
+      return before.nlink === 1n && opened.nlink === 1n && after.nlink === 1n ? { kind: "missing" } : { kind: "unknown" };
+    }
+    const journal: unknown = JSON.parse(content.toString("utf8"));
     return validJournal(journal) ? { kind: "read", journal } : { kind: "unknown" };
   } catch (error) {
     return fd === undefined && absent(error) && provenAbsent(journalPath) ? { kind: "missing" } : { kind: "unknown" };

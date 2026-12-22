@@ -31,13 +31,15 @@ StepCode:
 - **Tools stay with the client:** the request's tool catalog is declared to StepCode as SDK tools,
   and a call comes back over stdio as a reverse request the adapter captures. Approval and execution
   stay in your client; OpenCodex stages no MCP server and holds no tool results itself.
-- **One process per conversation:** StepCode carries conversation context only inside its own
-  process — its input channel reduces every message to text and images — so a conversation maps onto
-  one long-lived process that OpenCodex keys to your authenticated caller identity, provider and
-  thread. Keyless callers receive a separate process per request and cannot continue tool calls
-  across requests. Keep the tool catalog unchanged when returning a held result. A process that dies is reported,
-  not silently restarted, because tool results already delivered cannot be replayed through this
-  route.
+- **One process per conversation.** StepCode keeps the conversation in its running process. To
+  return a tool result, use the same authenticated caller, provider and tool catalog. Send the
+  same nonblank `thread-id` on every turn, or the same `session_id` if you omit `thread-id`.
+  If OpenCodex derives your Responses session ID from a body `prompt_cache_key`, keep that key
+  stable. If OpenCodex cannot identify the caller or conversation, the process is private to the
+  request. This includes Responses requests that identify the conversation only by
+  `x-session-affinity`. A later request containing only a tool result cannot resume the pending call.
+  If the process dies, OpenCodex reports the failure because previously delivered tool results
+  cannot be replayed.
 - **Graceful stop** waits for StepCode process cleanup within the proxy's shutdown window and
   reports a shutdown failure if it cannot confirm cleanup. On macOS and Linux, this can happen
   if the process group leader exits before group termination. Descendants may still be running.
@@ -55,10 +57,14 @@ StepCode:
   accepted this residual risk on 2026-11-19 alongside the POSIX reap-ordering risk.
   If the wrapper has already exited or cleanup is unconfirmed after the helper may have run,
   OpenCodex quarantines the session, logs a fixed warning and reports incomplete cleanup.
-- **Conversation capacity:** A proxy can keep eight StepCode sessions per OpenCodex home. When all
-  slots are occupied, existing conversations can continue. A new one receives `step_cli_pool_full`
-  and can retry after a slot frees up. Idle sessions still count until
-  cleanup after the ten-minute idle timeout completes. Send user text to start a conversation.
+- **Conversation capacity.** Each OpenCodex home has eight StepCode slots. A caller alone in the
+  pool can use all eight. Once another caller holds a session, each identified caller is limited to
+  four across all threads and provider rows, and requests without an identifiable caller share one
+  four-slot limit. Sessions already over that share keep running until they close. When a limit is
+  reached, a request can still join its own open or opening conversation. Starting another returns
+  `step_cli_pool_full` and can be retried when a slot frees up. Opening and quarantined sessions
+  count toward both limits. Idle sessions close after ten minutes, and their slots free up once cleanup is confirmed.
+  Send user text to start a conversation.
   A tool result on its own can resume its matching call in an existing conversation.
   A blank follow-up or one containing only restored history returns `step_cli_no_user_text` and leaves a pending tool call available to resume.
 - **Two documented limits:** a tool that takes longer than two minutes to come back exceeds the

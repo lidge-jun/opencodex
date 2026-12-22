@@ -16,8 +16,7 @@ The selection is kept apart from three other settings:
   profile.
 - **Provider-wide visibility.** `disabledModels` and provider model lists still decide what is
   available at all. The selection can only narrow what Desktop lists from that set.
-- **Other clients.** Only the static and hybrid Desktop writers read the selection. Claude Code,
-  Codex and `/v1/models` discovery are unchanged. Discovery-only mode emits no static list, so the
+- **Other clients.** The static and hybrid Desktop writers and the first-party picker catalog loader (`loadPickerRoutesFromCatalog` in `src/server/index/claude-intercept-lifecycle.ts`) read the selection. Codex and `/v1/models` discovery are unchanged. Discovery-only mode emits no static list, so the
   selection does not apply to it.
 
 ## Where it applies

@@ -34,7 +34,7 @@ beforeEach(() => {
     defaultProvider: "fixture",
     providers: {
       fixture: { adapter: "openai-chat", baseUrl: "https://fixture.invalid/v1", models: ["m", "n"] },
-      tev: { adapter: "jev-decision", baseUrl: "http://127.0.0.1:11434/v1/systemone", defaultModel: "tev1:4b" },
+      tev: { adapter: "jev-decision", baseUrl: "https://decision.fixture.invalid/v1/systemone", defaultModel: "tev1:4b" },
     },
     combos: {
       auto: { ...jevPolicy, targets: [{ provider: "fixture", model: "m" }] },
@@ -56,6 +56,37 @@ const deps: RuntimeApiDeps = {
   }) as typeof fetch,
 };
 const stored = () => JSON.parse(readFileSync(getConfigPath(), "utf8")).combos as Record<string, Record<string, unknown>>;
+
+test.each([
+  { name: "edit", args: ["set", "auto", "--display-name", "CLI edit"] },
+  { name: "rename", args: ["set", "renamed", "--rename-from", "auto"] },
+])("combo set refuses a concurrent $name without replacing the newer save", async ({ args }) => {
+  const fetch = deps.fetchImpl!;
+  let puts = 0;
+  let savedByOtherClient: string | undefined;
+  const concurrentDeps: RuntimeApiDeps = {
+    ...deps,
+    fetchImpl: (async (input, init) => {
+      if (init?.method === "PUT" && ++puts === 1) {
+        const newer = await fetch(input, {
+          ...init,
+          body: JSON.stringify({ id: "auto", combo: { ...config.combos!.auto, description: "Saved by another client" } }),
+        });
+        expect(newer.status).toBe(200);
+        savedByOtherClient = readFileSync(getConfigPath(), "utf8");
+      }
+      return fetch(input, init);
+    }) as typeof fetch,
+  };
+
+  const exitCode = await handleComboCommand([...args, "--json"], concurrentDeps);
+  expect(puts).toBe(1);
+  expect(savedByOtherClient).toBeDefined();
+  expect(readFileSync(getConfigPath(), "utf8") === savedByOtherClient).toBe(true);
+  expect(exitCode).toBe(5);
+  expect(errors.join("\n")).toContain("Review the current combos with ocx combo list --json");
+  expect(log).not.toHaveBeenCalled();
+});
 
 describe("ocx combo set --targets keeps the stored strategy (#7579)", () => {
   test("replacing a JEV combo's targets keeps JEV and its whole policy", async () => {
@@ -86,7 +117,7 @@ describe("ocx combo set --targets keeps the stored strategy (#7579)", () => {
     expect(errors.join("\n")).toContain("the kept jev settings");
     errors.length = 0;
     // A rename onto an existing combo is refused for its own reason, not for the kept policy.
-    expect(await handleComboCommand(["set", "judged", "--rename-from", "auto", "--targets", "fixture/n", "--json"], deps)).toBe(1);
+    expect(await handleComboCommand(["set", "judged", "--rename-from", "auto", "--targets", "fixture/n", "--json"], deps)).toBe(5);
     expect(errors.join("\n")).not.toContain("jev");
     expect(readFileSync(getConfigPath(), "utf8")).toBe(before);
   });

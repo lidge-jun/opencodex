@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">一个本地网关，连接你的 AI 编程工具与模型。</h3>
-<p align="center"><b>在 Codex、Claude Code、Claude Desktop 和 Grok Build 中使用你选择的模型，<br>并通过托管配置连接 OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code 等工具。</b><br>
+<p align="center"><b>在 Codex、Claude Code、Claude Desktop 和 Grok Build 中使用你选择的模型，<br>并通过托管配置连接 OpenCode、Pi、Qoder、WorkBuddy、Kilo、Cline、T3 Code、GitHub Copilot Desktop App 等工具。</b><br>
 <a href="https://opencodex.me/zh-cn/reference/client-support/">查看所有受支持的工具 →</a></p>
 <p align="center">GOAT 的一部分：在任意模型、任意机器上运行你的编码智能体 → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -108,6 +108,8 @@ ocx start                         # 代理 + 仪表板：localhost:10100
 | Claude Code | 安装 `claude` CLI 后运行 `ocx claude`。它会在需要时启动代理，并通过代理启动 Claude Code。 |
 | Claude Desktop | 运行 `ocx claude desktop`。全新安装时会为整个应用设置网关配置；已有的 first-party 设置会保持原样，可运行 `ocx claude desktop apply --gateway` 明确切换。详见 [Claude Code 指南](https://opencodex.me/zh-cn/guides/claude-code/)。 切换后请完全退出并重新打开 Claude Desktop。 |
 | Grok Build | 在本地监听且启用 Grok 集成时，若 `~/.grok` 存在，`ocx start` 会注册模型；在 Grok Build 中选择 `ocx-*` 模型。远程配置请参见 [Grok Build 指南](https://opencodex.me/zh-cn/guides/grok-build/)。添加提供商后，重启代理（或在启用 Codex 自启动时运行 `ocx ensure`）以刷新列表。 |
+| Google Antigravity（桌面版） | 在控制台打开 **路由 → Antigravity**（也可从 **路由 → 客户端** 进入），或在安装客户端的机器上运行 `ocx connect antigravity`。 |
+| agy (CLI) | 打开 **路由 → Antigravity**，或在安装客户端的机器上运行 `ocx connect agy`。运行 `agy` 前，重新加载提示的 shell 配置文件。 |
 | 有托管集成的工具 | 使用仪表盘 **路由** 页面，或运行 `ocx integration client enable --client <id>`。 |
 | 其他工具 | 将自定义 OpenAI 兼容 base URL 设为 `http://localhost:10100/v1`，或将 Anthropic base URL 设为 `http://localhost:10100`。 |
 
@@ -157,8 +159,8 @@ WidgetKit 扩展，可显示代理状态、今日用量和提供商配额；它�
 <td>感谢 <a href="https://tokenlab.sh/r/OPENCODEX">TokenLab</a> 赞助本项目！TokenLab 为编程智能体提供统一的多模型 API，一枚 API Key 即可接入主流模型，支持 OpenAI Responses、Chat Completions、Anthropic Messages 和 Gemini 原生 API 格式，以及流式输出和工具调用。同时提供 MCP 服务器和 Agent Skills，方便接入现有工作流；交付模式可选，按量付费。在添加提供商选择器中选择 <code>TokenLab</code>，或运行 <code>ocx provider add tokenlab</code>。</td>
 </tr>
 <tr>
-<td width="180"><a href="https://runapi.co"><img src="../assets/sponsors/runapi.png" alt="RunAPI" width="64"></a></td>
-<td>感谢 <a href="https://runapi.co">RunAPI</a> 赞助本项目！RunAPI 是统一的 AI API 网关，一个 API Key 即可使用涵盖 OpenAI、Anthropic、Google、xAI、DeepSeek、阿里巴巴、Moonshot 等厂商 200 多个模型的目录，通过 OpenAI Chat Completions 与 Responses、Anthropic Messages 以及 Gemini 原生 API 格式提供（可用格式因模型而异）。智能路由会为每个请求选择快速稳定的供应商节点，并在故障时自动切换；按量付费，价格通常远低于官方标准价。在添加提供商选择器中选择 <code>RunAPI</code>，或运行 <code>ocx provider add runapi</code>。</td>
+<td width="180"><a href="https://runapi.host/register?aff=5RJC"><picture><source media="(prefers-color-scheme: dark)" srcset="../assets/sponsors/runapi-dark.svg"><img src="../assets/sponsors/runapi-light.svg" alt="RunAPI" width="150"></picture></a></td>
+<td>感谢 <a href="https://runapi.host/register?aff=5RJC">RunAPI</a> 赞助本项目！RunAPI 是统一的 AI API 网关，一个 API Key 即可使用涵盖 OpenAI、Anthropic、Google、xAI、DeepSeek、阿里巴巴、Moonshot 等厂商 200 多个模型的目录。根据模型不同，支持 OpenAI Chat Completions 与 Responses、Anthropic Messages 以及 Gemini 原生 API 格式。智能路由确保快速稳定的访问，并支持自动故障切换。按量付费，价格低至官方 API 价格的 10%。在添加提供商选择器中选择 <code>RunAPI</code>，或运行 <code>ocx provider add runapi</code>。</td>
 </tr>
 </tbody>
 </table>
@@ -354,7 +356,7 @@ JEV Combo 也可以改用自托管的决策模型，例如无需密钥的 Ollama
 <!-- sponsors:main-first-mention -->
 OpenAI（ChatGPT 登录或 API 密钥）、Anthropic、Google Gemini、xAI、Kimi、Azure OpenAI、Ollama
 （本地 + Cloud）、Cursor（实验性），以及每一个 OpenAI 兼容端点 —— 再加上 DeepSeek、
-Groq、OpenRouter、OpenGateway、Together、Fireworks、Cerebras、Mistral、Hugging Face、NVIDIA NIM、MiniMax、
+Groq、OpenRouter、[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1)（联盟推广链接）、OpenGateway、Together、Fireworks、Cerebras、Mistral、Hugging Face、NVIDIA NIM、MiniMax、
 Qwen Cloud、Qoder Global 和 CN（官方 PAT + CLI）、SiliconFlow，以及更多。完整列表：`ocx init` 或
 [提供商文档](https://opencodex.me/zh-cn/guides/providers/)。
 

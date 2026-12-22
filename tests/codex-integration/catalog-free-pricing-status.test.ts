@@ -17,8 +17,8 @@ import type { OcxConfig } from "../../src/types";
  * narrowed to $0 models.
  *
  * The classifier is deliberately fail-closed. Showing a paid model under a Free filter spends
- * the user's money; hiding a free one costs a click. So only a complete pair of non-negative
- * numeric rates classifies at all, and everything else stays unknown.
+ * the user's money; hiding a free one costs a click. A single charge proves a paid row, while
+ * every published pricing source must be complete and zero to support a free row.
  */
 describe("discovered model pricing classification (#3666)", () => {
   test("an OpenRouter free row classifies free from zero rate strings", () => {
@@ -28,8 +28,117 @@ describe("discovered model pricing classification (#3666)", () => {
     expect(catalogHintsFromModelsApiItem("openrouter", item).pricingStatus).toBe("free");
   });
 
+  test("recognizes only valid pricing descriptors without hiding charges", () => {
+    const classify = (pricing: Record<string, unknown>) => discoveredPricingStatus({ id: "descriptor", pricing });
+    const base = { prompt: 0, completion: 0, currency: "USD", unit: "per_million_tokens" };
+    expect(classify(base)).toBe("free");
+    expect(catalogHintsFromModelsApiItem("nanogpt", { id: "descriptor", pricing: base }).pricingStatus).toBe("free");
+    expect(classify({ ...base, prompt: 1 })).toBe("paid");
+    expect(classify({ ...base, unit: "per_token" })).toBe("free");
+    expect(classify({ ...base, currency: "usd" })).toBe("unknown");
+    expect(classify({ ...base, currency: "usd", prompt: 1 })).toBe("paid");
+    expect(classify({ ...base, currency: 0 })).toBe("free");
+    expect(classify({ ...base, unit: "per_request" })).toBe("unknown");
+    expect(classify({ ...base, unit: 5 })).toBe("paid");
+    expect(classify({ ...base, charge: 0 })).toBe("free");
+    expect(classify({ ...base, charge: 1 })).toBe("paid");
+    expect(classify({ prompt: 0, currency: "USD", unit: "per_token" })).toBe("unknown");
+  });
+
   test("numeric zeros classify free too", () => {
     expect(discoveredPricingStatus({ id: "local/free", pricing: { prompt: 0, completion: 0 } })).toBe("free");
+  });
+
+  test("OpenCode Go cost.text classifies free only when every published text rate is zero", () => {
+    const free = {
+      id: "muse-ember-1.1-free",
+      cost: { text: { input: { price: 0, cache: { read: 0 } }, output: { price: 0 } } },
+    };
+    expect(discoveredPricingStatus(free)).toBe("free");
+    expect(catalogHintsFromModelsApiItem("opencode-go", free).pricingStatus).toBe("free");
+    expect(discoveredPricingStatus({
+      id: "kimi-k3",
+      cost: { text: { input: { price: 3, cache: { read: 0.3 } }, output: { price: 15 } } },
+    })).toBe("paid");
+    expect(discoveredPricingStatus({
+      id: "jev-1.14",
+      cost: { text: { input: { price: 0.042 }, output: { price: 0 } } },
+    })).toBe("paid");
+    expect(discoveredPricingStatus({
+      id: "cache-paid",
+      cost: { text: { input: { price: 0, cache: { read: 0.01 } }, output: { price: 0 } } },
+    })).toBe("paid");
+    expect(discoveredPricingStatus({
+      id: "incomplete",
+      cost: { text: { input: { price: 0 } } },
+    })).toBe("unknown");
+    expect(catalogHintsFromModelsApiItem("opencode-go", { id: "incomplete", cost: { text: { input: { price: 0 } } } }).pricingStatus).toBeUndefined();
+  });
+
+  test("a charge wins across top-level, metadata and text prices on every provider", () => {
+    const cost = { text: { input: { price: 0 }, output: { price: 0 } } };
+    const pricing = { prompt: 0, completion: 0 };
+    const metadata = { pricing: { input: 0, output: "0.01" } };
+    for (const fields of [
+      { cost, pricing: { prompt: 1 } },
+      { cost, metadata },
+      { pricing, metadata },
+      { pricing: { prompt: 1 }, cost: { text: {} } },
+      { pricing, cost: { text: { input: { price: 2 } } } },
+      { pricing, cost: { text: { input: { cache: { read: 1, write: null } } } } },
+    ]) {
+      const item = { id: "mixed", ...fields };
+      expect(discoveredPricingStatus(item)).toBe("paid");
+      for (const provider of ["opencode-go", "openrouter"]) {
+        expect(catalogHintsFromModelsApiItem(provider, item).pricingStatus).toBe("paid");
+      }
+    }
+  });
+
+  test("incomplete or malformed prices cannot be rescued by a separate zero pair", () => {
+    const cost = { text: { input: { price: 0 }, output: { price: 0 } } };
+    const pricing = { prompt: 0, completion: 0 };
+    for (const fields of [
+      { cost, pricing: { prompt: 0 } },
+      { cost, metadata: { pricing: null } },
+      { pricing, metadata: { pricing: { input: 0 } } },
+      { pricing, cost: { text: "invalid" } },
+      { pricing, cost: { text: { input: { price: 0 } } } },
+    ]) {
+      const item = { id: "incomplete", ...fields };
+      expect(discoveredPricingStatus(item)).toBe("unknown");
+      expect(catalogHintsFromModelsApiItem("opencode-go", item).pricingStatus).toBeUndefined();
+    }
+  });
+
+  test("only OpenCode Go can publish free text prices without a flat price pair", () => {
+    const item = { id: "zero", cost: { text: { input: { price: 0 }, output: { price: 0 } } } };
+    expect(catalogHintsFromModelsApiItem("opencode-go", item).pricingStatus).toBe("free");
+    expect(catalogHintsFromModelsApiItem("opencode-zen", item).pricingStatus).toBeUndefined();
+    const metadata = { pricing: { input: 0, output: 0 } };
+    expect(catalogHintsFromModelsApiItem("opencode-zen", { ...item, metadata }).pricingStatus).toBe("free");
+  });
+
+  test.each([
+    ["text", { input: { price: 0 }, output: { price: 0 }, request: 0.05 }],
+    ["input", { input: { price: 0, cache_write: 0.05 }, output: { price: 0 } }],
+    ["output", { input: { price: 0 }, output: { price: 0, extra: { price: 1 } } }],
+  ] as const)("unsupported %s fields prevent a free label but never hide a known charge", (_, text) => {
+    for (const pricing of [undefined, { prompt: 0, completion: 0 }]) {
+      const item = { id: "mixed", cost: { text }, pricing };
+      expect(discoveredPricingStatus(item)).toBe("unknown");
+      expect(catalogHintsFromModelsApiItem("opencode-go", item).pricingStatus).toBeUndefined();
+      const paid = { ...item, cost: { text: { ...text, output: { ...text.output, price: 1 } } } };
+      expect(catalogHintsFromModelsApiItem("opencode-go", paid).pricingStatus).toBe("paid");
+    }
+  });
+
+  test("malformed published text-cache pricing is never displayed as free", () => {
+    for (const cache of [1, "", true, [], {}, { other: 0.01 }]) {
+      const item = { id: "unclassified-cache", cost: { text: { input: { price: 0, cache }, output: { price: 0 } } } };
+      expect(discoveredPricingStatus(item)).toBe("unknown");
+      expect(catalogHintsFromModelsApiItem("opencode-go", item).pricingStatus).toBeUndefined();
+    }
   });
 
   test("a priced row classifies paid", () => {
@@ -148,6 +257,11 @@ describe("pricingStatus on the /api/models wire (#3666)", () => {
       data: [
         { id: "gemma-free", pricing: { prompt: "0.00000000", completion: "0" } },
         { id: "sonnet-paid", pricing: { prompt: "0.000003", completion: "0.000015" } },
+        {
+          id: "mixed-paid",
+          cost: { text: { input: { price: 0 }, output: { price: 0 } } },
+          metadata: { pricing: { prompt: 0, completion: 1 } },
+        },
         { id: "unpriced" },
       ],
     })) as typeof fetch;
@@ -156,6 +270,7 @@ describe("pricingStatus on the /api/models wire (#3666)", () => {
       const byId = (id: string) => rows.find(row => row.provider === PROVIDER && row.id === id);
       expect(byId("gemma-free")?.pricingStatus).toBe("free");
       expect(byId("sonnet-paid")?.pricingStatus).toBe("paid");
+      expect(byId("mixed-paid")?.pricingStatus).toBe("paid");
       // Absent, not "unknown": the same omission contract the hint follows reaches the wire, so
       // a client that treats a missing field as not-free is reading the intended signal.
       expect(byId("unpriced")).toBeDefined();
@@ -168,3 +283,4 @@ describe("pricingStatus on the /api/models wire (#3666)", () => {
     }
   });
 });
+

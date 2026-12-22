@@ -8,7 +8,7 @@ const ENUMS: Readonly<Record<string, readonly (string | null)[]>> = {
   defaultEffort: [null, "low", "medium", "high", "xhigh", "max", "ultra"],
   defaultEffortMode: ["fallback", "force"], reasoningEffortMode: ["strict", "adaptive"], jevEffortMode: ["decide", "client"],
   imageInput: ["auto", "disabled"], cooldownWaitPolicy: ["before-last-resort"],
-  capabilityPolicy: ["intersection", "union"], onUnservable: ["degrade", "reject"],
+  capabilityPolicy: ["intersection", "union"], contextWindowPolicy: ["min", "max"], onUnservable: ["degrade", "reject"],
 };
 const STRINGS = new Set(["alias", "displayName", "description", "decisionProvider", "decisionModel", "revision"]);
 const RANGES: Readonly<Record<string, readonly [number, number]>> = {
@@ -54,7 +54,7 @@ function publicCombo(value: unknown): Record<string, unknown> {
       result[key] = pin;
       continue;
     } else if (key === "nativeAlias" || key === "allowMeteredTargets" || key === "decisionQuotaSignals"
-      || key === "quotaOnlyFallback" || key === "preserveFallbackModel") {
+      || key === "decisionTrustModelProfiles" || key === "quotaOnlyFallback" || key === "preserveFallbackModel") {
       if (typeof child !== "boolean") invalid();
     } else invalid();
     result[key] = child;

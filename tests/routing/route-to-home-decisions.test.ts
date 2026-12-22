@@ -18,8 +18,9 @@ function scenario(body: string) {
   try {
     const child = spawnSync(process.execPath, ["--eval", `
       import { expect } from 'bun:test';
+      import { Database } from 'bun:sqlite';
       import { existsSync, mkdirSync, readFileSync, writeFileSync } from 'node:fs';
-      import { join } from 'node:path';
+      import { join, resolve, sep } from 'node:path';
       import { getDefaultConfig, saveConfig, loadConfig } from './src/config';
       import { writeLinkStore } from './src/link/store';
       import { linkStorePath } from './src/link/paths';
@@ -32,8 +33,11 @@ function scenario(body: string) {
       import { readRouteIntentState, routeIntentStatePath } from './src/routing/route-intent-state';
       import { syncHomeRouteTo } from './src/routing/route-to-local';
       import { applyIntegration } from './src/integrations/writer';
+      import { catalogRefreshClientIds, refreshOwnedCatalogIntegrations } from './src/integrations/catalog-refresh';
       import { createIntegrationStateStore } from './src/integrations/store';
       import { INTEGRATION_CLIENTS } from './src/integrations/registry';
+      import { isolateClientLifecycleLock } from './tests/helpers/client-lifecycle-lock';
+      const clientLifecycle = isolateClientLifecycleLock(process.env.HOME);
       writeFileSync(join(process.env.OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR,'_meta.json'),JSON.stringify({entries:[]}));
       const local = getDefaultConfig(); local.port=18274; local.hostname='127.0.0.1';
       local.defaultProvider='fixture';local.providers={fixture:{adapter:'openai-chat',baseUrl:'http://127.0.0.1:1/v1',allowPrivateNetwork:true,liveModels:false,models:['fixture-model']}};
@@ -69,6 +73,8 @@ function scenario(body: string) {
       };
       const asideRouted = () => !!JSON.parse(readFileSync(asideModels, 'utf8')).providers.opencodex;
       ${body}
+      const clientLockPaths = clientLifecycle.acquisitions.map(({ path }) => path);
+      expect(clientLockPaths.filter(path => !path.startsWith(resolve(process.env.HOME) + sep))).toEqual([]);
     `], { cwd: repoRoot(), encoding: "utf8", timeout: SPAWN_BUDGET_MS - 5_000,
       env: { ...process.env, HOME: home, USERPROFILE: home, CODEX_HOME: join(home, ".codex"),
         CODEX_SQLITE_HOME: join(home, ".codex"), OPENCODEX_HOME: join(home, ".opencodex"),
@@ -90,6 +96,7 @@ test("on an upgraded linked Home a dashboard toggle leaves the Children's file d
   expect(readRouteIntentState().defaults.pi).toEqual({ enabled: false });
   expect(readRouteIntentState().devices.home?.pi).toEqual({ enabled: true });
   expect((await homeSync('pi'))?.outcome).toBe('current');
+  expect(clientLifecycle.acquisitions.map(({ path }) => path)).toContain(join(process.env.HOME, 'locks', 'lifecycle.sqlite'));
   expect(piRouted()).toBe(true);
   expect(readRouteIntentState().defaults.pi).toEqual({ enabled: false });
   expect((await childIntent()).pi).toEqual({ enabled: false });
@@ -121,6 +128,47 @@ test("a dashboard restore is the Home's decision, so ocx sync does not reverse t
   expect(readRouteIntentState().devices.home?.pi).toEqual({ enabled: false });
   expect((await homeSync('pi'))?.outcome).toBe('current');
   expect(piRouted()).toBe(false);
+`), SPAWN_BUDGET_MS);
+
+test("Copilot Desktop applies, refreshes and restores locally without a linked Home's route intent", () => scenario(`
+  const client = 'github-copilot-app';
+  const path = INTEGRATION_CLIENTS[client].configPath({}, process.env.HOME);
+  mkdirSync(join(process.env.HOME, '.copilot'));
+  const db = new Database(path);
+  try {
+    db.exec(\`
+      CREATE TABLE model_providers (id TEXT PRIMARY KEY, name TEXT, type TEXT, account_id TEXT, settings_json TEXT, created_at TEXT, updated_at TEXT);
+      CREATE TABLE provider_models (id TEXT PRIMARY KEY, provider_id TEXT, model_id TEXT, wire_model TEXT, display_name TEXT,
+        max_prompt_tokens INTEGER, max_output_tokens INTEGER, wire_api_override TEXT, supported_reasoning_efforts TEXT,
+        supports_vision INTEGER NOT NULL DEFAULT 0, created_at TEXT, updated_at TEXT, UNIQUE(provider_id, model_id));
+      CREATE TABLE sessions (id TEXT PRIMARY KEY, provider_id TEXT, model TEXT, archived_at TEXT);
+    \`);
+    expect((await call('/api/route-to', { client: 'pi', action: 'off' })).status).toBe(200);
+    const policyBefore = readFileSync(routeIntentStatePath(), 'utf8');
+    const childBefore = await childIntent();
+    expect(childBefore).not.toHaveProperty(client);
+    expect(await toggle(client, true)).toMatchObject({ status: 200, body: { state: 'current' } });
+    const modelIds = () => db.query('SELECT model_id FROM provider_models ORDER BY model_id').values().flat();
+    expect(modelIds()).toContain('fixture/fixture-model');
+    await fullHomeSync();
+    expect(modelIds()).toContain('fixture/fixture-model');
+    expect(await refreshOwnedCatalogIntegrations({
+      config: loadConfig(), port: 18274, store, home: process.env.HOME,
+      models: [{ provider: 'fixture', id: 'next', namespaced: 'fixture/next' }],
+    }, catalogRefreshClientIds('cliSync'))).toContainEqual({ client, ok: true, changed: true });
+    expect(modelIds()).toEqual(['fixture/next']);
+    expect(await childIntent()).toEqual(childBefore);
+    expect(readFileSync(routeIntentStatePath(), 'utf8')).toBe(policyBefore);
+
+    // Even an unavailable Home policy must not prevent undoing a local refresh.
+    const opId = store.listOperations(client, 1)[0].opId;
+    writeFileSync(routeIntentStatePath(), '{');
+    const restored = await management(handleIntegrationRoutes, 'POST', '/api/client-integrations/restore', { opId });
+    expect(restored).toMatchObject({ status: 200 });
+    expect(modelIds()).toContain('fixture/fixture-model');
+    expect(modelIds()).not.toContain('fixture/next');
+    expect(readFileSync(routeIntentStatePath(), 'utf8')).toBe('{');
+  } finally { db.close(); }
 `), SPAWN_BUDGET_MS);
 
 test("a dashboard Aside profile toggle on a Home that uses route intent survives ocx sync", () => scenario(`

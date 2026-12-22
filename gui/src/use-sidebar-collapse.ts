@@ -28,10 +28,11 @@ function isEditableTarget(target: EventTarget | null): boolean {
 }
 
 /**
- * Codex-style collapse: the sidebar leaves the layout and only its top strip — traffic
- * lights and the toggle — stays. The remembered answer survives restarts. Cmd/Ctrl+B
- * toggles too, the shortcut every sibling app trained into the same hands — but only in
- * the desktop shell, because in a plain browser it would steal the bookmark-bar shortcut.
+ * Icon-rail collapse: the sidebar narrows to a compact left icon rail on wide screens
+ * (and only the top strip carries traffic lights + toggle on macOS). The remembered
+ * answer survives restarts. Cmd/Ctrl+B toggles too, the shortcut every sibling app
+ * trained into the same hands — but only in the desktop shell, because in a plain
+ * browser it would steal the bookmark-bar shortcut.
  */
 export function useSidebarCollapse(
   { shortcut = false }: { shortcut?: boolean } = {},

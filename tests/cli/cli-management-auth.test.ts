@@ -96,3 +96,27 @@ describe("CLI management authentication", () => {
     expect(token).toBe("admin-secret");
   });
 });
+
+describe("runtime read deadline", () => {
+  for (const stall of ["headers", "body"] as const) {
+    test(`times out stalled ${stall}`, async () => {
+      const server = Bun.serve({ port: 0, fetch() {
+        if (stall === "headers") return new Promise<Response>(() => {});
+        return new Response(new ReadableStream({ start(controller) { controller.enqueue(new TextEncoder().encode("{")); } }));
+      } });
+      try {
+        await expect(runtimeRequest("/api/client-integrations", {}, { baseUrl: server.url.origin }, { readTimeoutMs: 80 }))
+          .rejects.toThrow("timed out after 80 ms. Check `ocx status`");
+      } finally { server.stop(true); }
+    }, 500);
+  }
+  test("caller cancellation wins", async () => {
+    const server = Bun.serve({ port: 0, fetch: () => new Promise<Response>(() => {}) });
+    const controller = new AbortController();
+    try {
+      const request = runtimeRequest("/api/client-integrations", { signal: controller.signal }, { baseUrl: server.url.origin }, { readTimeoutMs: 500 });
+      controller.abort(new Error("caller cancelled"));
+      await expect(request).rejects.toThrow("caller cancelled");
+    } finally { server.stop(true); }
+  });
+});

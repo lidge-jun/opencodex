@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import * as fs from "node:fs";
-import { existsSync, mkdtempSync, readdirSync, readFileSync, rmSync, writeFileSync } from "node:fs";
+import { existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { ownImageMover } from "../../src/desktop-update/image";
@@ -15,11 +15,40 @@ function installation() {
   const install = { dir, ocxExe: join(dir, "ocx.exe"), desktopExe: join(dir, "opencodex-desktop.exe") };
   writeFileSync(install.ocxExe, "old image");
   const scheduled: string[] = [];
-  const mover = ownImageMover(install, { execPath: install.ocxExe, pid: 42, now: () => 1, join, deleteAtReboot: path => { scheduled.push(path); } });
+  // A lasting lock is waited out against a recorded clock, never a real one.
+  const mover = ownImageMover(install, { execPath: install.ocxExe, pid: 42, now: () => 1, join, deleteAtReboot: path => { scheduled.push(path); }, sleep: () => {} });
   return { install, mover, scheduled };
 }
 
 describe("the updater's own running image", () => {
+  // desktop-7ita50e: an antivirus scanner opens the freshly copied ocx.exe, and renaming it fails with
+  // EBUSY/EPERM/EACCES for a moment. That transient lock is waited out, briefly; a lasting one still refuses.
+  test("a scanner briefly holding the fresh copy is waited out; a lasting lock refuses with nothing left behind", () => {
+    const busy = (code: string) => Object.assign(new Error(`${code}: resource busy or locked`), { code });
+    for (const code of ["EBUSY", "EPERM", "EACCES"]) {
+      const { install } = installation();
+      const waits: number[] = [];
+      let held = 2;
+      const mover = ownImageMover(install, { execPath: install.ocxExe, pid: 42, now: () => 1, join, deleteAtReboot: () => {},
+        sleep: ms => { waits.push(ms); },
+        rename: (from, to) => { if (from.endsWith(".update-new") && held-- > 0) throw busy(code); renameSync(from, to); } });
+      expect(mover.moveAsideOwnImage()).toBe(join(install.dir, "ocx.exe.42-1.update-old"));
+      expect(waits).toHaveLength(2);
+      expect(readdirSync(install.dir).sort()).toEqual(["ocx.exe", "ocx.exe.42-1.update-old"]);
+    }
+    const { install } = installation();
+    const waits: number[] = [];
+    const mover = ownImageMover(install, { execPath: install.ocxExe, pid: 42, now: () => 1, join, deleteAtReboot: () => {},
+      sleep: ms => { waits.push(ms); }, rename: (from, to) => { if (from.endsWith(".update-new")) throw busy("EBUSY"); renameSync(from, to); } });
+    expect(() => mover.moveAsideOwnImage()).toThrow("EBUSY");
+    expect(waits.reduce((sum, ms) => sum + ms, 0)).toBeLessThanOrEqual(7_000);
+    expect(readdirSync(install.dir)).toEqual(["ocx.exe"]);
+    const other = installation();
+    const strict = ownImageMover(other.install, { execPath: other.install.ocxExe, pid: 42, now: () => 1, join, deleteAtReboot: () => {},
+      sleep: () => { throw new Error("must not wait"); }, rename: from => { if (from === other.install.ocxExe) throw busy("ENOENT"); } });
+    expect(() => strict.moveAsideOwnImage()).toThrow("ENOENT");
+  });
+
   test("after the swap the installed path holds an unmapped copy, so a command killed during the install has nothing to restore", () => {
     const { install, mover } = installation();
     const moved = mover.moveAsideOwnImage();

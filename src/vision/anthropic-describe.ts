@@ -11,7 +11,9 @@ import { publicOAuthAuthenticationErrorMessage } from "../oauth";
 import { getAnthropicSidecarAccessToken } from "../oauth/anthropic-routing";
 import { ANTHROPIC_OAUTH_BETA, CLAUDE_CODE_SYSTEM_INSTRUCTION } from "../oauth/anthropic";
 import { CLAUDE_CLI_USER_AGENT } from "../providers/claude-cli-identity";
+import { resolveProviderHeaders } from "../providers/provider-header-resolve";
 import type { DescribeOutcome, VisionSettings } from "./describe";
+import { runOutsideTurnReplay } from "../lib/turn-replay-gate";
 
 const ANTHROPIC_VISION_MAX_TOKENS = 1024;
 const ALLOWED_IMAGE_MIME = new Set(["image/png", "image/jpeg", "image/jpg", "image/webp", "image/gif"]);
@@ -149,7 +151,7 @@ export async function parseAnthropicVisionSSE(res: Response): Promise<DescribeOu
 }
 
 /** Describe one image through a stored Anthropic OAuth credential. Never throws. */
-export async function describeImageAnthropic(
+async function describeImageAnthropicInHelperScope(
   imageUrl: string,
   detail: string | undefined,
   contextText: string,
@@ -187,7 +189,13 @@ export async function describeImageAnthropic(
     "X-Claude-Code-Session-Id": claudeCodeSessionId(token),
     "x-client-request-id": crypto.randomUUID(),
   };
-  if (provider.headers) Object.assign(headers, provider.headers);
+  const providerHeaders = resolveProviderHeaders(provider.headers);
+  for (const name of Object.keys(providerHeaders)) {
+    for (const existing of Object.keys(headers)) {
+      if (existing.toLowerCase() === name.toLowerCase() && existing !== name) delete headers[existing];
+    }
+  }
+  Object.assign(headers, providerHeaders);
 
   const content: unknown[] = [];
   if (contextText) content.push({ type: "text", text: `The user's request about this image: ${contextText}` });
@@ -248,4 +256,9 @@ export async function describeImageAnthropic(
     sidecarExit();
     linkedSignal.cleanup();
   }
+}
+
+/** A helper request, not the caller's turn: its refusals never seal that turn (src/lib/turn-replay-gate.ts). */
+export function describeImageAnthropic(...args: Parameters<typeof describeImageAnthropicInHelperScope>): ReturnType<typeof describeImageAnthropicInHelperScope> {
+  return runOutsideTurnReplay(() => describeImageAnthropicInHelperScope(...args));
 }

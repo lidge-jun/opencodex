@@ -3,6 +3,7 @@ import { Buffer } from "node:buffer";
 import type { TranslatorBudget } from "../lib/translator-budget";
 import type { SseBlockRewrite } from "./sse-payload-rewrite";
 import { replaceSseDataPayload, sseDataPayload } from "./sse-payload-rewrite";
+import { CLIENT_TOOL_CALL_TYPE_SET, TOOL_SEARCH_CALL } from "../responses/client-tool-items";
 
 /**
  * Opt-in per-provider phase inference for Responses passthrough streams.
@@ -31,13 +32,9 @@ const TERMINAL_EVENT_TYPES = new Set([
   "response.failed",
 ]);
 const TOOL_CALL_ITEM_TYPES = new Set([
-  "function_call",
-  "custom_tool_call",
-  "local_shell_call",
-  "shell_call",
-  "apply_patch_call",
+  ...CLIENT_TOOL_CALL_TYPE_SET,
+  TOOL_SEARCH_CALL,
   "mcp_call",
-  "tool_search_call",
   "web_search_call",
 ]);
 
@@ -147,6 +144,11 @@ function withSnapshotPhases(block: string, decisions: PhaseDecisions, lastToolIn
   if (!changed) return block;
   const patched = { ...parsed, response: { ...response, output } };
   return replaceSseDataPayload(block, JSON.stringify(patched));
+}
+
+/** Whether a provider's Responses passthrough streams get phase inference: only a literal `true` opts in. */
+export function providerInfersMessagePhase(provider: { readonly messagePhaseInference?: boolean }): boolean {
+  return provider.messagePhaseInference === true;
 }
 
 export function createResponsesPhaseInferenceBlockRewrite(budget: TranslatorBudget): SseBlockRewrite {

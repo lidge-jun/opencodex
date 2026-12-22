@@ -1,3 +1,6 @@
+import { projectThoughtLevels } from "../../adapters/agy-acp/options";
+import { anthropicModelCapabilities } from "./anthropic-model-capabilities";
+import { configuredPersistentReasoning } from "../../reasoning-effort";
 import { canInferVendorContext, vendorContextInference } from "./vendor-context";
 import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
 import { initialModelSelectionPending } from "../../providers/initial-model-selection";
@@ -185,14 +188,32 @@ export function configuredInputModalities(prov: OcxProviderConfig, id: string): 
   return Array.isArray(modalities) && modalities.length > 0 ? [...modalities] : undefined;
 }
 
+
 /** Exact display-only override for one provider-native model id. */
 export function configuredModelDisplayName(
   prov: OcxProviderConfig,
   id: string,
 ): string | undefined {
   if (!prov.modelDisplayNames || !Object.hasOwn(prov.modelDisplayNames, id)) return undefined;
-  const value = prov.modelDisplayNames[id];
-  return typeof value === "string" && value.trim() ? value.trim() : undefined;
+  const raw = prov.modelDisplayNames[id];
+  const value = typeof raw === "string" ? raw.trim() : "";
+  return value && value.length <= 128 && !MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(value) ? value : undefined;
+}
+
+/** Operator display label for a routed model: customModels[].displayName, then modelDisplayNames. */
+export function configuredRoutedModelLabel(
+  config: Pick<OcxConfig, "providers" | "customModels">,
+  providerName: string,
+  modelId: string,
+  valid: (label: string) => boolean = Boolean,
+): string | undefined {
+  if (providerName === "native") return undefined;
+  const custom = config.customModels?.find(r => r.provider === providerName && r.modelId === modelId)?.displayName;
+  const provider = Object.hasOwn(config.providers, providerName) ? config.providers[providerName] : undefined;
+  for (const raw of [custom, provider && configuredModelDisplayName(provider, modelId)]) {
+    const label = typeof raw === "string" ? raw.trim() : "";
+    if (label && label.length <= 128 && !MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(label) && valid(label)) return label;
+  }
 }
 
 export function configuredMaxInputTokens(prov: OcxProviderConfig, id: string): number | undefined {
@@ -290,6 +311,27 @@ export function copyReasoningHintSource(source: CatalogModel, clone: CatalogMode
   return clone;
 }
 
+export function catalogModelPolicy(name: string, prov: OcxProviderConfig, modelId: string, effectiveAlias?: string | null) {
+  const modelInput = {
+    modelId,
+    modelCapabilities: prov.modelCapabilities?.[modelId],
+    ...(effectiveAlias !== undefined ? { effectiveAlias } : {}),
+  };
+  return capturedModelPolicies.get(prov)?.(modelInput) ?? resolveModelPolicy({
+    ...modelInput,
+    providerName: name,
+    provider: prov,
+    transportMatchedRegistry: false,
+    ...(prov.authMode ? { effectiveAuth: { authMode: prov.authMode } } : {}),
+  });
+}
+
+export function hostedSearchType(staticPolicy: ReturnType<typeof catalogModelPolicy>) {
+  return staticPolicy.model.responsesWebSearchContentTypes === false
+    && ["openai-responses", "azure", "azure-openai"].includes(staticPolicy.model.adapter)
+    ? "text" as const : undefined;
+}
+
 /** Reapply configured limits and captured wire capabilities without trusting stale discovery hints. */
 export function applyProviderConfigHints(
   name: string,
@@ -301,18 +343,7 @@ export function applyProviderConfigHints(
   metadataConfigDir?: string,
   includeVisionSidecar = true,
 ): CatalogModel {
-  const modelInput = {
-    modelId: model.id,
-    modelCapabilities: prov.modelCapabilities?.[model.id],
-    ...(effectiveAlias !== undefined ? { effectiveAlias } : {}),
-  };
-  const staticPolicy = capturedModelPolicies.get(prov)?.(modelInput) ?? resolveModelPolicy({
-    ...modelInput,
-    providerName: name,
-    provider: prov,
-    transportMatchedRegistry: false,
-    ...(prov.authMode ? { effectiveAuth: { authMode: prov.authMode } } : {}),
-  });
+  const staticPolicy = catalogModelPolicy(name, prov, model.id, effectiveAlias);
   const displayName = configuredModelDisplayName(prov, model.id);
   // The alias decision is resolved once at flight admission (captureProviderGather) and threaded
   // through as `effectiveAlias`. Re-deriving it here would read PROVIDER_REGISTRY after admission,
@@ -353,6 +384,7 @@ export function applyProviderConfigHints(
     : staticPolicy.model.defaultReasoningEffort ?? reasoningSource.defaultReasoningEffort;
   const supportsReasoningSummaries = staticPolicy.model.supportsReasoningSummaries;
   const supportsVerbosity = staticPolicy.model.supportsVerbosity;
+  const webSearchToolType = hostedSearchType(staticPolicy);
   const fastPolicy = fastPolicyForModel(prov, model.id, name);
   // Frozen gather providers retain the captured Fast authority. That late/captured eligibility
   // owns catalog publication, including an explicit provider-level false.
@@ -373,7 +405,9 @@ export function applyProviderConfigHints(
     supportsReasoningEffort: _staleReasoningEffort,
     defaultThinkingEnabled: _staleDefaultThinking,
     reasoningEfforts: _staleReasoningEfforts,
+    configuredPersistentReasoning: _stalePersistentReasoning,
     defaultReasoningEffort: _staleDefaultEffort,
+    webSearchToolType: _staleWebSearchToolType,
     ...modelWithoutServiceTier
   } = model;
   // 已发现窗口只允许被配置值压低；缺窗口时，已开的 Context cap 就是实际窗口。
@@ -400,6 +434,7 @@ export function applyProviderConfigHints(
     ...(hintedWindow !== undefined ? { contextWindow: hintedWindow } : {}),
     ...(inputModalities ? { inputModalities } : {}),
     ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
+    ...(configuredPersistentReasoning(prov, model.id) ? { configuredPersistentReasoning: true } : {}),
     ...(suppressSyntheticMax ? { suppressSyntheticMax: true } : {}),
     ...(configuredMaxInput !== undefined
       ? {
@@ -409,8 +444,12 @@ export function applyProviderConfigHints(
     ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
     ...reasoningCapabilities,
     ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),
+    ...(model.agyThoughtLevels ? projectThoughtLevels(model.agyThoughtLevels,
+      reasoningCapabilities.supportsReasoningEffort === false ? [] : modelRecordValue(prov.modelReasoningEfforts, model.id),
+      modelRecordValue(prov.modelDefaultReasoningEfforts, model.id)) : {}),
     ...(typeof supportsReasoningSummaries === "boolean" ? { supportsReasoningSummaries } : {}),
     ...(typeof supportsVerbosity === "boolean" ? { supportsVerbosity } : {}),
+    ...(webSearchToolType ? { webSearchToolType } : {}),
     ...(typeof supportsServiceTier === "boolean" ? { supportsServiceTier } : {}),
     supportsUltraFastTier: supportsConfiguredUltraFast(fastPolicy),
     supportsFlexTier: supportsConfiguredFlex(fastPolicy),
@@ -574,7 +613,6 @@ function plainRecord(value: unknown): Record<string, unknown> | undefined {
     ? value as Record<string, unknown>
     : undefined;
 }
-
 const MODEL_DISCOVERY_METADATA_CONTROL_CHARS = /[\u0000-\u001f\u007f-\u009f\u2028\u2029]/;
 
 export function positiveSafeInteger(...values: unknown[]): number | undefined {
@@ -638,7 +676,8 @@ export function modelCapabilities(item: ProviderModelsApiItem): string[] | undef
     if (inspectedCapabilityFields > 256 || out.size >= 32) break;
     if (capabilityFields[key] === true) {
       const normalized = normalizedMetadataString(key, 64);
-      if (normalized) out.add(normalized);
+      // NanoGPT detailed rows use tool_calling for the canonical tools capability.
+      if (normalized) out.add(normalized === "tool_calling" ? "tools" : normalized);
     }
   }
   for (const field of ["supports_tools", "supports_tool_calling", "supports_function_calling"] as const) {
@@ -715,8 +754,10 @@ export function modelInputModalities(
   // Append this fallback after all recognized signals so existing providers keep their
   // resolution, and retain Codex's closed enum rather than advertising output modalities.
   const nestedInput = normalizedStringList(plainRecord(item.modalities)?.input, 8, 24)
-    ?.filter(value => value === "text" || value === "image" || value === "audio");
-  return nestedInput && nestedInput.length > 0 ? nestedInput : undefined;
+    ?.map(value => value === "image/jpeg" || value === "image/png" || value === "image/gif" || value === "image/webp"
+      ? "image" : value)
+    .filter(value => value === "text" || value === "image" || value === "audio");
+  return nestedInput && nestedInput.length > 0 ? [...new Set(nestedInput)] : undefined;
 }
 
 /**
@@ -740,7 +781,7 @@ function discoveredPricingRate(value: unknown): number | undefined {
 }
 
 /**
- * Cost class for one discovered row, read from the provider's own `pricing` object (#3666).
+ * Cost class for one discovered row, read from all the provider's published prices (#3666).
  *
  * Fail closed. Any positive numeric component proves the model is paid. Calling it free requires
  * a complete prompt/completion pair and every published pricing component to be a non-negative
@@ -756,16 +797,60 @@ function discoveredPricingRate(value: unknown): number | undefined {
  * Classification is on numeric zero and never on a unit conversion: OpenRouter quotes USD per
  * token while the cost overlays and the jawcode bundle quote per 1M, and zero is zero in both.
  */
-export function discoveredPricingStatus(item: ProviderModelsApiItem): "free" | "paid" | "unknown" {
-  const pricing = plainRecord(item.pricing) ?? plainRecord(plainRecord(item.metadata)?.pricing);
+export function discoveredPricingStatus(item: ProviderModelsApiItem, providerName?: string): "free" | "paid" | "unknown" {
+  const flat = [item.pricing, plainRecord(item.metadata)?.pricing]
+    .filter(value => value !== undefined)
+    .map(discoveredFlatPricingStatus);
+  const text = plainRecord(item.cost)?.text;
+  const go = text === undefined ? undefined : discoveredGoTextPricingStatus(text);
+  if (go === "paid" || flat.includes("paid")) return "paid";
+  if (go === "unknown" || flat.includes("unknown")) return "unknown";
+  if (flat.length > 0) return "free";
+  // The standalone classifier accepts either schema. Catalog rows know which provider published it.
+  return go === "free" && (providerName === undefined || providerName === "opencode-go") ? "free" : "unknown";
+}
+
+function discoveredFlatPricingStatus(value: unknown): "free" | "paid" | "unknown" {
+  const pricing = plainRecord(value);
   if (!pricing) return "unknown";
-  const rates = Object.values(pricing).map(discoveredPricingRate);
+  const rates = Object.entries(pricing)
+    .filter(([key, value]) => !(
+      (key === "currency" && typeof value === "string" && /^[A-Z]{3}$/.test(value)) ||
+      (key === "unit" && typeof value === "string" && (value === "per_token" || value === "per_million_tokens"))
+    ))
+    .map(([, value]) => discoveredPricingRate(value));
   if (rates.some(rate => rate !== undefined && rate > 0)) return "paid";
   if (rates.some(rate => rate === undefined)) return "unknown";
   const prompt = discoveredPricingRate(pricing.prompt ?? pricing.input);
   const completion = discoveredPricingRate(pricing.completion ?? pricing.output);
   if (prompt === undefined || completion === undefined) return "unknown";
   return "free";
+}
+
+/**
+ * OpenCode Go publishes `cost.text` instead of a flat `pricing` object. Input and output
+ * prices are required. A present cache rate counts too, so a zero generation price cannot hide
+ * a paid cache. An incomplete or non-numeric cost is unknown, never free.
+ */
+function discoveredGoTextPricingStatus(value: unknown): "free" | "paid" | "unknown" {
+  const text = plainRecord(value);
+  if (!text) return "unknown";
+  const rates: Array<number | undefined> = [];
+  // Unknown fields can describe additional charges. Keep looking for known positive rates.
+  if (Object.keys(text).some(key => key !== "input" && key !== "output")) rates.push(undefined);
+  for (const side of [plainRecord(text.input), plainRecord(text.output)]) {
+    rates.push(discoveredPricingRate(side?.price));
+    if (!side) continue;
+    if (Object.keys(side).some(key => key !== "price" && key !== "cache")) rates.push(undefined);
+    if (!("cache" in side)) continue;
+    const cache = plainRecord(side.cache);
+    if (!cache || Object.keys(cache).length === 0) rates.push(undefined);
+    for (const [key, rate] of Object.entries(cache ?? {})) {
+      rates.push(key === "read" || key === "write" ? discoveredPricingRate(rate) : undefined);
+    }
+  }
+  if (rates.some(rate => rate !== undefined && rate > 0)) return "paid";
+  return rates.includes(undefined) ? "unknown" : "free";
 }
 
 export function catalogHintsFromModelsApiItem(providerName: string, item: ProviderModelsApiItem): Partial<CatalogModel> {
@@ -780,8 +865,11 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
   ] as const) {
     if (typeof capabilityRecord?.[wire] === "boolean") reasoningCapabilities[field] = capabilityRecord[wire];
   }
+  const anthropic = anthropicModelCapabilities(item);
   const limits = plainRecord(metadata?.limits);
   const capabilityLimits = plainRecord(plainRecord(item.capabilities)?.limits);
+  // Go publishes its live limits under a singular limit object.
+  const goLimits = providerName === "opencode-go" ? plainRecord(item.limit) : undefined;
   const contextWindow =
     positiveSafeInteger(
       limits?.max_context_length,
@@ -820,6 +908,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
       // OpenGateway publishes a top-level context_window. Keep this last so catalogs
       // already resolving through any recognized field retain their existing window.
       item.context_window,
+      goLimits?.context,
     );
   const maxInputTokens = positiveSafeInteger(limits?.max_input_tokens, item.max_input_tokens);
   const maxOutputTokens = positiveSafeInteger(
@@ -827,6 +916,8 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     limits?.max_output_tokens,
     metadata?.max_output_tokens,
     item.max_output_tokens,
+    goLimits?.output,
+    anthropic?.maxOutputTokens,
   );
   // Some OpenAI-compatible catalogs expose the selectable ladder under
   // `reasoning_parameters.efforts` instead of the older `reasoning_efforts` key.
@@ -837,7 +928,8 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     ?? plainRecord(capabilityRecord?.reasoning_parameters);
   const rawReasoningEfforts = capabilityRecord?.reasoning_effort
     ?? item.reasoning_efforts
-    ?? reasoningParameters?.efforts;
+    ?? reasoningParameters?.efforts
+    ?? anthropic?.efforts;
   const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 8, 24);
   const reasoningEfforts = reasoningCapabilities.supportsReasoning === false || reasoningCapabilities.supportsReasoningEffort === false ? []
     : listedReasoningEfforts
@@ -852,8 +944,8 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
         : [])
       : undefined;
   const capabilities = modelCapabilities(item);
-  const inputModalities = modelInputModalities(item, capabilities);
-  const pricingStatus = discoveredPricingStatus(item);
+  const inputModalities = modelInputModalities(item, capabilities) ?? anthropic?.inputModalities;
+  const pricingStatus = discoveredPricingStatus(item, providerName);
   return {
     ...(contextWindow && contextWindow > 0 ? { contextWindow } : {}),
     ...(maxInputTokens && maxInputTokens > 0 ? { maxInputTokens } : {}),
@@ -875,3 +967,4 @@ export function boundedOwnedBy(value: unknown): string | undefined {
   if (MODEL_DISCOVERY_METADATA_CONTROL_CHARS.test(value)) return undefined;
   return value;
 }
+

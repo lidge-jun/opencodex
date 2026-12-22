@@ -48,7 +48,7 @@ const USAGE = `Usage:
   ocx models new-arrivals [--json]
   ocx models discover <provider> [--json]
 ${MODELS_CONTEXT_USAGE}
-  ocx models shadow <status|set> [model|-] [--enabled <on|off>] [--json]
+  ocx models shadow <status|set> [model|-] [--enabled <on|off>] [--follow-conversation <provider=model,...|off>] [--json]
   ocx models auto-review <status|set> [model|-] [--enabled <on|off>] [--json]
 
 Prices are USD per 1M tokens. Omitted cache rates default to 0.
@@ -616,13 +616,32 @@ async function shadow(argv: string[], deps: RuntimeApiDeps): Promise<void> {
   if (action !== "set") throw new CliUsageError(`unknown shadow action ${action}`, USAGE);
   const modelRaw = args[0] && !args[0].startsWith("--") ? args.shift() : undefined;
   const enabled = takeBooleanOption(args, "--enabled");
+  const followRaw = takeOption(args, "--follow-conversation");
   rejectArgs(args, USAGE);
   const body: Record<string, unknown> = {};
   if (modelRaw !== undefined) body.model = modelRaw === "-" ? "" : modelRaw;
   if (enabled !== undefined) body.enabled = enabled;
-  if (Object.keys(body).length === 0) throw new CliUsageError("model and/or --enabled is required", USAGE);
+  if (followRaw !== undefined) body.followConversation = parseFollowConversation(followRaw);
+  if (Object.keys(body).length === 0) throw new CliUsageError("model, --enabled or --follow-conversation is required", USAGE);
   const result = await runtimeRequest("/api/shadow-call-settings", { method: "PUT", body: JSON.stringify(body) }, deps);
   printData(result, wantsJson, ["Shadow-call settings updated."]);
+}
+
+/** `anthropic=anthropic/claude-haiku-5-5,openai=gpt-6-luna`, or `off` to clear the map (#9096). */
+function parseFollowConversation(raw: string): Record<string, string> | null {
+  if (raw.trim().toLowerCase() === "off") return null;
+  // A null prototype keeps a key such as `__proto__` as data, so the server validates it.
+  const targets: Record<string, string> = Object.create(null);
+  for (const pair of raw.split(",")) {
+    const separator = pair.indexOf("=");
+    const providerName = pair.slice(0, separator).trim();
+    const model = pair.slice(separator + 1).trim();
+    if (separator <= 0 || !providerName || !model) {
+      throw new CliUsageError(`--follow-conversation expects provider=model pairs or off, got "${pair}"`, USAGE);
+    }
+    targets[providerName] = model;
+  }
+  return targets;
 }
 
 async function autoReview(argv: string[], deps: RuntimeApiDeps): Promise<number | void> {

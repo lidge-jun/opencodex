@@ -9,7 +9,9 @@ import { handleResponses } from "../../src/server/responses";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { budgetOwner } from "../helpers/send-budget-owner";
 import type { OcxConfig } from "../../src/types";
+import { isRateLimitOrQuotaFailureMessage } from "../../src/lib/errors";
 import { commandCodeSessionId, createCommandCodeAdapter } from "../../src/adapters/command-code";
+import { COMMAND_CODE_WHOAMI_URL, DEFAULT_COMMAND_CODE_VERSION } from "../../src/providers/command-code-client";
 import { projectContextCache } from "../../src/adapters/command-code-project-context";
 import { loginCommandCode, parseCommandCodeCallback, shouldImportLocalCommandCodeAuth } from "../../src/oauth/command-code";
 import { buildModelsRequest, OAUTH_PROVIDERS, submitManualLoginCode } from "../../src/oauth";
@@ -70,7 +72,7 @@ describe("Command Code provider", () => {
       const authorizations: string[] = [];
       globalThis.fetch = (async (input, init) => {
         const url = input instanceof Request ? input.url : String(input);
-        if (url !== "https://api.commandcode.ai/alpha/generate") throw new Error(`Unexpected fixture request: ${url}`);
+        if (url !== "https://api.commandcode.ai/v1/generate") throw new Error(`Unexpected fixture request: ${url}`);
         authorizations.push(new Headers(init?.headers).get("authorization") ?? "");
         if (authorizations.length === 1) return new Response('{"type":"finish","finishReason":"stop"}\n');
         return Response.json({ error: { message: "rate limited" } }, { status: 429 });
@@ -255,11 +257,11 @@ describe("Command Code provider", () => {
   test("accepts a manually pasted API key when the browser callback cannot reach the loopback server", async () => {
     const controller = new AbortController();
     const originalFetch = globalThis.fetch;
-    const calls: string[] = [];
+    const calls: Array<{ href: string; headers: Headers }> = [];
     globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
       const href = String(input);
-      calls.push(href);
-      if (href.includes("whoami")) return new Response(JSON.stringify({ ok: true, user: { id: "u-1", userName: "tester" } }), { status: 200 });
+      calls.push({ href, headers: new Headers(init?.headers) });
+      if (href === COMMAND_CODE_WHOAMI_URL) return new Response(JSON.stringify({ ok: true, user: { id: "u-1", userName: "tester" } }), { status: 200 });
       throw new Error(`unexpected fetch: ${href}`);
     }) as typeof globalThis.fetch;
     try {
@@ -270,7 +272,12 @@ describe("Command Code provider", () => {
         signal: controller.signal,
       }, { importLocal: "off" });
       expect(credentials).toMatchObject({ access: "sk-pasted-key", source: "oauth", accountId: "u-1" });
-      expect(calls.some(href => href.includes("whoami"))).toBe(true);
+      expect(calls).toHaveLength(1);
+      expect(calls[0]!.href).toBe("https://api.commandcode.ai/v1/whoami");
+      expect(calls[0]!.headers.get("user-agent")).toBe("cli");
+      expect(calls[0]!.headers.get("x-command-code-version")).toBe(DEFAULT_COMMAND_CODE_VERSION);
+      expect(calls[0]!.headers.get("x-cli-environment")).toBe("production");
+      expect(calls[0]!.headers.get("x-cli-surface")).toBe("cli");
     } finally {
       globalThis.fetch = originalFetch;
     }
@@ -410,11 +417,25 @@ describe("Command Code provider", () => {
   test("builds the proprietary generate request with an officially supported effort and bearer auth", async () => {
     const built = await builtRequest(parsed());
     const body = JSON.parse(built.body);
-    expect(built.url).toBe("https://api.commandcode.ai/alpha/generate");
+    expect(built.url).toBe("https://api.commandcode.ai/v1/generate");
     expect(built.headers.Authorization).toBe("Bearer secret-command-key");
+    expect(built.headers["User-Agent"]).toBe("cli");
+    expect(built.headers["x-command-code-version"]).toBe(DEFAULT_COMMAND_CODE_VERSION);
+    expect(built.headers["x-cli-environment"]).toBe("production");
+    expect(built.headers["x-cli-surface"]).toBe("cli");
+    expect(built.headers["x-taste-learning"]).toBe("false");
+    expect(built.headers).not.toHaveProperty("x-co-flag");
+    expect(body.threadId).toBe(built.headers["x-session-id"]);
     expect(body.params).toMatchObject({ model: "deepseek/deepseek-v4-flash", reasoning_effort: "high", max_tokens: 100, stream: true });
     expect(body.params.tools[0]).toMatchObject({ name: "lookup" });
     expect(built.body).not.toContain("secret-command-key");
+  });
+
+  test("honors provider.commandCodeVersion and falls back to the v1 default when blank", async () => {
+    const pinned = await createCommandCodeAdapter({ ...provider, commandCodeVersion: " 1.98.0 " }).buildRequest(parsed());
+    expect(pinned.headers["x-command-code-version"]).toBe("1.98.0");
+    const blank = await createCommandCodeAdapter({ ...provider, commandCodeVersion: "   " }).buildRequest(parsed());
+    expect(blank.headers["x-command-code-version"]).toBe(DEFAULT_COMMAND_CODE_VERSION);
   });
 
   test("passes every canonical Command Code id through unchanged", async () => {
@@ -810,7 +831,7 @@ describe("Command Code provider", () => {
       if (href.includes("commandcode.ai/models/")) {
         return new Response("Reasoning efforts high are supported; no other reasoning settings.");
       }
-      return requests.filter(request => request.url.endsWith("/alpha/generate")).length === 1
+      return requests.filter(request => request.url.endsWith("/v1/generate")).length === 1
         ? new Response(JSON.stringify({ error: "unsupported reasoning_effort" }), { status: 400 })
         : new Response("{}", { status: 200 });
     }) as typeof globalThis.fetch;
@@ -818,7 +839,7 @@ describe("Command Code provider", () => {
     const request = await adapter.buildRequest({ ...parsed(), options: { reasoning: "max" } });
     let suppliedCalls = 0;
     const executor = (async (input, init) => {
-      expect(String(input).endsWith("/alpha/generate")).toBe(true);
+      expect(String(input).endsWith("/v1/generate")).toBe(true);
       suppliedCalls += 1;
       return fetch(input, init);
     }) as typeof globalThis.fetch;
@@ -839,7 +860,7 @@ describe("Command Code provider", () => {
       expect(response.ok).toBe(mode !== "prepaid");
       expect(budget.used).toBe(mode === "prepaid" ? 4 : 2);
       expect(observed).toEqual(mode === "prepaid" ? [1] : [1, 2]);
-      const generated = requests.filter(request => request.url.endsWith("/alpha/generate"));
+      const generated = requests.filter(request => request.url.endsWith("/v1/generate"));
       expect(generated).toHaveLength(mode === "prepaid" ? 1 : 2);
       if (mode === "prepaid") expect(await response.text()).toContain("unsupported reasoning_effort");
       else expect(JSON.parse(generated[1]!.body!).params).not.toHaveProperty("reasoning_effort");
@@ -963,7 +984,7 @@ describe("Command Code provider", () => {
       const response = await adapter.fetchResponse!(request, { sendBudget: budget });
       expect(response.status).toBe(400);
       // One generate call and no profile fetch: the downgrade is skipped, not merely unsuccessful.
-      expect(requests.filter(url => url.endsWith("/alpha/generate"))).toHaveLength(1);
+      expect(requests.filter(url => url.endsWith("/v1/generate"))).toHaveLength(1);
       expect(requests.some(url => url.includes("commandcode.ai/models/"))).toBe(false);
     } finally { dispose(); }
   });
@@ -1244,6 +1265,7 @@ describe("Command Code provider", () => {
 
     const built = await builtRequest(thread);
     expect(built.headers["x-session-id"]).toBe(threadId);
+    expect(JSON.parse(built.body).threadId).toBe(threadId);
   });
 
   test("whitespace thread and replay identities fall through to the next trusted identity at the wire", async () => {
@@ -1359,5 +1381,115 @@ describe("Command Code provider", () => {
       projectContextCache.clear();
       removeTreeWithRetry(root);
     }
+  });
+
+  test("normalizes 403 upgrade_required to non-retryable 400 across auth modes without effort repair or free-text quoting", async () => {
+    for (const authMode of ["oauth", "key", "forward"] as const) {
+      const urls: string[] = [];
+      const fetch = (async (input: string | URL | Request) => {
+        urls.push(String(input));
+        return Response.json({
+          success: false,
+          error: {
+            code: "upgrade_required",
+            status: 403,
+            message: "unsupported reasoning_effort canary-secret-text run cmd update",
+            docs: "https://commandcode.ai/docs/plans/go#command-code-only",
+            minVersion: "1.96.0",
+          },
+        }, { status: 403 });
+      }) as typeof globalThis.fetch;
+      const adapter = createCommandCodeAdapter({ ...provider, authMode, fetch } as OcxProviderConfig);
+      const request = await adapter.buildRequest({ ...parsed(), options: { reasoning: "max", maxOutputTokens: 100 } });
+      const response = await adapter.fetchResponse!(request);
+      expect(response.status).toBe(400);
+      expect(response.headers.get("x-opencodex-upstream-status")).toBe("403");
+      expect(response.headers.get("x-opencodex-refusal")).toBe("upgrade-required");
+      const body = await response.json() as { error: { type: string; message: string } };
+      expect(body.error.type).toBe("invalid_request_error");
+      expect(body.error.message).toContain("1.96.0");
+      expect(body.error.message).toContain("commandCodeVersion");
+      expect(body.error.message).not.toContain("canary-secret-text");
+      expect(body.error.message).not.toContain("unsupported reasoning_effort");
+      expect(body.error.message).not.toContain("cmd update");
+      // Single /v1/generate call and no effort-profile fetch.
+      expect(urls).toEqual(["https://api.commandcode.ai/v1/generate"]);
+    }
+  });
+
+  test("upgrade_required omits malformed or missing minVersion and fails open on lookalikes or bad bodies", async () => {
+    const adapterWith = (factory: () => Response) => createCommandCodeAdapter({
+      ...provider,
+      fetch: (async () => factory()) as typeof globalThis.fetch,
+    } as OcxProviderConfig);
+    const req = await builtRequest({ ...parsed(), options: { maxOutputTokens: 100 } });
+
+    for (const validPrerelease of ["1.96.0-rc.1", "1.96.0-beta.2"]) {
+      const res = await adapterWith(() => Response.json({
+        success: false,
+        error: { code: "upgrade_required", minVersion: validPrerelease },
+      }, { status: 403 })).fetchResponse!(req);
+      expect(res.status).toBe(400);
+      const body = await res.json() as { error: { message: string } };
+      expect(body.error.message).toContain(validPrerelease);
+      expect(isRateLimitOrQuotaFailureMessage(body.error.message)).toBe(false);
+    }
+
+    for (const minVersion of [
+      undefined,
+      "1.96.0; injected",
+      "not-semver",
+      "1.96.0-..",
+      "01.96.0",
+      "1.96.0-01",
+      "1.96.0-throttling",
+      "1.2.3-" + "a".repeat(40),
+    ]) {
+      const res = await adapterWith(() => Response.json({
+        success: false,
+        error: { code: "upgrade_required", ...(minVersion !== undefined ? { minVersion } : {}) },
+      }, { status: 403 })).fetchResponse!(req);
+      expect(res.status).toBe(400);
+      const body = await res.json() as { error: { message: string } };
+      expect(body.error.message).toContain("commandCodeVersion");
+      expect(body.error.message).not.toContain("injected");
+      expect(body.error.message).not.toContain("not-semver");
+      expect(body.error.message).not.toContain("1.96.0-..");
+      expect(body.error.message).not.toContain("01.96.0");
+      expect(body.error.message).not.toContain("1.96.0-01");
+      expect(body.error.message).not.toContain("throttling");
+      expect(isRateLimitOrQuotaFailureMessage(body.error.message)).toBe(false);
+    }
+
+    // Other statuses, other 403 codes, malformed JSON, oversized (>8 KiB), and invalid UTF-8 stay untouched.
+    const untouched: Array<() => Response> = [
+      () => Response.json({ success: false, error: { code: "upgrade_required", minVersion: "1.96.0" } }, { status: 426 }),
+      () => Response.json({ success: false, error: { code: "FORBIDDEN", message: "other" } }, { status: 403 }),
+      () => Response.json({ success: true, error: { code: "upgrade_required", minVersion: "1.96.0" } }, { status: 403 }),
+      () => new Response("not-json", { status: 403 }),
+      () => Response.json({ success: false, error: { code: "upgrade_required", message: "x".repeat(9000) } }, { status: 403 }),
+      () => new Response(new Uint8Array([0xff, 0xfe]), { status: 403 }),
+    ];
+    for (const make of untouched) {
+      const expectedStatus = make().status;
+      const res = await adapterWith(make).fetchResponse!(req);
+      expect(res.status).toBe(expectedStatus);
+      expect(res.headers.get("x-opencodex-refusal")).toBeNull();
+    }
+
+    // Caller abort during body read re-throws instead of failing open.
+    const abortController = new AbortController();
+    const abortReason = new Error("caller aborted");
+    const stallingAdapter = createCommandCodeAdapter({
+      ...provider,
+      fetch: (async () => new Response(new ReadableStream({
+        start(controller) {
+          controller.enqueue(new TextEncoder().encode('{"success":false,"error":{"code":"upgrade_required"'));
+          abortController.abort(abortReason);
+        },
+      }), { status: 403 })) as typeof globalThis.fetch,
+    } as OcxProviderConfig);
+    await expect(stallingAdapter.fetchResponse!(req, { abortSignal: abortController.signal }))
+      .rejects.toBe(abortReason);
   });
 });

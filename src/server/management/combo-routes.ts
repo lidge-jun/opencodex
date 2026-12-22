@@ -97,8 +97,9 @@ function sparseComboConfig<T extends {
   defaultEffortMode?: "fallback" | "force";
   jevEffortMode?: "decide" | "client";
   capabilityPolicy?: "intersection" | "union";
+  contextWindowPolicy?: "min" | "max";
   onUnservable?: "degrade" | "reject";
-}>(combo: T): Omit<T, "cooldownMs" | "waitForCooldownMs" | "cooldownWaitPolicy" | "imageInput" | "reasoningEffortMode" | "defaultEffortMode" | "jevEffortMode" | "capabilityPolicy" | "onUnservable"> & {
+}>(combo: T): Omit<T, "cooldownMs" | "waitForCooldownMs" | "cooldownWaitPolicy" | "imageInput" | "reasoningEffortMode" | "defaultEffortMode" | "jevEffortMode" | "capabilityPolicy" | "contextWindowPolicy" | "onUnservable"> & {
   cooldownMs?: number;
   waitForCooldownMs?: number;
   cooldownWaitPolicy?: OcxComboCooldownWaitPolicy;
@@ -107,6 +108,7 @@ function sparseComboConfig<T extends {
   defaultEffortMode?: "force";
   jevEffortMode?: "client";
   capabilityPolicy?: "union";
+  contextWindowPolicy?: "max";
   onUnservable?: "reject";
 } {
   const {
@@ -118,6 +120,7 @@ function sparseComboConfig<T extends {
     defaultEffortMode,
     jevEffortMode,
     capabilityPolicy,
+    contextWindowPolicy,
     onUnservable,
     ...rest
   } = combo;
@@ -135,6 +138,7 @@ function sparseComboConfig<T extends {
     ...(defaultEffortMode === "force" ? { defaultEffortMode: "force" as const } : {}),
     ...(jevEffortMode === "client" ? { jevEffortMode: "client" as const } : {}),
     ...(capabilityPolicy === "union" ? { capabilityPolicy: "union" as const } : {}),
+    ...(contextWindowPolicy === "max" ? { contextWindowPolicy: "max" as const } : {}),
     ...(onUnservable === "reject" ? { onUnservable: "reject" as const } : {}),
   };
 }
@@ -249,15 +253,17 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       if (selectors.length > 64 || selectors.some(selector => selector.length > 512)) {
         return jsonResponse({ error: "Too many or oversized fallback targets" }, 400);
       }
-      const { routeConcreteModel } = await import("../../router");
+      const { routeComboTargetModel } = await import("../../router");
+      const { resolveComboTargetProvider } = await import("../../combos/target-provider");
       const { comboTargetRequiresConsent } = await import("../responses/combo-admission-snapshot");
       const routes = Object.fromEntries([...new Set(selectors)].map(selector => {
         const slash = selector.indexOf("/");
         const provider = selector.slice(0, slash);
         const model = selector.slice(slash + 1);
-        if (slash < 1 || !model || !Object.hasOwn(config.providers, provider) || config.providers[provider]?.disabled) return [selector, null];
+        const resolved = resolveComboTargetProvider(config, { provider });
+        if (slash < 1 || !model || !resolved.provider || resolved.provider.disabled) return [selector, null];
         try {
-          const route = routeConcreteModel(config, selector);
+          const route = routeComboTargetModel(config, { provider, model });
           return [selector, {
             provider: route.providerName, model: route.modelId,
             requiresConsent: comboTargetRequiresConsent(config, { provider, model }, true, route),
@@ -363,6 +369,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
         ? { cooldownReprobe: previous.cooldownReprobe }
         : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaSignals") && requestedCombo.strategy === "jev" && previous?.decisionQuotaSignals !== undefined ? { decisionQuotaSignals: previous.decisionQuotaSignals } : {}),
+      ...(!Object.hasOwn(requestedCombo, "decisionTrustModelProfiles") && requestedCombo.strategy === "jev" && previous?.decisionTrustModelProfiles !== undefined ? { decisionTrustModelProfiles: previous.decisionTrustModelProfiles } : {}),
       ...(!Object.hasOwn(requestedCombo, "jevEffortMode") && requestedCombo.strategy === "jev" && previous?.jevEffortMode !== undefined ? { jevEffortMode: previous.jevEffortMode } : {}),
       ...(!Object.hasOwn(requestedCombo, "decisionQuotaTiers") && requestedCombo.strategy === "jev" && previous?.decisionQuotaTiers !== undefined ? { decisionQuotaTiers: previous.decisionQuotaTiers } : {}),
       // The dashboard does not edit the session pin (#7525): an omitted field keeps it on a JEV save.
@@ -392,6 +399,9 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       ...(!Object.hasOwn(requestedCombo, "capabilityPolicy") && previous?.capabilityPolicy !== undefined
         ? { capabilityPolicy: previous.capabilityPolicy }
         : {}),
+      ...(!Object.hasOwn(requestedCombo, "contextWindowPolicy") && previous?.contextWindowPolicy !== undefined
+        ? { contextWindowPolicy: previous.contextWindowPolicy }
+        : {}),
       ...(!Object.hasOwn(requestedCombo, "onUnservable") && previous?.onUnservable !== undefined
         ? { onUnservable: previous.onUnservable }
         : {}),
@@ -400,15 +410,15 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       ...(!Object.hasOwn(requestedCombo, "description") && previous?.description !== undefined
         ? { description: previous.description }
         : {}),
-      // `lastResort` rides on each target, so a GUI that re-sends the target list without the
-      // flag would strip it. Carry it over per target, matched on provider+model.
+      // `lastResort`, `metered` and `costTier` ride on each target, so a GUI that re-sends the
+      // target list without them would strip them. Carry them over per target, matched on provider+model.
       ...(Array.isArray(requestedCombo.targets) && Array.isArray(previous?.targets)
         ? {
             targets: requestedCombo.targets.map(target => {
               // A non-record entry stays as the client sent it so comboConfigIssues reports it.
               // Reading `lastResort` off it here would throw in place of that structured 400.
               if (!isPlainRecord(target)) return target;
-              if (["lastResort", "metered"].every(key => Object.hasOwn(target, key))) return target;
+              if (["lastResort", "metered", "costTier"].every(key => Object.hasOwn(target, key))) return target;
               const rawProvider = target.provider;
               const rawModel = target.model;
               if (typeof rawProvider !== "string" || typeof rawModel !== "string") return target;
@@ -417,14 +427,17 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
               const provider = rawProvider.trim();
               const model = rawModel.trim();
               const before = previous.targets.find(
-                candidate => candidate.provider === provider && candidate.model === model,
+                candidate => typeof candidate?.provider === "string" && typeof candidate?.model === "string"
+                  && candidate.provider.trim() === provider && candidate.model.trim() === model,
               );
               // `metered` is carried the same way: dropping it on a GUI round-trip would open a
-              // pay-per-use target to every issued key.
+              // pay-per-use target to every issued key. `costTier` is sparse JEV metadata and
+              // stays with the same target across dashboard round-trips.
               return {
                 ...target,
                 ...(!Object.hasOwn(target, "lastResort") && before?.lastResort ? { lastResort: true } : {}),
                 ...(!Object.hasOwn(target, "metered") && before?.metered ? { metered: true } : {}),
+                ...(!Object.hasOwn(target, "costTier") && before?.costTier ? { costTier: before.costTier } : {}),
               };
             }),
           }
@@ -476,6 +489,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       requireEnabledTarget: true,
       requireUsableDecisionService: true,
       combos: nextCombos,
+      codexAccountNamespaces: config.codexAccountNamespaces,
       excludeComboId: sourceId,
       normalizeDecisionModel: (model: string) => normalizeDecisionModelSelector(prospectiveConfig, model),
     };
@@ -490,6 +504,7 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       if (typeof combo.decisionModel !== "string") continue;
       const issue = otherId === id ? undefined : comboConfigIssues(otherId, combo, config.providers, {
         combos: nextCombos,
+        codexAccountNamespaces: config.codexAccountNamespaces,
         normalizeDecisionModel: validationOptions.normalizeDecisionModel,
       }).find(issue => issue.path[0] === "decisionModel");
       const routeError = issue?.message ?? decisionModelRouteError(prospectiveConfig, otherId, combo.decisionModel);
@@ -559,11 +574,12 @@ export async function handleComboRoutes(ctx: ManagementContext): Promise<Respons
       // would add a noise key to every target of every combo, including ones that never use
       // the policy (#5736). Only the opt-in value is stored, matching how the combo-level
       // policy is handled in sparseComboConfig.
-      targets: normalizedBase.targets.map(({ lastResort, metered, modelProfile, ...target }) => ({
+      targets: normalizedBase.targets.map(({ lastResort, metered, modelProfile, costTier, ...target }) => ({
         ...target,
         ...(lastResort ? { lastResort: true } : {}),
         ...(metered ? { metered: true } : {}),
         ...(modelProfile ? { modelProfile } : {}),
+        ...(costTier ? { costTier } : {}),
       })),
       ...(normalizedAlias ? { alias: normalizedAlias } : {}),
       ...(normalizedNativeAlias ? { nativeAlias: true } : {}),

@@ -8,9 +8,14 @@
  * ride a single report.
  *
  * Error semantics follow Open Design's own daemon (nexu-io/open-design, Apache-2.0,
- * apps/daemon/src/integrations/vela-billing.ts):
- * - 401/403 is an authorization failure → `TERMINAL_QUOTA_FAILURE` (credential expired,
- *   key switch / re-login).
+ * apps/daemon/src/integrations/vela-billing.ts), split by plane:
+ * - 401/403 on the workspace DIRECTORY is an authorization failure →
+ *   `TERMINAL_QUOTA_FAILURE` (credential expired, key switch / re-login).
+ * - A 401 during a workspace preflight is likewise credential-level (never
+ *   workspace-scoped) → `TERMINAL_QUOTA_FAILURE`, propagated even after earlier
+ *   workspaces succeeded.
+ * - A 403 `workspace_forbidden` during preflight is workspace-scoped (revoked or
+ *   deleted workspace while the key stays valid) → that workspace is skipped.
  * - Any other failure (5xx, transport, malformed payload) is "no evidence" → null, which
  *   preserves the last-good row for the cache's retention window.
  *
@@ -22,7 +27,7 @@
  * now-plus-duration. The probe passes it through untouched and never synthesizes a reset
  * from the observation time.
  */
-import type { ProviderQuota } from "../quota-types";
+import type { ProviderQuota, ProviderQuotaWindow } from "../quota-types";
 import { TERMINAL_QUOTA_FAILURE, type ProviderQuotaProbeResult } from "./report-cache";
 import { OPENDESIGN_CONTROL_API_URL, listOpenDesignWorkspaces, type OpenDesignDeviceDeps } from "../../oauth/opendesign";
 
@@ -81,20 +86,26 @@ function percent(used: number, limit: number): number {
   return Math.round((used / limit) * 100);
 }
 
+type WorkspacePreflightResult =
+  | { kind: "windows"; customWindows: ProviderQuotaWindow[] }
+  | { kind: "credential-failure" }
+  | { kind: "no-evidence" };
+
 /**
- * Read one workspace's billing preflight. A 401/403 here is workspace-scoped — Open
- * Design answers `workspace_forbidden` for revoked or deleted workspaces while the
- * control key stays valid (observed 2026-11-27: the profile user id as a workspace id
- * 403s exactly this way) — so the workspace is skipped, not the account. Every other
- * failure (5xx, transport, malformed payload) is also "no evidence" for this workspace.
- * Returns null in all of those cases; only a successful parse returns windows.
+ * Read one workspace's billing preflight. A 401 here is credential-level — the control
+ * key expired or was revoked after workspace discovery succeeded — and propagates as a
+ * terminal credential failure. A 403 here is workspace-scoped: Open Design answers
+ * `workspace_forbidden` for revoked or deleted workspaces while the control key stays
+ * valid (observed 2026-11-27: the profile user id as a workspace id 403s exactly this
+ * way) — so the workspace is skipped, not the account. Every other failure (5xx,
+ * transport, malformed payload) is also "no evidence" for this workspace.
  */
 async function fetchWorkspacePreflight(
   controlKey: string,
   workspaceId: string,
   deps: OpenDesignDeviceDeps,
   signal: AbortSignal,
-): Promise<ProviderQuota["customWindows"] | null> {
+): Promise<WorkspacePreflightResult> {
   const url = `${OPENDESIGN_CONTROL_API_URL}/api/v1/workspaces/${encodeURIComponent(workspaceId)}/billing/preflight`;
   let response: Response;
   try {
@@ -109,19 +120,20 @@ async function fetchWorkspacePreflight(
       signal,
     });
   } catch {
-    return null;
+    return { kind: "no-evidence" };
   }
   if (!response.ok) {
     void response.body?.cancel().catch(() => undefined);
-    return null;
+    if (response.status === 401) return { kind: "credential-failure" };
+    return { kind: "no-evidence" };
   }
   let payload: Record<string, unknown> | null;
   try {
     payload = record(JSON.parse(await response.text()));
   } catch {
-    return null;
+    return { kind: "no-evidence" };
   }
-  if (!payload) return null;
+  if (!payload) return { kind: "no-evidence" };
   // The daemon validates against the response's wrapper; the raw route returns the
   // preflight object itself (contracts WorkspaceBillingPreflightResponse unwraps it).
   const preflight = record(payload.preflight) ?? payload;
@@ -143,7 +155,7 @@ async function fetchWorkspacePreflight(
       ...(epochMs(window.resetsAt) ? { resetAt: epochMs(window.resetsAt) } : {}),
     });
   }
-  return windows;
+  return { kind: "windows", customWindows: windows };
 }
 
 /**
@@ -158,9 +170,11 @@ async function fetchWorkspacePreflight(
  * visible while the account stays one row. (#9182 open question 1.)
  *
  * A 401/403 on the workspace DIRECTORY is the credential failing, which is terminal
- * (`TERMINAL_QUOTA_FAILURE`: key expired, switch accounts). A 403 on one workspace's
- * preflight is workspace-scoped and only skips that workspace. Anything else is null
- * (no evidence), which preserves the last-good row for the cache's retention window.
+ * (`TERMINAL_QUOTA_FAILURE`: key expired, switch accounts). A 401 during any workspace
+ * preflight is likewise credential-level and terminal, even when earlier workspaces
+ * already returned windows. A 403 on one workspace's preflight is workspace-scoped and
+ * only skips that workspace. Anything else is null (no evidence), which preserves the
+ * last-good row for the cache's retention window.
  */
 export async function fetchOpenDesignAccountQuota(
   provider: string,
@@ -182,10 +196,11 @@ export async function fetchOpenDesignAccountQuota(
     return null;
   }
   if (!workspaces.length) return null;
-  const customWindows: ProviderQuota["customWindows"] = [];
+  const customWindows: ProviderQuotaWindow[] = [];
   for (const workspace of workspaces.slice(0, MAX_WORKSPACES)) {
-    const windows = await fetchWorkspacePreflight(controlKey, workspace.workspaceId, deps, signal);
-    if (windows?.length) customWindows.push(...windows);
+    const result = await fetchWorkspacePreflight(controlKey, workspace.workspaceId, deps, signal);
+    if (result.kind === "credential-failure") return TERMINAL_QUOTA_FAILURE;
+    if (result.kind === "windows" && result.customWindows.length) customWindows.push(...result.customWindows);
   }
   if (!customWindows.length) return null;
   const updatedAt = Date.now();

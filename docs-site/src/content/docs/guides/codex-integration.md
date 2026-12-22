@@ -79,10 +79,13 @@ listing and caller-owned requests do not open native credentials to refresh that
 
 ## Config injection
 
-`ocx sync` removes reasoning efforts unsupported by the selected Codex runtime from the catalog.
-It reports a clamp when its runtime identity, removed efforts or affected models change; unchanged
-syncs preserve the diagnostic timestamp and do not repeat that notice. This compatibility
-projection does not require running `ocx doctor`. If a clamp clears and later returns, it is reported again.
+`ocx sync` removes reasoning efforts unsupported by the selected Codex runtime from the catalog. It reports a clamp when its runtime identity, removed efforts or affected models change; unchanged syncs preserve the diagnostic timestamp and do not repeat that notice. This compatibility projection does not require running `ocx doctor`. If a clamp clears and later returns, it is reported again.
+
+When OpenCodex detects Codex CLI 0.177.0 or later, sync keeps `persistent` on native models that offer it, such as GPT-6.3 Astra, even if `codex debug models --bundled` omits the model. If the CLI version is unknown, OpenCodex uses the bundled effort list when available. Select Persistent in Codex or set `model_reasoning_effort = "persistent"` for a supporting model.
+
+If an earlier sync removed Persistent from GPT-6.3 Astra, select a Codex runtime that supports it (including Codex CLI 0.177.0 or later) and run `ocx sync` again. OpenCodex restores the option when the native model has valid Persistent instructions and a time budget, and the other reasoning levels match the shipped model. Restart Codex Desktop if it still shows the old list. Your default reasoning level stays the same.
+
+For a routed model, add `"persistent"` to that model's `modelReasoningEfforts` provider setting to opt in. The model must match a native catalog row with Persistent metadata, Codex must be version 0.177.0 or later, and the provider must accept Codex's `"disabled"` wire effort. OpenCodex forwards `"disabled"` only for opted-in routes; other routes use their highest standard reasoning level instead.
 
 OpenCodex serializes its Codex configuration writes. On Windows, a file temporarily held open
 by another process gets a short, bounded retry. If access stays busy, retry the operation shortly;
@@ -484,7 +487,15 @@ $CODEX_HOME/opencodex-catalog.json
 $CODEX_HOME/models_cache.json
 ```
 
-On macOS, opencodex checks the Codex app’s bundled CLI in `/Applications/ChatGPT.app` and then `~/Applications/ChatGPT.app` after explicit selections, shims, PATH, established installs, and the runnable bare `codex` fallback, requires the bundle’s XML `Info.plist` identity to be `com.openai.codex`, and never automatically replaces a runnable persisted selection with an app candidate. When no Codex CLI is found at all, the catalog probe behind `ocx connect status` readiness also tries those bundled locations, so a Child whose only Codex is the app’s bundled CLI reports its reasoning levels instead of `unverified`; every execution still passes the checks below.
+On macOS, OpenCodex checks `/Applications/ChatGPT.app` and then `~/Applications/ChatGPT.app` after explicit selections, shims, PATH, established installs and the bare `codex` fallback. Discovery checks the bundle’s XML `Info.plist` for `com.openai.codex`. If discovery finds no CLI, the catalog probe for `ocx connect status` also tries the bundled locations. Each execution still passes the checks below.
+
+If a previously discovered standalone CLI is older than 0.177.0, OpenCodex can switch to the verified native executable inside `CodexCLI.app` at 0.177.0 or later so GPT-6.3 Astra retains Persistent. A manual pin or a valid `CODEX_CLI_PATH` takes priority. Run `ocx status` to check the selected version and `ocx sync` to refresh the catalog.
+
+When the selected CLI cannot read a client catalog, OpenCodex can switch even a manual pin to a newer installed CLI whose reported reasoning levels support that catalog. Automatic recovery checks ownership of replacement installations and excludes shim records and candidates discovered only through `PATH`. An incompatible `CODEX_CLI_PATH` override or a failed recovery leaves the previous catalog and saved selection in place.
+
+Use an absolute path to a trusted CLI for `CODEX_CLI_PATH`. A compatible override can replace a different saved selection. OpenCodex checks which CLI would read the shared catalog without the override and refuses the change if that CLI is incompatible. A pin for the same command stays pinned.
+
+First-time Hub or Link enrollment leaves a compatible ordinary `PATH` choice alone. Connected sync can save an absolute discovery for future launches. If setup fails and the previous catalog is restored, OpenCodex also tries to restore its previous CLI selection. A subsequent manual selection takes precedence. Checking readiness alone leaves the selection unchanged.
 
 Execution checks also recognize `Codex.app` and `ChatGPT.app` at any location, including relocated
 bundles, explicit `CODEX_CLI_PATH` or configured runtime commands, and symlink aliases. A recognized
@@ -669,6 +680,10 @@ available for unresolved work. Commentary-only and unphased histories are preser
 only the compaction request, not stored attachments or ordinary model requests. It reduces repeated
 vision input but does not guarantee that a long text history fits the provider's context limit.
 
+A routed Vertex AI compaction keeps the existing history if the model finishes with empty,
+whitespace-only, reasoning-only, or tool-only output. A successful compaction requires visible
+summary text.
+
 `compactionRecovery` leaves the initial compaction on the conversation's selected route. It
 permits one emergency attempt only after a supported, pre-output compaction failure. It is
 separate from `compactionRouting`, which chooses another model before compaction starts, and
@@ -684,13 +699,27 @@ from `codexClientCompaction`, which changes Codex's provider form.
 }
 ```
 
-Use an independently configured, authorized model with enough context for the failed input.
+In **Proxy details → Compaction and reasoning → Compaction recovery**, select a recovery model,
+enable recovery and save. The switch also lets you disable recovery while keeping the selected
+model. If a saved model is unavailable, you can still disable recovery. Select an available
+model before enabling it again. If a save times out, **Retry** reads the current setting and keeps
+your edits. If **Save** is available, use it to apply the selection on screen, even if the earlier
+request never arrived. If another save finishes first, review the current selection and save again.
+The picker excludes providers that handle both compaction
+protocols natively and selectors that resolve to a combo, including a combo alias matching
+a provider model ID. If a saved selector becomes a combo alias, the proxy skips recovery for
+that selector. Use an independently configured, authorized model with
+enough context for the failed input.
 Enabling recovery permits that model's provider to receive the compaction history and charge
 for the extra attempt when recovery runs; ordinary successful compactions incur no extra call.
 The option is off when absent or disabled. The existing authenticated management API accepts
 this block through `PUT /api/settings`; send `compactionRecovery: null` to remove it. A direct
 file edit should follow the normal stopped-proxy configuration workflow. This setting does not
 change sign-in, the conversation's ordinary model, Codex's provider ID, or the desktop composer.
+
+An explicit retry veto from the emergency model reaches the client as `x-should-retry: false`.
+A buffered `upstream_reset_replay_refused` also defaults to 429/false. With `replayRefusalRetryable` enabled,
+that code can return HTTP 502 and `x-should-retry: true` when no explicit veto was received. Provider diagnostics stay out of the client response.
 
 Recovery does not replay after cancellation, semantic output, tool side effects, an exhausted
 send budget, or an authentication, admission or policy refusal. Generic `400` errors do not
@@ -704,10 +733,13 @@ separately opted-in `allowDevinInvalidArgument` case covers only those remaining
 only on an identified compaction request. The emergency attempt shares the original request's
 send budget and never starts a second recovery attempt.
 
-Native encrypted compaction is outside this recovery path: its original error is retained.
-There is no automatic local truncation mode. A response being accepted is not proof that a
-long conversation retained its goals; verify the next turn on the original model before
-treating an emergency summary as a recovered task.
+Native encrypted compaction is outside this recovery path: its original error is retained. A response being accepted is not
+proof that a long conversation retained its goals; verify the next turn on the original model before treating an emergency
+summary as a recovered task. With `"compactionOverflowShrink": true` (default off), a routed compaction that the provider rejects
+before any output with a classified context overflow (HTTP 400, 413, 422 or 5xx) is retried once on the same route and model with a smaller input, the remedy Codex applies to its own local
+compaction: oversized tool outputs keep their beginning and end, then the oldest model responses are left out whole, each with its reasoning, text, tool calls and their outputs,
+while user, developer and system messages, delegated sub-agent task inputs, earlier summaries and unknown items stay. The provider's
+"X tokens > Y" numbers set the target size when given, otherwise the target is half the input. Protected items can keep the retry above that target. Reasoning does not count toward the target and leaves only with its response, because whether the provider receives it depends on the route, so a history dominated by reasoning can still overflow on the retry. The retry shares the send budget and follows the same refusals as `compactionRecovery`, except the requirement to use a different model. A source reached through a cross-provider redirect is not shrunk. If nothing can be shortened, a configured `compactionRecovery` model is tried as before. If the shortened retry fails or overflows again, the original failure is returned and the emergency model is not tried. A terminal replay refusal from the retry is returned with its retry directive instead, as with `compactionRecovery`. The recovered summary notes that history was shortened.
 
 ### Authless Codex Desktop (opt-in)
 
@@ -1144,6 +1176,10 @@ has reached Codex the turn is never sent again. If every attempt is declined, Co
 the same error it would have received without the retries. Native compact requests move to
 another Pool account on a server error in the same way.
 
+### HTTP 403 before a response starts
+
+A ChatGPT Responses HTTP 403 with no recognized authentication code still fails the current request. An empty or unrecognized refusal alone does not put the account into **Needs reauthentication**. An account-qualified request stays on the selected account. If ChatGPT explicitly reports that the current stored credential was invalidated, OpenCodex still asks the user to sign in again.
+
 ### Runtime agent instances (Codex 0.164+)
 
 Codex 0.164 can sign each request with a runtime agent assertion when
@@ -1299,6 +1335,9 @@ If prerequisites are missing, observation stays off and the model proxy continue
 Saving this preference does not start or stop the current service. Use its separate service
 controls for immediate changes. If a save cannot be confirmed, refresh its status before retrying.
 
+To keep Send open while the ChatGPT account is exhausted and another provider is available, see
+[Codex Desktop routed mode](/guides/codex-desktop-routed-mode/).
+
 A running service does not establish that Codex is connected through it. A normal app launch or
 an app updater can omit the managed connection argument. Save drafts, close Codex, then use
 **Open Codex** in this panel to restore that connection. This control never closes the app for you.
@@ -1432,7 +1471,7 @@ Catalog sync makes the selected sub-agent models available to Codex; see [Codex 
 
 ## Codex account warmup
 
-When a ChatGPT account is added or reauthenticated, OpenCodex normally verifies it before saving with a small streaming request to the Codex Responses backend. It waits for `response.completed`, defaults to `gpt-5.6-luna`, and retries with `gpt-5.5` on HTTP 400 or HTTP 404. Public errors contain fixed failure categories rather than raw upstream response bodies.
+When a ChatGPT account is added or reauthenticated, OpenCodex normally verifies it before saving with a small streaming request to the Codex Responses backend. It waits for `response.completed`, defaults to `gpt-5.6-luna`, and retries with `gpt-5.5` and then `gpt-6-luna` on HTTP 400 or HTTP 404. Public errors contain fixed failure categories rather than raw upstream response bodies.
 
 An HTTP 429 from an attempted warmup is reported as `codex_warmup_rate_limited`. Retry after the temporary restriction clears or the usage limit resets; signing in again does not reset these limits. A failed attempted warmup does not add a new account or replace existing credentials. This differs from quota-confirmed deferred registration below, which can save a restricted account without a model request. HTTP 401/403 failures retain the authentication guidance.
 
@@ -1440,11 +1479,13 @@ If the new OAuth credential's authenticated usage lookup confirms an exhausted 5
 
 `ocx account refresh openai` and `ocx account list openai --quota --refresh` only read usage. Model validation spends quota and requires a human dashboard session: open `ocx gui` and click **Refresh quotas** after recovery. For a headless host, access its dashboard from your browser; an admin token alone does not authorize validation. Validation can complete while an account is paused without resuming or selecting it. Model authorization failures remain visible until successful validation or reauthentication clears them.
 
-In **Codex Set → Multi-auth**, enable the **Codex credits** switch in the **Codex Auth** header to display each main and pool account’s latest observed credits. It is off by default and persists as `showCodexCredits`. The balance is a locale-formatted number, with Unlimited or an overage warning when reported. The bar indicates availability. Hiding credits changes display only, and a new login waits for its own observation.
+In **Codex → Multi-auth**, enable **Show balances** to show credit information for main and pool accounts with credentials. It is off by default and persists as `showCodexCredits`. An overage-limit warning takes precedence and includes the balance only if one is available. Otherwise, the card shows **Unlimited** if reported, then a numeric balance (including zero), or **Not reported** if no balance is available. This switch does not authorize spending.
 
 For Business and Enterprise workspaces reported as `business`, the usage service can return a group-based individual spending limit in place of ordinary rate-limit windows. OpenCodex uses that limit for the primary monthly quota. If the credit summary has no usable balance, the credits row uses a valid remaining amount from that individual limit. A reached limit with an omitted or null usage percentage shows 100%. An invalid percentage supplies no new monthly reading.
 
-When an account reaches 100% on a usage window and still holds credits, upstream keeps serving it and draws the balance. OpenCodex does not let that happen by default: an account at 100% is switched out while its primary weekly or monthly window or its 5-hour window is full, and used again once that window resets. The order of the other accounts does not change, and when no other account is available, selection finds none rather than spending credits. A request for the main account is refused like a hard-lock refusal until the reset. A full 5-hour window without a reset time holds an account only while that reading is fresh. Allowing the main account does not lift its hard lock (on by default at 98%), which still stops it first; turn the lock off if the main account should spend credits (a lock at 100% still stops it at 100%). To let accounts keep working from their credits, turn on **Use credits** next to the **Codex credits** switch in the Codex Auth header. The switch allows every account. To choose accounts one by one, open an account card's **⋯** menu and use **Use credits after limit** there; the header switch shows a middle position when only some accounts are on. An account allowed to spend carries a **Uses credits** badge on its card. New accounts start off. The choice is stored in `creditCodexAccountIds` and never redeems reset credits; the **Codex credits** display switch only shows balances and never changes routing.
+When an account reaches 100% on a usage window and still holds credits, upstream keeps serving it and draws the balance. OpenCodex does not let that happen by default: an account at 100% is switched out while its primary weekly or monthly window or its 5-hour window is full, and used again once that window resets. The order of the other accounts does not change, and when no other account is available, selection finds none rather than spending credits. A request for the main account is refused like a hard-lock refusal until the reset. A full 5-hour window without a reset time holds an account only while that reading is fresh. Allowing the main account does not lift its hard lock (on by default at 98%), which still stops it first; turn the lock off if the main account should spend credits (a lock at 100% still stops it at 100%). To allow all current accounts to keep working from their credits, turn on **Allow overage** in **Codex → Multi-auth**. To choose accounts one by one, open an account card's **⋯** menu and use **Use credits after limit** there. The header switch shows a middle position when only some accounts are on. **Overage allowed** marks permission, not current spending. New accounts start off. The choice is stored in `creditCodexAccountIds` and never redeems a usage reset.
+
+The **Resets** count opens a read-only list of available usage resets. Each row shows the reported title or a generic label, and the local expiry time if available. **Review reset** opens the confirmation. To redeem manually, confirm with **Redeem 1 reset**. With `resetCreditAutoRedeem.enabled` turned on, the server can also redeem an eligible main-account reset automatically before it expires.
 
 For an opted-in, unpaused main account with a full usage window, the background recovery cycle renews spendable credit observations from three minutes of age, even while the dashboard is closed. It prepares a valid token before the authenticated usage lookup so the balance can be observed again before its five-minute freshness limit. Missing, zero, restricted or retracted credits keep the account eligible for recovery lookups under the existing retry backoff. Requests remain refused until a fresh positive balance or unlimited credits are observed; `has_credits` alone or approximate message counts do not prove a spendable balance. With consent on, this credit-evidence refusal's `Retry-After` is at most five minutes, or a sooner included-quota reset; without consent it still follows the included-quota reset. A failed or incomplete lookup does not refresh old balance evidence. The separate main-account hard lock, needs-reauth quarantine and upstream retry delays still apply. This metadata lookup does not send a model validation request or set or clear the account's needs-reauth state.
 
@@ -1456,10 +1497,32 @@ Refresh the main account's quota in Codex Auth after changing your ChatGPT plan.
 authenticated usage response confirms a long window has replaced the five-hour window,
 opencodex removes the old five-hour reading from both request admission and account selection.
 An allowed response with primary and secondary windows can omit the optional tertiary window.
-This recovery uses your included plan allowance and does not require enabling **Use credits**.
+This recovery uses your included plan allowance and does not require enabling **Allow overage**.
+
+For a stored ChatGPT Team account and the main Team login, OpenCodex checks the workspace balance when the usage API reports credits but leaves the balance blank. This check does not enable spending or redeem a reset.
 Partial or invalid usage data retains the previous block until recovery is confirmed.
 
 Stored accounts with **Use credits after limit** enabled renew their credit evidence on the existing background cycle once an included usage window is exhausted and the credit observation is at least three minutes old. In **Direct** mode this also covers stored accounts explicitly bound in `codexAccountNamespaces`, such as a sub-account selector. You can keep Direct mode and separate main/sub identities; this does not enable Pool routing or refresh unbound accounts. Paused and reauthentication-required accounts are skipped. Metadata reads do not validate pending accounts or send model requests. Failed reads retain backoff and requests still need fresh spendable credits; ordinary response usage headers do not renew the credit balance timestamp.
+
+### Use credits last across the pool
+
+If you don't have a `codexPool` section yet, create it with
+`ocx config set codexPool '{"creditsLast":true}'`. If it already exists, use
+`ocx config set codexPool.creditsLast true` to preserve the other pool settings.
+
+This optional setting is off by default. With it on, automatic Pool routing prefers accounts
+that have not reached a known included usage limit within the applicable model cohort.
+For automatic Daybreak selection, the newest eligible model is chosen first. If that cohort
+contains only accounts that would spend credits, an older model with included usage does not
+take precedence. Within a cohort, an account with included usage is preferred over a higher-priority
+account at its limit that allows credit spending. The configured order and strategy still apply
+within each usage group. Unmeasured accounts are not assumed to be exhausted.
+
+An existing conversation can move on its next turn if its current account would spend credits
+and another eligible account can serve without doing so or downgrading the model. This can cost a warm prompt cache.
+Active responses aren't interrupted. Exact account routes, an effective manual selection,
+Direct mode, and account-owned attachments keep their existing behavior. The setting does not
+enable credit spending on any account or redeem usage resets.
 
 ### Cancelling main-account device reauthentication
 
@@ -1550,6 +1613,13 @@ and lacks its own injected-state hash, automatic journal recovery and native res
 without changing either file or the journal. The saved original remains available for comparison;
 review it alongside the current files before choosing a manual recovery action.
 
+Run `ocx doctor` on the affected host. Its **Codex recovery journal** section compares each file
+with the original and reports whether the journal recorded its injected state. For example,
+`config.toml` may differ while the profile was absent in both states. The comparison works
+with the proxy stopped and prints no configuration values. If either file cannot be read safely,
+the report names it. Keep the current files and the journal.
+A local routing URL alone cannot establish which settings OpenCodex wrote.
+
 Files already equal to their saved originals are accepted without rewriting them. A missing file
 is distinct from an empty file. Verified injected hashes still allow normal snapshot restoration,
 and later edits in hash-backed configurations retain the existing owned-field cleanup behavior.
@@ -1622,7 +1692,7 @@ saved-tool-result continuations. Acceptance means queued, not yet applied.
 Supply the required tool results or approval decisions **once per parent**, on the same lane.
 Results can arrive before `response.steer.pending`: the relay also matches the completed
 parent's advertised calls and approvals. A `name` on a pending function-output stub is
-optional on the result, as in the native schema. Additional user messages may accompany
+optional on the result, as in the native schema. A `local_shell_call` accepts its saved result as either `local_shell_call_output` or `function_call_output` with the same `call_id`. A `function_call` still requires `function_call_output`. Additional user messages may accompany
 these results; system/developer messages, duplicate results and unrelated call IDs are refused.
 Do not rerun tools or resend accepted steering text. Model, account, tool declarations and routing stay unchanged. Validated generation settings
 may change in an explicit saved-result continuation as described below. Other changes

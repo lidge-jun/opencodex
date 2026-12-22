@@ -91,6 +91,7 @@ describe("startup install elevation retry", () => {
     });
     expect(finalizeMock).not.toHaveBeenCalled();
     expect(getStartupInstallState().status).toBe("idle");
+    expect(execFileMock.mock.calls[0]![1].slice(-3)).toEqual(["service", "install", "--allow-uac"]);
     expect((execFileMock.mock.calls[0]![2] as { timeout?: number }).timeout).toBe(0);
   });
 

@@ -14,6 +14,7 @@ import { reconcileCodexQuotaAccounts } from "../codex/quota";
 import { reconcileQuotaRecovery, sweepExpiredQuotaRecovery } from "../codex/quota-401-recovery";
 import { bindUpstreamRequestCompressionConfig } from "../server/responses/request-compression";
 import { bindWorkflowBudgetConfig } from "./workflow-budget-config";
+import { setReplayRefusalRetryable } from "./upstream-retry";
 import {
   listLiveCodexAccountIds,
   reconcileCodexRoutingHealth,
@@ -90,6 +91,8 @@ export function setLiveStateStoreConfig(config: OcxConfig): void {
   bindUpstreamHistorySlimConfig(config);
   bindCodexWsIncrementalConfig(config);
   bindWorkflowBudgetConfig(config);
+  // Bind the persisted refusal policy on startup; live Settings writes also update it.
+  setReplayRefusalRetryable(config.replayRefusalRetryable === true);
   notifyLiveConfigObservers(config);
 }
 
@@ -106,7 +109,10 @@ export function reconcileLiveStateStores() {
 
 export function buildGenerationContext(): GenerationContext {
   if (!liveServerConfig) throw new Error("live server config is not installed");
-  const providerNames = new Set(Object.keys(liveServerConfig.providers));
+  const providerNames = new Set([
+    ...Object.keys(liveServerConfig.providers),
+    ...Object.keys(liveServerConfig.codexAccountNamespaces ?? {}),
+  ]);
   const oauthAccountKeys = new Set(listLiveOAuthAccountKeys(providerNames));
   if (configuredAnthropicInstance(liveServerConfig, "anthropic2") !== "anthropic2") {
     for (const key of oauthAccountKeys) if (key.startsWith("anthropic2\0")) oauthAccountKeys.delete(key);

@@ -4,6 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { CodexMainAccountCreditsOffError, resolveCodexAuthContext } from "../../src/codex/auth-context";
 import { fetchMainAccountInfoAttempt } from "../../src/codex/auth-api/main-account-probe";
+import { resetMainHardLockRefusalReadForTests } from "../../src/codex/auth-api/main-hard-lock-refusal-read";
 import { clearCodexQuotaPrimeState, primeCodexPoolQuotas, registerCodexCooldownRecoveryProbeWorker, runMainAccountHardLockRecovery } from "../../src/codex/auth-api/pool-mode-gate";
 import { MAIN_CODEX_ACCOUNT_ID as MAIN } from "../../src/codex/account-id";
 import { reconcileMainCodexAccountRuntimeState, resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
@@ -117,6 +118,7 @@ beforeEach(() => {
   clearMainAccountInfoCache();
   resetMainCodexAccountIdentityTrackingForTests();
   resetLifecycleDrainStateForTests();
+  resetMainHardLockRefusalReadForTests();
   resetQuotaQueryBackoffForTests();
   mainAccount.setMainAccountPlan(null);
   writeMain();
@@ -141,6 +143,7 @@ afterEach(async () => {
   clearMainAccountInfoCache();
   resetMainCodexAccountIdentityTrackingForTests();
   resetLifecycleDrainStateForTests();
+  resetMainHardLockRefusalReadForTests();
   resetQuotaQueryBackoffForTests();
   mainAccount.setMainAccountPlan(null);
   await flushConfigDirHardeningForTests();
@@ -292,9 +295,11 @@ test.each(["unavailable", "refused", "logged-out"])("keyring-only credential obs
 test("without renewal, five-minute credit expiry produces a local 429", async () => {
   seed({ hasCredits: true, balance: 5, observedAt: now });
   await expect(resolveCodexAuthContext(new Headers(), cfg, "pool")).resolves.toMatchObject({ kind: "main-pool" });
+  // When WHAM cannot renew the expired balance, admission still fails closed with a local 429.
+  fetchWith(async () => new Response("unavailable", { status: 503 }));
   now += 300_001;
   await refused();
-  expect(calls).toEqual([]);
+  expect(calls).toEqual([whamUrl]);
 });
 
 test.each([[false, false], [true, false], [false, true], [true, true]] as const)(
@@ -389,24 +394,30 @@ test.each([503, 401, 403])("failed renewal HTTP %s preserves evidence and eventu
 
 test.each(["empty", "zero", "restricted", "overage", "retracted", "omitted", "omitted-refusal", "no-balance", "approximate"])("renewal with %s credits stays refused and discovers later funds after backoff", async restriction => {
   let recovered = false;
+  const freshExplicitNegative = ["empty", "zero", "restricted", "overage"].includes(restriction);
   fetchWith(async () => usage(recovered ? "recovered" : restriction));
   await runMainAccountHardLockRecovery(cfg);
   expect(calls).toEqual([whamUrl]);
   if (restriction === "omitted-refusal" || restriction === "retracted") expect(getMainPolicyQuota()?.credits).toBeNull();
-  if (restriction !== "omitted") await refused();
+  if (freshExplicitNegative) await refused();
+  else if (restriction !== "omitted") expect(hasSpendableCodexCredits(getMainPolicyQuota(), now)).toBe(false);
   now += 120_001;
-  await refused();
+  // Fresh explicit negatives (< 5 min) refuse locally with zero extra WHAM calls; unavailable/omitted
+  // states stay unspendable while the background sweep waits out its 5-minute backoff.
+  if (freshExplicitNegative) await refused();
+  else expect(hasSpendableCodexCredits(getMainPolicyQuota(), now)).toBe(false);
   await runMainAccountHardLockRecovery(cfg);
   expect(calls).toEqual([whamUrl]);
   now += 179_999; // First successful-but-blocked observation waits five minutes.
   await runMainAccountHardLockRecovery(cfg);
   expect(calls).toEqual([whamUrl, whamUrl]);
-  await refused();
+  if (freshExplicitNegative) await refused();
+  else expect(hasSpendableCodexCredits(getMainPolicyQuota(), now)).toBe(false);
   recovered = true;
   now += 599_999; // Continued unavailability doubles the recovery backoff.
   await runMainAccountHardLockRecovery(cfg);
   expect(calls).toHaveLength(2);
-  await refused();
+  expect(hasSpendableCodexCredits(getMainPolicyQuota(), now)).toBe(false);
   now++;
   await runMainAccountHardLockRecovery(cfg);
   expect(calls).toEqual([whamUrl, whamUrl, whamUrl]);
@@ -431,7 +442,11 @@ test.each(["missing", "retracted", "zero", "negative", "invalid-balance", "no-fl
   seed(condition === "retracted" ? null : credits);
   if (condition === "missing") { clearAccountQuota(MAIN); setAccountQuotaFromParsed(MAIN,
     { weeklyPercent: 100, weeklyResetAt: now + HOUR }, undefined, captureMainQuotaWriter(accountId)); }
+  fetchWith(async () => new Response("unavailable", { status: 503 }));
   await refused();
+  calls = [];
+  resetMainHardLockRefusalReadForTests();
+  resetQuotaQueryBackoffForTests();
   fetchWith(async () => usage("recovered"));
   await runMainAccountHardLockRecovery(cfg);
   expect(calls).toEqual([whamUrl]);
@@ -452,7 +467,7 @@ test.each([null, { hasCredits: true, balance: 5 }])("exclusion gates also apply 
   }
 });
 
-test.each(["no-consent", "paused", "reauth", "fresh", "reset", "hard-lock", "identity"])("%s excludes credit renewal", async condition => {
+test.each(["no-consent", "paused", "reauth", "fresh", "reset", "hard-lock", "identity"])("credit recovery eligibility with %s", async condition => {
   if (condition === "no-consent") cfg.creditCodexAccountIds = [];
   if (condition === "paused") cfg.pausedCodexAccountIds = [MAIN];
   if (condition === "reauth") markAccountNeedsReauth(MAIN);
@@ -461,7 +476,7 @@ test.each(["no-consent", "paused", "reauth", "fresh", "reset", "hard-lock", "ide
   if (condition === "hard-lock") cfg.codexMainAccountHardLock = true;
   if (condition === "identity") writeMain("fixture-replacement");
   await runMainAccountHardLockRecovery(cfg);
-  expect(calls).toEqual([]);
+  expect(calls).toEqual(condition === "hard-lock" ? [whamUrl] : []);
 });
 
 test("expired access token is refreshed before credit WHAM", async () => {
@@ -490,7 +505,7 @@ test("failed refresh leaves stale-credit refusal and never calls WHAM", async ()
   await refused();
 });
 
-test.each(["consent", "pause", "fresh-credits", "reauth", "identity", "hard-lock"])("eligibility is checked after token preparation changes %s", async change => {
+test.each(["consent", "pause", "fresh-credits", "reauth", "identity", "hard-lock"])("credit recovery rechecks %s after token preparation", async change => {
   const original = mainAccount.getValidMainAccountToken;
   spyOn(mainAccount, "getValidMainAccountToken").mockImplementation(async options => {
     const token = await original(options);
@@ -503,7 +518,7 @@ test.each(["consent", "pause", "fresh-credits", "reauth", "identity", "hard-lock
     return token;
   });
   await runMainAccountHardLockRecovery(cfg);
-  expect(calls).toEqual([]);
+  expect(calls).toEqual(change === "hard-lock" ? [whamUrl] : []);
 });
 
 test("retraction during token preparation still permits a fenced recovery observation", async () => {

@@ -1,5 +1,8 @@
 import { expect, test } from "bun:test";
-import { probeUpdateRestartSupervision, runBoundedUpdateRestartSupervisor, resolveUpdateRestartSupervisor, type UpdateRestartSupervisionDeps } from "../../src/cli/update-restart-supervision";
+import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { linuxSystemdBooted, probeUpdateRestartSupervision, runBoundedUpdateRestartSupervisor, resolveUpdateRestartSupervisor, type UpdateRestartSupervisionDeps } from "../../src/cli/update-restart-supervision";
 
 const stat = () => ({ isFile: () => true, mode: 0o100755 });
 const reply = (status: number | null, stdout = "") => ({ status, stdout, stderr: "" });
@@ -48,6 +51,23 @@ test("systemd requires explicit inactive state and MainPID zero", () => {
 test("Windows and unsupported platforms never infer inactivity", () => {
   for (const platform of ["win32", "freebsd"] as const) expect(probeUpdateRestartSupervision(2000, { platform, run: () => { throw new Error("must not probe"); } })).toBe("unknown");
 });
+// Fleet 2026-12-10, review r2: a LaunchAgent loaded beside OpenCodex Desktop has no process, but launchd may
+// still start it (here a pending load-time spawn), and its loaded policy is not provable: it keeps blocking.
+test("a loaded launchd job without a process still blocks the update restart", () => {
+  const out = "gui/42/com.opencodex.proxy = {\n\tstate = not running\n\truns = 0\n\tpended nondemand spawn = speculative\n\tlast exit code = (never exited)\n}\n";
+  expect(probeUpdateRestartSupervision(2000, { stat, platform: "darwin", now: () => 100, run: () => reply(0, out) })).toBe("active");
+});
+// cc-02 / workout-box: an npm install in a container without systemd has no service manager at all.
+test("Linux not booted with systemd has no supervisor to defer to", () => {
+  let runs = 0;
+  const missing = () => { throw Object.assign(new Error("missing"), { code: "ENOENT" }); };
+  expect(probeUpdateRestartSupervision(2000, { platform: "linux", now: () => 100, systemdBooted: () => false, stat: missing,
+    run: () => { runs++; return reply(1); } })).toBe("inactive");
+  expect(probeUpdateRestartSupervision(2000, { platform: "linux", now: () => 100, systemdBooted: () => false, stat,
+    run: () => { runs++; return reply(1); } })).toBe("inactive");
+  expect(runs).toBe(0);
+  expect(probeUpdateRestartSupervision(2000, { platform: "linux", now: () => 100, systemdBooted: () => true, stat: missing })).toBe("unknown");
+});
 
 
 test("manager resolution uses only usable trusted locations in preference order", () => {
@@ -84,4 +104,21 @@ test("systemd probes discover missing SSH runtime dir and preserve explicit bus 
   expect(probeUpdateRestartSupervision(2000, { stat, platform: "linux", environment, uid: 42, now: () => 100,
     exists: () => false, run: (_command, _args, _budget, env) => { expect(env).toEqual(environment); return reply(1); },
   })).toBe("unknown");
+});
+
+// Review r1/r2: a container can run a user systemd manager without systemd as init; its socket, in the default
+// runtime directory or a different XDG_RUNTIME_DIR, or a session bus address, is evidence of a manager.
+test.skipIf(process.platform === "win32" || existsSync("/run/systemd/system"))("without system systemd, any user manager evidence still counts as a manager", () => {
+  const root = mkdtempSync(join(tmpdir(), "ocx-xdg-"));
+  const uid = 2_000_000_000 + Math.floor(Math.random() * 1000);
+  try {
+    expect(existsSync("/run/user/" + uid)).toBe(false);
+    expect(linuxSystemdBooted({ uid, environment: { XDG_RUNTIME_DIR: root } })).toBe(false);
+    expect(linuxSystemdBooted({ uid, environment: {} })).toBe(false);
+    expect(linuxSystemdBooted({ uid, environment: { DBUS_SESSION_BUS_ADDRESS: "unix:path=/x/bus" } })).toBe(true);
+    expect(linuxSystemdBooted({ uid, environment: { XDG_RUNTIME_DIR: "relative" } })).toBe(true);
+    mkdirSync(join(root, "systemd"));
+    writeFileSync(join(root, "systemd", "private"), "");
+    expect(linuxSystemdBooted({ uid, environment: { XDG_RUNTIME_DIR: root } })).toBe(true);
+  } finally { rmSync(root, { recursive: true, force: true }); }
 });

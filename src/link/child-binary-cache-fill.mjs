@@ -4,6 +4,7 @@ import { createHash, randomBytes } from "node:crypto";
 import { closeSync, fsyncSync, linkSync, lstatSync, mkdirSync, openSync, readFileSync, readdirSync, realpathSync, renameSync, unlinkSync, writeFileSync, writeSync } from "node:fs";
 import { dirname, join } from "node:path";
 import { fileURLToPath } from "node:url";
+import { holderPidMayBeAlive, observeRecordedHolder, selfHolderIdentity } from "../lib/process-holder.mjs";
 import { detectInstallFromPath } from "../update/install-detection.mjs";
 
 /**
@@ -282,21 +283,70 @@ export function runningPackageRoot() {
  * whose manifest no longer covers the package's digests is repaired on the next start.
  */
 const FILL_LOCK = ".fill.lock";
-/** A fill takes at most a few minutes (five builds, 20 s each); an older lock is a crash's leftover. */
+/**
+ * A fill takes at most a few minutes (five builds, 20 s each). A lock from an older version, which records
+ * no owner identity, older than this is treated as a crash's leftover; a lock that records one is released
+ * only on positive evidence that its owner is gone.
+ */
 const STALE_LOCK_MS = 60 * 60 * 1000;
 
-function processAlive(pid) {
-  try { process.kill(pid, 0); return true; } catch (error) { return error?.code === "EPERM"; }
+/**
+ * The owner identity line: the creation identity and the parts of the owner scope a PID-space comparison
+ * reads, kept compact because a reader rejects a lock file over 256 bytes. Older readers read only the
+ * first line's "<pid>.<nonce>". An owner whose PID space cannot be proven writes `{"u":1}`, which this
+ * reader never releases (parseIdentity: null), rather than the older form that age would release.
+ */
+function identityLine(holderIo) {
+  const { startTime, ownerScope } = selfHolderIdentity(holderIo);
+  const unprovable = '{"u":1}\n';
+  if (typeof ownerScope.host !== "string") return unprovable;
+  const line = JSON.stringify({
+    ...(startTime ? { s: startTime } : {}), h: ownerScope.host,
+    ...(ownerScope.boot ? { b: ownerScope.boot } : {}), ...(ownerScope.pidNamespace ? { p: ownerScope.pidNamespace } : {}),
+  });
+  return line.length <= 200 ? line + "\n" : unprovable;
+}
+
+/** undefined: an older lock without the line; null: a line that cannot be read, which never releases. */
+function parseIdentity(line) {
+  if (!line?.trim()) return undefined;
+  try {
+    const value = JSON.parse(line);
+    const text = key => (typeof value?.[key] === "string" && value[key].length <= 80 ? value[key] : undefined);
+    if (!text("h") || (value.s !== undefined && !text("s"))) return null;
+    return {
+      ...(text("s") ? { startTime: text("s") } : {}),
+      ownerScope: { host: text("h"), ...(text("b") ? { boot: text("b") } : {}), ...(text("p") ? { pidNamespace: text("p") } : {}) },
+    };
+  } catch { return null; }
 }
 
 function readLock(path) {
   try {
     const st = lstatSync(path);
     if (!st.isFile() || st.isSymbolicLink() || st.size > 256) return null;
-    const token = readFileSync(path, "utf8").trim();
-    const pid = Number(token.split(".")[0]);
-    return Number.isSafeInteger(pid) && pid > 0 ? { token, pid, mtimeMs: st.mtimeMs } : null;
+    return parseFillLock(readFileSync(path, "utf8"), st.mtimeMs);
   } catch { return null; }
+}
+
+/** A lock file's holder: "<pid>.<nonce>" and, from this version, the owner identity line. */
+export function parseFillLock(text, mtimeMs) {
+  const [first = "", second] = text.split("\n");
+  const token = first.trim();
+  const pid = Number(token.split(".")[0]);
+  return Number.isSafeInteger(pid) && pid > 0 ? { token, pid, mtimeMs, identity: parseIdentity(second) } : null;
+}
+
+/** Whether a lock's holder keeps it: an identified holder until positively gone, an older one by liveness and age. */
+export function fillLockHolderKeeps(holder, nowMs, holderIo) {
+  if (holder.identity === undefined) return holderPidMayBeAlive(holder.pid, holderIo) && nowMs - holder.mtimeMs < STALE_LOCK_MS;
+  if (holder.identity === null) return true;
+  return observeRecordedHolder({ pid: holder.pid, ...holder.identity }, holderIo) !== "gone";
+}
+
+/** The lock file a fill writes: its token and, when the owner scope is provable, the identity line. */
+export function fillLockRecord(token, holderIo) {
+  return token + "\n" + identityLine(holderIo);
 }
 
 function removeQuietly(path) {
@@ -316,7 +366,7 @@ function acquireFillLock(root, rootIdentity, now) {
     const fd = openSync(temp, "wx", 0o600);
     try {
       // As in publish: the whole record or nothing, and the temp never outlives a failed write or fsync.
-      const record = Buffer.from(token + "\n");
+      const record = Buffer.from(fillLockRecord(token));
       try {
         if (writeSync(fd, record) !== record.length) throw new Error("short write to the cache fill lock");
         fsyncSync(fd);
@@ -325,7 +375,7 @@ function acquireFillLock(root, rootIdentity, now) {
       catch (error) { if (error?.code !== "EEXIST") throw error; }
     } finally { removeQuietly(temp); }
     const holder = readLock(path);
-    if (holder && processAlive(holder.pid) && now() - holder.mtimeMs < STALE_LOCK_MS) return null;
+    if (holder && fillLockHolderKeeps(holder, now())) return null;
     // Move the leftover aside, and put it back if a live fill took the lock in the meantime.
     const aside = join(root, ".ocx-child-cache." + token + ".stale.tmp");
     try { renameSync(path, aside); } catch { continue; }
@@ -491,4 +541,54 @@ export async function fillChildBinaryCacheOnStart(options = {}, out = { log: con
   }
   if (outcome.kind === "skipped" && outcome.reason === "invalid_digests") out.warn("[link] this package's ocx-child digest file could not be read; no ocx-child build was cached.");
   return outcome;
+}
+
+/**
+ * On demand (ocx link update of an ocx-child): fetch exactly one build of the running version when no verified
+ * copy is cached, for a fresh install or a same-version Home the startup fill does not fetch for. Trust is the
+ * fill's own: the digest comes from the running package's CHILD_RELEASE_DIGESTS_PATH, the bytes from the GitHub
+ * release of exactly that version, and they are cached only when they match, under the fill lock and the same
+ * directory checks. No version marker is written, so the startup fill's upgrade record is unchanged.
+ */
+export async function fetchChildBuildForTarget(options) {
+  const home = options.opencodexHome;
+  if (typeof home !== "string" || home.length === 0) throw new Error("fetchChildBuildForTarget: opencodexHome is required");
+  if ((options.platform ?? process.platform) === "win32") return { kind: "skipped", reason: "unsupported_platform" };
+  if (!CHILD_CACHE_ARTIFACT_FILES.includes(options.file)) return { kind: "skipped", reason: "invalid_target" };
+  if (compareReleaseVersions(options.version, options.version) === null) return { kind: "skipped", reason: "invalid_version" };
+  const digests = readDigests(options.packageRoot);
+  if (digests === null) return { kind: "skipped", reason: "no_digests" };
+  if (digests === "invalid") return { kind: "skipped", reason: "invalid_digests" };
+  const expected = digests.get(options.file);
+  if (!expected) return { kind: "skipped", reason: "not_listed" };
+  const root = join(home, CHILD_FILL_DIR);
+  const dir = childBinaryCacheDir(home, options.version);
+  let lock = null;
+  try {
+    assertTrustedAncestors(home);
+    const refused = options.claimCache?.() ?? null;
+    if (refused) return { kind: "skipped", reason: refused };
+    const rootIdentity = realDirectory(root);
+    lock = acquireFillLock(root, rootIdentity, options.now ?? Date.now);
+    if (!lock) return { kind: "skipped", reason: "busy" };
+    const identity = realDirectory(dir);
+    const present = readCachedBuild(join(dir, options.file));
+    const fetched = [];
+    if (!(present && sha256Hex(present) === expected)) {
+      const bytes = await download(childReleaseAssetUrl(options.version, options.file), options.fetchImpl ?? fetch, options.timeoutMs ?? 60_000);
+      if (!bytes || sha256Hex(bytes) !== expected) return { kind: "filled", cached: [], fetched: [], failed: [options.file] };
+      assertFillLockHeld(lock);
+      publish(dir, identity, options.file, bytes);
+      fetched.push(options.file);
+    }
+    assertFillLockHeld(lock);
+    // As the fill does: the manifest lists what is verified on disk now, plus lines for targets the release does not name.
+    const verified = verifiedOnDisk(dir, digests);
+    const manifest = new Map([...readCacheManifest(dir)].filter(([file]) => !digests.has(file)));
+    for (const [file, sha] of verified) manifest.set(file, sha);
+    publish(dir, identity, "SHA256SUMS", Buffer.from([...manifest].map(([file, sha]) => sha + "  " + file + "\n").join("")));
+    return { kind: "filled", cached: [...verified.keys()].sort(), fetched, failed: verified.has(options.file) ? [] : [options.file] };
+  } finally {
+    releaseFillLock(lock);
+  }
 }

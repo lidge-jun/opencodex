@@ -18,7 +18,10 @@ import {
   CODEX_CLI_REGISTRY,
   codexCliUpdatePlanId,
   createCodexCliUpdatePlan,
+  NPM_ISOLATION_REMOVE_BACKOFF_MS,
+  removeNpmConfigIsolation,
   resolveCodexCliUpdateArtifactTarget,
+  resolveCodexCliUpdateTarget,
   spawnCodexCliUpdateMetadata,
   type CodexCliUpdatePlan,
   type CodexCliUpdatePlanDeps,
@@ -36,6 +39,12 @@ import {
 } from "../helpers/codex-cli-content-fs";
 
 const REGISTRY_INTEGRITY = `sha512-${Buffer.alloc(64, 7).toString("base64")}`;
+/**
+ * One cold offline npm start on a Windows CI runner took 12.9 to 18.5 s (dev lane=all run
+ * 50415565698, windows 4/14), past the 10 s spawn deadline these real-npm cases used.
+ */
+const REAL_NPM_SPAWN_TIMEOUT_MS = process.platform === "win32" ? 30_000 : 10_000;
+const REAL_NPM_TEST_TIMEOUT_MS = process.platform === "win32" ? 45_000 : 15_000;
 function resolveArtifact(channel: "latest", spawn: CodexCliUpdateSpawn = spawnCodexCliUpdateMetadata, env?: NodeJS.ProcessEnv) {
   return resolveCodexCliUpdateArtifactTarget(channel, spawn, env, "linux", "x64");
 }
@@ -128,6 +137,28 @@ describe("Codex CLI update dry-run plan", () => {
     expect(queries).toBe(0);
     expect(scans).toBe(0);
     expect(plan.session.state).toBe("not-evaluated");
+  });
+
+  test("a Windows standalone installer refuses as not managed and reports its version", async () => {
+    let queries = 0;
+    let scans = 0;
+    const plan = await createCodexCliUpdatePlan(planDeps({
+      platform: "win32",
+      inspect: async () => report({
+        reason: "unverified_standalone", managed: false, provenance: "standalone-unverified",
+        candidateSource: "installer-default", selectionAttested: false, packageVersion: "0.172.0",
+        installDigest: null, installContentDigest: null,
+      }),
+      resolveTarget: () => { queries += 1; return RESOLVED; },
+      scanProcesses: () => { scans += 1; return { kind: "observed", processes: [] }; },
+    }));
+    expect(plan.applicable).toBe(false);
+    expect(plan.refusal).toBe("not_managed");
+    expect(plan.provenance).toBe("standalone-unverified");
+    expect(plan.installedVersion).toBe("0.172.0");
+    expect(plan.planId).toBeNull();
+    expect(queries).toBe(0);
+    expect(scans).toBe(0);
   });
 
   test("an installation we do not own is never adopted", async () => {
@@ -607,6 +638,61 @@ describe("registry configuration isolation", () => {
     }
   });
 
+  // Windows Defender or the indexer can hold a file npm just wrote for a moment after npm exits;
+  // a single failed removal left the owned root behind (dev lane=all windows 4/14, run 50415565698).
+  test.each([
+    ["artifact target", (spawn: CodexCliUpdateSpawn) => resolveArtifact("latest", spawn)],
+    ["version target", (spawn: CodexCliUpdateSpawn) => resolveCodexCliUpdateTarget("latest", spawn)],
+  ] as const)("the %s resolver waits out a transient Windows release race and removes its owned root", async (_name, resolve) => {
+    let ownedRoot = "";
+    let cleanupAttempts = 0;
+    const originalRemove = fs.rmSync;
+    const removal = spyOn(fs, "rmSync").mockImplementation((path, options) => {
+      if (ownedRoot && path === ownedRoot && (cleanupAttempts += 1) <= 2) {
+        throw Object.assign(new Error("synthetic sharing violation"), { code: cleanupAttempts === 1 ? "EBUSY" : "EPERM" });
+      }
+      return originalRemove(path, options);
+    });
+    try {
+      const capture = capturingSpawn(RESOLVE_OUTPUTS);
+      const spawn = ((bin: string, args: string[], options: Record<string, unknown>) => {
+        ownedRoot = options.cwd as string;
+        return (capture.spawn as typeof spawnSync)(bin, args, options);
+      }) as never;
+      expect((await resolve(spawn)).kind).toBe("resolved");
+      expect(cleanupAttempts).toBe(3);
+      expect(existsSync(ownedRoot)).toBe(false);
+    } finally {
+      removal.mockRestore();
+      if (ownedRoot) rmSync(ownedRoot, { recursive: true, force: true });
+    }
+  });
+
+  test("owned-root removal retries only transient codes, within a bounded backoff", async () => {
+    const waits: number[] = [];
+    const sleep = async (milliseconds: number) => { waits.push(milliseconds); };
+    const failing = (code: string) => () => { throw Object.assign(new Error(code), { code }); };
+    for (const code of ["EBUSY", "EPERM", "ENOTEMPTY"]) {
+      let attempts = 0;
+      waits.length = 0;
+      const removed = await removeNpmConfigIsolation("owned", { sleep, remove: () => { if ((attempts += 1) < 3) failing(code)(); } });
+      expect({ code, removed, attempts, waits }).toEqual({ code, removed: true, attempts: 3, waits: [50, 100] });
+    }
+    let attempts = 0;
+    waits.length = 0;
+    expect(await removeNpmConfigIsolation("owned", { sleep, remove: () => { attempts += 1; failing("EBUSY")(); } })).toBe(false);
+    expect(attempts).toBe(NPM_ISOLATION_REMOVE_BACKOFF_MS.length + 1);
+    expect(waits).toEqual([...NPM_ISOLATION_REMOVE_BACKOFF_MS]);
+    expect(waits.reduce((sum, wait) => sum + wait, 0)).toBeLessThanOrEqual(3_500);
+    for (const code of ["EACCES", "ENOENT", undefined]) {
+      attempts = 0;
+      waits.length = 0;
+      const remove = () => { attempts += 1; throw Object.assign(new Error("not transient"), code ? { code } : {}); };
+      expect({ code, removed: await removeNpmConfigIsolation("owned", { sleep, remove }), attempts, waits })
+        .toEqual({ code, removed: false, attempts: 1, waits: [] });
+    }
+  });
+
   test("every query pins the official registry and substitutes a controlled npmrc", async () => {
     const { calls, spawn } = capturingSpawn(RESOLVE_OUTPUTS);
     const target = await resolveArtifact("latest", spawn);
@@ -941,7 +1027,7 @@ describe("registry configuration isolation", () => {
             : [...args, "--version", "--offline"];
           for (const key of Object.keys(env)) if (key.toLowerCase() === "node_disable_compile_cache") delete env[key];
           const result = spawnSync(bin, probeArgs, { ...options, env,
-            timeout: 15_000, windowsHide: true, encoding: "utf8" });
+            timeout: Math.max(15_000, REAL_NPM_SPAWN_TIMEOUT_MS), windowsHide: true, encoding: "utf8" });
           expect(result.error).toBeUndefined(); expect(result.status, result.stderr).toBe(0);
           expect(result.stdout.trim()).toMatch(/^\d+\.\d+\.\d+/);
           observedCache = env.NODE_COMPILE_CACHE;
@@ -1009,6 +1095,7 @@ describe("registry configuration isolation", () => {
       const calls: CapturedCall[] = [];
       const ownedDuringRun: string[] = [];
       let realRan = false;
+      let realResult: ReturnType<typeof spawnSync> | undefined;
       const spawn = ((bin: string, args: string[], options: Record<string, unknown>) => {
         const cwd = options.cwd as string;
         const call: CapturedCall = {
@@ -1024,8 +1111,9 @@ describe("registry configuration isolation", () => {
         const offlineArgs = options.windowsVerbatimArguments
           ? [...args.slice(0, 3), args[3]!.slice(0, -1) + ' --offline --fetch-retries=0 --fetch-timeout=1000"']
           : [...args, "--offline", "--fetch-retries=0", "--fetch-timeout=1000"];
-        const result = spawnSync(bin, offlineArgs, { ...options, env, timeout: 10_000, windowsHide: true, encoding: "utf8" });
+        const result = spawnSync(bin, offlineArgs, { ...options, env, timeout: REAL_NPM_SPAWN_TIMEOUT_MS, windowsHide: true, encoding: "utf8" });
         realRan = true;
+        realResult = result;
         // A spawn that never started (ENOENT, timeout kill) proves nothing; require
         // a real process exit so the residue assertions actually bound npm's writes.
         expect(result.error).toBeUndefined();
@@ -1038,6 +1126,10 @@ describe("registry configuration isolation", () => {
       }) as never;
       await resolveArtifact("latest", spawn);
       expect(realRan).toBe(true);
+      // The artifact resolver turns a throw from this spawn into "unresolved", so the checks above
+      // can be swallowed. Repeat them here: a timed-out npm must fail as itself, not as residue.
+      expect({ error: realResult?.error?.message, signal: realResult?.signal ?? null }).toEqual({ error: undefined, signal: null });
+      expect(realResult?.status === 0 || realResult?.status === 1).toBe(true);
       const cwd = calls[0]!.options.cwd as string;
       // Anything npm persisted was inside the owned root and is removed with it;
       // the disposable HOME stays completely empty (no ~/.npm, no ~/.npmrc, no _logs).
@@ -1049,5 +1141,5 @@ describe("registry configuration isolation", () => {
     } finally {
       rmSync(fakeHome, { recursive: true, force: true });
     }
-  }, 15_000);
+  }, REAL_NPM_TEST_TIMEOUT_MS);
 });

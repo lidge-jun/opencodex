@@ -36,6 +36,19 @@ function confirmDeps(options: {
 }
 
 describe("checked Windows stop, part B", () => {
+  test.each([
+    [false, 30_000, 5_000],
+    [true, 30_000, 10_000],
+    [true, 16_800, 7_300],
+    [true, 9_000, 0],
+  ] as const)("install=%s respects the time left after the hold and reserve (%i ms)", async (install, remainingMs, expected) => {
+    const { deps } = confirmDeps({ remainingMs });
+    let given = 0;
+    deps.enumerate = cap => { given = cap; return quiet(); };
+    const result = await confirmWindowsStopFreed({ ...deps, schedulerInstall: install });
+    expect(given).toBe(expected);
+    expect(result.outcome).toBe(expected ? "freed" : "unknown");
+  });
   test("a port that stays free for the hold with no wrapper left is freed", async () => {
     const { deps, clock, calls } = confirmDeps();
     const result = await confirmWindowsStopFreed(deps);
@@ -45,10 +58,68 @@ describe("checked Windows stop, part B", () => {
     expect(clock.now - 10_000).toBeLessThanOrEqual(result.windowMs);
   });
 
+  test.each([
+    [true, "ours", "survived"],
+    [true, "foreign", "port-held-by-foreign"],
+    [true, "exited", "unconfirmed"],
+    [true, "unknown", "unknown"],
+    [false, "foreign", "port-held-by-foreign"],
+  ] as const)("install=%s classifies a listener that bound during enumeration (%s)", async (install, identity, outcome) => {
+    let rebound = false;
+    const { deps, clock, calls } = confirmDeps({
+      sample: () => rebound ? { state: "listening", ownerPid: 777 } : { state: "free" },
+      identity,
+    });
+    deps.enumerate = () => { clock.advance(install ? 7_000 : 4_000); rebound = true; return quiet(); };
+    const result = await confirmWindowsStopFreed({ ...deps, schedulerInstall: install });
+    expect(result).toMatchObject({ outcome, listener: { ownerPid: 777, identity } });
+    expect(calls).toEqual(["identify:777"]);
+  });
+
+  test("an unreadable port after enumeration cannot confirm a previous free streak", async () => {
+    let enumerated = false;
+    const { deps } = confirmDeps({ sample: () => ({ state: enumerated ? "unknown" : "free" }) });
+    deps.enumerate = () => { enumerated = true; return quiet(); };
+    expect(await confirmWindowsStopFreed({ ...deps, schedulerInstall: true }))
+      .toMatchObject({ outcome: "unknown", reason: "evidence-unreadable", listener: null });
+  });
+
+  test("ordinary stops do not extend the five-second tail for the final sample", async () => {
+    const { deps, clock } = confirmDeps();
+    deps.enumerate = cap => { clock.advance(cap); return quiet(); };
+    const result = await confirmWindowsStopFreed(deps);
+    expect(result.outcome).toBe("unknown");
+    expect(clock.now - 10_000).toBe(11_000);
+  });
+
+  test("classifies only the latest listener within the remaining install deadline", async () => {
+    let enumerated = false;
+    const { deps, clock } = confirmDeps({ remainingMs: 16_800 });
+    const caps: number[] = [];
+    deps.samplePort = (_port, cap) => {
+      if (!enumerated) return { state: "listening", ownerPid: 111 };
+      caps.push(cap); clock.advance(200);
+      return { state: "listening", ownerPid: 222 };
+    };
+    deps.enumerate = cap => { caps.push(cap); clock.advance(4_750); enumerated = true; return quiet(); };
+    deps.identifyListener = (_port, pid, cap) => { expect(pid).toBe(222); caps.push(cap); return "foreign"; };
+    expect((await confirmWindowsStopFreed({ ...deps, schedulerInstall: true })).outcome).toBe("port-held-by-foreign");
+    expect(caps).toEqual([5_000, 500, 550]);
+  });
+
   test("a wrapper relaunched after bind is caught by the final enumeration even with the port free", async () => {
     const { deps } = confirmDeps({ processes: [...quiet(), launcher(90, 4, 12_000)] });
     const result = await confirmWindowsStopFreed(deps);
     expect(result).toMatchObject({ outcome: "survived", lateWrappers: [90] });
+  });
+
+  test("a remaining listener shares the final install deadline with the process table", async () => {
+    const { deps } = confirmDeps({ remainingMs: 11_500, sample: () => ({ state: "listening", ownerPid: 70 }) });
+    const caps: number[] = [];
+    deps.enumerate = cap => { caps.push(cap); return quiet(); };
+    deps.identifyListener = (_port, _pid, cap) => { caps.push(cap); return "foreign"; };
+    await confirmWindowsStopFreed({ ...deps, schedulerInstall: true });
+    expect(caps).toEqual([2_000, 2_500]);
   });
 
   test("a foreign path match cannot veto final confirmation, but unknown ownership still can", async () => {

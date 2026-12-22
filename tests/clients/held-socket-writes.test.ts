@@ -33,6 +33,38 @@ test("a success is held until released, and settles once", () => {
   expect(heldSocketWriteCountForTests()).toBe(0);
 });
 
+// Bun 1.5 sends a node:http request body through _writev without _write; Bun 1.4 forwarded it to _write.
+const writev = (target: EventEmitter, calls: Array<Error | null | undefined>) =>
+  ((Socket.prototype as unknown as { _writev: (this: EventEmitter, chunks: { chunk: Uint8Array; encoding: string }[], done: Done) => void })._writev)
+    .call(target, [{ chunk: new Uint8Array(4), encoding: "buffer" }, { chunk: new Uint8Array(4), encoding: "buffer" }], error => { calls.push(error); });
+
+test("a batched write is held by its total size until released", () => {
+  const { base } = controlledBase();
+  const pendingv: Done[] = [];
+  holdLargeSocketWrites(8, base, function (this: Socket, _chunks, done) { pendingv.push(done); });
+  const calls: Array<Error | null | undefined> = [];
+  writev(new EventEmitter(), calls);
+  pendingv[0]!();
+  expect(calls).toHaveLength(0);
+  expect(heldSocketWriteCountForTests()).toBe(1);
+  releaseHeldSocketWrites();
+  expect(calls).toEqual([undefined]);
+});
+
+test("a batched write that forwards to _write is held once", () => {
+  const { base, pending } = controlledBase();
+  holdLargeSocketWrites(1, base, function (this: Socket, chunks, done) {
+    (Socket.prototype._write as unknown as (this: Socket, chunk: unknown, encoding: string, done: Done) => void)
+      .call(this, chunks[0]!.chunk, "buffer", done);
+  });
+  const calls: Array<Error | null | undefined> = [];
+  writev(new EventEmitter(), calls);
+  pending[0]!();
+  expect(heldSocketWriteCountForTests()).toBe(1);
+  releaseHeldSocketWrites();
+  expect(calls).toEqual([undefined]);
+});
+
 test("a write error and a closing socket settle at once", () => {
   const { base, pending } = controlledBase();
   holdLargeSocketWrites(1, base);
