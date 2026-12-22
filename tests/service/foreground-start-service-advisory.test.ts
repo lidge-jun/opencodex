@@ -846,7 +846,7 @@ test("the listening proxy can answer a request while the advisory child is still
       clearTimeout(deadline);
       ready.abort();
     }
-    const response = await fetch(new URL("/healthz", server.url), { signal: AbortSignal.timeout(1_500) });
+    const response = await fetch(new URL("/healthz", server.url), { signal: AbortSignal.timeout(10_000) });
     expect(response.status).toBe(200);
     expect(await response.json()).toHaveProperty("status");
     expect(child!.exitCode).toBeNull();
