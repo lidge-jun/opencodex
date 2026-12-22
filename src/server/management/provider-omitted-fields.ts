@@ -3,7 +3,8 @@ import type { OcxProviderConfig } from "../../types";
 /**
  * Full provider forms omit these fields. Read them from the live row at publication time, after any
  * concurrent operator edit, so a form save neither erases nor resurrects them. A cleared policy or
- * inference opt-in stays cleared; a stored credit price, including 0, survives.
+ * inference opt-in stays cleared; a stored credit price, including 0, and an explicit transport
+ * opt-in or opt-out survive.
  */
 export function preserveOmittedLiveProviderFields(
   candidate: OcxProviderConfig,
@@ -29,5 +30,9 @@ export function preserveOmittedLiveProviderFields(
   if (!Object.hasOwn(submitted, "githubCopilotHost")) {
     if (live?.githubCopilotHost === undefined) delete candidate.githubCopilotHost;
     else candidate.githubCopilotHost = live.githubCopilotHost;
+  }
+  if (!Object.hasOwn(submitted, "upstreamWebsocketCooldown")) {
+    if (live?.upstreamWebsocketCooldown === undefined) delete candidate.upstreamWebsocketCooldown;
+    else candidate.upstreamWebsocketCooldown = live.upstreamWebsocketCooldown;
   }
 }

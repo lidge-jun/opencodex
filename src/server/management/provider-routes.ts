@@ -411,6 +411,7 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       upstreamHttpVersion: p.upstreamHttpVersion,
       transientRetryOn5xx: p.transientRetryOn5xx,
       upstreamWebsocket: p.upstreamWebsocket, // Unset keeps upstream WebSocket enabled for canonical OpenAI.
+      upstreamWebsocketCooldown: p.upstreamWebsocketCooldown,
       authMode: p.authMode,
       apiKeyTransport: p.apiKeyTransport,
       disabled: p.disabled === true,
@@ -647,6 +648,9 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
     const rawProvider = body.provider as Record<string, unknown>;
     if (rawProvider.upstreamWebsocket !== undefined && typeof rawProvider.upstreamWebsocket !== "boolean") {
       return jsonResponse({ error: "upstreamWebsocket must be a boolean" }, 400);
+    }
+    if (rawProvider.upstreamWebsocketCooldown !== undefined && typeof rawProvider.upstreamWebsocketCooldown !== "boolean") {
+      return jsonResponse({ error: "upstreamWebsocketCooldown must be a boolean" }, 400);
     }
     const catalogCapabilityError = providerCatalogCapabilityConfigError(name, transportCandidate);
     if (catalogCapabilityError) return jsonResponse({ error: catalogCapabilityError }, 400);
