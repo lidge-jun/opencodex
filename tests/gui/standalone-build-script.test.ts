@@ -1,5 +1,5 @@
 import { expect, test } from "bun:test";
-import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
+import { copyFileSync, createReadStream, existsSync, mkdirSync, mkdtempSync, readFileSync, realpathSync, writeFileSync } from "node:fs";
 import { createHash } from "node:crypto";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
@@ -179,7 +179,8 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
 
     const toolCall = (id: number) => JSON.stringify({ jsonrpc: "2.0", id, method: "tools/call" }) + "\n";
     const concurrentInput = input + toolCall(2) + toolCall(3);
-    const preflightEvents = ["load native readers", "load CLI root", { runCli: advisorArgs, configDir: configHome }, "preflight done"];
+    const preflightWith = (configDir: string) => ["load native readers", "load CLI root", { runCli: advisorArgs, configDir }, "preflight done"];
+    const preflightEvents = preflightWith(configHome);
     expect(runWithInput([proofArg, ...advisorArgs], env, concurrentInput)).toEqual({
       ...discovery, managedRelease: true, input: concurrentInput, preflightEvents,
       readyRequests: [{ id: 2, events: preflightEvents }, { id: 3, events: preflightEvents }],
@@ -189,11 +190,13 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
     const movedCwd = join(root, "new-cwd");
     mkdirSync(movedCwd);
     const consultInput = input + toolCall(2);
+    // The child resolves it against its own cwd, which is spelled without links such as macOS /var.
+    const relativeHomeEvents = preflightWith(join(realpathSync.native(root), "selected-home"));
     expect(runWithInput(advisorArgs, {
       ...env, OPENCODEX_HOME: "selected-home", OCX_FIXTURE_CONSULT_CWD: movedCwd,
     }, consultInput)).toEqual({
-      ...discovery, managedRelease: null, configHome: "selected-home", input: consultInput, preflightEvents,
-      readyRequests: [{ id: 2, events: preflightEvents }],
+      ...discovery, managedRelease: null, configHome: "selected-home", input: consultInput, preflightEvents: relativeHomeEvents,
+      readyRequests: [{ id: 2, events: relativeHomeEvents }],
     });
     const invalidHome = { ...env, OPENCODEX_HOME: "./undefined" };
     expect(runWithInput(advisorArgs, invalidHome)).toEqual({
