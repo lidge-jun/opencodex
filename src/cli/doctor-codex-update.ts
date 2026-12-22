@@ -2,6 +2,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { codexCliUpdateRecoveryBlocksAdmission } from "../codex/cli-update-recovery";
 import { windowsCodexCliChildGone } from "../codex/windows-cli-recovery";
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 
 const LOCK = ".ocx-codex-cli-apply.lock", RECORDS = "codex-cli-update-recovery";
@@ -91,11 +92,8 @@ function storedCommand(configDir: string): string | null {
   } catch { return null; }
 }
 
-/** PowerShell also ends a quoted text at a typographic quote, as in a user folder named O’Brien. Doubled, it stands for itself. */
-function quoted(path: string, platform: NodeJS.Platform): string {
-  return platform === "win32" ? "'" + path.replace(/['\u2018-\u201b]/g, "$&$&") + "'"
-    : "'" + path.replaceAll("'", "'\\''") + "'";
-}
+const quoted = (path: string, platform: NodeJS.Platform): string =>
+  platform === "win32" ? quotePowerShell(path) : "'" + path.replaceAll("'", "'\\''") + "'";
 
 /**
  * Reports what an unfinished Codex CLI update left behind, and how to clear it. Never removes anything:

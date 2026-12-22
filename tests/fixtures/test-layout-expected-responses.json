@@ -394,6 +394,7 @@
   "ws-steering-completion.test.ts": "responses",
   "ws-steering-smoke.test.ts": "responses",
   "ws-steering-stability.test.ts": "responses",
+  "ws-upstream-cooldown.test.ts": "responses",
   "ws-upstream-reuse.test.ts": "responses",
   "ws-rejection-diagnostics.test.ts": "responses",
   "ws-upstream-socks5.test.ts": "responses",

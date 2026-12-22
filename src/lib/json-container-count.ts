@@ -64,10 +64,21 @@ export class JsonContainerCounter {
   }
 }
 
-/** Whether complete JSON text has more containers than allowed. Text no longer than the limit cannot. */
+/**
+ * The containers in complete JSON text, or null above the limit. Text of at most uncountedLength
+ * holds fewer than that and answers 0 unread.
+ */
+export function countJsonContainers(
+  text: string | Uint8Array, uncountedLength: number, limit: number = MAX_JSON_BODY_CONTAINERS,
+): number | null {
+  if (text.length <= uncountedLength) return 0;
+  const counter = new JsonContainerCounter(limit);
+  return counter.add(typeof text === "string" ? Buffer.from(text, "utf8") : text) ? null : counter.count;
+}
+
+/** Whether complete JSON text has more containers than allowed. */
 export function exceedsJsonContainerLimit(text: string | Uint8Array, limit: number = MAX_JSON_BODY_CONTAINERS): boolean {
-  if (text.length <= limit) return false;
-  return new JsonContainerCounter(limit).add(typeof text === "string" ? Buffer.from(text, "utf8") : text);
+  return countJsonContainers(text, limit, limit) === null;
 }
 
 export function jsonContainerLimitMessage(limit: number = MAX_JSON_BODY_CONTAINERS): string {
