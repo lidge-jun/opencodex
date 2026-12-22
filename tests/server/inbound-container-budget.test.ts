@@ -1,4 +1,4 @@
-import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, test } from "bun:test";
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +11,7 @@ import {
   requestContainerBudget,
   UNCHARGED_REQUEST_CONTAINERS,
 } from "../../src/server/request-container-budget";
+import * as forwardHeaders from "../../src/server/ws-bridge";
 import { observeRequestLogsForTests } from "../../src/server/request-log";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
@@ -147,9 +148,16 @@ describe("over the real listener", () => {
     ["/v1/messages", model => '{"model":"' + model + '","max_tokens":8,"messages":' + user + ',"list":' + list(LARGE) + "}"],
     ["/v1/messages/count_tokens", model => '{"model":"' + model + '","messages":' + user + ',"list":' + list(LARGE) + "}"],
     ["/v1beta/models/combo%2Fpair:generateContent", () => '{"contents":[{"parts":[{"text":"hi"}]}],"list":' + list(LARGE) + "}"],
+    ["/v1beta/models/one%2Fm:countTokens", () => '{"contents":[{"parts":[{"text":"hi"}]}],"list":' + list(LARGE) + "}"],
     ["/v1/images/generations", model => '{"model":"' + model + '","prompt":"hi","list":' + list(LARGE) + "}"],
     ["/v1/embeddings", model => '{"model":"' + model + '","input":"hi","list":' + list(LARGE) + "}"],
     ["/v1/alpha/search", model => '{"model":"' + model + '","list":' + list(LARGE) + "}"],
+    ["/v1/images/edits", model => '{"model":"' + model + '","prompt":"hi","list":' + list(LARGE) + "}"],
+    ["/v1/videos", model => '{"model":"' + model + '","prompt":"hi","list":' + list(LARGE) + "}"],
+    ["/v1/memories/trace_summarize", model => '{"model":"' + model + '","list":' + list(LARGE) + "}"],
+    ["/v1beta/interactions", model => '{"model":"' + model + '","input":"hi","list":' + list(LARGE) + "}"],
+    ["/api/chat", model => '{"model":"' + model + '","messages":' + user + ',"list":' + list(LARGE) + "}"],
+    ["/api/generate", model => '{"model":"' + model + '","prompt":"hi","list":' + list(LARGE) + "}"],
     ["/v1/live", () => '{"sdp":"v=0","session":{"model":"m","list":' + list(LARGE) + "}}"],
   ];
 
@@ -158,12 +166,14 @@ describe("over the real listener", () => {
     const before = requestContainerBudget.metrics().refused;
     try {
       const response = await post(path, body("combo/pair"));
-      const json = await response.json() as { type?: string; error: { type?: string; code?: unknown; message: string } };
+      const json = JSON.parse(await response.text() || "{}") as { type?: string; error: { type?: string; code?: unknown; message: string } };
       expect({ status: response.status, retryAfter: response.headers.get("retry-after"), hits: hits.length })
         .toEqual({ status: 503, retryAfter: "5", hits: 0 });
       if (path.startsWith("/v1/messages")) {
         expect(json.type).toBe("error");
         expect(json.error.type).toBe("overloaded_error");
+      } else if (path.startsWith("/api/")) {
+        expect(json).toMatchObject({ error: "server temporarily unavailable; retry later" });
       } else if (!path.startsWith("/v1beta")) expect(json.error.code).toBe("server_busy");
       expect(requestContainerBudget.metrics()).toMatchObject({ charged: MAX_ACTIVE_REQUEST_CONTAINERS, refused: before + 1 });
       expect(logs.filter(row => row.status !== 503)).toEqual([]);
@@ -177,6 +187,19 @@ describe("over the real listener", () => {
     await after.text();
     expect(after.status).toBe(200);
     expect(hits.map(hit => hit.model)).toEqual(["one"]);
+  }, 30_000);
+
+  test("token counting for Gemini returns the charge with its answer", async () => {
+    const charges = spyOn(requestContainerBudget, "tryCharge");
+    try {
+      const response = await post("/v1beta/models/one%2Fm:countTokens", '{"contents":[{"parts":[{"text":"hi"}]}],"list":' + list(LARGE) + "}");
+      expect(response.status).toBe(200);
+      expect(charges.mock.calls.length).toBe(1);
+      expect(charges.mock.calls[0]![0]).toBeGreaterThanOrEqual(LARGE);
+    } finally {
+      charges.mockRestore();
+    }
+    expect(charged()).toBe(0);
   }, 30_000);
 
   test("20 of the largest real sessions run at once while the budget is full", async () => {
@@ -304,6 +327,33 @@ describe("over the real listener", () => {
       await settled(() => hits.length === 1);
       ws.close();
       await settled(() => charged() === 0);
+    }, 30_000);
+
+    test("a refused first frame leaves the next one the first turn of the socket", async () => {
+      const turns: boolean[] = [];
+      const original = forwardHeaders.buildWsTurnForwardHeaders;
+      const spy = spyOn(forwardHeaders, "buildWsTurnForwardHeaders").mockImplementation((headers, frame, options) => {
+        turns.push(options?.isSubsequentTurn === true);
+        return original(headers, frame, options);
+      });
+      try {
+        const { ws, frames } = await connect();
+        const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
+        try {
+          ws.send(create);
+          await settled(() => frames.some(frame => frame.type === "error"));
+        } finally {
+          others.release();
+        }
+        ws.send(create);
+        await settled(() => frames.some(frame => frame.type === "response.completed"));
+        ws.send(create);
+        await settled(() => hits.length === 2);
+        ws.close();
+        expect(turns).toEqual([false, false, true]);
+      } finally {
+        spy.mockRestore();
+      }
     }, 30_000);
   });
 });

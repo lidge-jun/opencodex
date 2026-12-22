@@ -150,6 +150,7 @@ export async function handleExternalLive(
       location: `/v1/${frameless ? "live" : "realtime/calls"}/${alias}`,
     } });
   } catch (error) {
+    rethrowRequestContainerCapacity(error);
     if (error instanceof CodexInstallationIdUnavailableError) return formatErrorResponse(503, "server_busy", error.message);
     if (req.signal.aborted || controller.signal.aborted) {
       outcome = undefined;

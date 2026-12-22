@@ -1,3 +1,4 @@
+import type { AdmissionLease } from "../lib/admission";
 import { normalizeMessagesProxyRefusal } from "../lib/messages-error-body";
 import { withCors, type RequestPolicyView } from "./auth-cors";
 import { requestContainerCapacityResponse, runAdmittedBodyWork } from "./inbound-body-admission";
@@ -15,6 +16,27 @@ export interface AdmittedHttpTurnOptions {
   releaseAdmissionOnResponse?: boolean;
   mapRefusal?: (response: Response) => Response;
   onAdmissionError?: (error: unknown) => Response;
+}
+
+/** Read a body and answer from it alone, without a turn. A large body is charged until the answer is ready. */
+export async function runAdmittedBodyRead(
+  req: Request,
+  policy: RequestPolicyView,
+  configuredLimit: number | undefined,
+  work: () => Promise<Response>,
+  mapRefusal: (response: Response) => Response,
+  onAdmissionError: (error: unknown) => Response,
+): Promise<Response> {
+  let charge: AdmissionLease | undefined;
+  bindRequestContainerOwner(req, { attach: lease => { charge = lease; } });
+  try {
+    return await runAdmittedBodyWork(req, policy, configuredLimit, work, undefined, mapRefusal, onAdmissionError);
+  } catch (error) {
+    if (error instanceof RequestContainerCapacityError) return requestContainerCapacityResponse(error, req, policy, undefined, mapRefusal);
+    throw error;
+  } finally {
+    charge?.release();
+  }
 }
 
 export function createAdmittedHttpTurn(
