@@ -1,6 +1,6 @@
 import { mutatePersistedConfig } from "../config";
 import { adoptQuotaActivationBaseline } from "../config/live-reconcile";
-import { reserveIdleQuotaStart } from "../config/mutation-lock";
+import { idleQuotaStartReserved, recordIdleQuotaStart, withConfigMutationLockSync } from "../config/mutation-lock";
 import { normalizeResetAt } from "../providers/quota-wire";
 import type { OcxConfig } from "../types";
 import { poolQuotaHistoryIdentity } from "./account-store";
@@ -105,7 +105,8 @@ export function preparePoolStart(
   const expected = config.codexQuotaAutoRefresh?.[id];
   if (!expected) return;
   try {
-    const outcome = mutatePersistedConfig(disk => {
+    const scope = start.fiveHour || start.weekly ? poolQuotaHistoryIdentity(id) : undefined;
+    const select = () => mutatePersistedConfig(disk => {
       const current = disk.codexQuotaAutoRefresh?.[id];
       if (!current || !authorized(disk)) return { changed: false, value: null };
       const next = { ...current };
@@ -126,8 +127,7 @@ export function preparePoolStart(
         if (!boundary) continue;
         // A stale writer may know the schedule but not the hold. The history identity
         // survives token refreshes without carrying a reservation to another owner.
-        const scope = poolQuotaHistoryIdentity(id);
-        if (!scope || !reserveIdleQuotaStart(scope, key, boundary, now)) continue;
+        if (!scope || idleQuotaStartReserved(scope, key, now)) continue;
         // Advance the old deadline in the same durable claim. A crash may leave delivery
         // unknown, never completed. An older binary also sees the safe next deadline.
         prior[key] = normalizeResetAt(current[saved]);
@@ -137,6 +137,18 @@ export function preparePoolStart(
       if (changed) disk.codexQuotaActivationHolds = { ...disk.codexQuotaActivationHolds, [id]: holds };
       disk.codexQuotaAutoRefresh![id] = next;
       return { changed, value: { next, accepted, early, holds, prior } };
+    });
+    // The config writer may run selection twice or rebase it. Only the final
+    // published subset can record a claim. Commit SQLite before allowing I/O.
+    const outcome = !scope ? select() : withConfigMutationLockSync(() => {
+      const selected = select();
+      if (selected.status !== "committed" || !selected.value) return selected;
+      if (scope !== poolQuotaHistoryIdentity(id)) throw new Error("The quota history owner changed");
+      for (const key of activationWindows) {
+        const boundary = selected.value.early[key];
+        if (boundary) recordIdleQuotaStart(scope, key, boundary, now);
+      }
+      return selected;
     });
     if (outcome.status === "unavailable" || !outcome.value) return;
     adoptActivationSchedule(config, id, outcome.value.next, outcome.value.holds);

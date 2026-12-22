@@ -19,7 +19,10 @@ import {
   type StoredAccountQuota,
 } from "../../src/codex/quota";
 import { handleManagementAPI, type ManagementApiDeps } from "../../src/server/management-api";
-import { armClaudeCodeBaseline, loadConfig, readConfigDiagnostics, saveConfigPreservingClaudeCode, validateConfigCandidate } from "../../src/config";
+import {
+  armClaudeCodeBaseline, loadConfig, readConfigDiagnostics, saveConfigPreservingClaudeCode,
+  setPersistedConfigMutationBeforeCommitForTests, validateConfigCandidate,
+} from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 import { startupHealthFixture } from "../helpers/startup-health";
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
@@ -447,6 +450,29 @@ describe("Codex quota window auto refresh", () => {
     expect(calls.warm).toBe(1);
     await runCodexQuotaAutoRefresh(after, original + week, deps);
     expect(calls.warm).toBe(2);
+  });
+
+  test("a revoked tentative reservation consumes neither a request nor the next opt-in", async () => {
+    const { cfg, first, now, publish, zero, calls, deps } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    const path = join(testHome, "config.json");
+    const original = readFileSync(path, "utf8");
+    const disabled = structuredClone(cfg);
+    disabled.codexQuotaAutoRefresh!["pool-a"]!.weekly = false;
+    setPersistedConfigMutationBeforeCommitForTests(() => writeFileSync(path, JSON.stringify(disabled)));
+    try {
+      await runCodexQuotaAutoRefresh(cfg, now, deps);
+    } finally {
+      setPersistedConfigMutationBeforeCommitForTests(null);
+    }
+    expect(calls.warm).toBe(0);
+    expect(loadConfig().codexQuotaActivationHolds).toBeUndefined();
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.weekly).toBe(false);
+    writeFileSync(path, original);
+    resetCodexQuotaAutoRefreshForTests();
+    await runCodexQuotaAutoRefresh(loadConfig(), now + 1, deps);
+    expect(calls.warm).toBe(1);
   });
 
   test("a stale pre-upgrade writer losing the holds cannot repeat either early request", async () => {

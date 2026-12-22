@@ -180,19 +180,31 @@ export function bumpGenerationForCooperatingConfigWrite(): void {
  * second veto on an early start inside the existing config transaction.
  * This never marks a request as successful or authorizes one.
  */
-export function reserveIdleQuotaStart(
-  historyIdentity: string, window: "weekly" | "fiveHour", until: number, now: number,
+export function idleQuotaStartReserved(
+  historyIdentity: string, window: "weekly" | "fiveHour", now: number,
 ): boolean {
   const db = configMutationDatabase;
-  if (!db || !historyIdentity || !Number.isSafeInteger(until) || until <= now) return false;
+  if (!db || !historyIdentity) return true;
+  if (!db.query("SELECT 1 FROM sqlite_master WHERE type='table' AND name='codex_idle_quota_claims'").get()) return false;
+  return !!db.query(`SELECT 1 FROM codex_idle_quota_claims
+    WHERE scope = ? AND window_kind = ? AND expires_at > ?`).get(historyIdentity, window, now);
+}
+
+/** Called once for the winning reservation, never during speculative config rebases. */
+export function recordIdleQuotaStart(
+  historyIdentity: string, window: "weekly" | "fiveHour", until: number, now: number,
+): void {
+  const db = configMutationDatabase;
+  if (!db || !historyIdentity || !Number.isSafeInteger(until) || until <= now) {
+    throw new Error("Idle quota reservation requires a valid config transaction and deadline");
+  }
   db.exec(`CREATE TABLE IF NOT EXISTS codex_idle_quota_claims (
     scope TEXT NOT NULL, window_kind TEXT NOT NULL, expires_at INTEGER NOT NULL,
     PRIMARY KEY (scope, window_kind)
   ) WITHOUT ROWID`);
   db.query("DELETE FROM codex_idle_quota_claims WHERE expires_at <= ?").run(now);
-  return db.query(`INSERT INTO codex_idle_quota_claims (scope, window_kind, expires_at)
-    VALUES (?, ?, ?) ON CONFLICT(scope, window_kind) DO NOTHING`)
-    .run(historyIdentity, window, until).changes === 1;
+  db.query("INSERT INTO codex_idle_quota_claims (scope, window_kind, expires_at) VALUES (?, ?, ?)")
+    .run(historyIdentity, window, until);
 }
 
 export const readConfigGeneration: ReadConfigGeneration = () => {
