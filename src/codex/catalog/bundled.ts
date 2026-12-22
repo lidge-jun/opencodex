@@ -34,7 +34,7 @@ import { decodeOverlayState } from "../shim-state-file";
 
 
 import { catalogBackupPathFor, ensureStrictCatalogFields, findNativeTemplate, legacyCatalogBackupPath, parseCatalogJson, readCatalog, readCatalogBackup } from "./catalog-read";
-import { withDerivedBaseInstructions } from "./native-instructions";
+import { withDerivedBaseInstructions, withDerivedCatalogInstructions } from "./native-instructions";
 import { findSupportedNativeTemplate, retainedNativeInheritanceTemplate } from "./native-template";
 import type { RawCatalog, RawEntry } from "./parsing";
 import { isSpawnableCodexCandidate } from "../exec-invocation";
@@ -794,7 +794,9 @@ export function resolveCatalogSourceForGather(
   for (const role of roles) {
     const bytes = evidenceSession.readSource(role);
     if (bytes === null) continue;
-    const catalog = parseCatalogJson(Buffer.from(bytes).toString("utf8"));
+    const parsed = parseCatalogJson(Buffer.from(bytes).toString("utf8"));
+    // Codex writes its cache without the top-level prompt field the gate below looks for.
+    const catalog = role === "models-cache-fallback" ? withDerivedCatalogInstructions(parsed) : parsed;
     if (!catalog) continue;
     // Custom catalogs may intentionally contain only routed rows. Keep their existing source
     // priority (active, then backup/cache) without imposing the default catalog's native-template
@@ -837,7 +839,7 @@ export function loadCatalogForSync(path: string): RawCatalog | null {
   if (catalog && findNativeTemplate(catalog)) return catalog;
   return readCatalog(catalogBackupPathFor(path))
     ?? (isDefaultCatalogPath(path) ? readCatalog(legacyCatalogBackupPath()) : null)
-    ?? readCatalog(activeCodexModelsCachePath())
+    ?? withDerivedCatalogInstructions(readCatalog(activeCodexModelsCachePath()))
     ?? materializeBundledCodexCatalog(path)
     ?? catalog;
 }

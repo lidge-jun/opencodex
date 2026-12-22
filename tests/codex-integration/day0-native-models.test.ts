@@ -23,6 +23,8 @@ import {
   resetConfiguredNativeOpenAiModelsForTests,
   setConfiguredNativeOpenAiModels,
 } from "../../src/codex/catalog/native-models";
+import { loadCatalogForSync, resolveCatalogSourceForGather } from "../../src/codex/catalog/bundled";
+import type { CatalogGatherEvidenceSession } from "../../src/codex/catalog/filesystem-evidence";
 import { pinnedNativeModelRows } from "../../src/codex/catalog/pinned-models";
 import { refreshConfigDerivedRegistries } from "../../src/config/derived-registries";
 import type { OcxConfig } from "../../src/types";
@@ -168,6 +170,27 @@ describe("Codex rows that carry only model_messages.instructions_template", () =
       slug: NATIVE_RESERVE_MODEL,
       base_instructions: (row.model_messages as { instructions_template: string }).instructions_template,
     });
+  });
+
+  test("a cache written by a current Codex is a usable catalog when nothing else exists", () => {
+    const row = cached({ slug: "gpt-6.3-astra" });
+    const template = (row.model_messages as { instructions_template: string }).instructions_template;
+    const bytes = Buffer.from(JSON.stringify({ models: [row] }));
+    const session = {
+      readSource: (role: string) => role === "models-cache-fallback" ? bytes : null,
+    } as unknown as CatalogGatherEvidenceSession;
+    const source = resolveCatalogSourceForGather(session, "default");
+    expect(source).toMatchObject({
+      kind: "available", source: "models-cache-fallback",
+      catalog: { models: [{ slug: "gpt-6.3-astra", base_instructions: template }] },
+    });
+
+    writeFileSync(join(process.env.CODEX_HOME!, "models_cache.json"), bytes);
+    expect(loadCatalogForSync(join(root, "missing.json"))?.models?.[0]).toMatchObject({ base_instructions: template });
+
+    const garbage = { readSource: (role: string) => role === "models-cache-fallback"
+      ? Buffer.from(JSON.stringify({ models: [{ slug: "gpt-6.3-astra", model_messages: {} }] })) : null };
+    expect(resolveCatalogSourceForGather(garbage as unknown as CatalogGatherEvidenceSession, "default").kind).toBe("catalog-unavailable");
   });
 
   test("models_cache.json written by a current Codex still supplies the routed template", () => {

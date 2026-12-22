@@ -1,4 +1,5 @@
-import type { RawEntry } from "./parsing";
+import { isPlainObject } from "../../lib/plain-data";
+import type { RawCatalog, RawEntry } from "./parsing";
 
 /**
  * Backfill `base_instructions` from `model_messages.instructions_template` when upstream ships
@@ -20,6 +21,12 @@ export function withDerivedBaseInstructions(entry: RawEntry): RawEntry {
     : undefined;
   if (typeof template !== "string" || template.length === 0) return entry;
   return { ...entry, base_instructions: template };
+}
+
+/** Apply the same backfill to a catalog read from `models_cache.json` before it is judged or built on. */
+export function withDerivedCatalogInstructions(catalog: RawCatalog | null): RawCatalog | null {
+  if (!catalog?.models) return catalog;
+  return { ...catalog, models: catalog.models.map(row => isPlainObject(row) ? withDerivedBaseInstructions(row) : row) };
 }
 
 /**
