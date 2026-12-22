@@ -199,8 +199,8 @@ class Run {
   readonly pause: (bytes: number) => Promise<void>;
   readonly step: (step: CompactionStep) => void;
   readonly now: () => number;
-  /** The usage.jsonl in use is known to hold every restored row. */
-  restoredFileChecked = false;
+  /** The file that is known to hold every restored row. */
+  restoredFile: { dev: bigint; ino: bigint } | undefined;
   constructor(readonly options: CompactionOptions) {
     this.dir = usageSegmentsDir(options.ledgerPath);
     this.pause = options.pause ?? (async () => {});
@@ -260,10 +260,13 @@ class Run {
    * readers recognize a restored file by it if the manifest is lost. False when a file has to wait.
    */
   async deletePieces(plain: Record<string, number>): Promise<boolean> {
-    await this.checkRestoredFile();
     // A run that ended right after the switch may not have made it durable, and this deletes the originals.
     flushDirectoryToDisk(dirname(this.options.ledgerPath));
     await Bun.sleep(this.options.settleMs ?? RESTORE_SETTLE_MS);
+    this.restoredFile ??= await this.compareRestoredFile();
+    // Last, because another program can replace the file at any time. Nothing below waits.
+    const used = statSync(this.options.ledgerPath, { bigint: true, throwIfNoEntry: false });
+    if (used?.dev !== this.restoredFile.dev || used.ino !== this.restoredFile.ino) throw this.notTheRestoredFile();
     let clear = true;
     for (const name of readdirSync(this.dir).sort().reverse()) {
       let path = join(this.dir, name);
@@ -292,29 +295,29 @@ class Run {
     return true;
   }
 
+  private notTheRestoredFile(): LedgerCompactionError {
+    return new LedgerCompactionError(`usage.jsonl is not the restored file any more, another program changed it. The rows from before are kept in ${this.dir}. To keep the changed file instead, stop OpenCodex and move that folder to another place`);
+  }
+
   /** What the deletion of the originals rests on. Another program may have changed the file since a run was cut off. */
-  private async checkRestoredFile(): Promise<void> {
-    if (this.restoredFileChecked) return;
+  private async compareRestoredFile(): Promise<{ dev: bigint; ino: bigint }> {
     const { ledgerPath } = this.options;
     const mark = readRestoreMark(ledgerPath);
+    if (mark.state !== "committed") throw this.notTheRestoredFile();
     const hash = createHash("sha256");
-    if (mark.state === "committed") {
-      const fd = openSync(ledgerPath, "r");
-      try {
-        const buffer = Buffer.allocUnsafe(CHUNK_BYTES);
-        for (let position = 0; position < mark.bytes;) {
-          const count = readSync(fd, buffer, 0, Math.min(buffer.length, mark.bytes - position), position);
-          if (count <= 0) break;
-          hash.update(buffer.subarray(0, count));
-          position += count;
-          await this.pause(count);
-        }
-      } finally { closeSync(fd); }
-    }
-    if (mark.state !== "committed" || hash.digest("hex") !== mark.sha256) {
-      throw new LedgerCompactionError(`usage.jsonl is not the restored file any more, another program changed it. The rows from before are kept in ${this.dir}. To keep the changed file instead, stop OpenCodex and move that folder to another place`);
-    }
-    this.restoredFileChecked = true;
+    const fd = openSync(ledgerPath, "r");
+    try {
+      const buffer = Buffer.allocUnsafe(CHUNK_BYTES);
+      for (let position = 0; position < mark.bytes;) {
+        const count = readSync(fd, buffer, 0, Math.min(buffer.length, mark.bytes - position), position);
+        if (count <= 0) break;
+        hash.update(buffer.subarray(0, count));
+        position += count;
+        await this.pause(count);
+      }
+      if (hash.digest("hex") !== mark.sha256) throw this.notTheRestoredFile();
+      return fstatSync(fd, { bigint: true });
+    } finally { closeSync(fd); }
   }
 
   /** Give the plain ledger its final name. The next append creates a new usage.jsonl. */
@@ -723,9 +726,8 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     }
     flushDirectoryToDisk(dirname(ledgerPath));
     run.step("restore-committed");
-    // Still the file that was read back above, so it needs no second look.
-    const used = statSync(ledgerPath, { bigint: true });
-    run.restoredFileChecked = used.dev === written.dev && used.ino === written.ino;
+    // It was read back above, so it needs no second look, only that it is still in use.
+    run.restoredFile = written;
     await finish(() => run.deletePieces(readRestoredPlain(ledgerPath)));
     return { kind: "restored", bytes };
   } finally {

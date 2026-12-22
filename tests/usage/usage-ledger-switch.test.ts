@@ -102,6 +102,19 @@ describe("the switch at the end of a restore", () => {
     expect(readFileSync(ledger, "utf8")).toBe(all + row(1000));
     expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
   });
+
+  test("deletes nothing when another program replaces the restored file while it is compared", async () => {
+    writeFileSync(ledger, rows(0, 1000));
+    await compact({ now: later });
+    await expect(restore({ onStep: at("restore-committed", () => { throw new Error("stopped"); }) })).rejects.toThrow("stopped");
+    const left = oldFiles();
+    const pause = async (): Promise<void> => {
+      writeFileSync(join(home, "other"), rows(0, 1000).replace('"r900"', '"q900"'));
+      renameSync(join(home, "other"), ledger);
+    };
+    await expect(restore({ pause })).rejects.toThrow("is not the restored file any more");
+    expect(oldFiles()).toEqual(left);
+  });
 });
 
 test("a late row is moved although another program appends the same row at that moment", async () => {
