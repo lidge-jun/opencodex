@@ -21,7 +21,9 @@ import { join } from "node:path";
 
 import { AtomicWriteResidualTempError } from "../../src/config";
 import { syncCatalogModels } from "../../src/codex/catalog/retained-sync";
+import { resetCatalogRuntimeStateForTests } from "../../src/codex/catalog/build-entries";
 import { catalogBackupPathFor } from "../../src/codex/catalog/parsing";
+import { loadPersistedCodexRuntime, persistCodexRuntime, resetCodexRuntimeResolveCacheForTests } from "../../src/codex/runtime";
 import type { AtomicWriteIO } from "../../src/config";
 import {
   type CatalogWritePermit,
@@ -401,22 +403,63 @@ test("metadata initialization refuses a pre-existing unowned backup", () => {
   expect(removeOwnedConfigState(openCodexHome).status).toBe("refused");
   expect(readFileSync(path, "utf8")).toBe("user-owned\n");
 });
-test("retained catalog sync initializes an empty home before publishing its backup", async () => {
-  const path = join(codexHome, "custom-catalog.json");
-  const pristine = JSON.stringify({ models: [{ slug: "user-native", display_name: "User model" }] }) + "\n";
-  writeFileSync(path, pristine);
-  writeFileSync(join(codexHome, "config.toml"), `model_catalog_json = ${JSON.stringify(path)}\n`);
-  expect(readdirSync(openCodexHome)).toEqual([]);
-  const result = await syncCatalogModels({ port: 10100, defaultProvider: "openai", providers: {}, subagentModels: [] }, { allowWhenDesiredDisabled: true });
-  expect(result.refreshOutcome).toBe("committed");
-  const unchanged = await syncCatalogModels({ port: 10100, defaultProvider: "openai", providers: {}, subagentModels: [] }, { allowWhenDesiredDisabled: true });
-  expect(unchanged).toMatchObject({ refreshOutcome: "committed", catalogWritten: false });
-  const backup = catalogBackupPathFor(path);
-  expect(readFileSync(backup, "utf8")).toBe(pristine);
-  expect(manifestPaths(openCodexHome)).toContain(backup.split(/[\\/]/).pop()!);
-  expect(removeOwnedConfigState(openCodexHome).status).toBe("removed");
-  expect(existsSync(backup)).toBe(false);
+/** A runnable `codex` that reports a version and has no bundled catalog. */
+function writeFakeCodex(): string {
+  const windows = process.platform === "win32";
+  const command = join(targetDir, windows ? "codex-fixture.cmd" : "codex-fixture");
+  writeFileSync(command, windows
+    ? '@echo off\r\nif "%~1"=="--version" (echo codex-cli 0.179.0) else exit /b 1\r\n'
+    : '#!/bin/sh\n[ "$1" = "--version" ] && echo "codex-cli 0.179.0" && exit 0\nexit 1\n');
+  if (!windows) chmodSync(command, 0o755);
+  return command;
+}
+
+// An installed Codex makes the sync save the detected runtime before it publishes the backup. CI
+// runners have none, so the installed case brings its own and does not depend on the machine.
+test.each(["no Codex on PATH", "an installed Codex"] as const)("retained catalog sync initializes an empty home before publishing its backup with %s", async setup => {
+  const installed = setup === "an installed Codex" ? writeFakeCodex() : null;
+  const previous = { CODEX_CLI_PATH: process.env.CODEX_CLI_PATH, PATH: process.env.PATH };
+  if (installed) process.env.CODEX_CLI_PATH = installed;
+  else {
+    delete process.env.CODEX_CLI_PATH;
+    process.env.PATH = targetDir;
+  }
+  resetCatalogRuntimeStateForTests();
+  resetCodexRuntimeResolveCacheForTests();
+  try {
+    const path = join(codexHome, "custom-catalog.json");
+    const pristine = JSON.stringify({ models: [{ slug: "user-native", display_name: "User model" }] }) + "\n";
+    writeFileSync(path, pristine);
+    writeFileSync(join(codexHome, "config.toml"), `model_catalog_json = ${JSON.stringify(path)}\n`);
+    expect(readdirSync(openCodexHome)).toEqual([]);
+    const result = await syncCatalogModels({ port: 10100, defaultProvider: "openai", providers: {}, subagentModels: [] }, { allowWhenDesiredDisabled: true });
+    expect(result.refreshOutcome).toBe("committed");
+    if (installed) expect(loadPersistedCodexRuntime()?.command).toBe(installed);
+    const unchanged = await syncCatalogModels({ port: 10100, defaultProvider: "openai", providers: {}, subagentModels: [] }, { allowWhenDesiredDisabled: true });
+    expect(unchanged).toMatchObject({ refreshOutcome: "committed", catalogWritten: false });
+    const backup = catalogBackupPathFor(path);
+    expect(readFileSync(backup, "utf8")).toBe(pristine);
+    expect(manifestPaths(openCodexHome)).toContain(backup.split(/[\\/]/).pop()!);
+    expect(removeOwnedConfigState(openCodexHome).status).toBe("removed");
+    expect(existsSync(backup)).toBe(false);
+  } finally {
+    for (const [key, value] of Object.entries(previous)) {
+      if (value === undefined) delete process.env[key];
+      else process.env[key] = value;
+    }
+    resetCatalogRuntimeStateForTests();
+    resetCodexRuntimeResolveCacheForTests();
+  }
 }, 15000);
+
+test.each(["empty", "missing"] as const)("saving the Codex runtime claims ownership of the home (%s) and uninstall removes it", state => {
+  if (state === "missing") rmSync(openCodexHome, { recursive: true });
+  persistCodexRuntime({ command: join(targetDir, "codex"), source: "path", version: "0.179.0" }, {}, "discovered");
+  expect(manifestPaths(openCodexHome)).toContain("codex-runtime.json");
+  expect(removeOwnedConfigState(openCodexHome)).toEqual({ status: "removed", residualPaths: [] });
+  expect(existsSync(openCodexHome)).toBe(false);
+});
+
 test("a published backup is recorded even when both temporary unlink attempts fail", () => {
   expect(initializeConfigOwnership(openCodexHome)).toBe(true);
   const name = "catalog-backup-0123456789abcdef.json";
