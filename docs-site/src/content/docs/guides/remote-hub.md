@@ -133,6 +133,12 @@ Codex runtime in selection order. Failed preferred candidates can fall back, but
 alternatives are not probed after a valid runtime is selected. This check leaves the saved runtime
 selection unchanged. General `ocx status` still discovers alternatives for runtime diagnostics.
 
+A Codex older than 0.138.0 cannot read a catalog with a reasoning level it does not know. If no other
+installed Codex can read the hub's catalog, `ocx connect` and `ocx sync` remove only the levels it
+cannot use from the copy on this machine. The same applies to the level `persistent` before Codex
+0.177.0. A model without any usable level is left out. OpenCodex tells you once what changed. Upgrade
+Codex and run `ocx sync` to get the full list back.
+
 A client stores no provider credentials and no catalog of its own, so its local config and
 credential store are empty by design — and reading them as the truth produces a confident, wrong
 answer about what the hub can serve. On a connected client `ocx status` therefore leads with

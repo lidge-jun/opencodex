@@ -12,10 +12,12 @@
  * connect path fails closed on it: an incompatible catalog is refused before it is written, so
  * the previous known-good file survives and no success is reported.
  *
- * This implementation explicitly blocks incompatible downloads instead of adapting them locally.
- * Issue #4207 permits an adaptation if it is disclosed; it prohibits a silent rewrite.
+ * A caller that can write an adjusted copy gets one (catalog-adjustment.ts, #10018), and tells the
+ * user what differs. #4207 asked for exactly that or a refusal, and ruled out a silent rewrite.
+ * Every other incompatible catalog is refused.
  */
 import { loadBundledCatalogObservation, type ConfirmCatalogSelection } from "../codex/catalog/bundled";
+import { adjustCatalogForCodex } from "./catalog-adjustment";
 import { catalogEffortCompatibility, codexSupportedReasoningEfforts } from "../codex/catalog/effort";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import type { RestoreRuntimeSelection } from "../codex/runtime";
@@ -137,34 +139,41 @@ export class ClientCatalogIncompatibleError extends Error {
   }
 }
 
-/** Fail closed: refuse an incompatible catalog before anything is written. */
-export function assertClientCatalogCompatible(body: string, deps: CatalogCompatibilityDeps = {}): RestoreRuntimeSelection | undefined {
+/**
+ * Fail closed: refuse an incompatible catalog before anything is written. With `onAdjusted`, a
+ * catalog whose only fault is a reasoning level this Codex cannot use is not refused: the callback
+ * receives the bytes to write instead. Another installed Codex that reads the full catalog comes first.
+ */
+export function assertClientCatalogCompatible(
+  body: string,
+  deps: CatalogCompatibilityDeps = {},
+  onAdjusted?: (body: string) => void,
+): RestoreRuntimeSelection | undefined {
   // Keep the version paired with the rejected ladder. The probe must not replace a pin
   // before recovery snapshots it, and recovery cannot safely re-probe PATH or a shim.
   let incumbentVersion: string | null = null;
   let confirmSelection: ConfirmCatalogSelection | undefined;
+  let judged: ReadonlySet<string> | null = null;
+  const confirmFor = (written: string): RestoreRuntimeSelection | undefined => confirmSelection?.(observation => {
+    const supported = codexSupportedReasoningEfforts(observation);
+    return !!supported && catalogEffortCompatibility(parseModels(written)!, supported, observation.observedVersion).compatible;
+  });
   const assessment = assessClientCatalogCompatibility(body, {
     supportedEfforts: () => {
       if (!deps.observeForWrite && deps.supportedEfforts) {
         const supported = deps.supportedEfforts();
         incumbentVersion = deps.observedVersion?.() ?? null;
-        return supported;
+        return judged = supported;
       }
       const observation = deps.observeForWrite?.() ?? loadBundledCatalogObservation({ persistSelection: "defer" });
       incumbentVersion = observation.observedVersion;
       confirmSelection = observation.confirmSelection;
-      return codexSupportedReasoningEfforts(observation);
+      return judged = codexSupportedReasoningEfforts(observation);
     },
     observedVersion: () => incumbentVersion,
   });
   // Other consumers of the shared file may not inherit this invocation's CODEX_CLI_PATH.
-  if (assessment.kind === "compatible" && confirmSelection) {
-    const models = parseModels(body)!;
-    return confirmSelection(observation => {
-      const supported = codexSupportedReasoningEfforts(observation);
-      return !!supported && catalogEffortCompatibility(models, supported, observation.observedVersion).compatible;
-    });
-  }
+  if (assessment.kind === "compatible") return confirmFor(body);
   if (assessment.kind !== "incompatible") return;
   let restore: RestoreRuntimeSelection | undefined;
   const onConfirmed = (undo: RestoreRuntimeSelection) => { restore = undo; };
@@ -172,6 +181,11 @@ export function assertClientCatalogCompatible(body: string, deps: CatalogCompati
     (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion, onConfirmed }))));
   const models = parseModels(body);
   if (models && recover?.((supported, version) => catalogEffortCompatibility(models, supported, version).compatible, onConfirmed)) return restore;
+  const adjusted = onAdjusted && judged ? adjustCatalogForCodex(body, judged, incumbentVersion) : undefined;
+  if (adjusted !== undefined) {
+    onAdjusted!(adjusted);
+    return confirmFor(adjusted);
+  }
   throw new ClientCatalogIncompatibleError(assessment.unsupportedEfforts, assessment.affectedModels);
 }
 

@@ -5,8 +5,8 @@
  * never proved the selected local runtime could consume what was written.
  *
  * The gate fails closed: an incompatible catalog is refused before the write, so the previous
- * known-good file survives. It does not rewrite the hub's catalog into a local projection and
- * it does not touch running Codex processes.
+ * known-good file survives. A caller that can write an adjusted copy and disclose it gets one
+ * instead (client-catalog-adjustment.test.ts). Running Codex processes are never touched.
  */
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
@@ -95,8 +95,7 @@ describe("#4207 catalog effort compatibility", () => {
     expect(result.compatible).toBe(false);
     expect(result.unsupportedEfforts).toEqual(["max"]);
     expect(result.affectedModels).toEqual(["gpt-5.6-sol"]);
-    // The clamp beside it mutates; this one must not, or the client would silently disagree
-    // with hub truth.
+    // The clamp beside it mutates; this one only reports.
     expect(JSON.stringify(models)).toBe(before);
   });
 
