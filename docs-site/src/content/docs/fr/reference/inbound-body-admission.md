@@ -110,6 +110,12 @@ Un corps dépassant sa limite par requête suit toujours le traitement HTTP **41
 Une taille déclarée excessive emprunte cette voie plutôt que de devenir un refus pour serveur
 occupé.
 
+## Limite d'objets et de tableaux
+
+Le corps JSON d'une requête peut contenir au maximum **1 000 000 d'objets et de tableaux**. Cette limite est fixe et indépendante de `maxInboundBodyBytes`. Le proxy les compte avant d'analyser le corps. Au-delà, il répond par HTTP **413** et aucun fournisseur n'est contacté. `/v1/chat/completions` répond **400**, comme pour tout corps qu'il ne peut pas lire. Un client WebSocket reçoit un message d'erreur avec le statut 413.
+
+Les crochets et accolades à l'intérieur des chaînes ne comptent pas, donc les longs textes et les images ne sont pas concernés. La plus grande session réelle mesurée pour cette limite en comptait environ 11 000. Si une requête l'atteint, envoyez des définitions d'outils moins nombreuses ou plus simples, ou démarrez une conversation plus courte.
+
 ## Ce que mesure le budget
 
 Le budget configuré compte des unités d'admission : les marges complètes avant l'analyse,

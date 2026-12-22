@@ -1,3 +1,4 @@
+import { markInternalRequestBody } from "../request-decompress";
 import { comboFailureDecision, isProviderModerationRefusal } from "../../combos/failover";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { isVerifiedModelNotInPlanResponse } from "../../lib/errors";
@@ -114,7 +115,7 @@ function requestWithCandidate(
   // A sessionless request keeps the lane it was already allocated. Without this the second
   // candidate reaches OpenCode Go under a different x-opencode-session than the first attempt,
   // which is the same conversation split the header exists to prevent.
-  linkRequestSessionLane(req, retryRequest);
+  linkRequestSessionLane(req, markInternalRequestBody(retryRequest));
   return retryRequest;
 }
 

@@ -1,3 +1,4 @@
+import { JsonContainerCounter, jsonContainerLimitMessage } from "../lib/json-container-count";
 import type { OcxConfig, OcxUsage } from "../types";
 import { markNativeGeminiProtocol } from "../protocols/trace";
 import { getValidAccessSnapshotForAccount, forceRefreshOAuthAccessSnapshot, OAuthLoginRequiredError, OAuthAccountPausedError, OAuthTokenRefreshBusyError, OAuthTokenRefreshStaleError, type OAuthAccessSnapshot } from "../oauth";
@@ -139,15 +140,24 @@ export async function handleGeminiNative(
       clearTimeout(bodyReadTimer);
       bodyReadTimer = setTimeout(() => ac.abort(new NativeRequestBodyTimeout()), bodyIdleMs);
     };
+    const containers = new JsonContainerCounter();
+    let tooManyContainers = false;
     const input = req.body?.pipeThrough(new TransformStream<Uint8Array, Uint8Array>({
-      transform(chunk, controller) { if (chunk.byteLength) armBodyRead(); controller.enqueue(chunk); },
+      transform(chunk, controller) {
+        if (chunk.byteLength) armBodyRead();
+        if (!containers.add(chunk)) { controller.enqueue(chunk); return; }
+        tooManyContainers = true;
+        controller.error(new Error("Gemini request has too many JSON objects and arrays"));
+      },
     })) ?? null;
     let raw: string | null;
     armBodyRead();
     try { raw = await readGeminiText(input, maxBytes, ac.signal); }
     catch (error) {
       if (ac.signal.aborted) throw error;
-      finish(); return geminiNativeError(400, "Gemini request body must be readable UTF-8 JSON");
+      finish();
+      if (tooManyContainers) return geminiNativeError(413, jsonContainerLimitMessage());
+      return geminiNativeError(400, "Gemini request body must be readable UTF-8 JSON");
     } finally { clearTimeout(bodyReadTimer); bodyReadTimer = undefined; }
     if (raw === null) { finish(); return geminiNativeError(413, "Gemini native request exceeds the body limit"); }
     let reasoning: ReturnType<typeof geminiNativeReasoningFields> | undefined;

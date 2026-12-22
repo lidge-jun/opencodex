@@ -1,3 +1,4 @@
+import { markInternalRequestBody } from "../request-decompress";
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
 import { admitsHostedAdvisor, scopedAnthropicServerTools } from "../messages-native-scope";
 import { selectResponseReplayOwner } from "./replay-owner";
@@ -1241,7 +1242,7 @@ export async function executeComboResponses(
       headers: childHeaders,
       body: JSON.stringify(childBody),
     });
-    linkRequestSessionLane(req, childRequest);
+    linkRequestSessionLane(req, markInternalRequestBody(childRequest));
     let resolvedAuth: CodexAuthContext | undefined;
     let terminalRecorder: ((status: ResponsesTerminalStatus, httpStatusOverride?: number) => void) | undefined;
     const started = Date.now();
