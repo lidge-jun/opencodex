@@ -1356,6 +1356,7 @@
   "windows-file-permissions.test.ts": "windows",
   "windows-native-principal.test.ts": "windows",
   "windows-popup-fix.test.ts": "windows",
+  "windows-powershell-quote.test.ts": "windows",
   "windows-process-evidence.test.ts": "windows",
   "windows-process-priority.test.ts": "windows",
   "windows-scheduler-errors.test.ts": "windows",

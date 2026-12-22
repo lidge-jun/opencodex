@@ -199,6 +199,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { readPid, readRuntimePort, verifyPidIdentity } from \"../config/process-state\";",
     "import { isProcessAlive } from \"../lib/process-control\";",
     "import { selfLaunchArgv } from \"../lib/self-launch-argv\";",
+    // Pure text function without imports: returns one value as a quoted PowerShell string.
+    "import { quotePowerShell } from \"../lib/powershell-quote.mjs\";",
     "import { buildWindowsElevatedArgumentList, resolveTrustedWindowsPowerShellExe, } from \"../lib/windows-elevation\";",
     "import { listListenPids, scanListenPids, type ListenPidScan } from \"../server/port-reclaim\";",
     "import { guardedReclaimListenPort as reclaimListenPort } from \"./guarded-port-reclaim\";",
@@ -427,6 +429,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
   "src/update/orchestrated-stderr.mjs": [],
   "src/update/tray-update-plan.mjs": [],
   "src/update/update-failure-guidance.mjs": [
+    // Pure text function without imports: returns one value as a quoted PowerShell string.
+    "import { quotePowerShell } from \"../lib/powershell-quote.mjs\";",
     "import { pnpmGlobalCommandArgs } from \"./pnpm-global-install.mjs\";"
   ],
   "src/update/worker-launch.ts": [

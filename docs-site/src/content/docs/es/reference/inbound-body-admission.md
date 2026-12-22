@@ -64,6 +64,12 @@ El cuerpo JSON de una solicitud puede contener como máximo **1.000.000 de objet
 
 Los corchetes y llaves dentro de cadenas no cuentan, por lo que los textos largos y las imágenes no se ven afectados. La sesión real más grande medida para este límite tenía unos 11.000. Si una solicitud lo alcanza, envía menos definiciones de herramientas o más sencillas, o inicia una conversación más corta.
 
+## Varias solicitudes muy grandes a la vez
+
+Las solicitudes con más de **20.000 objetos y arrays** comparten además un límite fijo de **4.000.000** en todo el proceso. Una solicitud cuenta desde que se lee su cuerpo hasta que termina su respuesta. Las solicitudes más pequeñas nunca cuentan, y una solicitud grande que está sola siempre se acepta.
+
+Una solicitud grande que no cabe junto a las demás se rechaza con HTTP **503**, `Retry-After: 5` y el código de error `server_busy`. Un cliente WebSocket recibe un mensaje de error con el mismo estado. No se contacta con ningún proveedor y el rechazo no cuenta como un fallo del proveedor. Repite la solicitud después del tiempo indicado. `GET /api/system/memory` muestra en `requestContainers` el total actual, el total más alto y el número de rechazos.
+
 ## Qué mide el presupuesto
 
 El presupuesto contabiliza unidades de admisión: capacidades completas antes del análisis y reservas medidas después. **No preasigna 2 GiB** ni la cantidad configurada y **no limita la memoria RSS ni el heap de objetos analizados**. La decodificación, las cadenas, los objetos, las copias y otros estados consumen memoria adicional; el uso real puede superar el presupuesto.

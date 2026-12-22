@@ -115,11 +115,13 @@ describe("a response.create that fails before its turn runs", () => {
     } finally { spy.mockRestore(); }
   });
 
-  test("a failure while the turn is set up leaves nothing behind", () => {
+  test("a failure while the turn is set up gets a 502 and leaves nothing behind", () => {
     const turns = getActiveTurnCount();
-    const { ws } = mockWs();
+    const { ws, sent } = mockWs();
     ws.data = { lastModel: "before", responsesActivity: { touch() {}, beginTurn() { throw new Error("fixture"); } } } as unknown as WsData;
     expect(() => handler.message(ws, create())).toThrow("fixture");
+    expect(sent.map(frame => JSON.parse(frame))).toMatchObject([{ type: "error", status: 502, error: { type: "proxy_error" } }]);
+    expect(sent.join()).not.toContain("fixture");
     expect({ turns: getActiveTurnCount(), dispatched: ws.data.hasDispatchedTurn, model: ws.data.lastModel, cancel: ws.data.cancel })
       .toEqual({ turns, dispatched: false, model: "before", cancel: undefined });
   });

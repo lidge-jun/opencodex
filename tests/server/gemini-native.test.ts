@@ -7,6 +7,9 @@ import { MAX_JSON_BODY_CONTAINERS } from "../../src/lib/json-container-count";
 import { estimateTokens } from "../../src/lib/token-estimate";
 import type { OcxConfig } from "../../src/types";
 import { handleGeminiNative, type GeminiNativeDeps } from "../../src/server/gemini-native";
+import {
+  bindRequestContainerOwner, MAX_ACTIVE_REQUEST_CONTAINERS, requestContainerBudget, RequestContainerCapacityError,
+} from "../../src/server/request-container-budget";
 import { getActiveTurnCount, tryAdmitTurn } from "../../src/server/lifecycle";
 import { rawJsonMember } from "../../src/server/gemini-native-wire";
 import { OAuthLoginRequiredError, type OAuthAccessSnapshot } from "../../src/oauth";
@@ -354,6 +357,18 @@ test("a body with too many objects and arrays is refused while it arrives, witho
   expect(accessCalls).toBe(0);
   expect(sent).toBeLessThan(MAX_JSON_BODY_CONTAINERS + 8 * chunk.length);
   expect(cancelled).toBe(true);
+  expect(getActiveTurnCount()).toBe(baseline);
+});
+test("a large body waits for the shared budget before OAuth and frees its turn", async () => {
+  const baseline = getActiveTurnCount();
+  let accessCalls = 0;
+  const deps = { access: async () => { accessCalls++; return old; }, refresh: async () => fresh, fetch: transport(() => { throw new Error("unexpected send"); }) };
+  const req = request('{"contents":[],"list":[' + Array.from({ length: 30_000 }, () => "[]").join(",") + "]}");
+  bindRequestContainerOwner(req, { attach() { throw new Error("unexpected charge"); } });
+  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS)!;
+  try { await expect(run(req, deps)).rejects.toBeInstanceOf(RequestContainerCapacityError); }
+  finally { others.release(); }
+  expect(accessCalls).toBe(0);
   expect(getActiveTurnCount()).toBe(baseline);
 });
 test("stream cancellation releases upstream and active turn without a resend", async () => {
