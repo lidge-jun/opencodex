@@ -630,8 +630,10 @@ ocx restart
 ```
 
 This is off by default. When it is on, OpenCodex moves the older part of `usage.jsonl` into
-compressed files in `~/.opencodex/usage-segments/`. The newest rows, up to about 256 MB, stay in
-`usage.jsonl`. Logs, usage totals and request history show the same rows as before.
+compressed files in `usage-segments/`, next to `usage.jsonl` (`~/.opencodex/`, or the folder that
+`OPENCODEX_HOME` names). The newest rows, up to about 256 MB, stay in `usage.jsonl`. Logs, usage
+totals and request history show the same rows as before. After a crash, a few rows can be missing
+there until the next background run has put them back. The status command shows how many bytes wait.
 
 The work runs in the background at low speed. A plain file is deleted only after its compressed
 copy was written to the disk, read back and compared, and not before an hour has passed. Until
@@ -640,8 +642,11 @@ then both copies need space. If a check fails, the plain file stays.
 ```bash
 ocx storage ledger status    # size, saved space, and why nothing is saved if a check fails
 ocx storage ledger print     # every row as plain JSON lines, for scripts
-ocx storage ledger restore   # back to one plain usage.jsonl
+ocx storage ledger restore   # shows what a restore would do and changes nothing
 ```
+
+To put everything back into one plain `usage.jsonl`, run `ocx stop` and then
+`ocx storage ledger restore --yes`.
 
 - **Before you go back to an older version**, turn the setting off, run `ocx stop` and then
   `ocx storage ledger restore --yes`. An older version reads only `usage.jsonl`, so it would
@@ -659,13 +664,17 @@ ocx storage ledger restore   # back to one plain usage.jsonl
   already waiting to be compressed.
 - **Disks without hard links**, for example exFAT, cannot be restored safely, so compression does not
   start there. The status command says so.
-- **Backups** need both `usage.jsonl` and `usage-segments/`.
+- **Backups** need both `usage.jsonl` and `usage-segments/` from the same moment. A run between two
+  copies moves rows from one to the other, and the backup can then lack them. Run `ocx stop` and end
+  every `ocx batch` first, or use a snapshot of the whole disk.
 - **Scripts** that read `usage.jsonl` directly see only the newest rows. Use
   `ocx storage ledger print`, or `zstd -dc` for a single file. If a crash left rows in an old file,
   `print` stops with an error until OpenCodex has put them back.
 - **With `usageLedgerMaxBytes`**, the limit still counts the size before compression. Whole old
   files are removed, so slightly more history than the limit asks for can stay. This goes on if
-  you turn compression off, until you run the restore command.
+  you turn compression off, until you run the restore command. While compression fails, for example
+  on a full disk, the newest part of the history cannot be removed and grows far beyond the limit.
+  The status command says why. Fix that, or restore the history.
 
 ## Catalog auto-refresh (`catalogAutoRefresh`)
 
