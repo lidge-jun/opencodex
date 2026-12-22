@@ -1,4 +1,5 @@
 import { mutatePersistedConfig } from "../config";
+import { applyStartupConfigRepairs } from "../providers/model-rename-startup";
 import { projectStaleReasoningLists } from "../providers/stale-reasoning-list-migration";
 import { migrateZaiResponsesDefault, ZAI_PROVIDER_ID } from "../providers/zai-responses-migration";
 import type { OcxConfig } from "../types";
@@ -24,7 +25,10 @@ export function migrateStartupZaiResponses(config: OcxConfig): OcxConfig {
   try {
     const outcome = mutatePersistedConfig(fresh => {
       const next = moveZaiRow(fresh);
-      return { changed: next.changed, value: { config: fresh, warnings: next.warnings } };
+      // The returned document replaces the live config. Repairs whose own save failed earlier are
+      // only in memory, so they are applied again here.
+      const repaired = applyStartupConfigRepairs(fresh);
+      return { changed: next.changed || repaired, value: { config: fresh, warnings: next.warnings } };
     });
     if (outcome.status !== "unavailable") {
       warnings = outcome.value.warnings;
