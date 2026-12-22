@@ -132,6 +132,78 @@ test("if paid attempts have to go, the cost is unknown instead of too low", () =
   expect({ totalTokens, attemptCount, unpricedRequests }).toEqual({ totalTokens: 1_200 * 9_000, attemptCount: 9_000, unpricedRequests: 1 });
 });
 
+/** What every filter and breakdown says about one request, without its price. */
+const reports = (entry: PersistedUsageEntry) => {
+  const views = [{}, { apiKeyId: "key-a" }, { provider: "openai" }, { provider: "openai", model: "gpt-5.4" }, { provider: "anthropic" }].map(filter => {
+    const accumulator = createUsageSummaryAccumulator({ filter });
+    accumulator.add(entry);
+    const { summary, models, providers, accounts } = accumulator.summarize("all", NOW);
+    return { filter, summary, models, providers, accounts };
+  });
+  return JSON.parse(JSON.stringify(views, (key, value) => /cost|price/i.test(key) ? undefined : value));
+};
+
+test("if paid attempts have to go, tokens and attempts stay exact for every filter and breakdown", () => {
+  const cached = { ...PAID, cachedInputTokens: 600, cacheReadInputTokens: 600, cacheCreationInputTokens: 50, reasoningOutputTokens: 20 };
+  const kinds: Array<Partial<PersistedUsageAttempt>> = [
+    { accountLogLabel: "main" }, { accountLogLabel: "pool-1", usage: cached }, { model: "gpt-5.4" }, { model: "gpt-5.4", totalTokens: 1_500 },
+    { provider: "anthropic", model: "claude-opus-4-8", adapter: "anthropic", usage: { ...cached, estimated: true }, usageStatus: "estimated" },
+    { usage: undefined, totalTokens: undefined, usageStatus: "unreported", status: 200 }, { durationMs: 0 },
+    { usage: { ...PAID, totalTokens: 1_400 }, totalTokens: 1_400 }, { usage: { ...PAID, cachedInputTokens: 300, cacheCreationInputTokens: 100 } },
+  ];
+  const attempts = Array.from({ length: 9_000 }, (_, index) => {
+    const leg = paid(index + 1, { durationMs: 1_000 + index % 5, ...kinds[index % kinds.length] });
+    if (leg.usage === undefined) { delete leg.usage; delete leg.totalTokens; }
+    return leg;
+  });
+  const measured = attempts.filter(leg => leg.usage);
+  const sum = (pick: (leg: PersistedUsageAttempt) => number) => measured.reduce((total, leg) => total + pick(leg), 0);
+  const full: PersistedUsageEntry = {
+    ...request(attempts), apiKeyId: "key-a", usage: { inputTokens: sum(leg => leg.usage!.inputTokens), outputTokens: sum(leg => leg.usage!.outputTokens) },
+    totalTokens: sum(leg => leg.totalTokens!),
+  };
+  const row = stored(full);
+  expect(row.droppedAttempts!.some(group => group.costUnknown)).toBe(true);
+  expect(row.droppedAttempts!.some(group => group.missing)).toBe(false);
+  expect(reports(row)).toEqual(reports(full));
+  // Its tokens belong to many attempts, so a price for them would be made up.
+  const folded = row.attempts!.find(leg => leg.merged && leg.usage)!;
+  expect(folded.durationMs).toBeLessThan(1_010);
+  const shown = requestLogDto(requestLogEntryFromPersistedUsage(row)).attempts!.find(leg => leg.ordinal === folded.ordinal)!;
+  expect(shown.displayMetrics.cost.kind).toBe("unavailable");
+  for (const filter of [{ apiKeyId: "key-a" }, { provider: "openai", model: "gpt-5.4" }]) {
+    const accumulator = createUsageSummaryAccumulator({ filter });
+    accumulator.add(row);
+    expect(accumulator.summarize("all", NOW).summary.unpricedRequests).toBe(1);
+  }
+  const accounts = summarizeUsage([row], "all", NOW).accounts!;
+  expect(accounts.length).toBeGreaterThan(1);
+  for (const account of accounts) expect(account.priceCoverageRatio).toBeLessThan(0.5);
+  const day = new Date(NOW).toISOString().slice(0, 10);
+  expect(aggregateTelemetryEntriesForDay(day, [row])).toEqual(aggregateTelemetryEntriesForDay(day, [full]));
+});
+
+test("a total that cannot be complete is marked for every filter", () => {
+  // More targets than one row can name, so some leave no attempt behind that could carry their tokens.
+  const attempts = Array.from({ length: 6_000 }, (_, index) => paid(index + 1, { provider: "p" + index % 2, model: "model-" + index }));
+  const row = stored({ ...request(attempts), apiKeyId: "key-a" });
+  const lost = row.droppedAttempts!.filter(group => group.missing);
+  expect(lost.length).toBeGreaterThan(100);
+  const summary = (filter: Parameters<typeof createUsageSummaryAccumulator>[0] extends infer O ? O extends { filter?: infer F } ? F : never : never) => {
+    const accumulator = createUsageSummaryAccumulator({ filter });
+    accumulator.add(row);
+    return accumulator.summarize("all", NOW).summary;
+  };
+  for (const filter of [{ apiKeyId: "key-a" }, { provider: lost[0]!.provider }, { provider: lost[0]!.provider, model: lost[0]!.model }]) {
+    const { requests, measuredRequests, unreportedRequests, pricedRequests } = summary(filter);
+    expect([filter, requests, measuredRequests, unreportedRequests, pricedRequests]).toEqual([filter, 1, 0, 1, 0]);
+  }
+  // A target that is still whole is not marked, and the request itself keeps its own total.
+  const whole = row.attempts!.at(-1)!;
+  expect(summary({ provider: whole.provider, model: whole.model })).toMatchObject({ requests: 1, measuredRequests: 1, totalTokens: 1_200 });
+  expect(totals(row)).toMatchObject({ requests: 1, measuredRequests: 1, totalTokens: 1_200 * 6_000, attemptCount: 6_000 });
+});
+
 test("a stored count that makes no sense is ignored", () => {
   const broken = { ...request([paid(1)]), droppedAttempts: [{ provider: "a", model: "m", count: -1, sends: 0 }, "x", { provider: "a", model: "m", count: 2, sends: 3, extra: "y" }] };
   expect(stored(broken as unknown as PersistedUsageEntry).droppedAttempts).toEqual([{ provider: "a", model: "m", count: 2, sends: 3 }]);

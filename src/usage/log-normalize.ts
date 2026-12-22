@@ -170,16 +170,29 @@ export interface DroppedUsageAttempts {
   sends: number;
   /** Some of them may have been billed, so the cost of the request is unknown. */
   costUnknown?: true;
+  /** How many of them no remaining attempt stands for, so totals by target or key are incomplete. */
+  missing?: number;
+}
+
+/** Attempts folded into a remaining one like them. Its usage includes theirs, its own duration does not. */
+export interface FoldedUsageAttempts { attempts: number; durationMs: number }
+
+function foldedAttemptsField(raw: unknown): { merged?: FoldedUsageAttempts } {
+  if (raw === null || typeof raw !== "object") return {};
+  const { attempts, durationMs } = raw as Partial<Record<keyof FoldedUsageAttempts, unknown>>;
+  return Number.isSafeInteger(attempts) && (attempts as number) > 0 && isNonNegativeFiniteNumber(durationMs)
+    ? { merged: { attempts: attempts as number, durationMs } } : {};
 }
 
 function normalizeDroppedAttempts(raw: unknown): DroppedUsageAttempts[] {
   if (!Array.isArray(raw)) return [];
   return (raw as unknown[]).flatMap(value => {
     if (value === null || typeof value !== "object") return [];
-    const { provider, model, count, sends, costUnknown } = value as Partial<Record<keyof DroppedUsageAttempts, unknown>>;
+    const { provider, model, count, sends, costUnknown, missing } = value as Partial<Record<keyof DroppedUsageAttempts, unknown>>;
     if (typeof provider !== "string" || !provider || typeof model !== "string" || !model
       || !Number.isSafeInteger(count) || (count as number) < 1 || !Number.isSafeInteger(sends) || (sends as number) < 0) return [];
-    return [{ provider, model, count: count as number, sends: sends as number, ...(costUnknown === true ? { costUnknown: true as const } : {}) }];
+    return [{ provider, model, count: count as number, sends: sends as number, ...(costUnknown === true ? { costUnknown: true as const } : {}),
+      ...(Number.isSafeInteger(missing) && (missing as number) > 0 ? { missing: Math.min(missing as number, count as number) } : {}) }];
   });
 }
 
@@ -190,6 +203,8 @@ export function usageAttemptCount(entry: Pick<PersistedUsageEntry, "attempts" | 
 }
 
 export interface PersistedUsageAttempt extends InferenceProviderFields {
+  /** Set when the ledger row had no room for every attempt. The usage then has no price of its own. */
+  merged?: FoldedUsageAttempts;
   ordinal: number;
   provider: string;
   /** Absent on historic attempts and routes whose subscription attribution is unknown. */
@@ -920,6 +935,7 @@ function normalizeUsageAttempt(raw: unknown): PersistedUsageAttempt | null {
     ...inferenceProviderField(attempt),
     ...(deliverySummary ? { deliverySummary } : {}),
     ...normalizeRequestFailureAttribution(attempt),
+    ...foldedAttemptsField(attempt.merged),
   };
 }
 

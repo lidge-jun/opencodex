@@ -461,8 +461,9 @@ class StreamingJevStatsAccumulator implements JevStatsAccumulator {
       model.attempts = saturatingAdd(model.attempts, sendCount);
       this.modelAttempts = saturatingAdd(this.modelAttempts, sendCount);
       if (!attempt.usage || (attempt.usageStatus !== "reported" && attempt.usageStatus !== "estimated")) continue;
-      model.measuredAttempts = saturatingAdd(model.measuredAttempts, 1);
-      this.measuredModelAttempts = saturatingAdd(this.measuredModelAttempts, 1);
+      const measured = 1 + (attempt.merged?.attempts ?? 0);
+      model.measuredAttempts = saturatingAdd(model.measuredAttempts, measured);
+      this.measuredModelAttempts = saturatingAdd(this.measuredModelAttempts, measured);
       const inputTokens = finiteToken(attempt.usage.inputTokens);
       const outputTokens = finiteToken(attempt.usage.outputTokens);
       const reasoningTokens = finiteToken(attempt.usage.reasoningOutputTokens);

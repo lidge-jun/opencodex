@@ -120,7 +120,7 @@ export type CostResult =
   | { kind: "partial"; subtotalUsd: number; unpricedAttempts: number }
   | { kind: "unavailable"; reason: MetricUnavailableReason };
 
-export type MetricSource = Pick<RequestLogEntry, "provider" | "model" | "durationMs" | "firstOutputMs" | "genStartMs" | "lastOutputMs" | "protocolTrace" | "usageStatus" | "usage" | "totalTokens" | "requestedServiceTier" | "configuredServiceTier" | "responseServiceTier" | "tierOutcome" | "routeDecision" | "cacheProvenance" | "droppedAttempts"> & {
+export type MetricSource = Pick<RequestLogEntry, "provider" | "model" | "durationMs" | "firstOutputMs" | "genStartMs" | "lastOutputMs" | "protocolTrace" | "usageStatus" | "usage" | "totalTokens" | "requestedServiceTier" | "configuredServiceTier" | "responseServiceTier" | "tierOutcome" | "routeDecision" | "cacheProvenance" | "droppedAttempts"> & Pick<PersistedUsageAttempt, "merged"> & {
   /** Request time; selects dated tier prices such as the Ultrafast schedule. */
   timestamp?: number;
   attempts?: readonly PersistedUsageAttempt[];
@@ -231,6 +231,7 @@ export function unavailableCostReason(entry: MetricSource): MetricUnavailableRea
     return isCreditCostUnrepresentable(entry) ? "credit_cost_unrepresentable" : "combo_attempt_unavailable";
   }
   if (!entry.usage) return "usage_missing";
+  if (entry.merged) return "combo_attempt_unavailable";
   if (isCreditCostUnrepresentable(entry)) return "credit_cost_unrepresentable";
   const tokens = normalizeCostTokens(entry.usage);
   if (!tokens) {
@@ -255,7 +256,7 @@ export function costResult(entry: MetricSource): CostResult {
     cacheProvenance: attempt.cacheProvenance ?? entry.cacheProvenance,
   }));
   // Dropped attempts have no price of their own, and one such attempt makes the whole list unpriced.
-  const estimate = entry.droppedAttempts?.length ? null : attempts?.length
+  const estimate = entry.droppedAttempts?.length || entry.merged ? null : attempts?.length
     ? estimateComboCost(attempts, undefined, tier)
     : estimateRequestCost({ provider: entry.provider, model: entry.model, usage: entry.usage, usageStatus: entry.usageStatus, serviceTier: tier, ...usageModelPriceOptions(entry, entry) });
   if (!estimate) {
@@ -372,9 +373,9 @@ export function requestLogDto(
           ...publicLogUsage(attempt.usage),
           ...resendVerdict(attempt),
           displayMetrics: {
-            tokPerSecond: tokPerSecondResult(attempt),
+            tokPerSecond: tokPerSecondResult({ ...attempt, durationMs: attempt.durationMs + (attempt.merged?.durationMs ?? 0) }),
             // Each attempt measures its own attempt-relative TTFT.
-            ...(includeDecodeRate ? { decodeTokPerSecond: decodeTokPerSecondResult(attempt) } : {}),
+            ...(includeDecodeRate ? { decodeTokPerSecond: decodeTokPerSecondResult(attempt.merged ? { ...attempt, usage: undefined } : attempt) } : {}),
             // Attempts carry no time of their own; dated tier prices follow the request's.
             // An attempt without its own tier record gets the tier the request total gives it (estimateComboCost):
             // the request's derived context, never a raw parent scalar that may describe an earlier response.
