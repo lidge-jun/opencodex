@@ -1302,7 +1302,7 @@ export async function prepareResponsesRequest(
     && !canPassThroughEncryptedV2AgentTask(route, inboundWire)
   ) {
     let recovered = restoreCachedEncryptedAgentTasks(
-      req, (body as { input?: unknown } | undefined)?.input, config, { parentThreadId },
+      req, (body as { input?: unknown } | undefined)?.input, config, { parentThreadId, requestRecovery: options.requestTaskRecovery },
     ) > 0;
     unreadableEncryptedAgentTask = hasUnreadableEncryptedAgentTask(
       (body as { input?: unknown } | undefined)?.input,
@@ -1315,7 +1315,7 @@ export async function prepareResponsesRequest(
         agentTaskRecovery,
         config,
         {
-          parentThreadId,
+          parentThreadId, requestRecovery: options.requestTaskRecovery,
           abortSignal: options.abortSignal,
           onSend: hasUnexpandedPreviousResponse ? ({ model, status, durationMs, usage }) => {
             const attempts = recoveryAttempts ??= [];

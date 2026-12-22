@@ -148,8 +148,11 @@ export function finishClosedCodexCliUpdateRecovery(token: string, configDir = ge
   renameSync(temp, marker);
   syncDirectory(dir);
 }
-/** Proven Windows pending children may publish; ambiguous job receipts stay unchanged. */
-export function codexCliUpdateRecoveryBlocksAdmission(configDir = getConfigDir()): boolean {
+/**
+ * Proven Windows pending children may publish; ambiguous job receipts stay unchanged.
+ * With readOnly nothing is published, so such a child still counts as open.
+ */
+export function codexCliUpdateRecoveryBlocksAdmission(configDir = getConfigDir(), readOnly = false): boolean {
   // Ordinary callers can use a home alias without any updater history. Probe
   // lexically first: a dangling store link is existing, unsafe evidence too.
   try { lstatSync(join(configDir, "codex-cli-update-recovery")); }
@@ -163,7 +166,7 @@ export function codexCliUpdateRecoveryBlocksAdmission(configDir = getConfigDir()
         const record = JSON.parse(io.read(token + suffix)) as RecoveryRecord;
         if (!validRecord(record, token)) throw new Error("invalid_recovery_owner");
         return record;
-      }, record => io.write(record.token + ".json", record.token + ".pending", JSON.stringify(record), true)), true);
+      }, readOnly ? undefined : record => io.write(record.token + ".json", record.token + ".pending", JSON.stringify(record), true)), !readOnly);
     const dir = directory(canonical, false);
     return inspectRecoveryFiles(readdirSync(dir), (token, suffix) => read(dir, token, suffix));
   } catch { return true; } // Existing evidence that disappears/is unreadable stays fenced.

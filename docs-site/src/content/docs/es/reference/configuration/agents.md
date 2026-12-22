@@ -148,6 +148,8 @@ El comando equivalente es `ocx config set plaintextV2AgentMessages true`. Reinic
 
 Esto no descifra localmente ni corrige el protocolo de Codex. Depende de comportamiento no documentado del backend de ChatGPT y puede dejar de funcionar si cambia. La tarea recuperada es salida de un modelo, no texto sin cifrar verificado criptográficamente: no se garantiza fidelidad byte por byte. Una entrada ausente de la caché puede añadir una solicitud autenticada a ChatGPT, consumir cuota de la cuenta y aumentar la latencia antes de la solicitud enrutada. Las solicitudes concurrentes para la misma tarea y el mismo ámbito comparten una sola recuperación. Al iniciar se muestra una advertencia mientras la función esté activada.
 
+Cuando un perfil de enrutamiento pasa al siguiente candidato, este recibe la tarea legible, igual que el primero. opencodex hace como máximo una recuperación por solicitud y recuerda si falló. Las credenciales de ChatGPT no se pasan a ningún candidato, y un candidato omitido o rechazado por las reglas de reserva no recibe la tarea.
+
 La admisión y la conservación están limitadas deliberadamente:
 
 - La recuperación solo está disponible mientras el proxy esté vinculado a loopback.

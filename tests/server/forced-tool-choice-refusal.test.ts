@@ -496,6 +496,16 @@ describe("which choices count as forcing a client tool", () => {
     [{ tools: [{ type: "namespace", name: "project", tools: [{ type: "function", name: "advisor" }] }], tool_choice: { type: "function", namespace: "functions", name: "advisor" } }, false],
     [{ tools: [search], tool_choice: { type: "function", namespace: "functions", name: "web_search" } }, false],
     [{ tools: [tool], tool_choice: { type: "function", namespace: "functions", name: "todo" } }, true],
+    // A group is not a tool, whatever its name.
+    [{ tools: [{ type: "namespace", name: "advisor", tools: [] }], tool_choice: { type: "function", name: "advisor" } }, false],
+    [{ tools: [{ type: "namespace", name: "advisor", tools: [{ type: "function", name: "advisor" }] }], tool_choice: { type: "function", name: "advisor" } }, true],
+    [{ tools: [{ type: "namespace", name: "web_search", tools: [] }, search], tool_choice: { type: "function", name: "web_search" } }, false],
+    // The parser also takes the Chat shape of a function.
+    [{ tools: [{ type: "namespace", name: "advisor", tools: [] }, { type: "function", function: { name: "advisor" } }], tool_choice: { type: "function", name: "advisor" } }, true],
+    [{ tools: [{ type: "function", function: { name: "web_search" } }, search], tool_choice: { type: "function", name: "web_search" } }, true],
+    // With an unusable nested name the parser reads the flat one.
+    [{ tools: [{ type: "function", name: "advisor", function: { name: "" } }], tool_choice: { type: "function", name: "advisor" } }, true],
+    [{ tools: [{ type: "function", name: "web_search", function: {} }, search], tool_choice: { type: "function", name: "web_search" } }, true],
     // Codex groups its ordinary tools under "functions"; they are root tools.
     ...["functions", "", undefined].flatMap(namespace => ["web_search", "advisor"].map(name => [{
       tools: [{ type: "namespace", name: "functions", tools: [{ type: "function", name }] }, search], tool_choice: { type: "function", name, ...(namespace === undefined ? {} : { namespace }) },
@@ -513,5 +523,29 @@ describe("which choices count as forcing a client tool", () => {
     const route = { providerName: "anth", modelId: OPUS, provider: { adapter: "anthropic", baseUrl: "https://anth.invalid", authMode: "key", apiKey: "k" } };
     const config = { providers: { anth: route.provider }, webSearchSidecar: { enabled: false }, protocols: { rollout: { managedMessagesNative: true } } } as unknown as OcxConfig;
     expect(nativeMessagesDeclineReason(route as never, { tools: [{ name: "todo" }], tool_choice: { type: "any" } }, config)).toBe("forced-tool-choice");
+  });
+});
+
+describe("tool changes in system messages reach the translated request (#10090)", () => {
+  const tool = (name: string) => ({ name, description: name, input_schema: { type: "object", properties: {} } });
+  const system = (type: string, value: Record<string, unknown>) => ({ role: "system", content: [{ type, tool: value }] });
+  const removeTodo = system("tool_removal", { type: "tool_reference", name: "todo" });
+  const addLate = system("tool_addition", { type: "tool_definition", definition: tool("late") });
+  const body = (changes: unknown[], tool_choice: unknown = { type: "auto" }) => ({
+    tools: [tool("todo"), tool("other")], messages: [{ role: "user", content: "hi" }, ...changes], tool_choice,
+  });
+  const sent = (wires: { body: Record<string, any> }[]) => wires.map(wire => wire.body.tools.map((entry: any) => entry.function?.name ?? entry.name));
+
+  for (const model of [`anth/${OPUS}`, "gpt/g"]) test(`${model} is offered the added tool and not the withdrawn one`, async () => {
+    const { wires } = await send("messages", { model, override: body([removeTodo, addLate]) });
+    expect(sent(wires)).toEqual([["other", "late"]]);
+  });
+  test("a request that forces a withdrawn tool is sent like one that forces an undeclared tool", async () => {
+    const forced = { type: "tool", name: "todo" };
+    const undeclared = await send("messages", { model: "gpt/g", override: { ...body([], forced), tools: [tool("other")] } });
+    const withdrawn = await send("messages", { model: "gpt/g", override: body([removeTodo], forced) });
+    expect(withdrawn.response.status).toBe(undeclared.response.status);
+    expect(withdrawn.wires).toEqual(undeclared.wires);
+    expect(JSON.stringify(withdrawn.wires[0]!.body.tools ?? [])).not.toContain("todo");
   });
 });

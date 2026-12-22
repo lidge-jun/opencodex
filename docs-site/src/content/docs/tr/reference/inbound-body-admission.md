@@ -111,6 +111,12 @@ kapasite tükenmesini çözmez.
 İstek başına sınırından büyük gövde mevcut HTTP **413** işlemesini izler.
 Bildirilen büyük boyut, meşgul ret yerine bu yolu korur.
 
+## Nesne ve dizi sayısı sınırı
+
+Bir JSON istek gövdesi en fazla **1.000.000 nesne ve dizi** içerebilir. Bu sınır sabittir ve `maxInboundBodyBytes` ayarından bağımsızdır. Proxy, gövdeyi ayrıştırmadan önce bunları sayar. Sınırı aşan gövdeyi HTTP **413** ile reddeder ve hiçbir sağlayıcıya bağlanmaz. `/v1/chat/completions`, okuyamadığı her gövdede olduğu gibi **400** döndürür. WebSocket istemcisi 413 durumlu bir hata mesajı alır. Zaten açık olan canlı ses bağlantısındaki mesajlar ayrı olarak işlenir.
+
+Dizgelerin içindeki parantezler sayılmaz, bu yüzden uzun metinler ve görseller etkilenmez. Bu sınır için ölçülen en büyük gerçek oturumda yaklaşık 11.000 tane vardı. Bir istek sınıra ulaşırsa daha az veya daha basit araç tanımı gönderin ya da daha kısa bir konuşma başlatın.
+
 ## Bütçe neyi ölçer?
 
 Yapılandırılan bütçe kabul birimlerini sayar: ayrıştırma öncesinde tam payları,

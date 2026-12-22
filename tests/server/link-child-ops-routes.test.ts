@@ -10,6 +10,7 @@ import type { OcxConfig } from "../../src/types";
 import type { LinkRecord, LinkStore } from "../../src/link/store";
 import type { LinkSupervisor } from "../../src/link/supervisor";
 import type { SshRunResult, SshRunner } from "../../src/link/ssh-runner";
+import { readChildPolicy, updateChildPolicy } from "../../src/link/child-policy";
 import { emptyChildObservations, patchChildObservation, readChildObservations } from "../../src/link/child-observations";
 import { resetSharedChildOpsEngineForTests, sharedChildOpsEngine } from "../../src/link/child-ops-engine";
 import { catalogEtag } from "../../src/server/catalog-download";
@@ -282,6 +283,27 @@ describe("link child operations routes", () => {
     expect(body.links.find(row => row.id === HUB)!.child.update).toMatchObject({ route: "owner-action", reason: "windows-apply" });
     expect(body.links.find(row => row.id === CLIENT)!.child.update).toMatchObject({ route: "orchestrated", reason: null });
   });
+  test("a Windows row says manual while the policy is auto-when-idle; other rows and other modes say nothing (#9981)", async () => {
+    const LEGACY = "lnk_00000000000000aa";
+    const h = harness({ full: true, links: [link(HUB, { remotePlatform: "windows" }), link(CLIENT), link(LEGACY, { remotePlatform: undefined })] });
+    const file = emptyChildObservations();
+    // LEGACY has no platform in its link record, so the last check names it.
+    patchChildObservation(file, LEGACY, { source: "plan", installedVersion: "2.95.0", installKind: "npm", updateRoute: "orchestrated", updateReason: null,
+      homeVersion: packageVersion("0.0.0"), platform: "windows" }, new Date(1_762_000_000_000));
+    writeFileSync(join(temp, "ocx", "link", "child-observations.json"), JSON.stringify(file));
+    const modes = async () => {
+      const body = await (await h.call("/api/link/status?children=1"))!.json() as { links: Array<{ id: string; child: { update: { mode?: string } } }> };
+      return Object.fromEntries(body.links.map(row => [row.id, "mode" in row.child.update ? row.child.update.mode : "absent"]));
+    };
+    expect(await modes()).toEqual({ [HUB]: "manual", [CLIENT]: "absent", [LEGACY]: "manual" });
+    updateChildPolicy({ updates: "notify" });
+    expect(await modes()).toEqual({ [HUB]: "absent", [CLIENT]: "absent", [LEGACY]: "absent" });
+    // The stored value is never rewritten for a Windows Child.
+    updateChildPolicy({ updates: "auto-when-idle" });
+    await modes();
+    expect(readChildPolicy().policy.updates).toBe("auto-when-idle");
+  });
+
   test("without a recorded link platform the observation's platform decides, and an unknown one asks for a fresh check (#9172)", async () => {
     const LEGACY = "lnk_00000000000000aa";
     const h = harness({ full: true, links: [link(HUB, { remotePlatform: undefined }), link(CLIENT, { remotePlatform: undefined }), link(LEGACY, { remotePlatform: undefined })] });

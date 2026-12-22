@@ -197,3 +197,18 @@ test("a connected dashboard shows where to run the update and reads nothing", as
   expect(button(host, "Check for update")).toBeUndefined();
   expect(requests).toHaveLength(0);
 });
+
+test("a permission check that took too long invites another try only when nothing was installed", async () => {
+  for (const [status, retry] of [["refused", true], ["ambiguous", false]] as const) {
+    serve((url) => url.endsWith("/plan") ? Response.json(plan())
+      : Response.json({ job: job({ status, ownerState: "finished", outcome: status, reason: "permission_check_timeout" }) }, { status: 202 }));
+    const host = await mount();
+    await click(button(host, "Check for update"));
+    await click(checkbox(host));
+    await click(button(host, "Update Codex CLI"));
+    expect(host.textContent).toContain("permission_check_timeout");
+    expect(host.textContent?.includes("Try again when the PC is less busy.")).toBe(retry);
+    await act(async () => { root!.unmount(); });
+    root = undefined;
+  }
+});

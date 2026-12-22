@@ -1,3 +1,4 @@
+import { readManagementJsonBodyOr } from "../../server/management/body";
 import type { OcxConfig } from "../../types";
 import { captureConfigTopLevelRollback } from "../../config/rebase-provenance";
 import { MAIN_CODEX_ACCOUNT_ID, isValidCodexAccountId } from "../account-id";
@@ -9,7 +10,7 @@ import { jsonResponse } from "./http";
 
 /** Called only behind the existing Codex management authentication boundary. */
 export async function handleUseRemainingQuotaRoute(req: Request, url: URL, config: OcxConfig): Promise<Response> {
-  const parsed: unknown = req.method === "PUT" ? await req.json().catch(() => null) : { id: url.searchParams.get("id") };
+  const parsed: unknown = req.method === "PUT" ? await readManagementJsonBodyOr(req, null) : { id: url.searchParams.get("id") };
   if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return jsonResponse({ error: "body must be an object" }, 400);
   const body = parsed as { id?: unknown; useRemainingQuota?: unknown };
   if (typeof body.id !== "string" || (body.id !== MAIN_CODEX_ACCOUNT_ID && !isValidCodexAccountId(body.id))) {

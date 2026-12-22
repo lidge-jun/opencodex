@@ -1,3 +1,4 @@
+import { MODEL_DISCOVERY_MAX_MODELS } from "../../providers/model-discovery-limits";
 import { randomUUID } from "node:crypto";
 import { readFileSync } from "node:fs";
 import { shouldInjectApiAuthHeader } from "../../codex/loopback-target";
@@ -1011,6 +1012,10 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       : (ladder ?? inheritedModelReasoningEfforts(config, provider, modelId));
     const defaultEffort = readDefaultReasoningEffort(body.defaultReasoningEffort, resultingLadder);
     if (defaultEffort.error) return jsonResponse({ error: defaultEffort.error }, 400);
+    const chosen = new Set(providerConfig.userReasoningEffortModels ?? []);
+    if (ladder && chosen.size >= MODEL_DISCOVERY_MAX_MODELS && !chosen.has(modelId)) {
+      return jsonResponse({ error: `this provider already has ${MODEL_DISCOVERY_MAX_MODELS} models with a reasoning list of your own; restore one of them first` }, 400);
+    }
 
     let changed = false;
     const writePerModel = (
@@ -1037,6 +1042,16 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     };
     writePerModel("modelContextWindows", contextWindow);
     writePerModel("modelReasoningEfforts", ladder);
+    if (ladder !== undefined) {
+      const marks = new Set(providerConfig.userReasoningEffortModels ?? []);
+      const had = marks.has(modelId);
+      if (ladder === null) marks.delete(modelId); else marks.add(modelId);
+      if (had !== marks.has(modelId)) {
+        changed = true;
+        if (marks.size) providerConfig.userReasoningEffortModels = [...marks];
+        else delete providerConfig.userReasoningEffortModels;
+      }
+    }
     if (body.defaultReasoningEffort !== undefined) {
       writePerModel("modelDefaultReasoningEfforts", defaultEffort.value === undefined ? null : defaultEffort.value);
     } else if (ladder !== undefined) {
