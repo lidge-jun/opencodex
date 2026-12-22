@@ -31,7 +31,11 @@ export function requestUserAgent(req: Request, options: Pick<HandleResponsesOpti
  */
 export function assertMandatoryToolChoice(input: MandatoryToolChoiceInput): void {
   const { parsed, provider, modelId, options } = input;
-  if (options.anthropicHostedAdvisorSelection) return;
+  // The selection reads the top-level catalog; a client tool may have replaced that advisor since.
+  // An ambiguous selection has its own refusal later in preparation.
+  const replacedByClientTool = options.anthropicHostedAdvisorSelection === "selected"
+    && options.messagesForcesClientTool === true && provider.adapter !== "openai-chat";
+  if (options.anthropicHostedAdvisorSelection && !replacedByClientTool) return;
   if (provider.adapter === "openai-chat") {
     if (!chatCanPreserveMandatoryToolChoice(parsed._rawBody, provider, modelId, parsed.context.tools ?? [])) {
       throw new MandatoryToolChoiceUnavailableError();

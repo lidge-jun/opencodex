@@ -10,8 +10,8 @@
  */
 import { rejectsForcedToolChoice } from "../adapters/anthropic-model-contract";
 import { ADVISOR_SERVER_TOOL_NAME } from "../adapters/anthropic/advisor-tool";
+import { activeMessagesTools } from "../claude/active-tools";
 import { HOSTED_TOOL_TYPES } from "../responses/schema";
-import { nativeMessagesInlineToolNames } from "../server/messages-native-tool-guard";
 import type { OcxConfig } from "../types";
 import type { ProtocolReasonCode } from "./contract";
 import { resolveProtocolSettings } from "./settings";
@@ -51,21 +51,26 @@ type Rec = Record<string, unknown>;
 const isRec = (value: unknown): value is Rec => !!value && typeof value === "object" && !Array.isArray(value);
 const isClientTool = (entry: unknown): entry is Rec => isRec(entry) && !HOSTED_TYPES.has(String(entry.type));
 
-/** Declared tools, including inline ones, with each namespace followed by its members. */
+const namespaceMembers = (entry: unknown): unknown[] =>
+  isRec(entry) && entry.type === "namespace" && Array.isArray(entry.tools) ? entry.tools : [];
+
+/** Tools declared at the root, including inline ones. A namespace is one entry. */
 function declaredToolEntries(body: Rec): unknown[] {
   const inline = Array.isArray(body.input) ? body.input.flatMap(item => isRec(item)
     && (item.type === "additional_tools" || item.type === "tool_search_output") && Array.isArray(item.tools) ? item.tools : []) : [];
-  return [...(Array.isArray(body.tools) ? body.tools : []), ...inline]
-    .flatMap(entry => isRec(entry) && entry.type === "namespace" && Array.isArray(entry.tools) ? [entry, ...entry.tools] : [entry]);
+  return [...(Array.isArray(body.tools) ? body.tools : []), ...inline];
 }
 
 /** Whether one selector picks a tool the client runs. The declared type decides; a name alone does not. */
 function selectsClientTool(selector: unknown, declared: readonly unknown[]): boolean {
   if (!isClientTool(selector)) return false;
   if ((selector.type !== "function" && selector.type !== "custom") || typeof selector.name !== "string") return true;
-  // Only client tools live in a namespace.
-  if (typeof selector.namespace === "string" && selector.namespace !== "") return true;
-  if (declared.some(entry => isClientTool(entry) && entry.name === selector.name)) return true;
+  // Only client tools live in a namespace. The reserved "functions" and the empty one mean the root.
+  const root = selector.namespace === "" || selector.namespace === "functions";
+  if (typeof selector.namespace === "string" && !root) return true;
+  // Without a namespace the name may also match a member of one, as in the request parser.
+  const candidates = root ? declared : [...declared, ...declared.flatMap(namespaceMembers)];
+  if (candidates.some(entry => isClientTool(entry) && entry.name === selector.name)) return true;
   // A function selector may name a declared hosted tool ("web_search"), or Anthropic's hosted advisor,
   // whose declaration is carried outside the body and may have been withheld by the spend policy.
   return selector.name !== ADVISOR_SERVER_TOOL_NAME
@@ -86,28 +91,11 @@ export function forcesClientTool(rawBody: unknown): boolean {
 // Anthropic defines these tools and the client runs them. Its other typed tools run at the provider.
 const ANTHROPIC_CLIENT_TOOL = /^(?:custom$|bash_|text_editor_|computer_|memory_)/;
 
-/** Every tool a Messages body offers: the catalog, then the active declarations inside system messages. */
-function messagesToolEntries(body: Readonly<Rec>): Rec[] {
-  const active = nativeMessagesInlineToolNames(body);
-  const named = new Map<string, Rec>();
-  const unnamed: Rec[] = [];
-  for (const message of Array.isArray(body.messages) ? body.messages : []) {
-    if (!isRec(message) || message.role !== "system" || !Array.isArray(message.content)) continue;
-    for (const block of message.content) {
-      if (!isRec(block) || block.type !== "tool_addition" || !isRec(block.tool) || block.tool.type !== "tool_definition" || !isRec(block.tool.definition)) continue;
-      const definition = block.tool.definition;
-      if (typeof definition.name !== "string" || definition.name === "") unnamed.push(definition);
-      else if (active.has(definition.name)) named.set(definition.name, definition);
-    }
-  }
-  return [...(Array.isArray(body.tools) ? body.tools : []).filter(isRec), ...named.values(), ...unnamed];
-}
-
 /** The same question for an Anthropic Messages body. The declared type decides here too. */
 export function forcesClientMessagesTool(body: Readonly<Rec>): boolean {
   const choice = body.tool_choice;
   if (!isRec(choice) || (choice.type !== "any" && choice.type !== "tool")) return false;
-  const tools = messagesToolEntries(body);
+  const tools = activeMessagesTools(body);
   const runsAtClient = (tool: Rec) => tool.type === undefined || ANTHROPIC_CLIENT_TOOL.test(String(tool.type));
   if (choice.type === "any") return tools.some(runsAtClient);
   const named = tools.filter(tool => tool.name === choice.name);

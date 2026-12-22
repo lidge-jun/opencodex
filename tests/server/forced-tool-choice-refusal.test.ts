@@ -63,8 +63,8 @@ type Setting = "refuse" | "auto" | undefined;
 interface Wire { provider: string; body: Record<string, any> }
 
 async function send(protocol: Protocol, {
-  setting, userAgent, named = true, stream = false, model = `anth/${OPUS}`, combo, native = false, direct = false, compaction = false, quotaOnly = false, chatAutoOnly = false, override, headers,
-}: { setting?: Setting; userAgent?: string; named?: boolean; stream?: boolean; model?: string; combo?: { provider: string; model: string }[]; native?: boolean; direct?: boolean; compaction?: boolean; quotaOnly?: boolean; chatAutoOnly?: boolean; override?: Record<string, unknown>; headers?: Record<string, string> } = {}) {
+  setting, userAgent, named = true, stream = false, model = `anth/${OPUS}`, combo, native = false, direct = false, compaction = false, quotaOnly = false, chatAutoOnly = false, forwardAdvisor = false, override, headers,
+}: { setting?: Setting; userAgent?: string; named?: boolean; stream?: boolean; model?: string; combo?: { provider: string; model: string }[]; native?: boolean; direct?: boolean; compaction?: boolean; quotaOnly?: boolean; chatAutoOnly?: boolean; forwardAdvisor?: boolean; override?: Record<string, unknown>; headers?: Record<string, string> } = {}) {
   const wires: Wire[] = [];
   const upstream = (provider: string, streamed: () => Response, buffered: () => Response) => (async (_input: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body));
@@ -75,7 +75,7 @@ async function send(protocol: Protocol, {
     port: 0, defaultProvider: "anth", claudeCode: { nativePassthrough: false }, webSearchSidecar: { enabled: false },
     protocols: { ...(setting ? { forcedToolChoice: setting } : {}), rollout: { managedMessagesNative: native, directEncoders: direct } },
     providers: {
-      anth: { adapter: "anthropic", baseUrl: "https://anth.invalid", authMode: "key", apiKey: "sk-ant-fixture", models: [OPUS, "claude-opus-5", "claude-haiku-4-5"], fetch: upstream("anth", claudeToolTurn, claudeToolMessage) },
+      anth: { adapter: "anthropic", baseUrl: "https://anth.invalid", authMode: "key", apiKey: "sk-ant-fixture", models: [OPUS, "claude-opus-5", "claude-haiku-4-5"], ...(forwardAdvisor ? { forwardAdvisorTool: true } : {}), fetch: upstream("anth", claudeToolTurn, claudeToolMessage) },
       gpt: { adapter: "openai-chat", baseUrl: "https://gpt.invalid/v1", authMode: "key", apiKey: "sk-fixture", models: ["g"], ...(chatAutoOnly ? { autoToolChoiceOnlyModels: ["g"] } : {}), fetch: upstream("gpt", chatToolTurn, chatToolMessage) },
     },
     ...(combo ? { combos: { pair: { strategy: "failover", targets: combo, ...(quotaOnly ? { quotaOnlyFallback: true, allowMeteredTargets: true, capabilityPolicy: "union" } : {}) } } } : {}),
@@ -289,12 +289,14 @@ describe("Messages choices are judged on the original body", () => {
     let checked = 0;
     for (const first of all) for (const second of all) for (const placeOne of ["top", "inline"]) for (const placeTwo of ["top", "inline"]) {
       const body = declare([{ tool: first, place: placeOne }, { tool: second, place: placeTwo }]);
+      // An inline declaration replaces whatever had its name before.
+      let active = [first, second].filter((_, index) => [placeOne, placeTwo][index] === "top");
+      for (const tool of [first, second].filter((_, index) => [placeOne, placeTwo][index] === "inline")) {
+        active = [...active.filter(entry => entry.name === undefined || entry.name !== tool.name), tool];
+      }
       const isClient = (tool: Record<string, unknown>) => (client as Record<string, unknown>[]).includes(tool);
-      const cases: [Record<string, unknown>, boolean][] = [[{ type: "any" }, isClient(first) || isClient(second)]];
-      // Two inline definitions with one name: the later one is the active one.
-      const replaced = first !== second && first.name === second.name && placeOne === "inline" && placeTwo === "inline";
-      if (first.name !== undefined) cases.push([{ type: "tool", name: first.name }, (!replaced && isClient(first)) || (first.name === second.name && isClient(second))]);
-      if (replaced) cases[0]![1] = isClient(second);
+      const cases: [Record<string, unknown>, boolean][] = [[{ type: "any" }, active.some(isClient)]];
+      if (first.name !== undefined) cases.push([{ type: "tool", name: first.name }, active.some(tool => tool.name === first.name && isClient(tool))]);
       for (const [tool_choice, expected] of cases) {
         checked++;
         if (forcesClientMessagesTool({ ...body, tool_choice }) !== expected) wrong.push(JSON.stringify({ ...body, tool_choice, expected }));
@@ -302,6 +304,30 @@ describe("Messages choices are judged on the original body", () => {
     }
     expect(wrong).toEqual([]);
     expect(checked).toBeGreaterThan(700);
+  });
+  test("a tool withdrawn or replaced inside a system message no longer counts", async () => {
+    const lookup = { name: "lookup", input_schema: { type: "object" } };
+    const advisor = typed("advisor_20260301", "advisor");
+    const clientAdvisor = { name: "advisor", input_schema: { type: "object" } };
+    const system = (type: string, tool: Record<string, unknown>, clear_at?: string) => ({ role: "system", content: [{ type, tool }], ...(clear_at ? { clear_at } : {}) });
+    const reference = (name: string) => ({ type: "tool_reference", name });
+    const define = (definition: Record<string, unknown>) => ({ type: "tool_definition", definition });
+    const any = { type: "any" };
+    const named = { type: "tool", name: "advisor" };
+    const removed = system("tool_removal", reference("lookup"));
+    const cases: [string, Record<string, unknown>[], Record<string, unknown>[], Record<string, unknown>, boolean][] = [
+      ["withdrawn", [lookup, typed("web_search_20250305", "web_search")], [removed], any, false],
+      ["withdrawn for one turn only", [lookup], [system("tool_removal", reference("lookup"), "next_user_message")], any, true],
+      ["withdrawn and offered again", [lookup], [removed, system("tool_addition", reference("lookup"))], any, true],
+      ["client tool replaced by the hosted advisor", [clientAdvisor], [system("tool_addition", define(advisor))], named, false],
+      ["hosted advisor replaced by a client tool", [advisor], [system("tool_addition", define(clientAdvisor))], named, true],
+    ];
+    for (const [label, tools, changes, tool_choice, refused] of cases) {
+      const override = { tools, messages: [{ role: "user", content: "hi" }, ...changes], tool_choice };
+      expect([label, forcesClientMessagesTool(override)]).toEqual([label, refused]);
+      for (const native of [true, false]) if (refused) expectRefusal("messages", await send("messages", { native, forwardAdvisor: true, override }));
+        else expect((await send("messages", { native, forwardAdvisor: true, override })).wires).toHaveLength(1);
+    }
   });
   test("an inline client tool beside an MCP server is refused, an inline hosted advisor is not", async () => {
     const add = (definition: Record<string, unknown>) => [{ role: "user", content: "hi" }, { role: "system", content: [{ type: "tool_addition", tool: { type: "tool_definition", definition } }] }];
@@ -467,6 +493,9 @@ describe("which choices count as forcing a client tool", () => {
     [{ tools: [search], tool_choice: { type: "function", name: "web_search", namespace: "project" } }, true],
     [{ tools: [search], tool_choice: { type: "allowed_tools", mode: "required", tools: [{ type: "function", name: "web_search" }] } }, false],
     [{ tools: [search], tool_choice: { type: "allowed_tools", mode: "required", tools: [search] } }, false],
+    [{ tools: [{ type: "namespace", name: "project", tools: [{ type: "function", name: "advisor" }] }], tool_choice: { type: "function", namespace: "functions", name: "advisor" } }, false],
+    [{ tools: [search], tool_choice: { type: "function", namespace: "functions", name: "web_search" } }, false],
+    [{ tools: [tool], tool_choice: { type: "function", namespace: "functions", name: "todo" } }, true],
     [{ tools: [{ type: "tool_search" }], tool_choice: { type: "tool_search" } }, true],
     [{ tools: [{ type: "mcp", server_label: "docs" }], tool_choice: "required" }, false],
     [{ tools: [{ type: "image_generation" }], tool_choice: { type: "image_generation" } }, false],
