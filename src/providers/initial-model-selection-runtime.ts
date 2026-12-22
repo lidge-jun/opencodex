@@ -46,11 +46,14 @@ export function finalizeInitialModelSelection(
   baseline: InitialSelectionBaseline | null,
   models: readonly CatalogModel[],
   authoritativeProviders: readonly string[],
+  isCurrent: () => boolean = () => true,
 ): void {
+  if (!isCurrent()) return;
   if (!baseline || JSON.stringify(config.disabledModels ?? []) !== baseline.disabled) return;
   if (!isDeepStrictEqual(inventoryIdentity(config), baseline.inventory)) return;
   try {
     const outcome = mutatePersistedConfig(fresh => {
+      if (!isCurrent()) return { changed: false, value: null };
       if (!isDeepStrictEqual(inventoryIdentity(fresh), baseline.inventory)) return { changed: false, value: null };
       const providers: Record<string, OcxProviderConfig> = {};
       for (const name of baseline.providers) {
