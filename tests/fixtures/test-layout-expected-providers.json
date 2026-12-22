@@ -328,6 +328,7 @@
   "muse-subscription-usage.test.ts": "providers",
   "muse-tool-name-alias.test.ts": "providers",
   "new-model-policy-runtime.test.ts": "providers",
+  "new-model-policy-removed-history.test.ts": "providers",
   "new-model-policy.test.ts": "providers",
   "nous-oauth-live.test.ts": "providers",
   "nous-oauth.test.ts": "providers",
