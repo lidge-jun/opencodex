@@ -319,11 +319,17 @@ export function captureUserReasoningLists(provider: OcxProviderConfig, configure
   const shipped = Object.hasOwn(shippedReasoningLists, registryId)
     ? (shippedReasoningLists as Record<string, Record<string, string[]>>)[registryId]! : {};
   const key = (efforts: readonly string[]) => [...new Set(efforts)].toSorted().join(",");
+  const marks = Object.fromEntries((configured.userReasoningEffortModels ?? []).map(id => [id, true]));
+  // A mark covers the models that take their list from the marked entry, so a variant with a list
+  // of its own needs its own mark.
+  const marked = (modelId: string) => Object.hasOwn(configured.modelReasoningEfforts ?? {}, modelId)
+    ? configured.userReasoningEffortModels?.some(id => id.toLowerCase() === modelId.toLowerCase())
+    : modelRecordValue(marks, modelId);
   userReasoningLists.set(provider, modelId => {
     const forModel = modelRecordValue(configured.modelReasoningEfforts, modelId);
     const own = forModel ?? configured.reasoningEfforts;
     if (own === undefined) return false;
-    if (configured.modelReasoningEffortsAuthoritative === true || configured.userReasoningEffortModels?.some(id => id.toLowerCase() === modelId.toLowerCase())) return true;
+    if (configured.modelReasoningEffortsAuthoritative === true || marked(modelId)) return true;
     const builtIn = forModel ? modelRecordValue(shipped, modelId) : shipped["*"];
     return !builtIn?.some(list => key(list.split(",")) === key(own));
   });

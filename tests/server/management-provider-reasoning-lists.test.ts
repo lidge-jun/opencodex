@@ -94,6 +94,16 @@ describe("provider saves keep the reasoning-replay model lists", () => {
       expect(loadConfig().providers.deepseek?.userReasoningEffortModels).toEqual([first]);
     });
   });
+  test("a provider POST keeps a submitted default and map of a marked model", async () => {
+    const row = { adapter: "openai-chat", baseUrl: "https://relay.example/v1" };
+    const saved = { ...row, modelReasoningEfforts: { model: ["low", "high"] }, userReasoningEffortModels: ["model"],
+      modelDefaultReasoningEfforts: { model: "low" }, modelReasoningEffortMap: { model: { low: "a" } } };
+    await withServer({ relay: saved }, async url => {
+      const edit = { modelDefaultReasoningEfforts: { model: "high" }, modelReasoningEffortMap: { model: { low: "b" } } };
+      expect((await send(url, "/api/providers", "POST", { name: "relay", provider: { ...row, ...edit } })).status).toBe(200);
+      expect(loadConfig().providers.relay).toMatchObject({ ...saved, ...edit });
+    });
+  });
   test("PATCH writes, validates and clears both lists", async () => {
     await withServer({ relay: { adapter: "openai-chat", baseUrl: "https://relay.example/v1" } }, async url => {
       const set = await send(url, "/api/providers?name=relay", "PATCH", {

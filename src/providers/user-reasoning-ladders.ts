@@ -48,10 +48,15 @@ export function carryUserReasoningLadders(
   for (const model of marks) {
     const saved = live?.modelReasoningEfforts?.[model];
     if (saved) lists[model] = [...saved];
-    const map = live?.modelReasoningEffortMap?.[model];
-    if (map !== undefined) maps[model] = { ...map }; else delete maps[model];
-    const defaultEffort = live?.modelDefaultReasoningEfforts?.[model];
-    if (defaultEffort !== undefined) defaults[model] = defaultEffort; else delete defaults[model];
+    // A map or default that the request names is an edit, and wins over the saved one.
+    if (!Object.hasOwn(submitted, "modelReasoningEffortMap")) {
+      const map = live?.modelReasoningEffortMap?.[model];
+      if (map !== undefined) maps[model] = { ...map }; else delete maps[model];
+    }
+    if (!Object.hasOwn(submitted, "modelDefaultReasoningEfforts")) {
+      const defaultEffort = live?.modelDefaultReasoningEfforts?.[model];
+      if (defaultEffort !== undefined) defaults[model] = defaultEffort; else delete defaults[model];
+    }
   }
   candidate.modelReasoningEfforts = lists;
   if (Object.keys(maps).length) candidate.modelReasoningEffortMap = maps; else delete candidate.modelReasoningEffortMap;
@@ -64,6 +69,9 @@ export function markChangedEditorReasoningLadders(
   candidate: OcxProviderConfig,
   before: OcxProviderConfig | undefined,
 ): void {
+  // Leave a malformed value for the validation that follows, which rejects it by name.
+  const written: unknown = candidate.userReasoningEffortModels;
+  if (written !== undefined && (!Array.isArray(written) || written.some(id => typeof id !== "string"))) return;
   const oldLists = before?.modelReasoningEfforts ?? {};
   const newLists = candidate.modelReasoningEfforts ?? {};
   const marks = new Set(candidate.userReasoningEffortModels ?? []);

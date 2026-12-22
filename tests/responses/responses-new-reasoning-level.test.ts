@@ -418,19 +418,24 @@ describe("a new level in the live list of a model that already has a list", () =
     // An earlier built-in list of commandcode for this model.
     const old = ["low", "medium", "high", "max"];
     const entry = PROVIDER_REGISTRY.find(row => row.id === "commandcode")!;
-    const levelsOf = async (extra: Partial<OcxProviderConfig>) => {
+    const levelsOf = async (extra: Partial<OcxProviderConfig>, id = "Qwen/Qwen3.8-Flash") => {
       const row = { adapter: entry.adapter, baseUrl: entry.baseUrl, authMode: "key", apiKey: "fixture-key", ...extra,
-        fetch: (async () => Response.json({ data: [{ id: "Qwen/Qwen3.8-Flash", reasoning_efforts: ["low", NEW] }] })) as unknown as typeof fetch } as OcxProviderConfig;
+        fetch: (async () => Response.json({ data: [{ id, reasoning_efforts: ["low", NEW] }] })) as unknown as typeof fetch } as OcxProviderConfig;
       clearModelCache("commandcode");
       const models = await fetchAllModels({ port: 0, defaultProvider: "commandcode", providers: { "commandcode": row } } as OcxConfig);
       clearModelCache("commandcode");
-      return models.find(item => item.id === "Qwen/Qwen3.8-Flash")?.reasoningEfforts;
+      return models.find(item => item.id === id)?.reasoningEfforts;
     };
     expect(entry.modelReasoningEfforts!["Qwen/Qwen3.8-Flash"]).not.toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old } })).toEqual([...old, NEW]);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] })).toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, modelReasoningEffortsAuthoritative: true })).toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": ["low"] } })).toEqual(["low"]);
+    // A variant that takes its list from the base model takes the user's mark with it.
+    const variant = "Qwen/Qwen3.8-Flash:free";
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old } }, variant)).toEqual([...old, NEW]);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] }, variant)).toEqual(old);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": ["low"], [variant]: old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] }, variant)).toEqual([...old, NEW]);
   });
 
   test("every built-in list is on record, so that a saved copy is recognized later", () => {

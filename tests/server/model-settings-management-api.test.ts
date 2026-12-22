@@ -403,6 +403,19 @@ describe("per-model settings API", () => {
     expect(h.config.providers[PROVIDER]).not.toHaveProperty("userReasoningEffortModels");
   });
 
+  test("a ladder write at the limit of recorded choices is refused and changes nothing", async () => {
+    const h = harness();
+    const marks = Array.from({ length: 2000 }, (_, index) => `chosen-${index}`);
+    h.config.providers[PROVIDER]!.userReasoningEffortModels = marks;
+    const before = JSON.stringify(h.config);
+    const refused = await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "high"] });
+    expect(refused.status).toBe(400);
+    expect((await refused.json() as { error: string }).error).toContain("2000");
+    expect(JSON.stringify(h.config)).toBe(before);
+    h.config.providers[PROVIDER]!.userReasoningEffortModels = [...marks.slice(1), MODEL];
+    expect((await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "high"] })).status).toBe(200);
+  });
+
   test("a dashboard choice equal to an old shipped list survives two starts", async () => {
     const model = "deepseek-v4-pro";
     const old = ["high", "xhigh", "max"];
