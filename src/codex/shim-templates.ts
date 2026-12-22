@@ -9,11 +9,11 @@ const SHIM_MARKER = "opencodex codex autostart shim";
 // Revision 4: OCX_SHIM_BYPASS skips loading the service API token. Bumping the marker
 // makes installed revision-3 wrappers obsolete so the existing refresh path rewrites them.
 const UNIX_SHIM_REVISION_MARKER = "opencodex unix codex shim revision 4";
-// Windows CMD and PowerShell wrappers carry their own revision. Revision 1 is the first one that
-// skips the service token under OCX_SHIM_BYPASS; a marked wrapper without it is obsolete and
-// install/auto-restore rewrite it in place. (The extensionless Git-Bash wrapper is the Unix
-// template and carries the Unix revision.)
-const WINDOWS_SHIM_REVISION_MARKER = "opencodex windows codex shim revision 1";
+// Windows CMD and PowerShell wrappers carry their own revision. Revision 1 was the first one that
+// skips the service token under OCX_SHIM_BYPASS. Revision 2 quotes typographic quotation marks in
+// PowerShell paths. A marked wrapper without the current revision is obsolete and install/auto-restore
+// rewrite it in place. (The extensionless Git-Bash wrapper is the Unix template and carries the Unix revision.)
+const WINDOWS_SHIM_REVISION_MARKER = "opencodex windows codex shim revision 2";
 
 const CODEX_SHIM_REENTRY_EXIT_CODE = 126;
 const CODEX_SHIM_REENTRY_DIAGNOSTIC = "opencodex: saved Codex launcher resolved back to the autostart shim; run ocx codex-shim uninstall and reinstall Codex before enabling codexAutoStart.";
