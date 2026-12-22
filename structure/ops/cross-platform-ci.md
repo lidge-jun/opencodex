@@ -5,11 +5,32 @@
 The [desktop membership contract](../runtime.md#codex-desktop-process-membership) has adapter regression coverage on every host and real PowerShell prefilter regression coverage with synthetic CIM rows on Windows in `tests/clients/desktop-app-restart.test.ts`. A skipped Windows lane does not exercise that native filter; uid-dependent POSIX cases in `tests/clients/desktop-app-restart-posix.test.ts` are skipped on Windows.
 
 `.github/workflows/ci.yml` runs scoped Ubuntu checks for pull requests and has no push or
-schedule trigger. By default PRs run `gates` and `test changed`; a full Linux suite is selected
-for `ci:full` or CI, harness, toolchain and dependency changes. macOS and Windows jobs run on
-manual dispatch from `dev`, not on PRs. A full `lane=all` dispatch provides evidence for its exact
-source SHA; a PR green or a narrower dispatch is not full-platform evidence. After a batch of
-merges, maintainers run one full dispatch on `dev` rather than one per PR.
+schedule trigger. By default PRs run `gates` and `test changed`. CI, harness, toolchain and
+dependency changes select the full Linux suite instead.
+
+`test changed` runs the tests closest to the change (`scripts/ci/affected-tests.ts`). A test is one step
+away when it imports a changed module, or names a changed file or its folder as data. Changed tests and the
+ratchet and layout guards always run. Direct tests are added up to 1,200 recorded seconds and more distant
+ones up to 600. The job summary counts what was deferred to the next batch run, and the log lists it. An
+edge that neither an import nor a path in a test shows, such as a script that reads a changed file as data,
+is not followed.
+
+Labels add heavier lanes to a pull request: `ci:full` (full Linux, for any path), `ci:windows` and
+`ci:macos`. `scripts/ci/pull-request-labels.sh` reads them from the API when the run starts, because a re-run
+repeats the old event. An API error fails the run. Every label change starts a new run, so an older green
+result cannot answer a later request. No job condition reads the draft state: the readiness gate marks a pull
+request ready with `GITHUB_TOKEN`, which starts no workflow, so a job skipped on a draft would never run.
+
+A full `lane=all` dispatch from `dev` provides evidence for its exact source SHA; a PR green, with or without
+labels, or a narrower dispatch is not full-platform evidence. After a batch of merges, maintainers run one
+full dispatch on `dev` rather than one per PR.
+
+The Windows shards of `lane=all` and `ci:windows` run the set in `scripts/ci/windows-test-set.ts`: tests that
+name a Windows tool, permission helper or real path, the directories with Windows code, and core paths. The
+release evidence policy pins that script and the count of eight shards. `gates` warns about each test that
+leaves the set, and `tests/ci-workflows/ci-windows-test-set.test.ts` holds a floor for its size.
+`.github/workflows/windows-full.yml` runs the complete suite on Windows by hand. It is not release evidence
+and blocks nothing.
 
 The manual `windows-native-claim` lane runs the instrumented native-main quota
 provenance test on one hosted Windows runner, without starting the full matrix.
@@ -30,7 +51,7 @@ so every pull request scans exactly once and the coverage does not depend on an 
 list. The aggregate derives the same expectation from its `scoped` result.
 
 The macOS suite has four duration-weighted shards (`macos N/4`, `TEST_SHARD=N/4`), each capped
-at 20 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
+at 30 minutes. With the widget/bundle job, `lane=all` requests at least five macOS jobs for five
 runner slots; a `ci.yml` change also selects the setup-action macOS leg. The unsharded `macos
 control` runs only on a `lane=macos-control` dispatch: on `lane=all` it repeated the suite the
 four shards had already passed on the same commit, on one worker, for 50 to 60 minutes, and
@@ -48,8 +69,8 @@ Bun's JUnit report accounts for every file (`scripts/ci/batch-failures.ts`), and
 Linux, Windows, macOS shards and macOS control use `scripts/ci/run-bun-test-batches.sh`, but
 each lane owns its measured process shape: Linux keeps the default twelve files and 120 seconds;
 Windows uses six files and 480 seconds. macOS control uses twelve files, 300 seconds and one
-worker across an unsharded 1/1 selection. Windows and macOS control select all test families, while Linux leaves the
-storage-policy and api-usage families to its dedicated jobs. The Windows step disables the
+worker across an unsharded 1/1 selection. macOS selects all test families and Windows those in its set, while Linux
+leaves the storage-policy and api-usage families to its dedicated jobs. The Windows step disables the
 user-scoped test-run queue with `OCX_TEST_NO_QUEUE=1`: the batches already run sequentially in one
 dedicated job, and queueing a new batch behind a surviving process from the preceding batch spends
 the process timeout without executing tests. The per-process home isolation and live-home/service
@@ -68,12 +89,12 @@ before its predicted duration passes half the process timeout, which only adds p
 boundaries. `scripts/ci/test-durations.ts refresh` regenerates each table from its own platforms'
 hosted job logs (`--table` selects the Windows table).
 A process timeout and a Bun runtime crash each fail their job on the first occurrence. The batch
-runner still sweeps such a batch one file per process, but only to attribute a failure the shard has
-already taken (`tests/ci-workflows/ci-crash-disposition.test.ts`). The aggregate `ci` gate derives, from the event and the `changes` outputs, which
+runner still sweeps such a batch one file per process while the job limit leaves time, but only to
+attribute a failure the shard has already taken (`tests/ci-workflows/ci-crash-disposition.test.ts`). The aggregate `ci` gate derives, from the event and the `changes` outputs, which
 jobs this run actually requested, then requires `success` from every one of them and `skipped`
 from every job the event did not request — so a job that was requested and never started can no
 longer report as a deliberate skip. Whenever Windows is requested the gate additionally reads the
-run's own job list through the Actions API and requires nine concrete successful `windows N/9`
+run's own job list through the Actions API and requires eight concrete successful `windows N/8`
 results, because a matrix rollup can report `success` when one matrix leg is skipped. A
 release that requires Windows proof still dispatches it for the exact publish SHA.
 Test sandboxes keep the runner's `LOCALAPPDATA`, so Windows PowerShell 5.1 children reuse the
