@@ -22,7 +22,8 @@ type Toml = Record<string, unknown>;
 type Registration = { command: string; args: string[]; env: Record<string, string> };
 type ManagedRegistration = Registration & { cwd: string };
 type ManagedRecord = { configPath: string; entry: string };
-type EditResult = ({ ok: true } | { ok: false; error: string }) & { changed: boolean; record?: ManagedRecord };
+type EditResult = ({ ok: true } | { ok: false; error: string }) & { changed: boolean };
+type RecordedEdit = EditResult & { record?: ManagedRecord };
 
 const MARKER = "# ocx-managed:advisor-codex-mcp:v1";
 const MAX_CONFIG_BYTES = 1024 * 1024;
@@ -138,10 +139,21 @@ function makeBlock(name: string, registration: ManagedRegistration, eol: string,
 export function syncCodexAdvisorRegistration(
   configPath: string, name: string, owner: string, launcher?: Registration, cleanupDigest?: string,
 ): EditResult {
+  // A registration receipt is private to the ownership ledger. Keep the existing
+  // result shape for callers that only need the edit outcome.
+  const { record: _record, ...result } = syncCodexAdvisorRegistrationWithRecord(
+    configPath, name, owner, launcher, cleanupDigest,
+  );
+  return result;
+}
+
+export function syncCodexAdvisorRegistrationWithRecord(
+  configPath: string, name: string, owner: string, launcher?: Registration, cleanupDigest?: string,
+): RecordedEdit {
   let published = false;
   let publishedRecord: ManagedRecord | undefined;
   try {
-    const locked = withConfigWriteLock(configPath, (held): EditResult => {
+    const locked = withConfigWriteLock(configPath, (held): RecordedEdit => {
       const canonical = assertConfigWriteDestination(configPath, held);
       const original = readConfig(canonical);
       const content = original ?? "";

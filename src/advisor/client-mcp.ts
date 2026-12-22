@@ -19,7 +19,9 @@ import {
 import { selfLaunchArgv } from "../lib/self-launch-argv";
 import { isBunTestFileProcess } from "../lib/test-home-guard";
 import type { OcxConfig } from "../types";
-import { codexAdvisorPaths, inspectCodexAdvisorRegistration, syncCodexAdvisorRegistration } from "./codex-mcp-config";
+import {
+  codexAdvisorPaths, inspectCodexAdvisorRegistration, syncCodexAdvisorRegistration, syncCodexAdvisorRegistrationWithRecord,
+} from "./codex-mcp-config";
 import {
   ADVISOR_MCP_CLIENT_IDS,
   advisorRunnable,
@@ -1263,7 +1265,7 @@ export function mountAdvisorMcpForClient(
   const paths = spec.resolvePaths(home, env, explicitHome);
 
   if (clientId === "codex") {
-    const { record, ...result } = syncCodexAdvisorRegistration(
+    const { record, ...result } = syncCodexAdvisorRegistrationWithRecord(
       paths.mcpConfigPath, ADVISOR_MCP_SERVER_NAME, configDir, advisorCommandArgs(configDir, options),
     );
     if (!result.ok && !result.changed) return result;
