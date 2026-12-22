@@ -138,7 +138,9 @@ macOS의 자동 연결(`claudeCode.systemEnv`)도 같은 방식으로 판단하�
 Claude Code가 없거나 시스템 환경 연동이 비활성화되어 있으면 시작 과정과 `ocx ensure`가 OpenCodex가 추가한
 hook을 제거해요. Claude Desktop은 별도 profile을 사용하며 shell hook 설치를 유발하지 않아요.
 
-Opus와 Sonnet 슬롯을 설정하지 않으면 공유 값은 프록시가 찾은 Claude Code 버전을 따릅니다. 새 셸의 `claude`가 2.1.354보다 오래된 버전이면 `claude-env.sh`가 그 셸의 값을 `claude-opus-5-5[1m]`와 `claude-sonnet-5-5[1m]`로 바꿉니다. 파일을 불러오는 시점의 `PATH`를 기준으로, Claude Code를 실행하지 않고 설치된 파일에서 버전을 읽습니다. 버전을 알 수 없으면 공유 값을 그대로 둡니다. `launchctl`에서만 환경을 받는 앱은 항상 공유 값을 사용합니다. 그런 앱이 오래된 Claude Code를 실행한다면 OpenCodex에서 두 슬롯을 모두 설정하세요. 이 선택은 모든 곳에 적용됩니다.
+Opus와 Sonnet 슬롯을 설정하지 않으면 공유 값은 프록시가 찾은 Claude Code 버전을 따릅니다. 새 셸의 `claude`가 2.1.354보다 오래된 버전이면 `claude-env.sh`가 그 셸의 값을 `claude-opus-5-5[1m]`와 `claude-sonnet-5-5[1m]`로 바꿉니다. 파일을 불러오는 시점의 `PATH`를 기준으로, Claude Code를 실행하지 않고 설치된 파일에서 버전을 읽습니다. 버전을 알 수 없으면 공유 값을 그대로 둡니다. `launchctl`에서만 환경을 받는 앱은 항상 공유 값을 사용합니다. 그런 앱이 오래된 Claude Code를 실행한다면 OpenCodex에서 두 슬롯을 모두 설정하세요. 셸에서 내보낸 값이나, opencodex가 해당 키를 주입하기 전에 `launchctl`로 설정한 값은 여전히 우선하므로, 먼저 그 값을 바꾸거나 제거하세요.
+
+각 슬롯은 따로 처리됩니다. `claude-env.sh`는 OpenCodex에서 설정하지 않았고 값이 자동 값과 정확히 같은 슬롯만 바꿉니다. 직접 내보낸 값은 자동 값과 똑같은 경우가 아니면 그대로 유지됩니다.
 
 설정에서 `claudeCode.systemEnv: false`로 지정하거나 GUI 토글로 끌 수 있어요. 이 기능은 macOS
 전용이며, 다른 플랫폼에서는 `ocx claude`를 사용하세요.
