@@ -818,6 +818,7 @@ mod tests {
             StopResult::ApprovalChanged(reason)
             | StopResult::ManagerStillActive(reason)
             | StopResult::HistoryIncomplete(reason)
+            | StopResult::HistoryDeferred(reason)
             | StopResult::Failed(reason) => panic!("{reason}"),
         }
         // Nothing was running is equally a runtime that is down.
