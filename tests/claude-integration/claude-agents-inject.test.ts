@@ -181,6 +181,23 @@ describe("buildClaudeAgentDefs (devlog 070 + audit 071)", () => {
     }
   });
 
+  test("Persistent subagent effort is written only to the proxy directive", () => {
+    const dir = tempDir();
+    writeFileSync(join(dir, "settings.json"), JSON.stringify({ model: "ocx-claude-native--gpt-6.3-astra" }));
+    const defs = buildClaudeAgentDefs(cfg({
+      subagentModels: ["gpt-6.3-astra"],
+      claudeCode: { subagentEffort: "persistent" },
+    }), {}, dir);
+    expect(defs).toHaveLength(2);
+    expect(defs.every(def => def.effort === "persistent")).toBe(true);
+    syncClaudeAgentDefs(defs, dir);
+    for (const def of defs) {
+      const body = readFileSync(join(dir, "agents", def.file), "utf8");
+      expect(body).not.toMatch(/^effort:/m);
+      expect(body).toContain("<!-- ocx-effort: persistent -->");
+    }
+  });
+
   test("regeneration removes a previously configured effort when the option is cleared", () => {
     const dir = tempDir();
     const configured = cfg({ subagentModels: ["gpt-5.6-sol"], claudeCode: { subagentEffort: "max" } });

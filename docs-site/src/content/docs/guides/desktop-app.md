@@ -339,6 +339,8 @@ diagnostics. Recognized reasons are: Windows denied stopping the service (run `o
 elevated terminal), the safe stop budget was too small (retry `ocx stop` from a terminal), a
 service wrapper started outside the service, unreadable service state, or another program holding
 the runtime's port. Any other failure reports “the runtime did not stop” instead of raw details.
+Unfinished Codex history cleanup, for example while Codex is open, does not block the install once
+the runtime has exited and its port is closed.
 If a service wrapper started outside the service, end it first. Then, in a session with a tray icon,
 choose **Stop proxy** in the tray menu and select **Install update** again; a plain retry can meet
 the runtime the app has already brought back. Without a tray icon, there is no tray Stop control:
@@ -475,3 +477,5 @@ sudo apt remove opencodex
 For an AppImage, delete the downloaded file.
 
 If saved menu-bar settings cannot be read, partial edits are refused to preserve the file. Restore the file or explicitly reset the companion settings before editing again.
+
+For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).

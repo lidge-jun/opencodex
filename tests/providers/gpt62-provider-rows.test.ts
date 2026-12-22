@@ -3,6 +3,7 @@ import { DEVIN_MODEL_CONTEXT_WINDOWS, DEVIN_STATIC_MODELS } from "../../src/adap
 import { kiroNativeEffortField, kiroReasoningMode } from "../../src/adapters/kiro/reasoning";
 import { providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry, PROVIDER_REGISTRY } from "../../src/providers/registry";
+import { currentGenDefaultViolations } from "../helpers/current-gen-defaults";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import { EXPECTED_PRICE_OVERLAYS } from "../../src/usage/expected-prices";
 
@@ -82,8 +83,17 @@ describe("GPT-6.2 preemptive provider rows", () => {
     }
   });
 
-  test("GPT-6.2 is never a provider default and Cursor has no seed", () => {
-    for (const entry of PROVIDER_REGISTRY) expect(entry.defaultModel ?? "").not.toMatch(/gpt-6[.-]2-/);
+  test("a GPT-6.2 default is listed and verified for its preset, and Cursor has no seed", () => {
+    // Owner decision 2026-12-22: GPT-6.2 may be a preset default when the preset lists it and the
+    // provider verifiably serves it (tests/helpers/current-gen-defaults.ts).
+    expect(currentGenDefaultViolations(PROVIDER_REGISTRY, /gpt-6[.-]2-/)).toEqual([]);
     for (const model of GPT62) expect(getProviderRegistryEntry("cursor")!.models).not.toContain(model);
+  });
+
+  test("the rule rejects an unlisted or unverified GPT-6.2 default", () => {
+    expect(currentGenDefaultViolations([{ id: "cometapi", defaultModel: "gpt-6.2-sol", models: ["gpt-6.1-sol"] }], /gpt-6[.-]2-/))
+      .toEqual(["cometapi: default gpt-6.2-sol is not in its model list"]);
+    expect(currentGenDefaultViolations([{ id: "preemptive", defaultModel: "gpt-6.2-sol", models: ["gpt-6.2-sol"] }], /gpt-6[.-]2-/))
+      .toEqual(["preemptive: default gpt-6.2-sol is not a verified current-generation default"]);
   });
 });

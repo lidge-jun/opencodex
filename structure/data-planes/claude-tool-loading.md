@@ -117,11 +117,12 @@ deferred definitions and `tool_reference` results unchanged. No code path change
 ## Opt-in Claude Code compact guidance
 
 `src/claude/compact-guidance.ts` reads only literal `claudeCode.compactGuidance: true`. The bridge
-(`src/claude/inbound.ts`) and the direct decoder (`src/protocols/codecs/messages-ir.ts`) take their
-messages from `claudeTranslatedMessages`, so both translated lanes see the same copy; native
+(`src/claude/inbound.ts`) and the direct decoder (`src/protocols/codecs/messages-ir.ts`) apply
+`claudeCompactGuidanceText` at the final position without copying either input array. Native
 passthrough and native Messages routes forward the caller's body. A final user message qualifies only
 when its whole text (string content or last text block) opens with the text-only compact preamble,
-lists the summary sections through `9. Optional Next Step:`, and ends with the closing tool reminder.
+lists all nine numbered summary sections in order through `9. Optional Next Step:`, and ends with the
+closing tool reminder.
 One fixed paragraph is inserted before `Additional Instructions:` when present, otherwise before
 the reminder, so `/compact <instructions>` text stays last. Nothing is truncated and the caller's
 body is not mutated. A verbatim copy of the complete template is indistinguishable from a compact (#9691).

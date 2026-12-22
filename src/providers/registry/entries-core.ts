@@ -48,9 +48,12 @@ import {
   OPENAI_API_GPT56_REASONING_EFFORTS,
   META_MODEL_API_REASONING_EFFORTS,
   META_MODEL_API_REASONING_EFFORT_MAPS,
+  META_MODEL_API_DEFAULT_REASONING_EFFORTS,
   META_MUSE_CODE_REASONING_EFFORTS,
   META_MUSE_CODE_REASONING_EFFORT_MAP,
   META_MUSE_CONTEXT_WINDOW,
+  META_MUSE_EMBER_MAX_OUTPUT_TOKENS,
+  META_MUSE_EMBER_MODEL,
   META_MODEL_API_MODELS,
   OPENAI_DAYBREAK_MODELS,
   OPENAI_DAYBREAK_CONTEXT_WINDOWS,
@@ -138,6 +141,7 @@ const ANTHROPIC_FAST_MODELS: Readonly<Record<string, boolean>> = Object.freeze({
 const GEMINI_MODEL_REASONING_EFFORTS: Readonly<Record<string, string[]>> = {
   "gemini-4-neon": ["low", "medium", "high", "xhigh"],
   "gemini-4-hydrogen": ["low", "medium", "high", "xhigh"],
+  "gemini-helium": ["minimal", "low", "medium", "high", "xhigh"],
   "gemini-4-carbon": ["low", "medium", "high"],
   "gemini-4-argon": ["low", "medium", "high"],
   "gemini-3.8-flash": ["low", "medium", "high"],
@@ -149,6 +153,12 @@ const GEMINI_MODEL_REASONING_EFFORTS: Readonly<Record<string, string[]>> = {
 const GEMINI_MODEL_DEFAULT_REASONING_EFFORTS: Readonly<Record<string, string>> = {
   "gemini-4-neon": "high",
   "gemini-4-hydrogen": "high",
+  "gemini-helium": "high",
+};
+// `requestToCodexEffort` collapses `minimal` to `low`, so Helium needs an explicit
+// identity mapping for `thinkingLevel: "minimal"` to reach the Google wire.
+const GEMINI_MODEL_REASONING_EFFORT_MAPS: Readonly<Record<string, Record<string, string>>> = {
+  "gemini-helium": { minimal: "minimal" },
 };
 
 const ANTHROPIC_FAST_TIER_DESCRIPTION =
@@ -846,6 +856,8 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     modelInputModalities: Object.fromEntries(META_MODEL_API_MODELS.map(id => [id, ["text", "image"] as ["text", "image"]])),
     modelReasoningEfforts: META_MODEL_API_REASONING_EFFORTS,
     modelReasoningEffortMap: META_MODEL_API_REASONING_EFFORT_MAPS,
+    modelDefaultReasoningEfforts: META_MODEL_API_DEFAULT_REASONING_EFFORTS,
+    modelMaxOutputTokens: { [META_MUSE_EMBER_MODEL]: META_MUSE_EMBER_MAX_OUTPUT_TOKENS },
     // No defaultMaxOutputTokens: Meta publishes none. The only number in its docs
     // (131072) appears inside a third-party config sample, and the protocol pages call
     // the real limit "model-dependent".
@@ -888,6 +900,8 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
     modelInputModalities: Object.fromEntries(META_MODEL_API_MODELS.map(id => [id, ["text", "image"] as ["text", "image"]])),
     modelReasoningEfforts: Object.fromEntries(META_MODEL_API_MODELS.map(id => [id, META_MUSE_CODE_REASONING_EFFORTS])),
     modelReasoningEffortMap: Object.fromEntries(META_MODEL_API_MODELS.map(id => [id, META_MUSE_CODE_REASONING_EFFORT_MAP])),
+    modelDefaultReasoningEfforts: META_MODEL_API_DEFAULT_REASONING_EFFORTS,
+    modelMaxOutputTokens: { [META_MUSE_EMBER_MODEL]: META_MUSE_EMBER_MAX_OUTPUT_TOKENS },
     note: "Signs in to Meta with a browser device code on any platform, then mints the Muse Code subscription key. That grant is reimplemented from the one the Muse Code CLI performs and has NOT been exercised against Meta from OpenCodex, so treat the first login as unverified. If the Muse Code CLI is already signed in on macOS, the existing key is imported instead of starting a new grant. A pasted key from https://dev.meta.ai still works as a fallback when a device login cannot complete, and faces the same format check and live validation. A device login authenticates as Meta own Muse Code client, which is a stronger claim than reusing a key the CLI already minted. Meta scopes that credential to the Muse Code CLI, so this is an UNSUPPORTED use: Meta does not authorize subscription coverage outside its own CLI, how these calls settle is not observable from the API, and you should treat every call as billable against your account. Meta may refuse another client outright with HTTP 403 and \"This API key is billed to a Muse Code subscription\"; OpenCodex reports that as a plan restriction on a valid credential, not a rejected or expired one, because no re-login can lift it. The key, imported or pasted, is copied into OpenCodex's auth store. For an account signed in with the device login, OpenCodex refreshes Meta's subscription windows on demand from the same key endpoint the login uses, at most once every five minutes. For an imported or pasted key there is no endpoint to query them on demand, so OpenCodex reads them from streaming responses and shows the last observed value with its age; refreshing one then requires another streaming turn, and translated (non-passthrough) turns report none. Rate limits apply per team, not per key. For a supported path use the meta-model provider with your own key (export it as META_MODEL_API_KEY); for direct Meta access that pay-as-you-go Meta API key is the supported key, and a Muse Code subscription key cannot replace it.",
   },
   {
@@ -1238,15 +1252,15 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
   // devlog/_plan/260710_provider_hardening/001_research_frontier.md.
   {
     id: "google", label: "Google Gemini", adapter: "google", baseUrl: "https://generativelanguage.googleapis.com", authKind: "key", featured: true,
-    // 2026-11-26 (ai.google.dev deprecations): gemini-3.5-flash and gemini-3.7-flash are no longer
-    // offered in AI Studio and their endpoints route to gemini-3.6-flash / gemini-3.8-flash, so they
-    // leave the picker; their metadata rows stay so saved selections keep resolving. The default
-    // follows Google's named replacement. Gemini 4 Neon/Hydrogen/Carbon are GA on the models page.
+    // 2026-12-15 (ai.google.dev deprecations): gemini-4-argon is no longer offered in AI Studio and
+    // existing projects route it to gemini-4-carbon, so it leaves the picker; its metadata row stays
+    // so saved requests keep resolving. Gemini 3.5/3.7 Flash follow the same compatibility posture.
     dashboardUrl: "https://aistudio.google.com/apikey", defaultModel: "gemini-3.6-flash", models: GOOGLE_GEMINI_API_MODELS,
-    modelContextWindows: { "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-4-carbon": 1_048_576, "gemini-4-argon": 1_048_576, "gemini-3.8-flash": 1_048_576, "gemini-3.6-flash": 1_048_576, "gemini-3.5-flash": 1_000_000, "gemini-3.5-flash-lite": 1_048_576, "gemini-3.7-flash": 1_048_576 },
-    modelInputModalities: { "gemini-4-neon": ["text", "image"], "gemini-4-hydrogen": ["text", "image"], "gemini-4-carbon": ["text", "image"], "gemini-4-argon": ["text", "image"], "gemini-3.8-flash": ["text", "image"], "gemini-3.6-flash": ["text", "image"], "gemini-3.5-flash-lite": ["text", "image"], "gemini-3.7-flash": ["text", "image"] },
+    modelContextWindows: { "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-helium": 1_048_576, "gemini-4-carbon": 1_048_576, "gemini-4-argon": 1_048_576, "gemini-3.8-flash": 1_048_576, "gemini-3.6-flash": 1_048_576, "gemini-3.5-flash": 1_000_000, "gemini-3.5-flash-lite": 1_048_576, "gemini-3.7-flash": 1_048_576 },
+    modelInputModalities: { "gemini-4-neon": ["text", "image"], "gemini-4-hydrogen": ["text", "image"], "gemini-helium": ["text", "image"], "gemini-4-carbon": ["text", "image"], "gemini-4-argon": ["text", "image"], "gemini-3.8-flash": ["text", "image"], "gemini-3.6-flash": ["text", "image"], "gemini-3.5-flash-lite": ["text", "image"], "gemini-3.7-flash": ["text", "image"] },
     modelReasoningEfforts: { ...GEMINI_MODEL_REASONING_EFFORTS },
     modelDefaultReasoningEfforts: { ...GEMINI_MODEL_DEFAULT_REASONING_EFFORTS },
+    modelReasoningEffortMap: { ...GEMINI_MODEL_REASONING_EFFORT_MAPS },
     jawcodeBundle: "google", extraMetadataAliases: ["gemini"],
   },
   // 2026-07-10: defaultModel is frozen pending Vertex-specific Tier-2 evidence; Gemini API
@@ -1254,10 +1268,11 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
   {
     id: "google-vertex", label: "Google Vertex AI", adapter: "google", baseUrl: "https://aiplatform.googleapis.com", authKind: "key", dashboardUrl: "https://console.cloud.google.com/vertex-ai", defaultModel: "gemini-3-pro", googleMode: "vertex", jawcodeBundle: "google", extraMetadataAliases: ["gemini-vertex"],
     modelDiscovery: { path: "/v1beta1/publishers/google/models", query: { pageSize: "300" } },
-    modelContextWindows: { "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-4-carbon": 1_048_576, "gemini-4-argon": 1_048_576, "gemini-3.8-flash": 1_048_576, "gemini-3.6-flash": 1_048_576, "gemini-3.5-flash": 1_048_576, "gemini-3.5-flash-lite": 1_048_576 },
-    modelInputModalities: { "gemini-4-neon": ["text", "image"], "gemini-4-hydrogen": ["text", "image"], "gemini-4-carbon": ["text", "image"], "gemini-4-argon": ["text", "image"], "gemini-3.8-flash": ["text", "image"], "gemini-3.6-flash": ["text", "image"], "gemini-3.5-flash": ["text", "image"], "gemini-3.5-flash-lite": ["text", "image"] },
+    modelContextWindows: { "gemini-4-neon": 1_048_576, "gemini-4-hydrogen": 1_048_576, "gemini-helium": 1_048_576, "gemini-4-carbon": 1_048_576, "gemini-4-argon": 1_048_576, "gemini-3.8-flash": 1_048_576, "gemini-3.6-flash": 1_048_576, "gemini-3.5-flash": 1_048_576, "gemini-3.5-flash-lite": 1_048_576 },
+    modelInputModalities: { "gemini-4-neon": ["text", "image"], "gemini-4-hydrogen": ["text", "image"], "gemini-helium": ["text", "image"], "gemini-4-carbon": ["text", "image"], "gemini-4-argon": ["text", "image"], "gemini-3.8-flash": ["text", "image"], "gemini-3.6-flash": ["text", "image"], "gemini-3.5-flash": ["text", "image"], "gemini-3.5-flash-lite": ["text", "image"] },
     modelReasoningEfforts: { ...GEMINI_MODEL_REASONING_EFFORTS },
     modelDefaultReasoningEfforts: { ...GEMINI_MODEL_DEFAULT_REASONING_EFFORTS },
+    modelReasoningEffortMap: { ...GEMINI_MODEL_REASONING_EFFORT_MAPS },
   },
   // Antigravity discovers models with a POST to the CCA `:fetchAvailableModels` RPC, which
   // `buildModelsRequest` already built by hand. Declaring it here changes no request URL — the
@@ -1516,5 +1531,30 @@ export const PROVIDER_REGISTRY_CORE: readonly ProviderRegistryEntry[] = [
       },
     },
     note: "Serverless Inference subscription API. Live discovery exposes only kimi-k2-instruct because Vultr documents it as the sole tool-calling model.",
+  },
+  {
+    // Atlara (Saara Inc., doing business as Atlara; https://atlara.ai/terms), checked 2026-12-16
+    // against https://cloud.atlara.ai/docs. GET /v1/models validates the key (401 without one) and
+    // types every row: `model_type` is chat, embedding, image or transcription, and `?type=chat`
+    // returns chat rows only. Rows carry `context_length`, `architecture.input_modalities` and
+    // `supported_parameters`. Env: ${ATLARA_API_KEY}.
+    id: "atlara", label: "Atlara", adapter: "openai-chat", baseUrl: "https://api.atlara.ai/v1",
+    authKind: "key", dashboardUrl: "https://cloud.atlara.ai",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "DeepSeek-V4.1-Flash",
+    modelDiscovery: {
+      path: "models",
+      query: { type: "chat" },
+      filter: {
+        // The query already narrows the list; the filter keeps the guarantee if it is ignored, and
+        // admits only rows that advertise tool calling, which Codex's agent loop needs.
+        allOf: [
+          { path: ["model_type"], equalsAny: ["chat"] },
+          { path: ["supported_parameters"], containsAny: ["tools"] },
+        ],
+      },
+    },
+    note: "Local-first, OpenAI-compatible API for open models: the Atlara desktop app runs open models on your own computer, and api.atlara.ai serves them in the cloud. Create an API key at cloud.atlara.ai. DeepSeek-V4.1-Flash is the default; live discovery lists Atlara's chat models that advertise tool calling. The preset sends every client through Chat Completions.",
   },
 ];
