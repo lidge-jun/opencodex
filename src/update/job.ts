@@ -71,9 +71,8 @@ const UPDATE_JOB_FILENAME = "update-job.json";
 export const UPDATE_TIMEOUT_MS = 480_000; // in launcher order: 75 s stop, 180 s install, 10 s tree join, one 150 s repair, 60 s status read (#9273)
 const RESTART_TIMEOUT_MS = 60_000;
 // A Windows `service repair` can spend up to 45s in its own serving probe after
-// Task Scheduler/ACL work. The generic 60s child ceiling can kill that valid repair
-// and launch a competing foreground proxy. Keep this below the update worker's
-// ceiling while covering the measured probe plus bounded Windows setup work.
+// Task Scheduler/ACL work. Past this the worker reports the overrun and keeps waiting:
+// killing the repair would leave Task Scheduler state unknown.
 export const WINDOWS_SERVICE_REPAIR_TIMEOUT_MS = 150_000;
 const RESTART_HEALTH_TIMEOUT_MS = 30_000;
 const RESTART_STABILITY_WINDOW_MS = 15_000;
@@ -561,41 +560,31 @@ export function startUpdateJob(
   child.unref();
   return startedJob;
 }
-/** Run a command and persist only its command, status and structured output summary. */
+/**
+ * Run an update step and record WHAT HAPPENED, not what the tool printed.
+ *
+ * Raw installer output can carry local paths and account names in any shape npm decides to print,
+ * and redacting it after the fact leaked six times. The job keeps the command, its exit status and
+ * a bounded, structured summary; the raw stream is never persisted.
+ */
 function runLoggedCommand(
   job: UpdateJobState,
   bin: string,
   args: string[],
   timeout: number,
-  env?: NodeJS.ProcessEnv,
-  authorizeMutation: UpdateMutationAuthorizer = () => false,
-  kind: Parameters<UpdateMutationAuthorizer>[0] = "runtime",
-  io?: Pick<GuiUpdateWorkerIo, "platform" | "spawnUpdateFn">,
-): { status: number | null; signal: NodeJS.Signals | null; timedOut: boolean; stopReason?: StopServiceReason | null; proxyDown?: "service" | "direct" | null; proxyRestored?: "service" | null } {
+  authorizeMutation: UpdateMutationAuthorizer,
+  kind: Parameters<UpdateMutationAuthorizer>[0],
+): { status: number | null; signal: NodeJS.Signals | null } {
   job = updateJob(job, {}, `$ ${formatCommand(bin, args)}`);
-  if (!authorizeMutation(kind)) return { status: 1, signal: null, timedOut: false };
-  const captureStop = kind === "package" && (io?.platform ?? process.platform) === "win32"
-    && usesNodeLauncher(job.installer) && args.at(-1) === "--update-worker-result" && !args.includes("--update-package-only");
-  const token = captureStop ? crypto.randomUUID().replaceAll("-", "") : null;
-  const spawnArgs = token ? [...args, DASHBOARD_STOP_ARG + token] : args;
-  const result = guardedSpawnSync(authorizeMutation, kind, bin, spawnArgs, {
-    encoding: "utf8",
-    timeout,
-    windowsHide: true,
-    ...(env ? { env } : {}),
-  }, io?.spawnUpdateFn);
-  const stdout = typeof result.stdout === "string" ? result.stdout.trim() : "";
-  const stderr = typeof result.stderr === "string" ? result.stderr.trim() : "";
-  const summary = summarizeCommandOutput(stdout, stderr, result.status, result.signal);
+  if (!authorizeMutation(kind)) return { status: 1, signal: null };
+  const result = guardedSpawnSync(authorizeMutation, kind, bin, args, { encoding: "utf8", timeout, windowsHide: true });
+  const text = (value: unknown) => typeof value === "string" ? value.trim() : "";
+  const summary = summarizeCommandOutput(text(result.stdout), text(result.stderr), result.status, result.signal);
   if (summary) updateJob(job, {}, summary);
-  return {
-    status: result.status,
-    signal: result.signal,
-    timedOut: (result.error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT",
-    stopReason: readDashboardStopReason(token, result), proxyDown: readDashboardProxyDown(token, result), proxyRestored: readDashboardProxyRestored(token, result),
-  };
+  return { status: result.status, signal: result.signal };
 }
 
+/** The package and service steps: same record, but past `timeout` the child is reported, never killed (#9273). */
 async function runLoggedMutationCommand(
   job: UpdateJobState,
   bin: string,
@@ -1021,6 +1010,7 @@ async function restartAfterUpdate(
       }
     }
     if (!skipServiceInstall) {
+      // `service repair` re-activates a manager whose `ocx start` child cannot join this lease (#5760).
       io.releaseForServiceManagerFn?.();
       if (!homePolicy.authorizeMutation("runtime")) return false;
       const prevBake = process.env.OCX_BAKE_PORT;
@@ -1032,6 +1022,8 @@ async function restartAfterUpdate(
         const result = homePolicy.authorizeMutation("service") ? await run(job, cmd.bin, cmd.args, repairTimeoutMs) : { status: 0 };
         serviceOk = homePolicy.serviceAllowed && result.status === 0;
         if (!serviceOk && homePolicy.serviceAllowed) {
+          // Name the command that failed: advising `install` would re-register (UAC, possible
+          // WinSW backend switch) a service that is already registered.
           updateJob(
             job,
             {},
@@ -1603,7 +1595,6 @@ async function confirmPackageManagerExplicitRestart(
  * observable: a failed pre-flight must leave `runCommand` untouched.
  */
 export interface GuiUpdateWorkerIo {
-  spawnUpdateFn?: typeof import("node:child_process").spawnSync;
   cachePreflightFn?: () => { ok: boolean; reason: string };
   /** Force the resolved update target. A source checkout otherwise aborts before the update branch. */
   checkForUpdateFn?: (channel: Channel) => ReturnType<typeof checkForUpdate>;
@@ -1668,7 +1659,7 @@ export async function runGuiUpdateWorker(
   const trayRun = (args: string[], timeout: number) => {
     if (!workerAuthorizeMutation(args[1] === "start" ? "own-tray" : "tray")) return { status: 1, signal: null };
     return io.trayCommandFn ? io.trayCommandFn(job!, process.execPath, [activeLauncher, ...args], timeout)
-      : runLoggedCommand(job!, process.execPath, [activeLauncher, ...args], timeout, undefined, workerAuthorizeMutation, args[1] === "start" ? "own-tray" : "tray");
+      : runLoggedCommand(job!, process.execPath, [activeLauncher, ...args], timeout, workerAuthorizeMutation, args[1] === "start" ? "own-tray" : "tray");
   };
   if (!job) {
     job = {

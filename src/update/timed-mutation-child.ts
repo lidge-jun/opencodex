@@ -17,7 +17,13 @@ export interface MutationChildIo {
   onOverrun?: () => void;
 }
 
-/** Spawn a mutating child and wait for its real close event after the advisory limit. */
+const OUTPUT_DRAIN_MS = 5_000;
+
+/**
+ * Spawn a mutating child and wait for its own exit. `timeoutMs` is advisory: passing it calls
+ * `onOverrun` once and never signals the child, because a kill mid-replacement or mid-repair
+ * skips that child's own rollback (#9273).
+ */
 export function runMutationChild(
   authorizeMutation: UpdateMutationAuthorizer,
   kind: Parameters<UpdateMutationAuthorizer>[0],
@@ -32,18 +38,22 @@ export function runMutationChild(
     args,
     { ...spawnOptions, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
   ]) as ChildProcess;
-  const stdout: string[] = [];
-  const stderr: string[] = [];
-  child.stdout?.on("data", chunk => stdout.push(Buffer.from(chunk).toString("utf8")));
-  child.stderr?.on("data", chunk => stderr.push(Buffer.from(chunk).toString("utf8")));
+  const stdout: Buffer[] = [];
+  const stderr: Buffer[] = [];
+  child.stdout?.on("data", chunk => stdout.push(Buffer.from(chunk)));
+  child.stderr?.on("data", chunk => stderr.push(Buffer.from(chunk)));
+  const text = (chunks: Buffer[]) => Buffer.concat(chunks).toString("utf8");
   const setTimer = io.setTimer ?? ((callback: () => void, delayMs: number) => setTimeout(callback, delayMs));
   const clearTimer = io.clearTimer ?? ((timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   return new Promise(resolve => {
     let settled = false;
     let overrunNotified = false;
     let overrunTimer: unknown;
+    let drainTimer: unknown;
     const cleanup = () => {
       if (overrunTimer !== undefined) clearTimer(overrunTimer);
+      if (drainTimer !== undefined) clearTimer(drainTimer);
+      child.removeListener("exit", onExit);
       child.removeListener("close", onClose);
       child.removeListener("error", onError);
     };
@@ -54,11 +64,21 @@ export function runMutationChild(
       resolve(result);
     };
     const onClose = (status: number | null, signal: NodeJS.Signals | null) => {
-      settle({ status, signal, stdout: stdout.join(""), stderr: stderr.join("") });
+      settle({ status, signal, stdout: text(stdout), stderr: text(stderr) });
+    };
+    // `close` also waits for every holder of the output pipes. A proxy the child started may keep one
+    // open for good, so once the child itself has exited its status stands after a short drain.
+    const onExit = (status: number | null, signal: NodeJS.Signals | null) => {
+      drainTimer = setTimer(() => {
+        child.stdout?.destroy?.();
+        child.stderr?.destroy?.();
+        onClose(status, signal);
+      }, OUTPUT_DRAIN_MS);
     };
     const onError = (error: Error) => {
-      settle({ status: null, signal: null, stdout: stdout.join(""), stderr: stderr.join(""), error });
+      settle({ status: null, signal: null, stdout: text(stdout), stderr: text(stderr), error });
     };
+    child.once("exit", onExit);
     child.once("close", onClose);
     child.once("error", onError);
     overrunTimer = setTimer(() => {

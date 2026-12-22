@@ -1,4 +1,5 @@
 import { expect, test } from "bun:test";
+import { spawnWithResult } from "../helpers/update-mutation-spawn";
 import { existsSync, mkdirSync, readFileSync, writeFileSync } from "node:fs";
 import { createTempHome } from "../helpers/temp-home";
 import { automaticUpdateLauncherSupported, packageOnlyUpdateSucceeded, prepareWorkerUpdateHome } from "../../src/update/job-update-home";
@@ -24,7 +25,7 @@ test.each(["npm", "pnpm"] as const)("a failed %s dashboard update reports the ch
         globalDir: "/fixture/global", globalRoot: "/fixture/root", globalBinDir: "/fixture/bin" } }),
       resolvePnpmActiveLauncherFn: () => null,
       trayHandoffFn: () => planWindowsTrayUpdate({}),
-      spawnUpdateFn: ((node: string, args: string[]) => {
+      spawnMutationFn: spawnWithResult((node, args) => {
         const argv = [node, ...args];
         token = takeDashboardStopToken(argv, "win32");
         expect(token).toMatch(/^[0-9a-f]{32}$/);
@@ -33,7 +34,7 @@ test.each(["npm", "pnpm"] as const)("a failed %s dashboard update reports the ch
           serviceStopReason: "unverified-budget", message: "private-child-detail" };
         const marker = dashboardStopMarker(token, { status: 1, signal: null, stdout: JSON.stringify(report) });
         return { status: 1, signal: null, stdout: "private-launcher-output\n" + marker + "\n", stderr: "private-vendor-output" };
-      }) as typeof import("node:child_process").spawnSync,
+      }),
     });
     const job = readUpdateJob("stop-report");
     expect(job?.error).toContain("remaining time");
@@ -58,14 +59,14 @@ test.each(["access-denied", "evidence-unreadable", "unbound-wrapper"] as const)(
         serviceHomeAuthorityFn: () => ({ kind: "same" }),
         launcherSupportsUpdateHomeFn: () => true,
         trayHandoffFn: () => planWindowsTrayUpdate({}),
-        spawnUpdateFn: ((node: string, args: string[]) => {
+        spawnMutationFn: spawnWithResult((node, args) => {
           const argv = [node, ...args];
           const token = takeDashboardStopToken(argv, "win32");
           expect(token).toMatch(/^[0-9a-f]{32}$/);
           const report = { schema: "ocx-stop/1", ok: false, outcome: "failed", exitCode: 1, serviceStopReason: reason };
           const marker = dashboardStopMarker(token, { status: 1, signal: null, stdout: JSON.stringify(report) });
           return { status: 1, signal: null, stdout: "C:\\Users\\private\\launcher\n" + marker + "\n", stderr: "private-stderr-detail" };
-        }) as typeof import("node:child_process").spawnSync,
+        }),
       });
       const job = readUpdateJob(`stop-partial-${reason}`);
       expect(job).toMatchObject({ status: "failed", exitCode: 1, error: dashboardStopFailureMessage(reason) });
@@ -89,11 +90,11 @@ test("unknown dashboard update output keeps the generic CLI fallback without lea
       serviceHomeAuthorityFn: () => ({ kind: "same" }),
       launcherSupportsUpdateHomeFn: () => true,
       trayHandoffFn: () => planWindowsTrayUpdate({}),
-      spawnUpdateFn: ((node: string, args: string[]) => {
+      spawnMutationFn: spawnWithResult((node, args) => {
         const argv = [node, ...args];
         expect(takeDashboardStopToken(argv, "win32")).toMatch(/^[0-9a-f]{32}$/);
         return { status: 1, signal: null, stdout: "C:\\Users\\private\\path vendor output", stderr: "private-stderr-detail" };
-      }) as typeof import("node:child_process").spawnSync,
+      }),
     });
     const job = readUpdateJob("unknown-output");
     expect(job).toMatchObject({ status: "failed", exitCode: 1, error: `update command failed (1). ${GUI_UPDATE_FAILURE_NEXT_STEP}` });

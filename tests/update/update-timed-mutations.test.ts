@@ -116,6 +116,19 @@ test("the dashboard package job logs one overrun line and publishes late success
   }
 });
 
+test("a grandchild holding the output pipes cannot keep a finished child's status from the worker", async () => {
+  const child = new FakeChild();
+  const timer = clock();
+  const running = runMutationChild(() => true, "package", "fixture", ["update"], { timeoutMs: 10 }, {
+    spawnFn: fakeSpawn(child, {}), setTimer: timer.setTimer, clearTimer: timer.clearTimer,
+  });
+  child.stdout.emit("data", Buffer.from("€").subarray(0, 1));
+  child.stdout.emit("data", Buffer.from("€").subarray(1));
+  child.emit("exit", 0, null);
+  timer.advance();
+  await expect(running).resolves.toMatchObject({ status: 0, signal: null, stdout: "€" });
+});
+
 test("a late package failure uses the child's exit and dashboard stop reason", async () => {
   const child = new FakeChild();
   const timer = clock();
