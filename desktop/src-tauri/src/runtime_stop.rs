@@ -21,6 +21,7 @@ use tokio::time::{timeout_at, Instant};
 /// The wire version this shell understands.
 pub const SCHEMA: &str = "ocx-stop/1";
 const HISTORY_INCOMPLETE_EXIT_CODE: i32 = 79;
+const HISTORY_DEFERRED_EXIT_CODE: i32 = 80;
 
 /// How long the exit or restart drain's stop may take.
 ///
@@ -273,6 +274,8 @@ pub enum StopResult {
     ApprovalChanged(StopFailure),
     ManagerStillActive(StopFailure),
     HistoryIncomplete(StopFailure),
+    /// The proxy stopped; Codex history refused the restore, so the teardown receipt is kept.
+    HistoryDeferred(StopFailure),
     /// It reported anything else, or the run could not be read at all.
     Failed(StopFailure),
 }
@@ -284,6 +287,12 @@ impl StopResult {
 
     pub fn is_approval_changed(&self) -> bool {
         matches!(self, Self::ApprovalChanged(_))
+    }
+
+    /// A stop whose only unfinished work is Codex history. An update may continue past it once the
+    /// runtime is proven gone, as `src/update/stop-decision.mjs` already lets `ocx update` do.
+    pub fn is_history_only(&self) -> bool {
+        matches!(self, Self::HistoryIncomplete(_) | Self::HistoryDeferred(_))
     }
 
     pub fn may_check_silence(&self) -> bool {
@@ -298,6 +307,7 @@ impl StopResult {
             Self::ApprovalChanged(failure)
             | Self::ManagerStillActive(failure)
             | Self::HistoryIncomplete(failure)
+            | Self::HistoryDeferred(failure)
             | Self::Failed(failure) => Some(failure.category),
         }
     }
@@ -308,6 +318,7 @@ impl StopResult {
             Self::ApprovalChanged(failure)
             | Self::ManagerStillActive(failure)
             | Self::HistoryIncomplete(failure)
+            | Self::HistoryDeferred(failure)
             | Self::Failed(failure) => failure.detail.clone(),
         }
     }
@@ -365,21 +376,29 @@ pub fn read(exit_code: Option<i32>, stdout: &[u8], stderr: &[u8]) -> StopResult 
             summary.failure_category(),
         ));
     }
-    if summary.outcome == Outcome::HistoryIncomplete
-        && exit_code == Some(HISTORY_INCOMPLETE_EXIT_CODE)
-        && summary.exit_code == HISTORY_INCOMPLETE_EXIT_CODE
+    let history = match summary.outcome {
+        Outcome::HistoryIncomplete => Some(HISTORY_INCOMPLETE_EXIT_CODE),
+        Outcome::HistoryDeferred => Some(HISTORY_DEFERRED_EXIT_CODE),
+        _ => None,
+    };
+    if history.is_some_and(|code| exit_code == Some(code) && summary.exit_code == code)
         && !summary.ok
         && summary.runtime_down
         && matches!(summary.proxy, Proxy::Stopped | Proxy::StoppedOrphan)
     {
-        return StopResult::HistoryIncomplete(StopFailure::new(
+        let failure = StopFailure::new(
             format!(
                 "{} (outcome {})",
                 summary.described(),
                 summary.outcome.as_str()
             ),
             summary.failure_category(),
-        ));
+        );
+        return if summary.outcome == Outcome::HistoryIncomplete {
+            StopResult::HistoryIncomplete(failure)
+        } else {
+            StopResult::HistoryDeferred(failure)
+        };
     }
     let agrees = matches!(
         (summary.outcome, summary.proxy),
@@ -797,7 +816,8 @@ mod tests {
     #[test]
     fn a_non_zero_exit_is_never_folded_into_success() {
         // 79 and 80 report a proxy that went down with an obligation still owed. The runtime may
-        // be down, but the run did not succeed, and an update must not install over it.
+        // be down, but the run did not succeed. An update has its own, narrower rule for the two
+        // history results (`update_drain`); nothing else may read them as a clean stop.
         for (outcome, exit) in [
             ("history-incomplete", 79),
             ("history-deferred", 80),

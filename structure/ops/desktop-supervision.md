@@ -356,7 +356,8 @@ serving pid or exits 1) is the owner path it names; an unproven service owner is
 connected-client runtime under the app answers 409 `restart_supervised_desktop` instead; only when `inspectDesktopSupervision` proves this
 installation's `opencodex-desktop.exe` supervises exactly that pid does `drain.ts` run the installed
 `ocx stop --json` with `OCX_STOP_DEADLINE_MS`, as the app's own update drain does, accepting the
-`ocx-stop/1` result only when it and the exit code agree the runtime is down (or exit 79); the
+`ocx-stop/1` result only when it and the exit code agree the runtime is down (or exits 79/80,
+Codex history only); the app itself also needs its child's exit and a refusing port (`update_drain.rs`, #9674). The
 app's supervisor then starts its sibling `ocx.exe` after its backoff. Success is a different pid in
 this home's attested runtime record, on the replaced runtime's port, answering `/healthz` with the
 target version within 240 seconds; a proxy found on the configured port without this home's record
