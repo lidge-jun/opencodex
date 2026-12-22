@@ -1,3 +1,4 @@
+import { createTranslatedMessagesRequest } from "./claude-internal-request";
 import {
   anthropicNativePassthrough,
   callerSubscriptionObservationKey,
@@ -1029,20 +1030,8 @@ async function handleClaudeMessagesWithBudget(
     : undefined;
   let internalReq: Request;
   try {
-    // The UTF-16 JSON string and the Request's UTF-8 body coexist until dispatch.
-    const bodyBytes = jsonUtf8Bytes(internalBody);
-    const reservation = translatorBudget.reserveTransient(3 * bodyBytes, { kind: "request_copies" });
-    try {
-      internalReq = new Request("http://localhost/v1/responses", {
-        method: "POST",
-        headers,
-        body: JSON.stringify(internalBody),
-      });
-      linkRequestSessionLane(req, internalReq);
-    } finally {
-      reservation.release();
-    }
-    translatorBudget.chargeRetained(bodyBytes, { kind: "request_copies" });
+    internalReq = createTranslatedMessagesRequest(headers, internalBody, translatorBudget);
+    linkRequestSessionLane(req, internalReq);
   } catch (err) {
     if (!isTranslatorBudgetExceededError(err)) throw err;
     if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 413, { closeReason: "non_stream" });
