@@ -329,7 +329,13 @@ test("a weekly-only Main observation pauses a saved short activation until the c
   const data: WhamUsageResponse = { rate_limit: {
     allowed: true, primary_window: { used_percent: 35, limit_window_seconds: 604_800 }, secondary_window: null,
   } };
-  setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writerFor(), parseMainPolicyUsageQuota(data));
+  const writer = writerFor();
+  // A parsed display flag alone cannot suspend an activation. Only the
+  // original WHAM result binds the absence to this credential generation.
+  setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writer, parseMainPolicyUsageQuota(data));
+  expect(dueCodexQuotaAutoRefreshWindows(cfg, MAIN, getAccountQuota(MAIN), now)).toEqual({ fiveHour: now });
+  setAccountQuotaFromParsed(MAIN, parseUsageQuota(data), undefined, writer, parseMainPolicyUsageQuota(data),
+    undefined, false, true, null, { data });
   const sample = getAccountQuota(MAIN);
   expect(sample?.shortWindowAbsent).toBe(true);
   expect(dueCodexQuotaAutoRefreshWindows(cfg, MAIN, sample, now)).toBeNull();
