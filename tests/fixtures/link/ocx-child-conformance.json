@@ -464,6 +464,61 @@
       "expectedAuthHeader": "none"
     },
     {
+      "id": "get_mgmt_pool_windows",
+      "method": "GET",
+      "path": "/v1/link-management/api/codex-auth/quota/pool-windows",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "relay_management",
+      "expectedAuthHeader": "bearer"
+    },
+    {
+      "id": "head_mgmt_pool_windows",
+      "method": "HEAD",
+      "path": "/v1/link-management/api/codex-auth/quota/pool-windows",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "relay_management",
+      "expectedAuthHeader": "bearer"
+    },
+    {
+      "id": "reject_mgmt_pool_windows_mutation",
+      "method": "PUT",
+      "path": "/v1/link-management/api/codex-auth/quota/pool-windows",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
+      "id": "reject_mgmt_pool_windows_refresh_query",
+      "method": "GET",
+      "path": "/v1/link-management/api/codex-auth/quota/pool-windows",
+      "query": "?refresh=1",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": null,
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
+      "id": "reject_mgmt_pool_windows_upgrade",
+      "method": "GET",
+      "path": "/v1/link-management/api/codex-auth/quota/pool-windows",
+      "query": "",
+      "hostHeader": "127.0.0.1:10100",
+      "originHeader": null,
+      "upgradeHeader": "h2c",
+      "expectedAction": "reject_404",
+      "expectedAuthHeader": "none"
+    },
+    {
       "id": "local_healthz",
       "method": "GET",
       "path": "/healthz",

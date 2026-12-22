@@ -60,6 +60,7 @@ const LINK_MANAGEMENT_READ_PATHS: &[&str] = &[
     "/api/fallback",
     "/api/codex-auth/active",
     "/api/codex-auth/accounts",
+    "/api/codex-auth/quota/pool-windows",
     "/api/oauth/accounts",
     "/api/providers/keys",
     "/api/oauth/providers",
@@ -308,6 +309,21 @@ fn routing_requires_plain_get() {
         "GET",
         path,
         "?linkId=a",
+        false
+    ));
+    assert!(!link_management_route_allowed("GET", path, "", true));
+}
+
+#[test]
+fn pool_window_diagnostic_relays_as_read_only() {
+    let path = "/v1/link-management/api/codex-auth/quota/pool-windows";
+    assert!(link_management_route_allowed("GET", path, "", false));
+    assert!(link_management_route_allowed("HEAD", path, "", false));
+    assert!(!link_management_route_allowed("PUT", path, "", false));
+    assert!(!link_management_route_allowed(
+        "GET",
+        path,
+        "?refresh=1",
         false
     ));
     assert!(!link_management_route_allowed("GET", path, "", true));

@@ -111,6 +111,8 @@ La repetición de un error 429 con la misma clave mediante [`retryOn429`](/es/re
 
 Una instrucción de no reintentar o un código reconocido de rechazo detiene la recuperación automática. Los sidecars de búsqueda e imágenes también se detienen cuando la inspección acotada del cuerpo del error no puede descartar ese rechazo; por ello, un error ordinario grande o lento puede terminar el intento sin repetir con la misma clave ni cambiar de cuenta.
 
+Cuando se rechaza una repetición tras observar un corte de conexión o un tiempo de espera agotado para los encabezados de respuesta, Logs muestra la causa observada y, en el segundo caso, el tiempo de espera. Compact y Messages nativo gestionado registran estos casos como fallos de transporte. La causa permanece desconocida en filas antiguas y rechazos sin causa observada. Este detalle no cambia los reintentos.
+
 En Chat Completions nativo y Messages nativo gestionado, si la inspección del cuerpo de una respuesta 429 del proveedor no es concluyente, se detienen tanto los reintentos con la misma clave como la rotación de credenciales. El proxy devuelve HTTP 429 con `x-should-retry: false` y omite `Retry-After`.
 
 Mistral usa un único proveedor con clave API para las claves de Studio y Vibe. La [documentación de claves API de Mistral](https://docs.mistral.ai/admin/identity-access/api-keys) describe los tipos de claves y límites de los planes; el proxy no deduce el nivel de suscripción de la clave. En `https://api.mistral.ai/v1`, el panel lee los presupuestos de API y Vibe desde `/v1/billing/budget` y el plan desde `/v1/billing/subscription`, usando la credencial y salida de inferencia. Las ventanas medidas muestran uso, total y nombre de plan reconocido. Los presupuestos solo se muestran: no ordenan claves, enrutan ni pausan tráfico, ni entran en el grupo de cuotas. Los presupuestos ausentes, malformados o no positivos, las monedas malformadas, los porcentajes fuera de rango y los nombres de plan desconocidos se consideran desconocidos o se omiten. Las últimas lecturas válidas aún recientes sobreviven a 402, 408, 429, 5xx y fallos de transporte, pero 401, 403 y otros rechazos de cliente no reintentables las suprimen.
@@ -547,6 +549,14 @@ Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una 
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (API Responses, el preajuste activa la inferencia de fase de mensajes) |
 | Rapid-MLX | `http://localhost:8000/v1` |
+
+El proveedor integrado `vllm` usa Chat Completions de forma predeterminada incluso si guardas `adapter: "openai-responses"`.
+El panel pide confirmación al configurar esta combinación y la explica en los ajustes del proveedor.
+Para un modelo, añade `"modelAdapters": { "org/model": "openai-responses" }` en `providers.vllm`.
+Sustituye `org/model` por el ID exacto de la lista de modelos del servidor de origen (normalmente `/v1/models`).
+Para usar Responses de forma predeterminada, crea un proveedor personalizado con otro ID como `vllm-res` y
+selecciona `openai-responses`. El ID personalizado no hereda los permisos de red del proveedor local.
+Configura `"allowPrivateNetwork": true` en ese proveedor solo si el servidor es local o privado y de confianza.
 
 <a id="any-openai-compatible-endpoint"></a>
 

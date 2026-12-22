@@ -35,7 +35,7 @@ export function isValidAutoReviewModel(value: unknown): value is string {
 export type AutoReviewModelOverrideResult = "absent" | "applied" | "invalid" | "unresolved";
 
 /** True when a catalog row was synthesized by opencodex instead of coming from upstream. */
-function isRoutedCatalogEntry(entry: RawEntry): boolean {
+export function isRoutedCatalogEntry(entry: RawEntry): boolean {
   if (isCodexControlPlaneModel(entry.slug)) return false;
   const slug = typeof entry.slug === "string" ? entry.slug : "";
   return slug.includes("/")

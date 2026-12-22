@@ -38,6 +38,25 @@ a missing credential produces no sidecar plan and the request takes the normal r
 
 ## Web-search sidecar
 
+On listeners that validate data-plane credentials, Codex's standalone search endpoint (`POST /v1/alpha/search`) accepts the same OpenCodex data-plane
+key in `Authorization: Bearer` that authenticates model requests. With the OpenAI provider in Pool
+mode, search uses the selected stored ChatGPT account; an account-qualified model uses only that
+account. OpenCodex never sends the Hub key upstream. The key's provider/model scopes and usage
+attribution still apply. If the selected account is unavailable, search fails without switching to
+another paid search backend. A proven routed session under a main-account hard lock can use its
+configured search backend. A key scoped only to that backend may run Pool selection to verify the
+refusal using current policy evidence. If selection finds an account, search returns the OpenAI scope
+denial before acquiring its credential. This verification cannot quarantine a shared login or consume
+a paced quota recovery probe.
+
+The default loopback listener requires no admission key. A dedicated `X-OpenCodex-API-Key` header
+on that listener does not enforce key scopes or enable key-based search usage attribution. Sending
+the Hub key in `Authorization` to the ChatGPT search relay there returns HTTP 401. Devin-routed
+models use the Devin search handler. On listeners that validate data-plane
+credentials, use the dedicated header to present the Hub key separately from caller-owned ChatGPT
+credentials. Unqualified Direct-mode searches require caller-owned ChatGPT credentials. An
+account-qualified model uses its named stored account even in Direct mode.
+
 Anthropic search-model calls and their connection-reset retries also consume the logical request's
 shared model-send and token allowances on routed Responses, including RunTurn adapters and the
 passthrough search bridge. `maxSearchesPerTurn` does not grant extra model sends. If admission is

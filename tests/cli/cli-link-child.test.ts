@@ -144,6 +144,30 @@ describe("management CLI on a Remote Link Child", () => {
     expect(seen).toHaveLength(1);
   });
 
+  test("the pool-window diagnostic reaches the Home as a read and keeps refresh queries refused", async () => {
+    writeChild();
+    const seen: Request[] = [];
+    const logs: string[] = [];
+    const originalLog = console.log;
+    console.log = (...args: unknown[]) => { logs.push(args.map(String).join(" ")); };
+    let code: number;
+    try {
+      const { cmdAccountHistory } = await import("../../src/cli/account-history");
+      code = await cmdAccountHistory(["openai", "--pool-windows", "--json"], {
+        baseUrl: LINK_HOME_BASE,
+        fetchImpl: homeServing({ rows: [], coverage: {} }, seen),
+      });
+    } finally { console.log = originalLog; }
+    expect(code).toBe(0);
+    expect(JSON.parse(logs.join("\n"))).toEqual({ rows: [], coverage: {} });
+    expect(seen).toHaveLength(1);
+    expect(seen[0]!.url).toBe(`http://127.0.0.1:${TUNNEL}/v1/link-management/api/codex-auth/quota/pool-windows`);
+    const refresh = await apiJson({ fetchImpl: homeServing({}, seen) }, LINK_HOME_BASE, "GET", "/api/codex-auth/quota/pool-windows?refresh=1");
+    expect(refresh.status).toBe(403);
+    expect(String(refresh.json.error)).toContain("GET /api/codex-auth/quota/pool-windows runs on the Home");
+    expect(seen).toHaveLength(1);
+  });
+
   test("an older Home without the relay is named as the thing to upgrade", async () => {
     writeChild();
     const seen: Request[] = [];

@@ -15,6 +15,33 @@
 .ppp-kv dd { margin: 0; min-width: 0; overflow-wrap: anywhere; }
 .ppp-wire { display: inline-flex; flex-wrap: wrap; align-items: baseline; gap: 6px; }
 .ppp-pending { margin: 0; color: var(--text); font-size: var(--text-caption); }
+.ppp-vllm-notice, .ppp-vllm-dialog {
+  font-size: var(--text-control);
+  line-height: var(--leading-body);
+  overflow-wrap: anywhere;
+}
+.ppp-vllm-notice {
+  border: 1px solid var(--amber);
+  background: var(--amber-soft);
+  border-radius: var(--radius-sm);
+  padding: 12px;
+}
+.ppp-vllm-notice strong, .ppp-vllm-dialog h3 { display: flex; gap: 8px; align-items: center; }
+.ppp-vllm-notice strong svg, .ppp-vllm-dialog h3 svg {
+  width: var(--icon-lg); height: var(--icon-lg); color: var(--amber); flex: none;
+}
+.ppp-vllm-notice p, .ppp-vllm-dialog p { margin: 8px 0; }
+.ppp-vllm-examples summary { cursor: pointer; font-weight: 600; width: fit-content; }
+.ppp-vllm-examples pre {
+  padding: 10px; border-radius: var(--radius-sm); background: var(--surface);
+  border: 1px solid var(--border); white-space: pre-wrap; font-size: var(--text-label);
+}
+.modal-card.ppp-vllm-dialog { background: var(--surface); }
+.ppp-vllm-dialog .modal-actions .btn { white-space: normal; height: auto; }
+@media (max-width: 480px) {
+  .ppp-vllm-dialog .modal-actions { flex-direction: column; }
+  .ppp-vllm-dialog .modal-actions .btn { min-height: 44px; }
+}
 .ppp-overrides { width: 100%; border-collapse: collapse; font-size: var(--text-label); }
 .ppp-overrides th { color: var(--muted); font-weight: 500; text-align: left; }
 .ppp-overrides th, .ppp-overrides td { padding: 6px 8px; border-bottom: 1px solid var(--border-soft); vertical-align: top; }

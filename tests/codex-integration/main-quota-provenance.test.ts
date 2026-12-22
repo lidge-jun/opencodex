@@ -335,14 +335,17 @@ test("window replacement persists without carrying its proof into later partial 
   } });
   // Execute quota's actual debounced serializer through the existing deterministic clock.
   const persisted = await flushPersistence();
-  expect(JSON.parse(persisted).mainPolicyQuota.quota.weeklyPercent).toBe(35);
-  expect(persisted).not.toContain("shortWindowAbsent");
+  const snapshot = JSON.parse(persisted);
+  expect(snapshot.mainPolicyQuota.quota.weeklyPercent).toBe(35);
+  expect(snapshot.mainPolicyQuota.quota).not.toHaveProperty("shortWindowAbsent");
+  expect(snapshot.quotas[MAIN].shortWindowAbsent).toBe(true);
   clearAccountQuota();
   writeFileSync(join(testDir, "codex-quota-cache.json"), persisted);
   expect(getMainAccountHardLockStatus(cfg).state).toBe("ready");
   expect(getMainPolicyQuota()?.shortPercent).toBeUndefined();
   expect(getAccountQuota(MAIN)?.shortPercent).toBeUndefined();
   publish({ rate_limit: { primary_window: { used_percent: 99, limit_window_seconds: 18_000 } } });
+  expect(getAccountQuota(MAIN)).not.toHaveProperty("shortWindowAbsent");
   publish({ rate_limit: { primary_window: { used_percent: 0 } } });
   expect(getMainAccountHardLockStatus(cfg).state).toBe("blocked");
 });

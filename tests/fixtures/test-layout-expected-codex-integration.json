@@ -491,6 +491,7 @@
   "orca-import.test.ts": "codex-integration",
   "parallel-tool-calls-optin.test.ts": "codex-integration",
   "pool-monthly-window-retirement.test.ts": "codex-integration",
+  "pool-window-diagnostic.test.ts": "codex-integration",
   "project-config-warning-snapshot.test.ts": "codex-integration",
   "project-config-warnings.test.ts": "codex-integration",
   "prompt-lock-owner-holder.test.ts": "codex-integration",

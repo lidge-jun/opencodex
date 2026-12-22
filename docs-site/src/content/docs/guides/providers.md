@@ -179,6 +179,8 @@ existing request-wide send allowance. Explicit `retryOn429` settings, including
 keys by default; `promptCacheKey: false` disables forwarding. Cache affinity improves the
 chance of reuse, but does not guarantee a cache hit or remove token-throughput limits.
 
+When a replay is refused after an observed connection reset or response-header timeout, Logs shows the observed cause and, for a timeout, the wait duration. Compact and managed native Messages record these as transport failures. Older rows and refusals without an observed cause remain unknown. This detail does not change retry behavior.
+
 A no-retry directive or recognized replay-refusal code stops automatic recovery. The search and image sidecars also stop when a bounded error-body inspection cannot rule out a refusal; a large or slow ordinary error can therefore end that attempt without a same-key retry or account switch.
 
 On native Chat Completions and managed native Messages, an inconclusive upstream 429 body inspection stops same-key retry and credential rotation. The proxy returns HTTP 429 with `x-should-retry: false` and omits `Retry-After`.
@@ -901,6 +903,14 @@ Point opencodex at a local OpenAI-compatible server — usually with a blank key
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (Responses API, the preset turns on message phase inference) |
 | Rapid-MLX | `http://localhost:8000/v1` |
+
+The built-in `vllm` ID uses Chat Completions by default even if you save `adapter: "openai-responses"`.
+The dashboard asks for confirmation when you set this combination and explains it in provider settings.
+For one model, add `"modelAdapters": { "org/model": "openai-responses" }` to `providers.vllm`.
+Replace `org/model` with the exact ID in the upstream server’s model list (usually `/v1/models`).
+For a Responses default across models, use a custom ID such as `vllm-res` with `adapter: "openai-responses"`.
+A custom ID does not inherit the local preset’s network permissions. Set `"allowPrivateNetwork": true`
+on that provider only when connecting to a trusted local or private endpoint.
 
 ## Any OpenAI-compatible endpoint
 

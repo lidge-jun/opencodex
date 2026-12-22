@@ -74,11 +74,11 @@ quietly when the server predates its route:
 
 - Provider settings: `gui/src/components/provider-workspace/ProviderProtocolPanel.tsx` sits under
   the adapter field and reads `GET /api/protocols?provider=<name>` on the settings `apiBase`
-  (`fetchProtocolProviderSummary`; a 404 or a body without `provider` hides it). It names the
-  adapter as the upstream wire the provider receives, the decision source and the per-model
-  overrides, and has no control of its own: the adapter field above it still saves through
-  `onUpdateProvider` → `PATCH /api/providers`, and the panel only says what an unsaved choice would
-  send. It is not an API exposure switch; those are the API page's cards.
+  (`fetchProtocolProviderSummary`; a 404 or missing `provider` hides it). It shows the upstream
+  wire, source and model overrides. When `vllm` saves Responses but the catalog selects Chat,
+  it explains why and shows examples. Add Provider and the JSON editor confirm this mismatch
+  against the target’s catalog before saving. The panel is read-only. Adapter edits use
+  `onUpdateProvider` → `PATCH /api/providers`. The API page controls client API exposure.
 - Compatibility matrix: inbound and upstream protocol filters
   (`gui/src/pages/compatibility-protocol-filter.tsx`). The Lab subject list has no protocol, so
   while a filter is active `gui/src/pages/compatibility-protocol-pairs.ts` reads the listed

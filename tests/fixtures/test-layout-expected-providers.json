@@ -407,6 +407,7 @@
   "provider-quota-abliteration.test.ts": "providers",
   "provider-quota-bf16.test.ts": "providers",
   "provider-quota-claude-cli.test.ts": "providers",
+  "provider-quota-codex-applicability.test.ts": "providers",
   "provider-quota-label-sanitize.test.ts": "providers",
   "provider-quota-observed-marker.test.ts": "providers",
   "provider-quota-ollama-cloud.test.ts": "providers",
