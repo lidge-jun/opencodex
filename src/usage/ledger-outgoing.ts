@@ -1,0 +1,207 @@
+/**
+ * The last step of a plain ledger file: move the rows that still reached it, then delete it.
+ *
+ * Such a file is called `<name>.<covered>.retired`. Its first `<covered>` bytes are stored elsewhere, and
+ * readers ignore it. A program that opened it under its old name can still append. Rows after
+ * `<covered>` move to usage.jsonl in rounds, and the file name is the record of each round:
+ *
+ *   1. `<name>.<covered>@<position>.retired` says that a move has begun, and how long usage.jsonl was
+ *      before it.
+ *   2. The rows up to a fixed end are appended to usage.jsonl and flushed.
+ *   3. `<name>.<that end>.retired` says that they arrived.
+ *
+ * Only the end that was really moved counts as covered. A crash after 1 repeats the round and looks behind
+ * `<position>` for the rows that already arrived. The file is deleted when it holds nothing after
+ * `<covered>`.
+ */
+import { closeSync, fstatSync, openSync, readSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
+import { flushDirectoryToDisk, flushFileToDisk, renameDurably } from "../lib/durable-sync";
+
+const OUTGOING = /^(.+)\.(\d+)(?:@(\d+))?\.retired$/;
+const CHUNK_BYTES = 1024 * 1024;
+const LF = 0x0a;
+/** A row without its line feed is still being written, unless the file has not changed for this long. */
+export const CUT_OFF_ROW_MS = 60_000;
+/** Rows that keep coming are left to the next run. */
+const MAX_ROUNDS = 100;
+
+export type OutgoingStep = "late-rows-recorded" | "late-rows-moved" | "late-rows-covered" | "before-unlink" | "unlinked";
+
+export interface OutgoingOptions {
+  ledgerPath: string;
+  now: () => number;
+  step: (step: OutgoingStep) => void;
+}
+
+export function outgoingName(name: string, covered: number): string {
+  return `${name}.${covered}.retired`;
+}
+
+export function parseOutgoingName(fileName: string): { name: string; covered: number; movingTo?: number } | null {
+  const match = OUTGOING.exec(fileName);
+  if (!match) return null;
+  return { name: match[1]!, covered: Number(match[2]), ...(match[3] === undefined ? {} : { movingTo: Number(match[3]) }) };
+}
+
+function readExactly(fd: number, position: number, length: number): Buffer {
+  const bytes = Buffer.allocUnsafe(length);
+  for (let filled = 0; filled < length;) {
+    const count = readSync(fd, bytes, filled, length - filled, position + filled);
+    if (count <= 0) throw new Error("a ledger file ended early");
+    filled += count;
+  }
+  return bytes;
+}
+
+/**
+ * Where the complete rows of an open file end, not before `from`. The size alone is not enough: while a
+ * long row is written, it can show a part of it.
+ */
+export function completeRowsEnd(fd: number, from: number, now: number): number {
+  const { size, mtimeMs } = fstatSync(fd);
+  if (size <= from) return from;
+  if (now - mtimeMs >= CUT_OFF_ROW_MS) return size;
+  for (let end = size; end > from;) {
+    const start = Math.max(from, end - CHUNK_BYTES);
+    const index = readExactly(fd, start, end - start).lastIndexOf(LF);
+    if (index >= 0) return start + index + 1;
+    end = start;
+  }
+  return from;
+}
+
+/**
+ * How many of the rows, which were appended in order, the ledger already holds after `from`. It can have
+ * grown by a lot since, so it is read in chunks.
+ */
+function countArrivedRows(path: string, from: number, rows: Buffer[]): { arrived: number; endsInRow: boolean } {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { arrived: 0, endsInRow: false };
+    throw error;
+  }
+  try {
+    const overlap = Math.max(0, ...rows.map(row => row.length));
+    const buffer = Buffer.allocUnsafe(8 * CHUNK_BYTES + overlap);
+    let arrived = 0;
+    let kept = 0;
+    let lastByte = LF;
+    // The byte before shows whether the file ended in the middle of a row even then.
+    for (let position = Math.max(0, Math.min(from, fstatSync(fd).size) - 1); ;) {
+      const count = readSync(fd, buffer, kept, buffer.length - kept, position);
+      if (count <= 0) return { arrived, endsInRow: lastByte !== LF };
+      position += count;
+      const window = buffer.subarray(0, kept + count);
+      lastByte = window[window.length - 1]!;
+      let searched = 0;
+      while (arrived < rows.length) {
+        const index = window.indexOf(rows[arrived]!, searched);
+        if (index < 0) break;
+        searched = index + rows[arrived]!.length;
+        arrived += 1;
+      }
+      // A row can lie across two chunks.
+      kept = Math.min(overlap, window.length - searched);
+      window.copy(buffer, 0, window.length - kept);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Appends the rows between two offsets to the ledger, unless they arrived after `movingTo`, and flushes. */
+export function moveRows(fd: number, from: number, to: number, ledgerPath: string, movingTo: number): void {
+  if (to <= from) return;
+  const late = readExactly(fd, from, to - from);
+  const rows: Buffer[] = [];
+  for (let start = 0; start < late.length;) {
+    const index = late.indexOf(LF, start);
+    const row = late.subarray(start, index < 0 ? late.length : index);
+    if (row.length > 0) rows.push(row);
+    start += row.length + 1;
+  }
+  const { arrived, endsInRow } = countArrivedRows(ledgerPath, movingTo, rows);
+  const missing = rows.slice(arrived).flatMap(row => [row, Buffer.from("\n")]);
+  // The ledger, or an earlier try, may end in the middle of a row.
+  if (endsInRow) missing.unshift(Buffer.from("\n"));
+  const target = openSync(ledgerPath, "a", 0o600);
+  try {
+    const bytes = Buffer.concat(missing);
+    for (let written = 0; written < bytes.length;) written += writeSync(target, bytes, written, bytes.length - written);
+    // Also when nothing was missing: an earlier try may have ended before its flush.
+    flushFileToDisk(target);
+  } finally {
+    closeSync(target);
+  }
+  // This may have created the file, and its name has to survive as well.
+  flushDirectoryToDisk(dirname(ledgerPath));
+}
+
+const ledgerSize = (path: string): number => statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+
+/** Windows: a program that opened the file without delete sharing keeps it from being renamed or deleted. */
+export function isInUse(error: unknown): boolean {
+  return process.platform === "win32" && ["EBUSY", "EPERM", "EACCES"].includes((error as NodeJS.ErrnoException | null)?.code ?? "");
+}
+
+/**
+ * Moves what is left and deletes the file. False when that has to wait, because a row is still being
+ * written to it or another program holds it: the file stays and this has to be called again later.
+ * Nothing else may rename or replace usage.jsonl until then.
+ */
+export function deleteOutgoingFile(path: string, options: OutgoingOptions): boolean {
+  try {
+    return moveAndDelete(path, options);
+  } catch (error) {
+    if (isInUse(error)) return false;
+    throw error;
+  }
+}
+
+function moveAndDelete(path: string, { ledgerPath, now, step }: OutgoingOptions): boolean {
+  const parsed = parseOutgoingName(basename(path));
+  if (!parsed) throw new Error(`${path} is not an outgoing ledger file`);
+  const { name } = parsed;
+  let { covered, movingTo } = parsed;
+  const rename = (next: string): void => {
+    const target = join(dirname(path), next);
+    renameDurably(path, target);
+    path = target;
+  };
+  const withFile = <T>(work: (fd: number) => T): T => {
+    const fd = openSync(path, "r");
+    try { return work(fd); } finally { closeSync(fd); }
+  };
+  for (let round = 0; ; round += 1) {
+    if (movingTo === undefined) {
+      const { size, end } = withFile(fd => ({ size: fstatSync(fd).size, end: completeRowsEnd(fd, covered, now()) }));
+      if (size <= covered) break;
+      if (end === covered || round === MAX_ROUNDS) return false;
+      movingTo = ledgerSize(ledgerPath);
+      rename(`${name}.${covered}@${movingTo}.retired`);
+      step("late-rows-recorded");
+    }
+    const start = movingTo;
+    covered = withFile(fd => {
+      const end = completeRowsEnd(fd, covered, now());
+      moveRows(fd, covered, end, ledgerPath, start);
+      return end;
+    });
+    step("late-rows-moved");
+    rename(outgoingName(name, covered));
+    movingTo = undefined;
+    step("late-rows-covered");
+  }
+  withFile(fd => {
+    step("before-unlink");
+    unlinkSync(path);
+    step("unlinked");
+    // The file has no name any more, so this cannot be repeated after a crash. Only a program that
+    // was stopped in the middle of an append since the file was renamed can still get here.
+    moveRows(fd, covered, fstatSync(fd).size, ledgerPath, ledgerSize(ledgerPath));
+  });
+  return true;
+}

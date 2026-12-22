@@ -461,7 +461,7 @@ ocx storage ledger restore   # back to one plain usage.jsonl
 
 Los tres comandos muestran, por orden, el tamaño y el ahorro (o el motivo de un fallo), todas las filas como líneas JSON, y devuelven el historial a un único archivo.
 
-- **Antes de volver a una versión anterior**, desactive la opción, ejecute `ocx stop` y después `ocx storage ledger restore --yes`. Una versión anterior solo lee `usage.jsonl`, así que mostraría solo las filas más recientes. No se borra nada, y una versión más nueva vuelve a mostrarlo todo.
+- **Antes de volver a una versión anterior**, desactive la opción, ejecute `ocx stop` y después `ocx storage ledger restore --yes`. Una versión anterior solo lee `usage.jsonl`, así que mostraría solo las filas más recientes. No se borra nada, y una versión más nueva vuelve a mostrarlo todo. El comando de restauración también se detiene mientras haya un `ocx batch` en marcha, porque aún podría escribir en el historial. Añada `--ignore-running` si ese comando usa otra carpeta.
 - **Dos instalaciones en la misma carpeta**: la compresión espera mientras una instalación que no puede leer los archivos comprimidos haya usado esta carpeta en los últimos 30 días. El comando de estado la nombra.
 - **Las copias de seguridad** necesitan tanto `usage.jsonl` como `usage-segments/`.
 - **Los scripts** que leen `usage.jsonl` directamente solo ven las filas más recientes. Use `ocx storage ledger print`, o `zstd -dc` para un solo archivo.

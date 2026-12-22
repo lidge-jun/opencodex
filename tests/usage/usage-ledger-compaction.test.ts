@@ -7,11 +7,13 @@ import {
   compactUsageLedger, readCompactionFailure, restoreUsageLedger, writeCompactionFailure, type CompactionOptions, type CompactionStep,
 } from "../../src/usage/ledger-compaction";
 import { openUsageLedger, readUsageLedgerToEnd } from "../../src/usage/ledger-file";
+import { enforceUsageLedgerSizeLimit } from "../../src/usage/ledger-retention";
 import { LEDGER_MANIFEST_NAME, readLedgerLayout, USAGE_LEDGER_GAP_BYTES, usageSegmentsDir } from "../../src/usage/ledger-layout";
 import { fixturePath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const HOUR = 60 * 60_000;
+const previousHome = process.env.OPENCODEX_HOME;
 let home = "";
 let ledger = "";
 
@@ -36,6 +38,8 @@ const partFiles = (): string[] => files().filter(name => name.endsWith(".zst"));
 const settings = { rotate: true, rotateBytes: 20_000, partBytes: 16_000 };
 const later = (): number => Date.now() + HOUR + 1000;
 const compact = (extra: Partial<CompactionOptions> = {}) => compactUsageLedger({ ledgerPath: ledger, ...settings, ...extra });
+
+const restore = (extra: Partial<CompactionOptions> = {}) => restoreUsageLedger({ ledgerPath: ledger, settleMs: 0, ...extra });
 
 describe("compressing", () => {
   test("the plain file stays for the grace period and goes only after that", async () => {
@@ -153,7 +157,7 @@ describe("compressing", () => {
       appendFileSync(ledger, row(502));
       const complete = seen().filter(line => line.endsWith("}")).map(line => Number(JSON.parse(line).requestId.slice(1)));
       expect(complete).toEqual(range(503));
-      await restoreUsageLedger({ ledgerPath: ledger });
+      await restore();
       rmSync(ledger);
     }
   });
@@ -166,6 +170,55 @@ describe("compressing", () => {
     await compact({ now: later, onStep: name => { if (name === "retired") writeSync(open, row(500) + row(500)); } });
     closeSync(open);
     expect(ids()).toEqual([...range(500), 500, 500, 500]);
+  });
+
+  test("rows that keep arriving during the deletion are all kept once", async () => {
+    const steps = ["before-delete", "retired", "late-rows-recorded", "late-rows-moved", "late-rows-covered", "before-unlink", "unlinked"] as const;
+    for (const only of [...steps.slice(1).map(step => [step]), [...steps.slice(1)]]) {
+      writeFileSync(ledger, rows(0, 500));
+      const open = openSync(ledger, "a");
+      await compact();
+      let next = 500;
+      const seenSteps = new Map<string, number>();
+      // A few rounds at every step, so a row also arrives while an earlier one is moved.
+      const onStep = (name: CompactionStep): void => {
+        const count = seenSteps.get(name) ?? 0;
+        if (!(only as string[]).includes(name) || count === 3) return;
+        seenSteps.set(name, count + 1);
+        writeSync(open, row(next++));
+      };
+      // Without a first late row there is no move to interrupt.
+      const first = (name: CompactionStep): void => { if (name === "retired" && next === 500) writeSync(open, row(next++)); onStep(name); };
+      expect(await compact({ now: later, onStep: first })).toEqual({ kind: "idle" });
+      closeSync(open);
+      expect([...seenSteps.keys()]).toEqual(expect.arrayContaining(only));
+      expect(ids().toSorted((a, b) => a - b)).toEqual(range(next));
+      expect(files().some(name => name.endsWith(".retired"))).toBe(false);
+      await restore();
+      rmSync(ledger);
+    }
+  });
+
+  test("a row that is still being written is moved as a whole", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    const open = openSync(ledger, "a");
+    await compact();
+    const [half, rest] = [row(501).slice(0, 15), row(501).slice(15)];
+    // The file changed a moment ago for the deletion, although the grace period is over.
+    let stopped = false;
+    const now = (): number => stopped ? Date.now() : later();
+    const onStep = (name: CompactionStep): void => { if (name === "retired") { stopped = true; writeSync(open, row(500) + half); } };
+    expect((await compact({ now, onStep })).kind).toBe("waiting");
+    expect(ids()).toEqual(range(501));
+    appendFileSync(ledger, row(502));
+    // Large enough to be renamed, which has to wait as well.
+    expect((await compact({ rotateBytes: 1 })).kind).toBe("waiting");
+    expect(pendingFiles()).toHaveLength(0);
+    writeSync(open, rest);
+    closeSync(open);
+    await compact();
+    expect(ids().toSorted((a, b) => a - b)).toEqual(range(503));
+    expect(files().some(name => name.endsWith(".retired"))).toBe(false);
   });
 
   test("a compressed file that was damaged during the wait is never trusted", async () => {
@@ -234,10 +287,10 @@ describe("restoring", () => {
     await compact({ now: later });
     expect(pendingFiles()).toHaveLength(0);
     appendFileSync(ledger, rows(1200, 1210));
-    expect(await restoreUsageLedger({ ledgerPath: ledger })).toEqual({ kind: "restored", bytes: original.length + rows(1200, 1210).length });
+    expect(await restore()).toEqual({ kind: "restored", bytes: original.length + rows(1200, 1210).length });
     expect(readFileSync(ledger, "utf8")).toBe(original + rows(1200, 1210));
     expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
-    expect(await restoreUsageLedger({ ledgerPath: ledger })).toEqual({ kind: "plain" });
+    expect(await restore()).toEqual({ kind: "plain" });
     if (process.platform !== "win32") expect(statSync(ledger).mode & 0o777).toBe(0o600);
   });
 
@@ -251,7 +304,7 @@ describe("restoring", () => {
     appendFileSync(ledger, row(501));
     expect(() => seen()).toThrow("ocx storage ledger restore");
     await expect(compact({ now: later })).rejects.toThrow("ocx storage ledger restore");
-    expect((await restoreUsageLedger({ ledgerPath: ledger })).kind).toBe("restored");
+    expect((await restore({ now: later })).kind).toBe("restored");
     expect(readFileSync(ledger, "utf8")).toBe(rows(0, 500) + filler + '{"requestId":"r5\n' + row(501));
   });
 
@@ -261,7 +314,7 @@ describe("restoring", () => {
     appendFileSync(ledger, row(1200));
     truncateSync(join(usageSegmentsDir(ledger), partFiles()[0]!), 100);
     const before = files();
-    await expect(restoreUsageLedger({ ledgerPath: ledger })).rejects.toThrow("incomplete");
+    await expect(restore()).rejects.toThrow("incomplete");
     expect(files()).toEqual(before);
     expect(readFileSync(ledger, "utf8")).toBe(row(1200));
   });
@@ -271,7 +324,7 @@ describe("restoring", () => {
     await compact({ now: later });
     appendFileSync(ledger, row(1200));
     const open = openSync(ledger, "a");
-    await restoreUsageLedger({ ledgerPath: ledger, onStep: name => {
+    await restore({ onStep: name => {
       if (name === "restore-marked") writeSync(open, row(1201));
       if (name === "restore-committed" && process.platform !== "win32") writeSync(open, row(1202));
     } });
@@ -280,6 +333,27 @@ describe("restoring", () => {
   });
 });
 
+test("a program that appends all the time loses nothing to compressing and restoring", async () => {
+  writeFileSync(ledger, rows(0, 500));
+  const script = 'const fs = require("fs"); const [path, note] = process.argv.slice(1); let id = 100000; let run = true; process.stdin.on("data", () => { run = false; }); console.log("up"); while (run) { fs.appendFileSync(path, JSON.stringify({ requestId: "r" + id++, timestamp: 1 }) + "\\n"); if (id % 8 === 0) await new Promise(done => setTimeout(done, 1)); } fs.writeFileSync(note, String(id)); process.exit(0);';
+  const note = join(home, "note.txt");
+  const child = Bun.spawn([process.execPath, "-e", script, ledger, note], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+  await child.stdout.getReader().read();
+  for (let round = 0; round < 4; round += 1) {
+    for (let pass = 0; pass < 6; pass += 1) await compact({ graceMs: 50 });
+    // The real wait, since this program opens and closes the file as OpenCodex does.
+    await restoreUsageLedger({ ledgerPath: ledger });
+  }
+  child.stdin.write("stop");
+  child.stdin.end();
+  await child.exited;
+  const last = Number(readFileSync(note, "utf8"));
+  expect(last).toBeGreaterThan(100_500);
+  const found = ids().toSorted((a, b) => a - b);
+  expect(found.length).toBe(500 + last - 100_000);
+  expect(new Set(found).size).toBe(found.length);
+}, 60_000);
+
 describe("rows that arrive while a restore runs", () => {
   test.each(["restore-written", "restore-marked", "restore-linked", "restore-committed", "restore-piece-deleted"] as const)("into a renamed file at %s", async step => {
     writeFileSync(ledger, rows(0, 500));
@@ -287,7 +361,7 @@ describe("rows that arrive while a restore runs", () => {
     await compact();
     appendFileSync(ledger, row(500));
     let written = false;
-    await restoreUsageLedger({ ledgerPath: ledger, onStep: name => {
+    await restore({ onStep: name => {
       if (name !== step || written || pendingFiles().length === 0) return;
       written = true;
       writeSync(open, row(501));
@@ -309,20 +383,49 @@ describe("rows that arrive while a restore runs", () => {
     writeSync(replaced, row(502));
     closeSync(renamed);
     closeSync(replaced);
-    expect((await restoreUsageLedger({ ledgerPath: ledger })).kind).toBe("restored");
+    expect((await restore()).kind).toBe("restored");
     expect(ids().toSorted((a, b) => a - b)).toEqual(range(503));
   });
 });
 
 /** A real process that dies at the step, so no cleanup code runs. */
-function crash(mode: "compact" | "restore", step: CompactionStep, count = 1, extra: Partial<CompactionOptions> = {}): void {
-  const child = Bun.spawnSync([process.execPath, fixturePath("ledger-compaction-crash.ts"), mode, ledger, step, String(count), JSON.stringify({ ...settings, ...extra })], {
+function crash(mode: "compact" | "restore", step: CompactionStep, count = 1, extra: Partial<CompactionOptions> = {}, late?: { paths: string[]; row: string; note: string; from: CompactionStep }): void {
+  const child = Bun.spawnSync([process.execPath, fixturePath("ledger-compaction-crash.ts"), mode, ledger, step, String(count), JSON.stringify({ ...settings, settleMs: 0, ...extra }), ...(late ? [JSON.stringify(late)] : [])], {
     env: { ...process.env, OPENCODEX_HOME: home, HOME: home }, stderr: "pipe",
   });
   if (child.exitCode === 0) throw new Error("the process did not reach " + step);
   expect(child.stderr.toString()).toBe("");
   if (process.platform !== "win32") expect(child.signalCode).toBe("SIGKILL");
 }
+
+test("a second name of the file in use is never taken for an old file, even without a manifest", async () => {
+  writeFileSync(ledger, rows(0, 800));
+  await compact({ now: later });
+  appendFileSync(ledger, rows(800, 805));
+  crash("restore", "restore-linked");
+  rmSync(join(usageSegmentsDir(ledger), LEDGER_MANIFEST_NAME));
+  appendFileSync(ledger, row(805));
+  await compact({ now: later });
+  expect(ids()).toEqual(range(806));
+});
+
+test("the size limit does not bring back old parts after a restore that was cut off", async () => {
+  process.env.OPENCODEX_HOME = home;
+  try {
+    writeFileSync(ledger, "x".repeat(999).concat("\n").repeat(1100) + rows(0, 800));
+    await compact({ now: later });
+    crash("restore", "restore-committed");
+    expect(readLedgerLayout(ledger)).toBeNull();
+    expect(enforceUsageLedgerSizeLimit(1024 * 1024)).toMatchObject({ kind: "deferred", reason: "split" });
+    await compact({ now: later, rotate: false });
+    expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
+    expect(enforceUsageLedgerSizeLimit(1024 * 1024).kind).toBe("replaced");
+    expect(readLedgerLayout(ledger)).toBeNull();
+  } finally {
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+  }
+});
 
 describe("a crash at any step", () => {
   const waiting: CompactionStep[] = ["renamed", "recorded", "part-written", "part-verified", "part-published"];
@@ -337,7 +440,7 @@ describe("a crash at any step", () => {
     expect(pendingFiles()).toHaveLength(0);
     expect(files().filter(name => name.endsWith(".tmp"))).toEqual([]);
     expect(ids()).toEqual(range(805));
-    await restoreUsageLedger({ ledgerPath: ledger });
+    await restore();
     expect(readFileSync(ledger, "utf8")).toBe(rows(0, 805));
   });
 
@@ -372,6 +475,43 @@ describe("a crash at any step", () => {
     expect(files().filter(name => name.endsWith(".retired"))).toEqual([]);
   });
 
+  const deletion: CompactionStep[] = ["before-delete", "retired", "late-rows-recorded", "late-rows-moved", "late-rows-covered", "before-unlink"];
+  const switching: CompactionStep[] = ["restore-written", "restore-marked", "restore-linked", "restore-committed", ...deletion.slice(1), "restore-piece-deleted"];
+  test.each([
+    ...deletion.flatMap(step => [["compact", step, 1], ["compact", step, 2]] as const),
+    ...switching.flatMap(step => [["restore", step, 1], ["restore", step, 2], ["restore", step, 3]] as const),
+  ])("while rows keep arriving in the old files: %s, %s %d", async (mode, step, count) => {
+    writeFileSync(ledger, rows(0, 800));
+    await compact();
+    appendFileSync(ledger, rows(800, 810));
+    const note = join(home, "note.txt");
+    writeFileSync(note, "");
+    const paths = [join(usageSegmentsDir(ledger), pendingFiles()[0]!), ...(mode === "restore" ? [ledger] : [])];
+    // In a file that is not on its way out yet, a new row only starts the grace period again.
+    const from = mode === "restore" ? "restore-written" : step === "before-delete" ? step : "retired";
+    let killed = true;
+    try {
+      crash(mode, step, count, { graceMs: 0 }, { paths, row: row(0), note, from });
+    } catch (error) {
+      // Not every step comes up that often.
+      if (count === 1 || !String(error).includes("did not reach")) throw error;
+      killed = false;
+    }
+    if (count === 1) expect(killed).toBe(true);
+    // Readers in between never see a row twice.
+    expect(new Set(ids()).size).toBe(ids().length);
+    appendFileSync(ledger, row(810));
+    if (mode === "restore") await restore({ now: later });
+    else await compact({ now: later });
+    const noted = readFileSync(note, "utf8").trim().split("\n").map(line => line.split(" ") as [string, string]);
+    const expected = noted.filter(([state]) => state === "kept").map(([, id]) => Number(id));
+    expect(expected.length).toBeGreaterThan(0);
+    const found = ids().toSorted((a, b) => a - b);
+    expect(new Set(found).size).toBe(found.length);
+    expect(found).toEqual(expect.arrayContaining([...range(811), ...expected]));
+    expect(files().filter(name => name.endsWith(".retired"))).toEqual([]);
+  }, 30_000);
+
   test("while dropping parts for the size limit", async () => {
     writeFileSync(ledger, rows(0, 3000));
     crash("compact", "drop-recorded", 1, { maxBytes: 100_000, graceMs: 0 });
@@ -395,7 +535,7 @@ describe("a crash at any step", () => {
       // Either command can be the next one.
       if (count === 1) await compact({ now: later });
       expect(ids()).toEqual(range(806));
-      await restoreUsageLedger({ ledgerPath: ledger });
+      await restore();
       expect(readFileSync(ledger, "utf8")).toBe(rows(0, 806));
       expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
     });

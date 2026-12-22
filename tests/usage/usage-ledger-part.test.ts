@@ -1,10 +1,10 @@
 /** The compressed form of a range of usage.jsonl: exact, self-describing, and closed to damage. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { closeSync, existsSync, mkdtempSync, openSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
+import { chmodSync, closeSync, existsSync, mkdtempSync, openSync, readFileSync, statSync, truncateSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { zstdDecompressSync } from "node:zlib";
-import { flushDirectoryToDisk, flushFileToDisk, renameDurably } from "../../src/lib/durable-sync";
+import { flushDirectoryToDisk, flushFileToDisk, flushPathToDisk, renameDurably } from "../../src/lib/durable-sync";
 import { LEDGER_PART_FRAME_BYTES, LedgerPartError, openLedgerPart, verifyLedgerPart, writeLedgerPart, type LedgerPartRange, type LedgerRead } from "../../src/usage/ledger-part";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -107,6 +107,14 @@ test("files, folders and renames can be flushed to the disk, and a failed flush 
   flushFileToDisk(fd);
   closeSync(fd);
   expect(() => flushFileToDisk(fd)).toThrow();
+  // The product flushes a file it did not write through this, and Windows needs a writable handle for it.
+  const written = join(dir, "written");
+  writeFileSync(written, "row\n", { mode: 0o600 });
+  flushPathToDisk(written);
+  if (process.platform !== "win32" && process.getuid?.() !== 0) {
+    chmodSync(written, 0o400);
+    expect(() => flushPathToDisk(written)).toThrow("EACCES");
+  }
   flushDirectoryToDisk(dir);
   renameDurably(from, to);
   expect([existsSync(from), readFileSync(to, "utf8")]).toEqual([false, "x"]);

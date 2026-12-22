@@ -736,6 +736,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/usage/ledger-file.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/ledger-layout.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/ledger-lines.ts` | [`request-history-index.md`](request-history-index.md) |
+| `src/usage/ledger-outgoing.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/ledger-part.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/ledger-retention.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/ledger-row.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |

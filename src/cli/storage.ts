@@ -42,7 +42,7 @@ const USAGE = `Usage:
   ocx storage policy run [--yes] [--json]
   ocx storage ledger [status] [--json]
   ocx storage ledger print
-  ocx storage ledger restore [--yes] [--json]
+  ocx storage ledger restore [--yes] [--ignore-running] [--json]
 
 Cleanup and restore MUTATE operator data and require --yes.
 Without --yes, cleanup prints the preview and changes nothing.`;

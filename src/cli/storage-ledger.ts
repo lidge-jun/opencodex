@@ -11,10 +11,11 @@ import { CliUsageError, printData, rejectArgs, takeFlag } from "./runtime-api";
 export const STORAGE_LEDGER_USAGE = `Usage:
   ocx storage ledger [status] [--json]
   ocx storage ledger print
-  ocx storage ledger restore [--yes] [--json]
+  ocx storage ledger restore [--yes] [--ignore-running] [--json]
 
 print writes the whole request history to standard output, one JSON row per line.
-restore puts it back into one plain usage.jsonl. Stop the proxy first.`;
+restore puts it back into one plain usage.jsonl. Stop the proxy first. It also stops if
+another OpenCodex command may be writing to the history; --ignore-running continues anyway.`;
 
 const megabytes = (bytes: number): string => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${(bytes / 1e6).toFixed(1)} MB`;
 
@@ -101,10 +102,40 @@ async function print(): Promise<void> {
   }
 }
 
+/**
+ * OpenCodex processes that may write to this history without the lease: a proxy of an older version,
+ * which the pid file of this home names, and `ocx batch`, which does not say which home it uses.
+ */
+async function possibleWriters(): Promise<string[]> {
+  const [{ readPidFileValue, isLikelyOcxProcess, isOcxCommandLine }, { isProcessAlive }, { listProcessSnapshots }] = await Promise.all([
+    import("../config/process-state"), import("../lib/process-control"), import("../codex/app-server-processes"),
+  ]);
+  const found: string[] = [];
+  const proxy = readPidFileValue();
+  if (proxy !== null && proxy !== process.pid && isProcessAlive(proxy) && isLikelyOcxProcess(proxy)) found.push(`a proxy (process ${proxy})`);
+  for (const { pid, commandLine } of listProcessSnapshots()) {
+    if (pid === process.pid || pid === proxy) continue;
+    if (isOcxCommandLine(commandLine) && /(?:^|[\s"'])batch(?:$|[\s"'])/i.test(commandLine)) found.push(`ocx batch (process ${pid})`);
+  }
+  return found;
+}
+
+async function refuseWhileInUse(): Promise<void> {
+  const hint = "If it does not use this history, add --ignore-running. A row it is writing at that moment can then be lost.";
+  let writers: string[];
+  try {
+    writers = await possibleWriters();
+  } catch {
+    throw new Error(`Could not check whether another OpenCodex process is running. ${hint}`);
+  }
+  if (writers.length > 0) throw new Error(`Still running: ${writers.join(", ")}. Nothing was changed. Wait for it or stop it. ${hint}`);
+}
+
 async function restore(argv: string[]): Promise<void> {
   const args = [...argv];
   const wantsJson = takeFlag(args, "--json");
   const confirmed = takeFlag(args, "--yes");
+  const ignoreRunning = takeFlag(args, "--ignore-running");
   rejectArgs(args, STORAGE_LEDGER_USAGE);
   const [{ usageLogPath }, { restoreUsageLedger }, { readLedgerLayout }, { acquireSpendLedgerOwner, SpendLedgerOwnerError }, { loadConfig }] = await Promise.all([
     import("../usage/log"), import("../usage/ledger-compaction"), import("../usage/ledger-layout"), import("../lib/spend-ledger-owner"), import("../config"),
@@ -128,6 +159,7 @@ async function restore(argv: string[]): Promise<void> {
     throw error;
   }
   try {
+    if (!ignoreRunning) await refuseWhileInUse();
     const outcome = await restoreUsageLedger({ ledgerPath });
     const lines = outcome.kind === "plain"
       ? ["The request history is already one plain usage.jsonl."]

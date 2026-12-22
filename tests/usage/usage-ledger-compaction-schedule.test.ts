@@ -170,8 +170,28 @@ describe("ocx storage ledger", () => {
       expect(refused.err).toContain("ocx stop");
       expect(parts()).toHaveLength(1);
     } finally { lease.release(); }
+    // Programs that may append without the lease: ocx batch, and a proxy that only the pid file names.
+    const other = async (args: string[], pidFile: boolean, message: string): Promise<void> => {
+      const child = Bun.spawn([process.execPath, "-e", 'console.log("up"); await Bun.stdin.text();', ...args], { stdin: "pipe", stdout: "pipe" });
+      await child.stdout.getReader().read();
+      if (pidFile) writeFileSync(join(home, "ocx.pid"), String(child.pid));
+      try {
+        const stopped = run("restore", "--yes");
+        expect(stopped).toMatchObject({ code: 1, out: "" });
+        expect(stopped.err).toContain(message);
+        expect(stopped.err).toContain(String(child.pid));
+        expect(stopped.err).toContain("--ignore-running");
+        expect(parts()).toHaveLength(1);
+      } finally {
+        child.kill();
+        await child.exited;
+      }
+    };
+    await other(["ocx", "batch"], false, "ocx batch");
+    await other(["ocx", "start"], true, "a proxy");
     const restored = run("restore", "--yes");
     expect(restored).toMatchObject({ code: 0, err: "" });
+    expect(run("restore", "--yes", "--ignore-running")).toMatchObject({ code: 0, err: "" });
     expect(readFileSync(usageLogPath(), "utf8")).toBe(original + row(20_000));
     expect(statSync(usageLogPath()).size).toBe(status.historyBytes);
     expect(existsSync(usageSegmentsDir(usageLogPath()))).toBe(false);

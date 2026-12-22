@@ -13,6 +13,8 @@ const F_FULLFSYNC = 51;
 const EINTR = 4;
 const MOVEFILE_REPLACE_EXISTING = 0x1;
 const MOVEFILE_WRITE_THROUGH = 0x8;
+const MOVE_ATTEMPTS = 5;
+const MOVE_RETRY_MS = 50;
 
 function fullFlushDarwin(fd: number): void {
   const { dlopen, read } = require("bun:ffi") as typeof import("bun:ffi");
@@ -35,6 +37,19 @@ function fullFlushDarwin(fd: number): void {
 export function flushFileToDisk(fd: number): void {
   if (process.platform === "darwin") fullFlushDarwin(fd);
   else fsyncSync(fd);
+}
+
+/**
+ * The same for a file somebody else wrote. It has to be opened for writing although nothing is written:
+ * Windows refuses to flush a handle that can only read.
+ */
+export function flushPathToDisk(path: string): void {
+  const fd = openSync(path, "r+");
+  try {
+    flushFileToDisk(fd);
+  } finally {
+    closeSync(fd);
+  }
 }
 
 /** Makes names created, renamed or removed in `dir` durable. Windows has no such call; see below. */
@@ -67,10 +82,12 @@ export function renameDurably(from: string, to: string, options: { replace?: boo
   try {
     const source = wide(from);
     const target = wide(to);
-    // Write-through returns only after the move is on the disk.
+    // Write-through returns only after the move is on the disk. A file that is open is no obstacle if it
+    // was opened with delete sharing, as Bun does. Other programs, a virus scanner for example, may not.
     const flags = MOVEFILE_WRITE_THROUGH | (options.replace ? MOVEFILE_REPLACE_EXISTING : 0);
-    if (kernel.symbols.MoveFileExW(ptr(source), ptr(target), flags) === 0) {
-      throw Object.assign(new Error(`could not move ${from}`), { code: "EBUSY" });
+    for (let attempt = 1; kernel.symbols.MoveFileExW(ptr(source), ptr(target), flags) === 0; attempt += 1) {
+      if (attempt === MOVE_ATTEMPTS) throw Object.assign(new Error(`could not move ${from}`), { code: "EBUSY" });
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, MOVE_RETRY_MS);
     }
   } finally {
     kernel.close();

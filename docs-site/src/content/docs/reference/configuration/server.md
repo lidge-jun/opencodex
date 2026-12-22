@@ -646,6 +646,8 @@ ocx storage ledger restore   # back to one plain usage.jsonl
 - **Before you go back to an older version**, turn the setting off, run `ocx stop` and then
   `ocx storage ledger restore --yes`. An older version reads only `usage.jsonl`, so it would
   show only the newest rows. Nothing is deleted, and a newer version shows everything again.
+  The restore command also stops while an `ocx batch` is running, because it may still write to the
+  history. Add `--ignore-running` if that command uses another folder.
 - **Two installs on one home**: compression waits while an install that cannot read the compressed
   files has served this home in the last 30 days. The status command names it.
 - **Backups** need both `usage.jsonl` and `usage-segments/`.

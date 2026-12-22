@@ -207,7 +207,7 @@ describe("rows that arrive after the rename", () => {
     const torn = '{"requestId":"torn'.padEnd(1024, "x");
     appendFileSync(pending, blank.repeat(USAGE_LEDGER_GAP_BYTES / 1024 - 1) + torn);
     expect(() => openUsageLedger()).toThrow("ocx storage ledger restore");
-    await restoreUsageLedger({ ledgerPath: usageLogPath() });
+    await restoreUsageLedger({ ledgerPath: usageLogPath(), settleMs: 0, now: () => Date.now() + 3_600_000 });
     const { scanned, counts } = await everyReader();
     expect(scanned).toEqual(["r0", "r1", "r2", "r10"]);
     expect(counts.invalid).toBe(1);
