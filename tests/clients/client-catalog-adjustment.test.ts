@@ -147,6 +147,14 @@ describe("the catalog gate", () => {
     expect(both.opencodex_adjusted).toMatchObject({ removedLevels: ["future"], changedModels: [{ model: "vendor/new" }], unreadableModels: ["vendor/b"] });
   });
 
+  test("a refused catalog says what helps", () => {
+    const message = (body: string) => { try { written(body, { ...old, recoverRuntime: () => false }); return ""; } catch (error) { return String(error); } };
+    const unreadable = message(catalog({ slug: "vendor/b" }));
+    expect(unreadable).toContain("Correct or remove these models on the Hub, then run `ocx sync`.");
+    expect(unreadable).not.toContain("Upgrade the Codex CLI");
+    expect(message(catalog(row("vendor/new", ["future"])))).toContain("Upgrade the Codex CLI");
+  });
+
   test("a model without reasoning levels or without a default is accepted", () => {
     const body = catalog(row("vendor/a", []), row("vendor/b", ["low"]), { ...row("vendor/c", ["low"]), default_reasoning_level: null });
     expect(written(body, old)).toBe(body);
