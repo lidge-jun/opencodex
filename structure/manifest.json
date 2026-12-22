@@ -106,7 +106,7 @@
       "tier": 1,
       "title": "Routing Policy",
       "scope": "Frozen ResolvedModelPolicy attached to each route, the virtual model identity transition, the hard denylist, blockedModelRedirects and alias resolution.",
-      "documents": ["src/router.ts", "src/cli/alias.ts", "src/providers/default-aliases.ts", "src/server/index/serve-options.ts"]
+      "documents": ["src/router.ts", "src/cli/alias.ts", "src/providers/default-aliases.ts", "src/server/index/serve-models-route.ts", "src/server/index/serve-options.ts"]
     },
     {
       "path": "codex-reserve-capability.md",
@@ -189,8 +189,8 @@
       "path": "catalog-effort-clamp.md",
       "tier": 2,
       "title": "Effort-clamp observations",
-      "scope": "Persisted effort-clamp observation identity and idempotent sync notices.",
-      "documents": ["src/codex/runtime.ts", "src/codex/catalog/effort.ts"]
+      "scope": "Persisted effort-clamp observation identity and idempotent sync notices; Claude Code Persistent selection and instruction texts.",
+      "documents": ["src/codex/runtime.ts", "src/codex/catalog/effort.ts", "src/claude/persistent-mode.ts", "src/adapters/openai-responses/persistent-mode-input.ts"]
     },
     {
       "path": "catalog-routed-ownership.md",
@@ -302,7 +302,7 @@
       "tier": 3,
       "title": "Combo Streaming Boundaries",
       "scope": "Combo preflight output commitment, turn lease lifetime, and bounded hop warnings. Reasoning-effort diagnostic limits for repair and fallback. Original client labels on terminal envelopes and failed-turn request identities.",
-      "documents": ["src/providers/reasoning-metadata.ts", "src/server/"]
+      "documents": ["src/providers/reasoning-metadata.ts", "src/providers/reasoning-effort-diagnostic.ts", "src/server/"]
     },
     {
       "path": "transports/policy-fallback.md",

@@ -10,6 +10,7 @@ import type { AcquireTimers } from "./acquire";
 import type { WindowsDesktopInstall } from "./install";
 import { describeMsiOutcome, isInstalled, runMsiInstall, type InstallerSpawn, type MsiOutcome } from "./msi";
 import { WINDOWS_MSI_TARGET } from "./targets";
+import type { InstallDirWriteProbeResult } from "../update/install-dir-access.mjs";
 
 export interface StagingArea {
   /** Create a private, operation-owned directory and return its path. */
@@ -45,9 +46,15 @@ export interface MsiApplierDeps {
   readInstalledVersion(ocxExe: string): Promise<string | null>;
   /** Whether this process runs elevated; absent or throwing reports no elevation fact. */
   elevated?: () => boolean;
+  /** Optional real-write probe of the install directory (avoids Windows readonly-attribute false positives). */
+  writableDir?: (dir: string) => InstallDirWriteProbeResult;
 }
 
 export const INSTALLER_TIMEOUT_MS = 15 * 60_000;
+
+function isDeniedWrite(code: string | undefined): boolean {
+  return code === "EACCES" || code === "EPERM";
+}
 
 export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps): PayloadApplier {
   return {
@@ -57,6 +64,11 @@ export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps)
       let elevated: boolean | null = null;
       try { elevated = deps.elevated ? deps.elevated() : null; } catch { elevated = null; }
       return { supported: true, elevation: elevated === null ? null : elevated ? "elevated" : "not-elevated", reason: null };
+    },
+    // Only a denied write is an elevation question; apply() probes again after the download.
+    installBlocked() {
+      const access = deps.writableDir?.(install.dir);
+      return !access || access.ok ? null : { denied: isDeniedWrite(access.code), message: access.message };
     },
     pendingRecovery: () => null,
     recover: async () => null,
@@ -82,6 +94,24 @@ export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps)
         logPath = deps.staging.join(dir, "msiexec.log");
         deps.staging.write(msiPath, input.bytes);
         input.verify(deps.staging.read(msiPath));
+        if (deps.writableDir) {
+          const access = deps.writableDir(install.dir);
+          // Only a denied write is an elevation question. Disk-full, missing-path or probe
+          // cleanup failures keep their own error and take the ordinary failure path.
+          if (!access.ok && isDeniedWrite(access.code)) {
+            discard([]);
+            return {
+              kind: "stopped",
+              outcome: "elevation-required",
+              exitCode: 77,
+              reason: "elevation",
+              installer: null,
+              backup: null,
+              message: `${access.message} Nothing was installed.`,
+            };
+          }
+          if (!access.ok) throw new Error(`${access.message} Nothing was installed.`);
+        }
         try { moved = deps.moveAsideOwnImage(); }
         catch (error) {
           throw new Error(`the running ${install.ocxExe} could not be moved aside for the installer (${error instanceof Error ? error.message : String(error)}); run this from an elevated terminal`);

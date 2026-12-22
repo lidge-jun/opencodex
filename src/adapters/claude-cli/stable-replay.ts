@@ -77,6 +77,17 @@ export function buildStableClaudeConversationInput(
   parsed: OcxParsedRequest,
   options: { maxHistoryChars?: number; vendorNameByWire?: ReadonlyMap<string, string> } = {},
 ): string[] {
+  const { messages, blocks, omitted } = planClaudeReplay(parsed, options);
+  const content: Array<Record<string, unknown>> = [];
+  if (omitted) content.push({ type: "text", text: TRUNCATION_NOTICE });
+  appendStableMessageBlocks(content, messages.slice(omitted), blocks.slice(omitted), options.vendorNameByWire);
+  return [JSON.stringify({ type: "user", message: { role: "user", content } })];
+}
+
+export function planClaudeReplay(
+  parsed: OcxParsedRequest,
+  options: { maxHistoryChars?: number; vendorNameByWire?: ReadonlyMap<string, string> },
+) {
   const messages = parsed.context.messages.filter(message => message.role !== "developer");
   const blocks = messages.map(message => stableMessageText(message, options.vendorNameByWire));
   if (blocks.length === 0) blocks.push("");
@@ -114,10 +125,7 @@ export function buildStableClaudeConversationInput(
       if (earliestCall < omitted) omitted = earliestCall;
     }
   }
-  const content: Array<Record<string, unknown>> = [];
-  if (omitted) content.push({ type: "text", text: TRUNCATION_NOTICE });
-  appendStableMessageBlocks(content, messages.slice(omitted), blocks.slice(omitted), options.vendorNameByWire);
-  return [JSON.stringify({ type: "user", message: { role: "user", content } })];
+  return { messages, blocks, omitted };
 }
 
 function appendStableMessageBlocks(

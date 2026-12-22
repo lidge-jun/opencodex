@@ -61,8 +61,8 @@ request itself fit, and the refusal arrives before any output commits. Coverage:
 
 ## Reasoning-effort diagnostics
 
-`src/providers/reasoning-metadata.ts` checks the complete diagnostic before it parses fields or
-scans prose. Both automatic effort repair and its default conflict check accept at most 1,024
+`src/providers/reasoning-effort-diagnostic.ts` checks the complete diagnostic before it parses
+fields or scans prose. `src/providers/reasoning-metadata.ts` calls it when planning a rung downgrade. Both automatic effort repair and its default conflict check accept at most 1,024
 UTF-16 code units. Effort repair rejects longer diagnostics in full, without truncating them
 or using a prefix to downgrade the request or learn a rejected effort.
 

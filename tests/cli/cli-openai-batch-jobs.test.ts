@@ -176,7 +176,7 @@ describe("offline Batch JSONL export", () => {
         bytes: exported.length,
         sha256: createHash("sha256").update(exported).digest("hex"),
         creation: { endpoint: "/v1/responses", completion_window: "24h", metadata: { source: "ocx-responses-v1" } },
-        output: realpathSync(output),
+        output: realpathSync.native(output),
       });
       expect(await handleOpenAiBatchCommand(["review", "--input", output, "--project", "proj_A", "--json"], load, fake(fetcher), human)).toBe(0);
       expect(JSON.parse(String(out.mock.calls[1]?.[0]))).toMatchObject({

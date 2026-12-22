@@ -252,6 +252,12 @@ export interface OcxParsedRequest {
    */
   _structuredOutputConformance?: boolean;
   /**
+   * A Messages `output_config.format` json_schema the shared translator dropped as
+   * unrepresentable. Process-local; the Claude CLI adapter refuses it before usage admission or
+   * spawn, while other destinations keep the translator's existing drop behavior.
+   */
+  _droppedMessagesJsonSchemaFormat?: OcxRequestOptions["textFormat"];
+  /**
    * True when the input carried `{type:"compaction_trigger"}` — Codex remote compaction v2 asking
    * this turn to produce a `{type:"compaction"}` output item. Routed adapters can't natively;
    * the server runs the model as a summarizer and the bridge emits a synthetic compaction item

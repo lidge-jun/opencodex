@@ -230,6 +230,30 @@ describe("registry model rename migration (#1610)", () => {
     }
   });
 
+  test("migrates a saved Google AI Studio Argon selection to Carbon", () => {
+    const stale = {
+      providers: { google: {
+        adapter: "google",
+        baseUrl: "https://generativelanguage.googleapis.com",
+        defaultModel: "gemini-4-argon",
+        models: ["gemini-4-argon"],
+        modelContextWindows: { "gemini-4-argon": 1_048_576 },
+        modelInputModalities: { "gemini-4-argon": ["text", "image"] },
+        modelReasoningEfforts: { "gemini-4-argon": ["low", "medium", "high"] },
+        modelReasoningEffortMap: { "gemini-4-argon": { low: "low", medium: "medium", high: "high" } },
+      } } } as unknown as OcxConfig;
+
+    const { config, changed } = projectModelRenames(stale);
+    const row = config.providers.google!;
+    expect(changed).toBe(true);
+    expect(row.defaultModel).toBe("gemini-4-carbon");
+    expect(row.models).toEqual(["gemini-4-carbon"]);
+    expect(row.modelContextWindows).toEqual({ "gemini-4-carbon": 1_048_576 });
+    expect(row.modelInputModalities?.["gemini-4-carbon"]).toEqual(["text", "image"]);
+    expect(row.modelReasoningEfforts?.["gemini-4-carbon"]).toEqual(["low", "medium", "high"]);
+    expect(projectModelRenames(structuredClone(config)).changed).toBe(false);
+  });
+
   test.each(["https://api.moonshot.ai/v1", "https://api.moonshot.cn/v1/"])("migrates Moonshot K2.5 with API metadata on %s", baseUrl => {
     const stale = { defaultProvider: "moonshot", providers: { moonshot: {
       adapter: "openai-chat", baseUrl, defaultModel: "kimi-k2.5",
