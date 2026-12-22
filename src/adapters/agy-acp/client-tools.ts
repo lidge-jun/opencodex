@@ -1,3 +1,4 @@
+import { AGY_FORCED_TOOL_CHOICE_MESSAGE } from "./messages";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
@@ -23,13 +24,7 @@ function tooManyTools(count: number): AgyToolCatalogError {
   return new AgyToolCatalogError(`The client tool catalog has ${count} tools; the Antigravity CLI (ACP) provider can expose at most ${CODEBUDDY_TOOL_LIMITS.maxTools}. Disable unused MCP servers or tools, or use Codex code mode.`);
 }
 
-/**
- * ACP's prompt turn has no field that forces a tool call, so a forced `tool_choice` (a named tool,
- * "required", or allowed tools in required mode) could only be checked after the model had already
- * streamed its answer, and then failed as a generic 502 the client cannot recover from (#10009).
- * Refusing it before the turn gives clients the 400 they already handle by retrying with "auto".
- */
-export const AGY_FORCED_TOOL_CHOICE_MESSAGE = "The Antigravity CLI (ACP) provider cannot force a tool call. Send tool_choice \"auto\" (or omit it) and the model decides whether to call a tool.";
+export { AGY_FORCED_TOOL_CHOICE_MESSAGE };
 
 function boundedDescription(text: string): string {
   if (Buffer.byteLength(text, "utf8") <= MAX_REDUCED_EXEC_DESCRIPTION_BYTES) return text;

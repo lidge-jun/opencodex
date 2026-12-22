@@ -111,10 +111,12 @@ describe("saved default moves run once", () => {
     expect(projectStartupConfigRepairs(config).changed).toBe(false);
   });
 
-  test("a config with none of the moved presets gets no marker", () => {
+  test("a config with none of the moved presets records the marker, so adding one later on the old default stays", () => {
     const config = { providers: { groq: { adapter: "openai-chat", baseUrl: "https://api.groq.com/openai/v1" } } } as unknown as OcxConfig;
     const projection = projectStartupConfigRepairs(config);
-    expect(projection.config.providerDefaultModelsVersion).toBeUndefined();
+    expect(projection.config.providerDefaultModelsVersion).toBe(PROVIDER_DEFAULT_MODELS_VERSION);
+    const later = { ...projection.config, providers: { ...projection.config.providers, ...openai("gpt-5.5").providers } } as OcxConfig;
+    expect(projectStartupConfigRepairs(later).config.providers!["openai-apikey"]!.defaultModel).toBe("gpt-5.5");
   });
 
   test("CometAPI is not migrated: no released registry shipped it", () => {
@@ -550,7 +552,8 @@ describe("International roster refresh follows the saved destination", () => {
 
   test("leaves pay-as-you-go and Custom destinations, and their allowlists, untouched", () => {
     for (const baseUrl of ["https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "https://gateway.example.test/v1"]) {
-      const config = row(baseUrl, ["deepseek-v3.2", "deepseek-v4-flash"]);
+      // Past the one-time default moves, so any change would come from the roster or metadata repairs.
+      const config = { ...row(baseUrl, ["deepseek-v3.2", "deepseek-v4-flash"]), providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION };
       const original = structuredClone(config);
       expect(projectStartupConfigRepairs(config).changed).toBe(false);
       expect(config).toEqual(original);

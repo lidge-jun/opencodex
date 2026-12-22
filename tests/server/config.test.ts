@@ -35,6 +35,7 @@ import {
 import * as windowsAcl from "../../src/lib/windows-secret-acl";
 import { setTrustedWindowsSystemDirectoryResolverForTests } from "../../src/lib/windows-elevation";
 import { AtomicWriteResidualTempError, atomicWriteFile, atomicWriteFileAsync, hardenConfigDir, hardenExistingSecret, renameAtomicFile, saveConfig } from "../../src/config";
+import { mergeConfigDefaults } from "../../src/config/diagnostics";
 import { nextAtomicTempSequence } from "../../src/config/atomic-write";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import {
@@ -242,7 +243,7 @@ describe("retired Codex model migration", () => {
   test("the retired-model migration leaves any other stored slug alone", () => {
     const after = RETIRED_MODEL_MIGRATION_CUTOFF + 1;
     const chosen = {
-      ...getDefaultConfig(),
+      ...getDefaultConfig(), helperModelDefaultsVersion: undefined,
       webSearchSidecar: { model: "claude-sonnet-5" },
       visionSidecar: { model: "gpt-5.6-terra" },
       tokenGuardian: { codexWarmupModel: "gpt-5.5" },
@@ -261,7 +262,7 @@ describe("retired Codex model migration", () => {
 describe("one-time helper model defaults move (owner decision 2026-12-22)", () => {
   const after = RETIRED_MODEL_MIGRATION_CUTOFF + 1;
   const helperConfig = (model: string) => ({
-    ...getDefaultConfig(),
+    ...getDefaultConfig(), helperModelDefaultsVersion: undefined,
     webSearchSidecar: { model, reasoning: "low" },
     visionSidecar: { model },
     tokenGuardian: { codexWarmupEnabled: true, codexWarmupModel: model },
@@ -280,10 +281,25 @@ describe("one-time helper model defaults move (owner decision 2026-12-22)", () =
     expect(stored.visionSidecar?.model).toBe("gpt-5.6-luna");
   });
 
-  test("a fresh config with no stored helper model is not written", () => {
+  test("a fresh config starts past the move and is not written", () => {
     const fresh = getDefaultConfig();
+    expect(fresh.helperModelDefaultsVersion).toBe(HELPER_MODEL_DEFAULTS_VERSION);
     expect(runRetiredCodexModelMigration(fresh, after)).toBe(false);
-    expect(fresh.helperModelDefaultsVersion).toBeUndefined();
+  });
+
+  test("an upgraded config with no stored helper model still records the move, so a first choice of the old model stays", () => {
+    const upgraded = { ...getDefaultConfig(), helperModelDefaultsVersion: undefined };
+    expect(runRetiredCodexModelMigration(upgraded, after)).toBe(true);
+    expect(upgraded.webSearchSidecar?.model).toBeUndefined();
+    upgraded.webSearchSidecar = { model: "gpt-5.6-luna" };
+    expect(runRetiredCodexModelMigration(upgraded, after)).toBe(false);
+    expect(upgraded.webSearchSidecar?.model).toBe("gpt-5.6-luna");
+  });
+
+  test("loading a config saved before the move does not claim it already ran", () => {
+    const merged = mergeConfigDefaults({ port: 10100, providers: {}, defaultProvider: "openai" }) as Record<string, unknown>;
+    expect(merged.helperModelDefaultsVersion).toBeUndefined();
+    expect(merged.providerDefaultModelsVersion).toBeUndefined();
   });
 
   test("the move runs before the retired-model cutoff as well", () => {

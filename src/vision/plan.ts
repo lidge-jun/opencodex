@@ -23,6 +23,8 @@ import { DEFAULT_VISION_TIMEOUT_MS, MAX_VISION_TIMEOUT_MS, MIN_VISION_TIMEOUT_MS
 import { carriesImages } from "./image-rewrite";
 
 const DEFAULT_VISION_MODEL = "gpt-6-luna";
+/** The default before 261222. A scoped API key may allow it and not the new one. */
+const PREVIOUS_DEFAULT_VISION_MODEL = "gpt-5.6-luna";
 const DEFAULT_ANTHROPIC_VISION_MODEL = "claude-sonnet-5";
 const DEFAULT_REASONING: VisionReasoningEffort = "low";
 export const DEFAULT_MAX_DESCRIPTIONS_PER_TURN = 8;
@@ -89,6 +91,13 @@ function preferredVisionBackend(config: OcxConfig, parentProviderName?: string):
 /** Native model used by the OpenAI vision helper, including its bounded default. */
 export function resolveOpenAiVisionModel(config: Pick<OcxConfig, "visionSidecar">): string {
   return resolveEffectiveVisionModel(config, "openai");
+}
+
+/** The default describer, or the previous default when the caller's key scope allows only that one. */
+function scopedOpenAiVisionModel(config: OcxConfig, providerName: string, scope: AdmissionModelScope | undefined): string {
+  const model = resolveOpenAiVisionModel(config);
+  return model === DEFAULT_VISION_MODEL && !routeAllowedByScope(scope, { providerName, modelId: model })
+    && routeAllowedByScope(scope, { providerName, modelId: PREVIOUS_DEFAULT_VISION_MODEL }) ? PREVIOUS_DEFAULT_VISION_MODEL : model;
 }
 
 /** Effective describer model for the backend `planVisionSidecar` selected. */
@@ -203,7 +212,7 @@ export function shouldResolveOpenAiVisionSidecar(
   const cfg = config.visionSidecar ?? {};
   if (cfg.enabled === false) return false;
   if (resolveRoutedVisionTarget(config, admissionScope)) return false;
-  return routeAllowedByScope(admissionScope, { providerName: OPENAI_CODEX_PROVIDER_ID, modelId: resolveOpenAiVisionModel(config) })
+  return routeAllowedByScope(admissionScope, { providerName: OPENAI_CODEX_PROVIDER_ID, modelId: scopedOpenAiVisionModel(config, OPENAI_CODEX_PROVIDER_ID, admissionScope) })
     && preferredVisionBackend(config, providerName) === "openai";
 }
 
@@ -290,7 +299,8 @@ export function planVisionSidecar(
   // A namespaced routed model must never reach the forward/OAuth executors
   // (they POST the string verbatim); the effective-model resolver falls back
   // to each side's default in that case.
-  const model = resolveEffectiveVisionModel(config, backend);
+  const model = backend === "openai" && openAiSidecar
+    ? scopedOpenAiVisionModel(config, openAiSidecar.providerName, scope) : resolveEffectiveVisionModel(config, backend);
   const maxDescriptionsPerTurn = resolveMaxDescriptionsPerTurn(cfg.maxDescriptionsPerTurn);
 
   if (backend === "anthropic") {

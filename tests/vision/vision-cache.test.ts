@@ -156,6 +156,12 @@ test("vision admission distinguishes an unavailable route from a refused route",
   delete config.providers.helper;
   expect(resolveAuth()).toBe(true);
   expect(makePlan()?.settings.model).toBe("gpt-6-luna");
+  // A key scoped to the previous default keeps its descriptions, on the model it allows.
+  scope.models = ["openai/gpt-5.6-luna"];
+  expect(resolveAuth()).toBe(true);
+  expect(makePlan()?.settings.model).toBe("gpt-5.6-luna");
+  scope.models = ["openai/gpt-5.6-luna", "openai/gpt-6-luna"];
+  expect(makePlan()?.settings.model).toBe("gpt-6-luna");
   scope.models = ["openai/another-model"];
   expect(resolveAuth()).toBe(false);
   expect(makePlan()).toBeUndefined();

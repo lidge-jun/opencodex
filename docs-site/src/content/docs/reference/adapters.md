@@ -1189,7 +1189,8 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   `wait`) is listed for the model, which calls the other helpers inside `exec`. Any other oversized catalog fails
   with an error that names the tool count and the limit.
 - ACP has no way to force a tool call, so a forced `tool_choice` (a named tool, `"required"`, or allowed tools in
-  required mode) is refused with a `400 invalid_request_error` before the turn starts. Send `"auto"` or omit it.
+  required mode) is refused with `invalid_request_error` before the turn starts: HTTP 400, or an error event when
+  the response is streamed. Send `"auto"` or omit it.
 - Each ACP prompt accepts at most 100 inline image parts. Retained images over the per-image (4 MiB) or total (6 MiB)
   encoded limits are re-encoded smaller before the prompt is sent, oldest first; a valid image that still cannot fit is
   replaced by a short text note instead of failing the turn. An oversized image that cannot be decoded still fails the

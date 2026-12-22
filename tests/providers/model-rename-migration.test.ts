@@ -1,3 +1,4 @@
+import { PROVIDER_DEFAULT_MODELS_VERSION } from "../../src/config/default-model-versions";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -665,7 +666,8 @@ describe("model rename startup persistence", () => {
 
   test("a fresh install with nothing to rename neither writes nor warns about persistence", () => {
     isolate("ocx-model-rename-fresh-");
-    const clean = projectModelRenames(persistableStale()).config;
+    // As getDefaultConfig writes it: a new config starts past the one-time default moves.
+    const clean = { ...projectModelRenames(persistableStale()).config, providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION };
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       expect(runModelRenameStartupMigration(clean)).toBe(clean);

@@ -97,8 +97,8 @@ que les identifiants ou la capacité du sidecar sont disponibles. Les combos ann
 chaque membre accepte les images, nativement ou via un sidecar activé, et que le paramètre `imageInput` du combo n'est pas désactivé, afin que des clients comme
 l'application Codex autorisent les pièces jointes au lieu de les bloquer avant l'exécution du sidecar. Lorsque
 `visionSidecar.model` est absent ou vide, le chemin d'exécution OpenAI, le tableau de bord et l'API de gestion
-utilisent le modèle de repli `gpt-6-luna`. Au démarrage, une ancienne valeur `gpt-6-luna` explicitement enregistrée
-est toujours migrée vers `gpt-6-luna` ; cette migration s'applique à une valeur stockée, et non à l'absence du
+utilisent le modèle de repli `gpt-6-luna`. Au démarrage, une ancienne valeur `gpt-5.4-mini` explicitement enregistrée
+est toujours migrée vers `gpt-6-luna`, et une valeur `gpt-5.6-luna` enregistrée l'est une seule fois ; cette migration s'applique à une valeur stockée, et non à l'absence du
 champ du modèle.
 
 - Les images peuvent provenir de messages utilisateur, développeur et de résultats d’outils, y compris de `view_image` dans Codex.

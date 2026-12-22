@@ -12,6 +12,7 @@
  * send a withdrawn model is what the operator wanted. Any other value is left alone.
  */
 import type { OcxConfig } from "../types";
+import { HELPER_MODEL_DEFAULTS_VERSION } from "../config/default-model-versions";
 
 /** July 9 21:00 UTC = KST July 10 06:00. */
 export const RETIRED_MODEL_MIGRATION_CUTOFF = Date.UTC(2026, 6, 9, 21, 0);
@@ -25,15 +26,11 @@ const REPLACEMENT_MODEL = "gpt-6-luna";
  * `gpt-5.6-luna` in the three helper slots is the value this file used to write, so it moves too,
  * once. The marker keeps a later deliberate choice of GPT-5.6 Luna.
  */
-export const HELPER_MODEL_DEFAULTS_VERSION = 1;
+export { HELPER_MODEL_DEFAULTS_VERSION };
 const PREVIOUS_HELPER_MODEL = "gpt-5.6-luna";
 
 function runHelperModelDefaultsMigration(config: OcxConfig): boolean {
   if ((config.helperModelDefaultsVersion ?? 0) >= HELPER_MODEL_DEFAULTS_VERSION) return false;
-  const present = config.webSearchSidecar?.model !== undefined
-    || config.visionSidecar?.model !== undefined
-    || config.tokenGuardian?.codexWarmupModel !== undefined;
-  if (!present) return false;
   if (config.webSearchSidecar?.model === PREVIOUS_HELPER_MODEL) {
     config.webSearchSidecar = { ...config.webSearchSidecar, model: REPLACEMENT_MODEL };
   }

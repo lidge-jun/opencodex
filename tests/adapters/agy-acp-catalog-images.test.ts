@@ -10,6 +10,7 @@ import { join } from "node:path";
 import { clearKeptSessionsForTests, createAgyAcpAdapter } from "../../src/adapters/agy-acp/adapter";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { createTurnWorkspace } from "../../src/adapters/agy-acp/process";
+import { fixedProxyErrorMessage } from "../../src/lib/client-error-body";
 import { AGY_FORCED_TOOL_CHOICE_MESSAGE, AgyToolCatalogError, stageClientTools } from "../../src/adapters/agy-acp/client-tools";
 import {
   acpPromptBlocks, MAX_ACP_IMAGE_ENCODED_BYTES, MAX_ACP_IMAGES, MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES, UnsupportedAcpMedia,
@@ -576,4 +577,9 @@ describe("image fitting across retained ACP sessions", () => {
       removeTreeWithRetry(root);
     }
   });
+});
+
+test("the forced tool_choice refusal keeps its text for Chat and Messages clients (#10009)", () => {
+  expect(fixedProxyErrorMessage(AGY_FORCED_TOOL_CHOICE_MESSAGE)).toBe(AGY_FORCED_TOOL_CHOICE_MESSAGE);
+  expect(fixedProxyErrorMessage(AGY_FORCED_TOOL_CHOICE_MESSAGE + " extra")).toBeUndefined();
 });

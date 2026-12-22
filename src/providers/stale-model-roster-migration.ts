@@ -53,6 +53,7 @@ import {
   BIGMODEL_RESPONSES_MODELS,
 } from "./registry/model-seeds";
 import type { OcxConfig } from "../types";
+import { PROVIDER_DEFAULT_MODELS_VERSION } from "../config/default-model-versions";
 import { modelRecordValue } from "../reasoning-effort";
 
 export interface StaleModelRoster {
@@ -315,8 +316,8 @@ function fillExisting<T>(container: Record<string, T> | undefined, values: Reado
   return filled;
 }
 
-/** Bump when PROVIDER_DEFAULT_MODEL_MOVES gains a released preset's next default move. */
-export const PROVIDER_DEFAULT_MODELS_VERSION = 1;
+/** Bump PROVIDER_DEFAULT_MODELS_VERSION when this list gains a released preset's next default move. */
+export { PROVIDER_DEFAULT_MODELS_VERSION };
 /**
  * [provider, default a released registry shipped, verified new default, canonical destination].
  * Evidence for each new default is in tests/helpers/current-gen-defaults.ts.
@@ -369,15 +370,23 @@ export function projectStaleModelRosters(
     );
   }
 
+  return { config, changed, warnings };
+}
+
+/**
+ * Pure projection, separate from the roster refresh and run after it, because a default only moves
+ * to a model the saved list already carries.
+ */
+export function projectProviderDefaultMoves(config: OcxConfig): StaleModelRosterProjection {
+  const warnings: string[] = [];
+  let changed = false;
   // Owner decision 2026-12-22: a saved row still on the default a released registry shipped
   // moves to the verified current-generation default, once. The marker makes it one-time: a
   // later deliberate choice of the old model is the user's, and stays.
   if ((config.providerDefaultModelsVersion ?? 0) < PROVIDER_DEFAULT_MODELS_VERSION) {
-    let examined = false;
     for (const [provider, from, to, destination] of PROVIDER_DEFAULT_MODEL_MOVES) {
       const saved = config.providers?.[provider];
       if (!saved) continue;
-      examined = true;
       const registry = PROVIDER_REGISTRY.find(row => row.id === provider);
       if (registry?.defaultModel === to && saved.adapter === registry.adapter
         && servesRoster(saved.baseUrl, [destination]) && saved.defaultModel === from && saved.models?.includes(to)) {
@@ -385,11 +394,8 @@ export function projectStaleModelRosters(
         warnings.push(`updated the saved "${provider}" default from ${from} to ${to}.`);
       }
     }
-    if (examined) {
-      config.providerDefaultModelsVersion = PROVIDER_DEFAULT_MODELS_VERSION;
-      changed = true;
-    }
+    config.providerDefaultModelsVersion = PROVIDER_DEFAULT_MODELS_VERSION;
+    changed = true;
   }
-
   return { config, changed, warnings };
 }
