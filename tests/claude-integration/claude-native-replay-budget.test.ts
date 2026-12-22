@@ -32,15 +32,15 @@ async function send(count: number) {
 }
 
 test("native replay is charged once and an oversized replay has actionable guidance", async () => {
-  const fits = await send(1500);
+  const fits = await send(2132);
   expect(fits.response.status).toBe(200);
   expect(fits.dispatched).toBe(1);
-  const exceeds = await send(2300);
+  const exceeds = await send(9000);
   expect(exceeds.response.status).toBe(413);
   expect(exceeds.dispatched).toBe(0);
   expect(exceeds.payload.error).toMatchObject({ type: "request_too_large", code: "translation_buffer_limit" });
   expect(exceeds.payload.error?.message).toContain("native reasoning");
-  expect(exceeds.payload.error?.message).toContain("/compact");
+  expect(exceeds.payload.error?.message).toContain("switch to another model with /model, then run /compact");
 }, 60000);
 
 test("an oversized request without native replay keeps the generic message", async () => {
@@ -48,7 +48,7 @@ test("an oversized request without native replay keeps the generic message", asy
   const response = await handleClaudeMessages(new Request("http://offline.invalid/v1/messages", {
     method: "POST", headers: { "content-type": "application/json" },
     body: JSON.stringify({ model, max_tokens: 16, stream: false,
-      messages: [{ role: "user", content: "x".repeat(9 * 1024 * 1024) }] }),
+      messages: [{ role: "user", content: "x".repeat(33 * 1024 * 1024) }] }),
   }), config, {});
   const payload = await response.json() as { error?: { type?: string; code?: string; message?: string } };
   expect(response.status).toBe(413);

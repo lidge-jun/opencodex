@@ -7,11 +7,11 @@ test("a catalog incompatibility can recover only with a compatible ladder", () =
   let calls = 0;
   assertClientCatalogCompatible(body, {
     supportedEfforts: () => new Set(["high"]),
-    recoverRuntime: accepts => { calls++; return accepts(new Set(["persistent"])); },
+    recoverRuntime: accepts => { calls++; return accepts(new Set(["persistent"]), null); },
   });
   expect(calls).toBe(1);
   expect(() => assertClientCatalogCompatible(body, {
-    supportedEfforts: () => new Set(["high"]), recoverRuntime: accepts => accepts(new Set(["high"])),
+    supportedEfforts: () => new Set(["high"]), recoverRuntime: accepts => accepts(new Set(["high"]), null),
   })).toThrow(ClientCatalogIncompatibleError);
 });
 
@@ -30,22 +30,22 @@ import { loadPersistedCodexRuntime, persistCodexRuntime, resolveCodexRuntime } f
 
 const cleanup: string[] = [];
 afterEach(() => { for (const path of cleanup.splice(0)) rmSync(path, { recursive: true, force: true }); });
-function fixture(origin: "pinned" | "discovered" = "pinned") {
+function fixture(origin: "pinned" | "discovered" = "pinned", oldVersion = "0.177.3", newVersion = "0.178.0", candidateHasMax = false) {
   const root = mkdtempSync(join(tmpdir(), "ocx-recovery-test-")); cleanup.push(root);
   const configDir = join(root, "config"), home = join(root, "home");
   const old = join(root, "old", "codex");
-  const newer = join(home, ".codex/packages/app-server-daemon/releases/0.178.0-x86_64-unknown-linux-musl/bin/codex");
+  const newer = join(home, `.codex/packages/app-server-daemon/releases/${newVersion}-x86_64-unknown-linux-musl/bin/codex`);
   for (const path of [old, newer]) { mkdirSync(dirname(path), { recursive: true }); writeFileSync(path, "binary"); chmodSync(path, 0o755); }
-  persistCodexRuntime({ command: old, version: "0.177.3", source: "configured" }, { configDir }, origin);
+  persistCodexRuntime({ command: old, version: oldVersion, source: "configured" }, { configDir }, origin);
   const deps = { configDir, env: { HOME: home, PATH: "" }, platform: "linux" as const, arch: "x64",
     existsSync: (command: string) => command.startsWith(root) && existsSync(command),
     trustedInstall: (command: string) => command.startsWith(root),
     execFileSync: (file: string) => {
-      if (file === old) return "codex-cli 0.177.3";
-      if (file === newer) return "codex-cli 0.178.0";
+      if (file === old) return `codex-cli ${oldVersion}`;
+      if (file === newer) return `codex-cli ${newVersion}`;
       throw new Error("Missing optional dependency");
     },
-    supportedEfforts: (runtime: { command: string }) => new Set(runtime.command === newer ? ["persistent"] : ["high"]),
+    supportedEfforts: (runtime: { command: string }) => new Set(runtime.command === newer ? (candidateHasMax ? ["persistent", "max"] : ["persistent"]) : ["high"]),
   };
   return { root, configDir, home, old, newer, deps };
 }
@@ -55,6 +55,21 @@ test("a pinned incompatible runtime is replaced only by a compatible newer candi
   expect(recoverCodexRuntimeForCatalog(s => s.has("persistent"), f.deps).kind).toBe("repinned");
   const saved = loadPersistedCodexRuntime(f.deps);
   expect(saved?.command).toBe(f.newer); expect(saved?.selectedVersion).toBe("0.178.0"); expect(saved?.origin).toBe("discovered");
+});
+
+test("recovery evaluates custom levels using each candidate's own version", async () => {
+  const { catalogEffortCompatibility } = await import("../../src/codex/catalog/effort");
+  const f = fixture("pinned", "0.137.0", "0.138.0");
+  const models = [{ slug: "example", supported_reasoning_levels: [{ effort: "future" }] }];
+  const seen: Array<string | null> = [];
+  const result = recoverCodexRuntimeForCatalog((supported, version) => {
+    seen.push(version);
+    return catalogEffortCompatibility(models, supported, version).compatible;
+  }, { ...f.deps, incumbentVersion: "0.137.0" });
+  expect(result.kind).toBe("repinned");
+  expect(seen).toContain("0.137.0");
+  expect(seen).toContain("0.138.0");
+  expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.newer);
 });
 
 test("a valid environment override leaves the pin untouched", () => {
@@ -70,7 +85,7 @@ test("a valid environment override leaves the pin untouched", () => {
 });
 
 test("connected sync refuses an incompatible override without replacing the saved pin", async () => {
-  const f = fixture();
+  const f = fixture("pinned", "0.135.0", "0.136.0");
   const path = join(f.configDir, "codex-runtime.json");
   const before = readFileSync(path, "utf8");
   const bundled = await import("../../src/codex/catalog/bundled");
@@ -93,7 +108,7 @@ test("connected sync refuses an incompatible override without replacing the save
     const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [{ effort: "max" }] }] });
     expect(() => assertClientCatalogCompatible(catalog)).toThrow(ClientCatalogIncompatibleError);
     expect(probes).toEqual([f.newer]);
-    expect(handover.mock.calls[0]?.[1]?.incumbentVersion).toBe("0.178.0");
+    expect(handover.mock.calls[0]?.[1]?.incumbentVersion).toBe("0.136.0");
     expect(readFileSync(path, "utf8")).toBe(before);
     expect(inspectClientCatalogReadiness("present", catalog).kind).toBe("incompatible");
     expect(readFileSync(path, "utf8")).toBe(before);
@@ -105,7 +120,7 @@ test("connected sync refuses an incompatible override without replacing the save
 
 test("connected sync makes a compatible override available to consumers without the override", async () => {
   const f = fixture();
-  const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
+  const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [], default_reasoning_level: "max" }] });
   const bundled = await import("../../src/codex/catalog/bundled");
   const observe = bundled.loadBundledCatalogObservation;
   const env: NodeJS.ProcessEnv = { ...f.deps.env, CODEX_CLI_PATH: f.newer };
@@ -144,7 +159,7 @@ test("connected sync makes a compatible override available to consumers without 
 
 test("connected sync confirms the effective selection without the override before sharing the catalog", async () => {
   const { catalogObserver } = await import("../../src/cli/connect");
-  const f = fixture();
+  const f = fixture("pinned", "0.135.0", "0.136.0");
   const state = join(f.configDir, "codex-runtime.json");
   const bundled = await import("../../src/codex/catalog/bundled");
   const observe = bundled.loadBundledCatalogObservation;
@@ -155,18 +170,18 @@ test("connected sync confirms the effective selection without the override befor
   const observation = spyOn(bundled, "loadBundledCatalogObservation").mockImplementation(opts => observe({
     ...f.deps, ...opts, env,
     execFileSync(file, args) {
-      if (args[0] !== "debug") return file === contender ? "codex-cli 0.180.0" : f.deps.execFileSync(file);
+      if (args[0] !== "debug") return file === contender ? "codex-cli 0.137.0" : f.deps.execFileSync(file);
       return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
         default_reasoning_level: file === contender ? "high" : "max" }] });
     },
   }));
   try {
-    const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
+    const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [], default_reasoning_level: "max" }] });
     const before = readFileSync(state, "utf8");
     expect(() => assertClientCatalogCompatible(catalog)).toThrow("shared catalog");
     expect(readFileSync(state, "utf8")).toBe(before);
     // Both Hub and Link supply this observer to the same write gate.
-    const observer = catalogObserver({ selectedCodexRuntime: { command: f.newer, version: "0.178.0", source: "environment" } });
+    const observer = catalogObserver({ selectedCodexRuntime: { command: f.newer, version: "0.136.0", source: "environment" } });
     expect(() => assertClientCatalogCompatible(catalog, observer)).toThrow("shared catalog");
     expect(readFileSync(state, "utf8")).toBe(before);
     rmSync(state);
@@ -193,7 +208,7 @@ test("connected sync shares a compatible absolute PATH discovery with other laun
     },
   }));
   try {
-    const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
+    const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [], default_reasoning_level: "max" }] });
     // A normal Hub/Link enrollment must not turn the first PATH hit into an
     // unpinned discovery that a later full resolve would immediately replace.
     expect(assertClientCatalogCompatible(catalog, catalogObserver(undefined))).toBeUndefined();
@@ -473,15 +488,15 @@ test("failed confirmation of a compatible discovery neither creates a selection 
 
 test("removal at commit blocks catalog authorization and restores the pin or absence", () => {
   for (const pinned of [true, false]) {
-    const f = fixture();
+    const f = fixture("pinned", "0.135.0", "0.136.0", true);
     const state = join(f.configDir, "codex-runtime.json");
     if (!pinned) rmSync(state);
     const selection = () => existsSync(state) ? readFileSync(state, "utf8") : null;
     const before = selection();
-    expect(() => assertClientCatalogCompatible(body, {
+    expect(() => assertClientCatalogCompatible(body.replace("persistent", "max"), {
       supportedEfforts: () => new Set(["high"]),
       recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, {
-        ...f.deps, incumbentVersion: "0.177.3",
+        ...f.deps, incumbentVersion: "0.135.0",
         now() { rmSync(f.newer); return Date.now(); },
       })),
     })).toThrow(ClientCatalogIncompatibleError);
@@ -565,10 +580,10 @@ test("the connect observer carries the PATH version from the rejected catalog in
   const resolve = runtime.resolveCodexRuntime, recover = recovery.recoverCodexRuntimeForCatalog;
   const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [{ effort: "max" }] }] });
   for (const [version, override, preselected, upgrade] of [
-    ["0.170.0", false, false, true], ["0.170.0", false, true, true],
-    ["0.179.0", false, false, false], ["0.170.0", true, false, false],
+    ["0.130.0", false, false, true], ["0.130.0", false, true, true],
+    ["0.137.0", false, false, false], ["0.130.0", true, false, false],
   ] as const) {
-    const f = fixture();
+    const f = fixture("pinned", "0.129.0", "0.136.0");
     const path = join(f.configDir, "codex-runtime.json");
     rmSync(path);
     let probes = 0;
@@ -589,14 +604,14 @@ test("the connect observer carries the PATH version from the rejected catalog in
       execFileSync(file, args) {
         if (args[0] !== "debug") return isolated.execFileSync(file);
         return JSON.stringify({ models: [{ slug: "fixture", base_instructions: "fixture",
-          default_reasoning_level: file === f.newer ? "max" : "high" }] });
+          supported_reasoning_levels: (file === f.newer ? ["max", "persistent"] : ["high"]).map(effort => ({ effort })) }] });
       },
     }));
     try {
       const state = { repinned: false };
       // A status selection can predate the sync. It must not authorize a write or a downgrade.
       const observer = catalogObserver(preselected
-        ? { selectedCodexRuntime: { command: f.newer, version: "0.178.0", source: "installed" } }
+        ? { selectedCodexRuntime: { command: f.newer, version: "0.136.0", source: "installed" } }
         : undefined, state);
       const check = () => assertClientCatalogCompatible(catalog, observer);
       const undo = upgrade ? check() : undefined;
@@ -606,7 +621,7 @@ test("the connect observer carries the PATH version from the rejected catalog in
       expect(state.repinned).toBe(upgrade);
       if (upgrade) {
         expect(loadPersistedCodexRuntime(f.deps)?.command).toBe(f.newer);
-        // The real ladder also grants Persistent from CLI 0.177.0 onwards.
+        // The candidate ladder explicitly advertises both values.
         expect(observer.supportedEfforts?.()).toEqual(new Set(["max", "persistent"]));
         expect(undo?.()).toBe(true);
         expect(existsSync(path)).toBe(false);
@@ -710,7 +725,7 @@ test.skipIf(process.platform === "win32")("recovery reads the replacement's actu
 });
 
 test("an unverified installed CLI blocks confirmation of a discovery without being probed", () => {
-  const f = fixture();
+  const f = fixture("pinned", "0.135.0", "0.136.0", true);
   const state = join(f.configDir, "codex-runtime.json");
   const before = readFileSync(state, "utf8");
   const newest = join(f.home, ".local/bin/codex");
@@ -720,7 +735,7 @@ test("an unverified installed CLI blocks confirmation of a discovery without bei
     trustedInstall(file: string) { checked.add(file); return file === f.newer; },
     execFileSync(file: string) {
       probed.add(file);
-      return file === newest ? "codex-cli 0.179.0" : f.deps.execFileSync(file);
+      return file === newest ? "codex-cli 0.137.0" : f.deps.execFileSync(file);
     },
     supportedEfforts(runtime: { command: string }) {
       probed.add(runtime.command);
@@ -733,27 +748,27 @@ test("an unverified installed CLI blocks confirmation of a discovery without bei
   expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
   expect(runtimeRecoveryResolved(result)).toBe(false);
   expect(readFileSync(state, "utf8")).toBe(before);
-  expect(() => assertClientCatalogCompatible(body, { supportedEfforts: () => new Set(["high"]),
+  expect(() => assertClientCatalogCompatible(body.replace("persistent", "max"), { supportedEfforts: () => new Set(["high"]),
     recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, deps)) })).toThrow(ClientCatalogIncompatibleError);
   expect(checked.has(newest)).toBe(true);
   expect(probed).toEqual(new Set([f.old, f.newer]));
 });
 
 test("recovery does not report success when a newer incompatible install would supersede its choice", () => {
-  const f = fixture();
+  const f = fixture("pinned", "0.135.0", "0.136.0");
   const state = join(f.configDir, "codex-runtime.json");
   const before = readFileSync(state, "utf8");
   // ~/.local/bin is on the fixed installed list, so the priority-only resolver probes it for an unpinned record.
   const newest = join(f.home, ".local/bin/codex");
   mkdirSync(dirname(newest), { recursive: true }); writeFileSync(newest, "binary"); chmodSync(newest, 0o755);
   const deps = { ...f.deps,
-    execFileSync: (file: string) => file === newest ? "codex-cli 0.179.0" : f.deps.execFileSync(file),
-    supportedEfforts: (runtime: { command: string }) => new Set(runtime.command === f.newer ? ["persistent"] : ["high"]) };
+    execFileSync: (file: string) => file === newest ? "codex-cli 0.137.0" : f.deps.execFileSync(file),
+    supportedEfforts: (runtime: { command: string }) => new Set(runtime.command === f.newer ? ["persistent", "max"] : ["high"]) };
   const result = recoverCodexRuntimeForCatalog(s => s.has("persistent"), deps);
   expect(result).toEqual({ kind: "none", reason: "unstable_selection" });
   expect(runtimeRecoveryResolved(result)).toBe(false);
   expect(readFileSync(state, "utf8")).toBe(before);
-  expect(() => assertClientCatalogCompatible(body, { supportedEfforts: () => new Set(["high"]),
+  expect(() => assertClientCatalogCompatible(body.replace("persistent", "max"), { supportedEfforts: () => new Set(["high"]),
     recoverRuntime: accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, deps)) })).toThrow(ClientCatalogIncompatibleError);
 });
 

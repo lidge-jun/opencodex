@@ -66,6 +66,9 @@ that evidence. A declared short window or a new WHAM observation with unknown to
 proof. Old snapshots without proof or a matching identity do not reduce expected coverage.
 Ordinary pool reads and background priming use the older of the usage and current topology
 observations for the existing five-minute probe interval. Headers cannot postpone WHAM renewal.
+When an empty WHAM answer retracts absence evidence, a topology read stays owed. Its time is saved as
+`poolTopologyUnknownAt` beside the pool snapshots. Only a WHAM read that reports a window settles it. A saved
+time that is invalid or in the future means the read is due now.
 An applicable window without a readable percentage still counts toward expected coverage. The proof
 affects the report cache key, and the provider report keeps its existing JSON shape.
 

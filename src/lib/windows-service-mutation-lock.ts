@@ -4,6 +4,7 @@ import { dirname, join } from "node:path";
 
 import { resolveEffectiveUserIdentity, resolveEffectiveUserRuntimeRoot } from "../codex/user-identity";
 import { hardenSecretDir, hardenSecretPath } from "./windows-secret-acl";
+import { openWithSecretRepair } from "./windows-secret-repair";
 
 type LockDatabase = Pick<Database, "exec" | "close">;
 
@@ -91,7 +92,8 @@ export async function withWindowsServiceMutationLock<T>(
     (deps.hardenDirectory ?? (path => { hardenSecretDir(path, { required: true }); }))(lockDir);
 
     try {
-      database = (deps.openDatabase ?? (path => new Database(path, { create: true })))(lockPath);
+      const openDatabase = deps.openDatabase ?? (path => new Database(path, { create: true }));
+      database = await openWithSecretRepair(lockPath, () => openDatabase(lockPath));
       assertRegularPath(lockPath, "file");
       try { chmodSync(lockPath, 0o600); } catch { /* Windows ACL below is authoritative. */ }
       (deps.hardenFile ?? (path => { hardenSecretPath(path, { required: true }); }))(lockPath);

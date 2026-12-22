@@ -1,4 +1,4 @@
-import { markNativeReplay } from "./native-replay-budget";
+import { markNativeReplay, nativeReplayBytes } from "./native-replay-budget";
 import { messagesRolePresentation } from "../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, markProxyError } from "../lib/client-error-body";
 /**
@@ -365,7 +365,11 @@ function assistantMessageToItems(content: unknown, input: Rec[], budget: Transla
               const previous = nativeReasoningReplay.get(nat.enc);
               nativeReasoningReplay.set(nat.enc, previous === undefined || previous === nat.tag ? nat.tag : "");
             }
-            if (nat) { budget.chargeRetained(2 * nat.enc.length, { kind: "reasoning" }); replayCharge.bytes += 2 * nat.enc.length; }
+            if (nat) {
+              const bytes = nativeReplayBytes(nat.enc);
+              budget.chargeRetained(bytes, { kind: "reasoning" });
+              replayCharge.bytes += bytes;
+            }
             if (thinking.length === 0 && !nat) break;
             input.push({
               type: "reasoning",
