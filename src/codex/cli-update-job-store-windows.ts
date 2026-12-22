@@ -1026,6 +1026,7 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
     // Hold each existing ancestor module lookup directory; absent names are checked
     // again under the already pinned, ACL-confined parents on every acquisition.
     for (const entry of npmChain.slice(0, -1)) {
+      looking = join(canonical(entry.handle), "node_modules");
       try { add(relOpen(ctx, entry.handle, "node_modules", true, ACCESS_READ, SHARE_DIR), true, "write-private"); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }

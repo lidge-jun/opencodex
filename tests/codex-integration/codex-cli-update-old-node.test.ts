@@ -1,6 +1,6 @@
 import { expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, dirname, join } from "node:path";
 import { handleCodexCliUpdateCommand } from "../../src/cli/codex-cli-update";
@@ -102,6 +102,7 @@ native("a Node that others may change or that a link leads to is not started, an
   for (const [what, change] of [
     ["permissions", (folder: string) => Bun.spawnSync(["icacls", folder, "/grant", "*S-1-1-0:(OI)(CI)M"])],
     ["a second name", (folder: string) => linkSync(join(folder, "node_modules", "npm", "package.json"), join(folder, "second-name.json"))],
+    ["a link further up", (folder: string) => symlinkSync(folder, join(dirname(folder), "node_modules"), "junction")],
   ] as const) {
     const f = await fixture(), folder = f.deps.inspectionDeps.env.PATH;
     let started = 0;
@@ -112,10 +113,11 @@ native("a Node that others may change or that a link leads to is not started, an
     const refused = await plan();
     expect(refused, what).toMatchObject({ applicable: false, refusal: "node_not_trusted", command: manual, node: { version: null } });
     expect(refused.node!.path.toLowerCase().endsWith("node.exe")).toBe(true);
-    expect(refused.node!.refusedPath, what).toContain(what === "permissions" ? basename(folder) : "package.json");
+    expect(refused.node!.refusedPath, what).toEndWith({ permissions: basename(folder), "a second name": "package.json",
+      "a link further up": [basename(dirname(folder)), "node_modules"].join("\\") }[what]);
     expect(started).toBe(1);
   }
-}, 2 * WINDOWS_APPLY_BUDGET_MS);
+}, 3 * WINDOWS_APPLY_BUDGET_MS);
 
 native("an old Node at the download is named, and nothing is left behind", async () => {
   const f = await fixture();
