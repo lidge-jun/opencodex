@@ -5,7 +5,9 @@
  * descriptor, so how the ledger is stored stays a decision of this module. Appending
  * (`log.ts`) and replacing the file (`ledger-retention.ts`) are not reads and stay with their owners.
  */
-import { closeSync, existsSync, fstatSync, openSync, readSync, type BigIntStats } from "node:fs";
+import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
+import { fillLedgerGap, readLedgerLayout, UsageLedgerIncompleteError, usageSegmentsDir, type LedgerLayout, type LedgerPiece } from "./ledger-layout";
+import { openLedgerPart, type LedgerPart } from "./ledger-part";
 import { usageLogPath } from "./log-normalize";
 
 const READ_ALL_CHUNK_BYTES = 1024 * 1024;
@@ -24,13 +26,23 @@ export type UsageLogRevision = {
   ctimeMs: number;
 };
 
-/** An open ledger. It keeps reading the file it opened, even after the path names another one. */
+/** What identifies one state of the ledger, at full precision. */
+export interface UsageLedgerStat {
+  dev: string;
+  ino: string;
+  size: number;
+  birthtimeNs: bigint;
+  mtimeNs: bigint;
+  ctimeNs: bigint;
+}
+
+/** An open ledger. It keeps reading the files it opened, even after the path names another one. */
 export interface UsageLedgerFile {
   readonly path: string;
   /** Identity, size and times of the opened file as they are now. */
   revision(): UsageLogRevision;
   /** The same facts at full precision. */
-  stat(): BigIntStats;
+  stat(): UsageLedgerStat;
   /**
    * Reads ledger bytes from `position` into `target`. May return fewer bytes than asked for;
    * 0 means the ledger ends at `position`.
@@ -39,45 +51,170 @@ export interface UsageLedgerFile {
   close(): void;
 }
 
-/** Open the ledger. A missing file throws ENOENT, like the open it replaces. */
-export function openUsageLedger(path: string = usageLogPath()): UsageLedgerFile {
+function openPlainFile(path: string) {
   const fd = openSync(path, "r");
   let open = true;
   return {
-    path,
-    revision() {
-      const stat = fstatSync(fd);
+    stat: () => {
+      const stat = fstatSync(fd, { bigint: true });
       if (!stat.isFile()) throw new Error("usage log is not a regular file");
-      const exact = fstatSync(fd, { bigint: true });
-      return {
-        path,
-        dev: exact.dev.toString(),
-        ino: exact.ino.toString(),
-        birthtimeMs: Number(stat.birthtimeMs),
-        size: Number(stat.size),
-        mtimeMs: Number(stat.mtimeMs),
-        ctimeMs: Number(stat.ctimeMs),
-      };
+      return stat;
     },
-    stat: () => fstatSync(fd, { bigint: true }),
-    read: (target, targetOffset, length, position) => readSync(fd, target, targetOffset, length, position),
-    close() {
+    birthtimeMs: () => Number(fstatSync(fd).birthtimeMs),
+    times: () => { const { mtimeMs, ctimeMs } = fstatSync(fd); return { mtimeMs: Number(mtimeMs), ctimeMs: Number(ctimeMs) }; },
+    read: (target: Buffer, targetOffset: number, length: number, position: number) => readSync(fd, target, targetOffset, length, position),
+    close: () => {
       if (!open) return;
       open = false;
       closeSync(fd);
     },
   };
 }
+type PlainFile = ReturnType<typeof openPlainFile>;
+
+function openSingleFile(path: string): UsageLedgerFile {
+  const file = openPlainFile(path);
+  const stat = (): UsageLedgerStat => {
+    const { dev, ino, size, birthtimeNs, mtimeNs, ctimeNs } = file.stat();
+    return { dev: dev.toString(), ino: ino.toString(), size: Number(size), birthtimeNs, mtimeNs, ctimeNs };
+  };
+  return {
+    path,
+    revision() {
+      const { dev, ino, size } = stat();
+      return { path, dev, ino, birthtimeMs: file.birthtimeMs(), size, ...file.times() };
+    },
+    stat,
+    read: file.read,
+    close: file.close,
+  };
+}
+
+interface OpenPiece extends LedgerPiece {
+  /** One past the last stored byte. */
+  end(): number;
+  read(target: Buffer, targetOffset: number, length: number, position: number): number;
+  close(): void;
+}
+
+function openPiece(piece: LedgerPiece): OpenPiece {
+  if (piece.kind === "pending") {
+    const file = openPlainFile(piece.path);
+    return {
+      ...piece,
+      end: () => piece.start + Number(file.stat().size),
+      read: (target, targetOffset, length, position) => file.read(target, targetOffset, length, position - piece.start),
+      close: file.close,
+    };
+  }
+  let part: LedgerPart | undefined;
+  // Opened on first use: most reads want the newest rows only.
+  const opened = (): LedgerPart => {
+    if (part) return part;
+    const candidate = openLedgerPart(piece.path);
+    if (candidate.start !== piece.start || candidate.nextStart !== piece.nextStart) {
+      candidate.close();
+      throw new UsageLedgerIncompleteError(`${piece.path} holds another range than its name says`);
+    }
+    part = candidate;
+    return part;
+  };
+  return {
+    ...piece,
+    end: () => opened().end,
+    read: (target, targetOffset, length, position) => opened().read(target, targetOffset, length, position),
+    close: () => part?.close(),
+  };
+}
+
+function openSplitLedger(path: string, layout: LedgerLayout): UsageLedgerFile {
+  const pieces: OpenPiece[] = [];
+  let current: PlainFile | undefined;
+  const close = (): void => {
+    for (const piece of pieces) piece.close();
+    current?.close();
+  };
+  try {
+    for (const piece of layout.pieces) pieces.push(openPiece(piece));
+    try {
+      current = openPlainFile(path);
+    } catch (error) {
+      // Right after a rename there is no usage.jsonl until the next request.
+      if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
+  } catch (error) {
+    close();
+    throw error;
+  }
+  const { identity, currentStart, base } = layout;
+  const newest = layout.pieces.at(-1)?.path ?? usageSegmentsDir(path);
+  const size = (): number => currentStart - base + (current ? Number(current.stat().size) : 0);
+  return {
+    path,
+    revision() {
+      const times = current ? current.times() : statSync(newest);
+      return { path, ...identity, size: size(), mtimeMs: Number(times.mtimeMs), ctimeMs: Number(times.ctimeMs) };
+    },
+    stat() {
+      const { mtimeNs, ctimeNs } = current ? current.stat() : statSync(newest, { bigint: true });
+      return { dev: identity.dev, ino: identity.ino, size: size(), birthtimeNs: BigInt(Math.round(identity.birthtimeMs * 1e6)), mtimeNs, ctimeNs };
+    },
+    read(target, targetOffset, length, from) {
+      if (length <= 0) return 0;
+      const position = from + base;
+      if (position >= currentStart) return current ? current.read(target, targetOffset, length, position - currentStart) : 0;
+      const piece = pieces.findLast(candidate => candidate.start <= position);
+      if (!piece) throw new RangeError("invalid ledger offset");
+      const end = piece.end();
+      if (position >= end) return fillLedgerGap(target, targetOffset, length, position, end, piece.nextStart);
+      const count = piece.read(target, targetOffset, Math.min(length, end - position), position);
+      if (count === 0) throw new UsageLedgerIncompleteError(`${piece.path} ended early`);
+      return count;
+    },
+    close,
+  };
+}
+
+/** The compactor renames and deletes files; a listing that moved meanwhile is read again. */
+const MAX_LAYOUT_ATTEMPTS = 5;
+
+/** Open the ledger. Without any file it throws ENOENT, like the open it replaces. */
+export function openUsageLedger(path: string = usageLogPath()): UsageLedgerFile {
+  for (let attempt = 1; ; attempt += 1) {
+    const last = attempt === MAX_LAYOUT_ATTEMPTS;
+    let ledger: UsageLedgerFile | undefined;
+    try {
+      const layout = readLedgerLayout(path);
+      ledger = layout ? openSplitLedger(path, layout) : openSingleFile(path);
+      if ((readLedgerLayout(path)?.names ?? "") === (layout?.names ?? "")) return ledger;
+      ledger.close();
+      if (last) throw new Error("the usage ledger kept moving while it was opened");
+    } catch (error) {
+      ledger?.close();
+      const moved = (error as NodeJS.ErrnoException).code === "ENOENT" && readLedgerLayout(path) !== null;
+      if (last || !moved) throw error;
+    }
+  }
+}
 
 export function currentUsageLogRevision(): UsageLogRevision | null {
-  const path = usageLogPath();
-  if (!existsSync(path)) return null;
-  const ledger = openUsageLedger(path);
+  let ledger: UsageLedgerFile;
+  try {
+    ledger = openUsageLedger();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return null;
+    throw error;
+  }
   try {
     return ledger.revision();
   } finally {
     ledger.close();
   }
+}
+
+/** Whether any row was ever written here, in whatever file it is now. */
+export function usageLedgerExists(path: string = usageLogPath()): boolean {
+  return statSync(path, { throwIfNoEntry: false }) !== undefined || readLedgerLayout(path) !== null;
 }
 
 /** Exactly `length` bytes at `position`, or null when the ledger ends before that. */
