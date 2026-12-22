@@ -266,10 +266,12 @@ export async function runHeadlessDesktopUpdate(options: { check: boolean; expect
     return finish({ outcome: "elevation-required", exitCode: HEADLESS_EXIT.elevationRequired, targetVersion: candidate.version, reason: "elevation",
       message: `OpenCodex Desktop ${candidate.version} is available, but ${capability.reason ?? "this account cannot install it"}. Nothing was downloaded.` });
   }
-  const denied = applier.installDenied?.() ?? null;
-  if (denied !== null) {
-    return finish({ outcome: "elevation-required", exitCode: HEADLESS_EXIT.elevationRequired, targetVersion: candidate.version, reason: "elevation",
-      message: `${denied} Nothing was downloaded.` });
+  const blocked = applier.installBlocked?.() ?? null;
+  if (blocked) {
+    const message = `${blocked.message} Nothing was downloaded.`;
+    return blocked.denied
+      ? finish({ outcome: "elevation-required", exitCode: HEADLESS_EXIT.elevationRequired, targetVersion: candidate.version, reason: "elevation", message })
+      : finish({ outcome: "failed", exitCode: HEADLESS_EXIT.unchanged, targetVersion: candidate.version, reason: "install-dir-probe-failed", message });
   }
   return await install(candidate);
   }

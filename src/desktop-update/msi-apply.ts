@@ -65,10 +65,10 @@ export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps)
       try { elevated = deps.elevated ? deps.elevated() : null; } catch { elevated = null; }
       return { supported: true, elevation: elevated === null ? null : elevated ? "elevated" : "not-elevated", reason: null };
     },
-    // Only a denied write is an elevation question; apply() probes again and reports any other failure.
-    installDenied() {
+    // Only a denied write is an elevation question; apply() probes again after the download.
+    installBlocked() {
       const access = deps.writableDir?.(install.dir);
-      return access && !access.ok && isDeniedWrite(access.code) ? access.message : null;
+      return !access || access.ok ? null : { denied: isDeniedWrite(access.code), message: access.message };
     },
     pendingRecovery: () => null,
     recover: async () => null,

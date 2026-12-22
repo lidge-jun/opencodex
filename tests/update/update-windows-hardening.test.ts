@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { repoPath } from "../helpers/repo-root";
 import { guardedUpdateIo } from "../helpers/update-guarded-io.mjs";
-import { isWindowsSystemInstallDir, probeInstallDirectoryWritable } from "../../src/update/install-dir-access.mjs";
+import { installDirWriteRemediation, isWindowsSystemInstallDir, probeInstallDirectoryWritable } from "../../src/update/install-dir-access.mjs";
 import { detectWindowsPathShadowing } from "../../src/update/windows-path-shadow.mjs";
 import { transactionalNpmUpdate } from "../../src/update/transactional-install.mjs";
 import { npmUpdateFailureGuidance } from "../../src/update/update-failure-guidance.mjs";
@@ -458,8 +458,25 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
     const diskFull = await runHeadlessDesktopUpdate({ check: false }, baseDeps("C:\\Users\\super\\AppData\\Local\\Programs\\OpenCodex", {
       writableDir: dir => ({ ok: false, dir, code: "ENOSPC", systemDir: false, message: "The install folder probe failed (ENOSPC)" }),
     }));
-    expect(diskFull.outcome).not.toBe("elevation-required");
-    expect(diskFull.exitCode).not.toBe(HEADLESS_EXIT.elevationRequired);
+    expect(diskFull).toMatchObject({ outcome: "failed", exitCode: HEADLESS_EXIT.unchanged });
+    expect(diskFull.message).toContain("ENOSPC");
+    expect(fetched).toEqual([DESKTOP_UPDATE_FEED_URL]);
+
+    // A probe file left behind is reported before the download, even if a second probe would succeed.
+    fetched.length = 0;
+    probes = 0;
+    const leftover = await runHeadlessDesktopUpdate({ check: false }, baseDeps("C:\\Program Files\\OpenCodex", {
+      writableDir: dir => probes++ === 0
+        ? { ok: false, dir, code: "EBUSY", systemDir: true, message: "Could not remove the probe file; remove it manually: C:\\probe.tmp." }
+        : { ok: true, dir },
+    }));
+    expect(leftover).toMatchObject({ outcome: "failed", exitCode: HEADLESS_EXIT.unchanged });
+    expect(leftover.message).toContain("C:\\probe.tmp");
+    expect(leftover.message).toContain("Nothing was downloaded.");
+    expect(fetched).toEqual([DESKTOP_UPDATE_FEED_URL]);
+
+    expect(installDirWriteRemediation({ code: "ENOSPC", systemDir: true, platform: "win32" })).not.toContain("Run as administrator");
+    expect(installDirWriteRemediation({ code: "EPERM", systemDir: true, platform: "win32" })).toContain("Run as administrator");
   });
 
   test("transactionalNpmUpdate retries transient EBUSY swaps with sleep hook and surfaces EACCES stage failure guidance", () => {

@@ -73,6 +73,9 @@ export function installDirWriteRemediation({ code, systemDir, platform = process
   if (code === "ENOENT" || code === "ENOTDIR") {
     return `The install folder could not be accessed (${tag}): check the installation path and reinstall OpenCodex if needed.`;
   }
+  if (tag !== "EACCES" && tag !== "EPERM" && tag !== "EROFS") {
+    return `Writing to the install folder failed (${tag}): resolve that error, then update it again.`;
+  }
   if (platform === "win32" && systemDir) {
     return `This user cannot write the system install folder (${tag}): run the update from an elevated terminal (Run as administrator), or reinstall OpenCodex in a user-writable folder (for example under %APPDATA%\\npm), then update it again.`;
   }
