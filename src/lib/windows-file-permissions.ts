@@ -82,6 +82,29 @@ export function parseWindowsSecurityDescriptor(bytes: Uint8Array): WindowsSecuri
   } catch { return "unknown"; }
 }
 
+/**
+ * SYSTEM, Administrators and the logon session of the user. Windows gives them an entry on a new
+ * file whose folder passes nothing on. The session's entry only allows reading and ends with it.
+ */
+function isDefaultEntry(entry: WindowsPermissionEntry): boolean {
+  return entry.type === 0 && (entry.flags & 0x10) === 0 && (/^S-1-5-(?:18|32-544)$/i.test(entry.sid)
+    || (/^S-1-5-5-\d+-\d+$/i.test(entry.sid) && (entry.mask & ~0x1200a9) === 0));
+}
+
+/**
+ * Whether a private file lost the entry of its own user: nothing is left, or only the
+ * default entries that the file has had since it was created. Any other entry, a deny entry and
+ * anything the folder passes on may be somebody's decision and is no damage. Windows can store the
+ * folder's entries without the inherited mark, so such a list must also be cut off from the folder,
+ * as the permission steps leave it.
+ */
+export function windowsFileLostItsUserEntry(read: WindowsPermissionRead, userSid: string): boolean {
+  if (typeof read === "string" || read.list !== "present") return false;
+  const user = userSid.replace(/^\*/, "").toUpperCase();
+  return read.entries.length === 0
+    || (read.protected && read.entries.every(entry => isDefaultEntry(entry) && entry.sid.toUpperCase() !== user));
+}
+
 const SDDL_FLAGS: Readonly<Record<string, number>> = { OI: 1, CI: 2, NP: 4, IO: 8, ID: 0x10 };
 const SDDL_RIGHTS: Readonly<Record<string, number>> = {
   GA: 0x10000000, GX: 0x20000000, GW: 0x40000000, GR: 0x80000000,

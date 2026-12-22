@@ -19,15 +19,21 @@ export interface PrivateFileReport {
 }
 
 /** Only an actual refusal counts; a missing, busy or linked file is not this check's business. */
-function openIsRefused(path: string): boolean {
+function openIsRefused(path: string, mode: "r" | "r+" = "r"): boolean {
   try {
     if (!lstatSync(path).isFile()) return false;
-    closeSync(openSync(path, "r"));
+    closeSync(openSync(path, mode));
     return false;
   } catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return code === "EPERM" || code === "EACCES";
   }
+}
+
+/** The read-only attribute refuses writing whatever the permissions say. It is the user's choice. */
+function isReadOnly(path: string): boolean {
+  try { return (lstatSync(path).mode & 0o200) === 0; }
+  catch { return false; }
 }
 
 /** Why the file was not repaired, and the exact next step. Run in the folder named in the heading. */
@@ -96,18 +102,25 @@ export function checkPrivateFiles(configDir: string, codexHome: string): Private
   let failed = false;
   for (const { folder, root, files } of uniqueCandidates(configDir, codexHome)) {
     for (const path of files) {
-      if (!openIsRefused(path)) continue;
+      const readable = !openIsRefused(path);
+      const cannotWrite = () => openIsRefused(path, "r+") && !isReadOnly(path);
+      if (readable && !openIsRefused(path, "r+")) continue;
       const name = relative(root, path);
       const outcome = repairOwnedSecretPathSync(path, { accessRefused: true, allowAdministratorsOwner: true });
+      if (readable && (outcome === "not-needed" || outcome === "unknown-state")) {
+        // Somebody may want it that way, and most files are replaced and not written, so this is no failure.
+        if (cannotWrite()) lines.push(`  !!  ${name} (${folder}) can be read but not written. OpenCodex left its permissions alone.`);
+        continue;
+      }
       // "not-needed" too: another process may have repaired the file since the refusal.
-      if ((outcome === "repaired" || outcome === "not-needed") && !openIsRefused(path)) {
+      if ((outcome === "repaired" || outcome === "not-needed") && !openIsRefused(path) && (!readable || !cannotWrite())) {
         lines.push(outcome === "repaired"
           ? `  ok  ${name} (${folder}) had lost its permissions and was repaired. Its content is unchanged.`
           : `  ok  ${name} (${folder}) can be opened again.`);
         continue;
       }
       failed = true;
-      lines.push(`  !!  ${name} (${folder}) cannot be opened and was not repaired.`);
+      lines.push(`  !!  ${name} (${folder}) cannot be ${readable ? "written" : "opened"} and was not repaired.`);
       for (const line of advice(name, outcome)) lines.push(`      ${line}`);
     }
   }

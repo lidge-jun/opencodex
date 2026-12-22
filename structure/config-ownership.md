@@ -206,10 +206,12 @@ it grants nothing, and an open it blocks fails by itself. A wrong result repeats
 page. A file or folder that already grants only the user, and is unchanged since before the read,
 needs no command.
 
-`src/lib/windows-secret-repair.ts` restores a private file whose permission list is empty. It accepts a
-regular file with one name and no entry at all that belongs to the user, checks before the first
-command that it is still the same file, never changes owner or content, and never elevates. A list
-with entries is left alone, even if none gives access. The native main claim, the owner lock, the installation secret, the service token and the
+`src/lib/windows-secret-repair.ts` restores a private file that lost the entry of its user. It accepts a
+regular file with one name that belongs to the user and whose list is empty, or is cut off from its
+folder and holds only explicit entries of SYSTEM, Administrators and a logon session that may read,
+which Windows puts on a new file when its folder passes nothing on. The longer list also needs an
+owner that can be read. All of this and the file's identity are checked again right before the first
+command. The repair never changes owner or content and never elevates. A list with any other entry is left alone, even if none gives access. The native main claim, the owner lock, the installation secret, the service token and the
 Windows service lock use it when an open is refused, then open once more. A caller that hardens before
 it opens needs no repair. `src/cli/doctor-private-files.ts` applies it in `ocx doctor` to the files the
 ownership manifest lists, a fixed list for homes without one, and the two lock files in CODEX_HOME.

@@ -9,7 +9,7 @@ import {
   windowsSecretAclApplies,
   type HardenOptions,
 } from "./windows-secret-acl";
-import type { WindowsPermissionRead } from "./windows-file-permissions";
+import { windowsFileLostItsUserEntry, type WindowsPermissionRead } from "./windows-file-permissions";
 import { resolveCurrentWindowsPrincipal, resolveCurrentWindowsPrincipalAsync } from "./windows-user-principal";
 
 /** Fixed words only, so a caller may log the outcome without revealing a path or an account. */
@@ -48,12 +48,13 @@ function inspect(path: string): BigIntStats | "missing" | "not-regular" {
   return stat.isFile() && !stat.isSymbolicLink() && stat.nlink === 1n ? stat : "not-regular";
 }
 
-/** Only a list without any entry is damage. Entries that shut the user out may be deliberate. */
+/** Only a lost user entry is damage. Other entries that shut the user out may be deliberate. */
 function refusal(read: WindowsPermissionRead, userSid: string, options: SecretRepairOptions): SecretRepairOutcome | undefined {
   if (typeof read === "string") return "unknown-state";
-  if (read.list !== "present" || read.entries.length > 0) return "not-needed";
-  // Without entries only the owner may set permissions, so the commands prove an unread owner.
-  if (read.ownerSid === null) return options.accessRefused ? undefined : "unknown-state";
+  if (!windowsFileLostItsUserEntry(read, userSid)) return "not-needed";
+  // Without entries only the owner may set permissions, so the commands prove an unread owner. An
+  // entry for Administrators would let an elevated process change the file of another account.
+  if (read.ownerSid === null) return options.accessRefused && read.entries.length === 0 ? undefined : "unknown-state";
   if (read.ownerSid.toUpperCase() === userSid.replace(/^\*/, "").toUpperCase()) return undefined;
   if (read.ownerSid.toUpperCase() !== ADMINISTRATORS_SID) return "other-owner";
   return options.allowAdministratorsOwner ? undefined : "administrators-owner";
@@ -65,8 +66,18 @@ function failure(read: WindowsPermissionRead | undefined, options: SecretRepairO
     && read.ownerSid?.toUpperCase() === ADMINISTRATORS_SID ? "administrators-owner" : "failed";
 }
 
-function repairOptions(before: BigIntStats): HardenOptions {
-  return { required: true, retryTimedOutOnce: true, expectedObject: before.dev + ":" + before.ino };
+/** Finding the damage and waiting for earlier steps take time, so everything is checked again before the first command. */
+function repairSteps(path: string, before: BigIntStats, options: SecretRepairOptions) {
+  let refused: SecretRepairOutcome | undefined;
+  const harden: HardenOptions = {
+    required: true, retryTimedOutOnce: true, expectedObject: before.dev + ":" + before.ino,
+    mayChange(read, userSid) {
+      const now = inspect(path);
+      refused = typeof now === "string" ? now : refusal(read, userSid, options);
+      return refused === undefined;
+    },
+  };
+  return { harden, outcome: (ok: boolean) => refused ?? (ok ? finished(path, before) : "failed") };
 }
 
 function finished(path: string, before: BigIntStats): SecretRepairOutcome {
@@ -75,9 +86,9 @@ function finished(path: string, before: BigIntStats): SecretRepairOutcome {
 }
 
 /**
- * Give the current user access again to a private file that has lost every permission entry.
+ * Give the current user access again to a private file that has lost the user's permission entry.
  *
- * Without entries the owner can neither open nor delete the file, but may still set its
+ * Without it the owner can neither open nor delete the file, but may still set its
  * permissions, so this needs no administrator rights. It runs the normal permission steps with
  * their check and nothing else: it never changes the owner, reads or writes content, or deletes.
  * Call it only for files OpenCodex writes itself.
@@ -93,7 +104,8 @@ export function repairOwnedSecretPathSync(path: string, options: SecretRepairOpt
     const refused = refusal(read, user, options);
     if (refused) return refused;
     forgetHardenedSecretPath(path);
-    return hardenSecretPath(path, repairOptions(before)).ok ? finished(path, before) : "failed";
+    const steps = repairSteps(path, before, options);
+    return steps.outcome(hardenSecretPath(path, steps.harden).ok);
   } catch { return failure(read, options); }
 }
 
@@ -109,10 +121,8 @@ export async function repairOwnedSecretPath(path: string, options: SecretRepairO
     const refused = refusal(read, user, options);
     if (refused) return refused;
     forgetHardenedSecretPath(path);
-    // Earlier steps may have taken a while, so the list is checked again when this one may run.
-    const result = await hardenSecretPathAsync(path, { ...repairOptions(before), onlyWithoutEntries: true });
-    if (result.hadEntries) return "not-needed";
-    return result.ok ? finished(path, before) : "failed";
+    const steps = repairSteps(path, before, options);
+    return steps.outcome((await hardenSecretPathAsync(path, steps.harden)).ok);
   } catch { return failure(read, options); }
 }
 

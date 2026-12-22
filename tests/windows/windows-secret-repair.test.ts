@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { nativeMainClaimPath, withNativeMainSharedClaim } from "../../src/codex/native-main-claim";
@@ -43,11 +43,13 @@ let root = "";
 let commands: string[][] = [];
 let ownerSid = USER;
 let onGrant: (path: string) => void;
+/** Entries a file keeps when the one of its user is lost. */
+let leftover: { type: number; flags: number; mask: number; sid: string }[] = [];
 
 function read(path: string): WindowsPermissionRead {
   const stat = statSync(path);
   const entry = { type: 0, flags: stat.isDirectory() ? 3 : 0, mask: 0x1f01ff, sid: USER };
-  return { ownerSid, protected: true, list: "present", entries: (stat.mode & 0o777) === 0 ? [] : [entry] };
+  return { ownerSid, protected: true, list: "present", entries: (stat.mode & 0o777) === 0 ? leftover : [...leftover, entry] };
 }
 const sddl = (path: string) => (statSync(path).mode & 0o777) === 0 ? "D:PAI" : "D:PAI(A;;FA;;;" + USER + ")";
 /** What icacls writes for /save: the name and the list, as UTF-16. */
@@ -70,6 +72,7 @@ beforeEach(() => {
   root = mkdtempSync(join(tmpdir(), "ocx-secret-repair-"));
   commands = [];
   ownerSid = USER;
+  leftover = [];
   onGrant = path => chmodSync(path, 0o600);
   setPlatformForTests("win32");
   resetHardenedStateForTests();
@@ -151,6 +154,47 @@ describe.skipIf(!refusable)("repair of a private file without permissions", () =
     expect(commands).toEqual([]);
   });
 
+  test("a file that kept only the default entries of a new file is repaired as well", async () => {
+    const entry = (sid: string) => ({ type: 0, flags: 0, mask: 0x1f01ff, sid });
+    for (const kept of [[entry("S-1-5-18"), entry(ADMINISTRATORS)], [entry("S-1-5-18"), { ...entry("S-1-5-5-0-1234567"), mask: 0x1200a9 }], [entry(ADMINISTRATORS)]]) {
+      leftover = kept;
+      for (const repair of [repairOwnedSecretPathSync, repairOwnedSecretPath]) {
+        const path = damagedFile("auth.json", "made-up");
+        expect(await repair(path, { accessRefused: true })).toBe("repaired");
+        expect(readFileSync(path, "utf8")).toBe("made-up");
+      }
+    }
+    // Without a native read the owner is unknown. An elevated process could change another account's file.
+    setWindowsPermissionReaderForTests(() => "unavailable");
+    const path = damagedFile("saved.json", "made-up");
+    commands = [];
+    const saved = (args: string[]) => { if (args[1] !== "/save") return icacls(args); save(args, "D:PAI(A;;FA;;;SY)(A;;FA;;;BA)"); return OK; };
+    setIcaclsRunnerForTests(saved);
+    setAsyncIcaclsRunnerForTests(async args => saved(args));
+    expect(repairOwnedSecretPathSync(path, { accessRefused: true })).toBe("unknown-state");
+    expect(await repairOwnedSecretPath(path, { accessRefused: true })).toBe("unknown-state");
+    expect(commands).toEqual([]);
+  });
+
+  test("any other entry next to the default ones is left alone", async () => {
+    const system = { type: 0, flags: 0, mask: 0x1f01ff, sid: "S-1-5-18" };
+    const path = damagedFile("auth.json");
+    for (const other of [
+      { ...system, sid: "S-1-5-21-9-9-9-2002" }, { ...system, sid: "S-1-5-32-545" }, { ...system, sid: "S-1-5-5-0" }, { ...system, sid: "S-1-5-5-0-1234567" }, { ...system, sid: "S-1-5-4" },
+      { ...system, type: 1 }, { ...system, flags: 0x10 },
+    ]) {
+      leftover = [system, other];
+      expect(repairOwnedSecretPathSync(path, { accessRefused: true })).toBe("not-needed");
+      expect(await repairOwnedSecretPath(path, { accessRefused: true })).toBe("not-needed");
+    }
+    // Still connected to its folder: then the folder may give access to these accounts only.
+    leftover = [system];
+    setWindowsPermissionReaderForTests(target => { const state = read(target); return typeof state === "string" ? state : { ...state, protected: false }; });
+    expect(repairOwnedSecretPathSync(path, { accessRefused: true })).toBe("not-needed");
+    expect(await repairOwnedSecretPath(path, { accessRefused: true })).toBe("not-needed");
+    expect(commands).toEqual([]);
+  });
+
   test("a list with entries is never replaced, even when none gives access", () => {
     const path = damagedFile("auth.json");
     for (const entry of [{ type: 0, flags: 8, mask: 0x1f01ff, sid: USER }, { type: 1, flags: 0, mask: 0x1f01ff, sid: USER }]) {
@@ -173,15 +217,28 @@ describe.skipIf(!refusable)("repair of a private file without permissions", () =
     expect(commands).toEqual([]);
   });
 
-  test("entries that appear while the repair waits for its turn are left alone", async () => {
+  test("a change after the first look is seen before the first command", async () => {
     const path = damagedFile("auth.json");
-    let reads = 0;
-    setWindowsPermissionReaderForTests(target => {
-      const state = read(target);
-      if (reads++ === 0 || typeof state === "string") return state;
-      return { ...state, entries: [{ type: 0, flags: 0, mask: 0x120089, sid: "S-1-5-21-9-9-9-2002" }] };
-    });
-    expect(await repairOwnedSecretPath(path)).toBe("not-needed");
+    const other = "S-1-5-21-9-9-9-2002";
+    for (const repair of [repairOwnedSecretPathSync, repairOwnedSecretPath]) {
+      for (const [change, outcome] of [
+        [{ entries: [{ type: 0, flags: 0, mask: 0x120089, sid: other }] }, "not-needed"],
+        [{ entries: [{ type: 1, flags: 0, mask: 0x1f01ff, sid: USER }] }, "not-needed"],
+        [{ ownerSid: other }, "other-owner"],
+      ] as const) {
+        let reads = 0;
+        setWindowsPermissionReaderForTests(target => {
+          const state = read(target);
+          return reads++ === 0 || typeof state === "string" ? state : { ...state, ...change };
+        });
+        expect(await repair(path)).toBe(outcome);
+      }
+      let reads = 0;
+      const second = join(root, "second-" + repair.name + ".json");
+      setWindowsPermissionReaderForTests(target => { if (reads++ === 1) linkSync(path, second); return read(target); });
+      expect(await repair(path)).toBe("not-regular");
+      rmSync(second);
+    }
     expect(commands).toEqual([]);
   });
 
@@ -282,6 +339,36 @@ describe.skipIf(!refusable)("ocx doctor", () => {
     setWindowsPermissionReaderForTests(target => { chmodSync(path, 0o600); return read(target); });
     expect(check()).toEqual({ lines: ["  ok  auth.json (OpenCodex home) can be opened again."], failed: false });
     expect(commands).toEqual([]);
+  });
+
+  test("repairs a login that can only be read, and says nothing about a read-only one", () => {
+    // The entry of the logon session still allows reading. It ends when the user signs out.
+    const session = { type: 0, flags: 0, mask: 0x1200a9, sid: "S-1-5-5-0-1234567" };
+    let lost = true;
+    setWindowsPermissionReaderForTests(target => {
+      const state = read(target);
+      return typeof state === "string" || !lost ? state : { ...state, entries: [session] };
+    });
+    onGrant = target => { lost = false; chmodSync(target, 0o600); };
+    const path = damagedFile("auth.json", "made-up"); chmodSync(path, 0o400);
+    expect(check()).toEqual({ failed: false,
+      lines: ["  ok  auth.json (OpenCodex home) had lost its permissions and was repaired. Its content is unchanged."] });
+    expect(statSync(path).mode & 0o777).toBe(0o600);
+
+    commands = [];
+    chmodSync(path, 0o400);
+    expect(check()).toEqual({ lines: ["  ok  Every private file can be opened."], failed: false });
+    setWindowsPermissionReaderForTests(() => "unknown");
+    expect(check()).toEqual({ lines: ["  ok  Every private file can be opened."], failed: false });
+    expect(commands).toEqual([]);
+  });
+
+  test("repairs a login that kept only the entries of the system accounts", () => {
+    leftover = ["S-1-5-18", ADMINISTRATORS].map(sid => ({ type: 0, flags: 0, mask: 0x1f01ff, sid }));
+    const path = damagedFile("auth.json", "made-up");
+    expect(check()).toEqual({ failed: false,
+      lines: ["  ok  auth.json (OpenCodex home) had lost its permissions and was repaired. Its content is unchanged."] });
+    expect(readFileSync(path, "utf8")).toBe("made-up");
   });
 
   test("includes files from the ownership list", () => {
