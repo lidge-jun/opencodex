@@ -246,6 +246,20 @@ test("gh environment disables autolaunch only for headless Linux", () => {
   const bothBuses = (path: string) => path === "/run/user/1000/bus" || path === "/tmp/rt/bus";
   expect(ghEnvironment({ XDG_RUNTIME_DIR: "/tmp/rt" }, "linux", bothBuses, 1000).DBUS_SESSION_BUS_ADDRESS)
     .toBe("unix:path=/run/user/1000/bus");
+  // gh also discovers an address recorded in /run/user/<uid>/dbus-session; suppression must not hide it.
+  const session = (text: string) => (path: string) => {
+    if (path !== "/run/user/1000/dbus-session") throw new Error("ENOENT");
+    return text;
+  };
+  const recorded = (text: string, exists = missing) =>
+    ghEnvironment({ XDG_RUNTIME_DIR: "/tmp/rt" }, "linux", exists, 1000, session(text)).DBUS_SESSION_BUS_ADDRESS;
+  const abstractBus = "unix:abstract=/tmp/dbus-E1c73yNqrG,guid=0a1b";
+  expect(recorded(`DBUS_SESSION_BUS_ADDRESS=${abstractBus}\n`)).toBe(abstractBus);
+  expect(recorded(`DBUS_SESSION_BUS_ADDRESS=${abstractBus}\n`, bothBuses)).toBe("unix:path=/run/user/1000/bus");
+  expect(recorded(`DBUS_SESSION_BUS_ADDRESS=${abstractBus}\n`, customBus)).toBe(abstractBus);
+  for (const invalid of ["", "DBUS_SESSION_BUS_ADDRESS=\n", "DBUS_SESSION_BUS_ADDRESS=autolaunch:x\n", `OTHER=${abstractBus}\n`]) {
+    expect(recorded(invalid)).toBe("disabled:");
+  }
 });
 
 test("dashboard gh spawn receives its scoped environment", async () => {

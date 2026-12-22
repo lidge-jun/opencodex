@@ -233,11 +233,13 @@ test("an adopted update journal does not fence its own replacement process", asy
     const fenced = hasLiveStartupJournalOwner();
     writeFileSync(path, JSON.stringify({ ...adopted, owner: { ...adopted.owner, startTime: "different" } }));
     const mismatch = hasLiveStartupJournalOwner();
+    writeFileSync(path, JSON.stringify({ ...adopted, owner: { ...adopted.owner, startTime: 42 } }));
+    const malformedStart = hasLiveStartupJournalOwner();
     writeFileSync(path, JSON.stringify({ ...adopted, owner: { kind: "process", pid: ${process.pid} } }));
     const foreign = hasLiveStartupJournalOwner();
     writeFileSync(path, JSON.stringify({ ...adopted, owner: { kind: "process", pid: process.pid } }));
     const unidentifiedSelf = hasLiveStartupJournalOwner();
-    console.log(JSON.stringify({ owner: adopted.owner, fenced, mismatch, foreign, unidentifiedSelf }));
+    console.log(JSON.stringify({ owner: adopted.owner, fenced, mismatch, malformedStart, foreign, unidentifiedSelf }));
   `);
   const child = Bun.spawn([process.execPath, script], { env: {
     HOME: root, USERPROFILE: root, OPENCODEX_HOME: home, CODEX_HOME: codex,
@@ -250,6 +252,8 @@ test("an adopted update journal does not fence its own replacement process", asy
   expect(result.owner.pid).toBe(child.pid);
   expect(result.fenced).toBe(false);
   expect(result.mismatch).toBe(true);
+  // A malformed start time is not an absent one, wherever this process can read its own.
+  if (result.owner.startTime !== undefined) expect(result.malformedStart).toBe(true);
   expect(result.foreign).toBe(true);
   // A same-PID owner without a recorded identity is not proof of self (CodeRabbit on #9992).
   expect(result.unidentifiedSelf).toBe(true);

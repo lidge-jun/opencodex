@@ -134,9 +134,10 @@ export function hasLiveStartupJournalOwner(): boolean {
   if (owner.pid === process.pid) {
     const self = selfHolderIdentity();
     // A same-numbered PID is self only with a recorded, matching identity; an absent,
-    // foreign or unreadable identity keeps the fence (an adopted journal always records one).
+    // foreign or malformed identity keeps the fence (an adopted journal records this process's own).
+    // The parser drops a malformed startTime, so a missing one must be missing for this process too.
     return owner.ownerScope === undefined || !samePidSpace(owner.ownerScope, ownerScope())
-      || (owner.startTime !== undefined && owner.startTime !== self.startTime);
+      || owner.startTime !== self.startTime;
   }
   return journalProcessOwnerMayBeLive(owner);
 }
