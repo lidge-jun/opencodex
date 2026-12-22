@@ -15,7 +15,7 @@ import { TASK, writeServiceInstallState, serviceSourceDir, resolveServiceOwnersh
 import type { WindowsLauncherExtension } from "./windows-scheduler-launcher";
 import type { ServiceOwnership, ServiceOwnershipResolution } from "./state";
 import { installSystemd } from "./systemd";
-import { writeWindowsSchedulerAssets, reregisterWindowsSchedulerTask, windowsSchedulerRegistrationMatchesSnapshot, restoreWindowsSchedulerTaskIfAbsent, startWindows, stopWindows, statusWindowsXml, snapshotWindowsSchedulerAssets } from "./windows-ops";
+import { writeWindowsSchedulerAssets, reregisterWindowsSchedulerTask, windowsRepairAllowsUac, windowsSchedulerRegistrationMatchesSnapshot, restoreWindowsSchedulerTaskIfAbsent, startWindows, stopWindows, statusWindowsXml, snapshotWindowsSchedulerAssets } from "./windows-ops";
 import { probeWindowsSchedulerTask, rollbackWindowsSchedulerTaskOwnedByAttempt, SCHEDULER_SETTLE_DELAYS_MS, settleDelay } from "./windows-scheduler";
 import type { WindowsSchedulerTaskProbe } from "./windows-scheduler";
 import { windowsTaskActionMatches, taskXmlSection, taskXmlWithoutCommentsAndCdata, taskXmlElementCount, taskXmlOptionalValueEquals, windowsTaskRegistrationOwnedByAttempt, windowsTaskHasSessionRecoveryTriggers, windowsTaskRegistrationHealthy, windowsTaskRegistrationRefreshableLegacy, windowsTaskPrincipalMatches, windowsTaskLaunchMode, windowsTaskLaunchModesEqual, windowsTaskPreservedLaunchMode, windowsTaskHeadlessRewriteKeepsTriggers } from "./windows-taskxml";
@@ -593,7 +593,7 @@ async function repairServiceWith(deps: RepairServiceDeps, restart: RestartReceip
               // preserves what is there and starts nothing.
               try {
                 const residual = await (deps.rollbackSchedulerAttempt
-                  ?? ((nonce: string) => rollbackWindowsSchedulerTaskOwnedByAttempt(nonce, TASK, { allowUac: true })))(attemptNonce);
+                  ?? ((nonce: string) => rollbackWindowsSchedulerTaskOwnedByAttempt(nonce, TASK, { allowUac: windowsRepairAllowsUac() })))(attemptNonce);
                 if (residual !== null) {
                   throw new Error(`The failed repair left an unhealthy attempt-owned registration that could not be removed (${residual}); it was preserved and not started.`);
                 }

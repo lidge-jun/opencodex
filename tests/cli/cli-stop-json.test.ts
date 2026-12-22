@@ -88,6 +88,14 @@ describe("summarizeStopRun", () => {
     expect(summary.runtimeDown).toBe(true);
   });
 
+  test("history-incomplete says whether another teardown is still owed", () => {
+    const signals = { historyOnly: true, exitCode: STOP_HISTORY_INCOMPLETE_EXIT_CODE };
+    expect(summarize(record({ teardownObligationsRemain: false }), signals).teardownOutstanding).toBe(false);
+    expect(summarize(record({ teardownObligationsRemain: true }), signals).teardownOutstanding).toBe(true);
+    expect("teardownOutstanding" in summarize(record(), signals)).toBe(false);
+    expect("teardownOutstanding" in summarize(record({ teardownObligationsRemain: true }), { exitCode: 0 })).toBe(false);
+  });
+
   test("history-deferred is only clean with the deferred exit code", () => {
     const clean = summarize(record({ sharedTeardown: "refused" }), {
       historyDeferred: true,
