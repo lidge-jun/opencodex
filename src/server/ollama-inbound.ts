@@ -7,6 +7,7 @@
  * The final request-log row is owned here (see ./native-final-log): only this handler knows
  * whether its own conversion succeeded or the client went away.
  */
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { OllamaCodecError, consumeOllamaChatChunk, createOllamaStreamState, ollamaBufferedResponse, ollamaStreamTerminal, ollamaToChat, type OllamaKind } from "../protocols/codecs/ollama";
 import { createTranslatorBudget, isTranslatorBudgetExceededError } from "../lib/translator-budget";
 import type { OcxConfig } from "../types";
@@ -77,7 +78,7 @@ export function handleOllamaTags(config: OcxConfig, req: Request, admission: Dat
 export async function handleOllamaShow(config: OcxConfig, req: Request, admission: DataPlaneAdmission): Promise<Response> {
   let body: unknown;
   try { body = await readJsonRequestBody(req, undefined, SHOW_BODY_LIMIT_BYTES); }
-  catch (error) { return ollamaError(error instanceof DecompressedBodyTooLargeError ? 413 : 400, "invalid request body"); }
+  catch (error) { rethrowRequestContainerCapacity(error); return ollamaError(error instanceof DecompressedBodyTooLargeError ? 413 : 400, "invalid request body"); }
   const record = body && typeof body === "object" && !Array.isArray(body) ? body as Record<string, unknown> : undefined;
   const model = record?.model;
   if (!record || Object.keys(record).some(key => key !== "model" && key !== "verbose") || typeof model !== "string" || !model.trim()) {
@@ -118,6 +119,7 @@ export async function handleOllamaGeneration(
     chat = ollamaToChat(kind, originalBody);
   } catch (error) {
     if (req.signal.aborted) return failBeforeInner(ids, logCtx, 499, "request cancelled");
+    rethrowRequestContainerCapacity(error);
     if (error instanceof DecompressedBodyTooLargeError) return failBeforeInner(ids, logCtx, 413, "request body too large");
     if (isTranslatorBudgetExceededError(error)) return failBeforeInner(ids, logCtx, 502, "request translation buffer exceeded the safe limit");
     return failBeforeInner(ids, logCtx, 400, error instanceof OllamaCodecError ? error.message : "invalid JSON body");

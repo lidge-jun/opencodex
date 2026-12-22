@@ -25,7 +25,7 @@ import { handleGeminiNative } from "../gemini-native";
 import { logGeminiNativeDelivery } from "../gemini-native-log";
 import { nativeInnerErrorMessage } from "../native-chat-bridge";
 import { nextRequestLogId, type RequestLogContext } from "../request-log";
-import { runAdmittedBodyWork } from "../inbound-body-admission";
+import { runAdmittedBodyRead } from "../admitted-http-turn";
 import { disableResponsesRequestTimeout } from "../responses";
 import { withRequestLogId } from "./startup-warnings";
 import type { OllamaRouteDeps } from "./ollama-routes";
@@ -89,8 +89,8 @@ async function handleGeminiRoute(route: GeminiNativeRoute, original: Request, ur
         // countTokens reads and decodes a body, so it holds the shared body allowance until its
         // answer settles; it sends nothing upstream and takes no turn slot.
         : route.kind === "method" && route.method === "countTokens"
-          ? await runAdmittedBodyWork(req, policy, config.maxInboundBodyBytes,
-            () => handleGeminiCountTokens(config, req, admission, route.model), undefined, toGeminiRefusal,
+          ? await runAdmittedBodyRead(req, policy, config.maxInboundBodyBytes,
+            () => handleGeminiCountTokens(config, req, admission, route.model), toGeminiRefusal,
             () => geminiError(499, "request cancelled"))
           : route.kind === "method" ? geminiError(501, `${route.method} is not supported`)
             : geminiError(405, "method not allowed");

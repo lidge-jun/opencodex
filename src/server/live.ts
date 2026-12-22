@@ -1,3 +1,4 @@
+import { chargeRequestContainers, chargeRequestContainersOf, rethrowRequestContainerCapacity } from "./request-container-budget";
 import { exceedsJsonContainerLimit, JsonContainerCounter, jsonContainerLimitMessage } from "../lib/json-container-count";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { isolateCodexPoolClientMetadata, mergeCodexSelectedHeaders } from "../codex/forward-transport-headers";
@@ -503,6 +504,7 @@ export function buildLiveSidebandUpstreamWsUrl(
 export async function backendJsonBodyFromApiMultipart(
   body: ArrayBuffer,
   contentType: string,
+  onSession?: (text: string) => void,
 ): Promise<{ body: Uint8Array; contentType: string } | Response> {
   let form: FormData;
   try {
@@ -536,6 +538,7 @@ export async function backendJsonBodyFromApiMultipart(
     if (exceedsJsonContainerLimit(sessionRaw)) {
       return formatErrorResponse(413, "invalid_request_error", jsonContainerLimitMessage());
     }
+    onSession?.(sessionRaw);
     try {
       session = JSON.parse(sessionRaw);
     } catch {
@@ -624,21 +627,24 @@ export async function readBodyCapped(
 async function readRequestBodyCapped(req: Request, maxBytes: number): Promise<ArrayBuffer | Response> {
   // Everything but multipart may be parsed as JSON later. A multipart session is counted by itself.
   const multipart = (req.headers.get("content-type") ?? "").toLowerCase().includes("multipart/form-data");
+  const containers = multipart ? undefined : new JsonContainerCounter();
   try {
     const result = await readBodyCapped(
       req.body,
       maxBytes,
       total => `live request body too large (${total} bytes)`,
       undefined,
-      multipart ? undefined : new JsonContainerCounter(),
+      containers,
     );
     if (result instanceof Response) {
       if (result.status === 413) return result;
       // Oversize inbound is a client error, not an upstream failure.
       return formatErrorResponse(413, "invalid_request_error", `live request body too large`);
     }
+    if (containers) chargeRequestContainers(req, containers.count);
     return result;
   } catch (err) {
+    rethrowRequestContainerCapacity(err);
     if (req.signal.aborted) {
       return formatErrorResponse(499, "client_closed_request", "live request canceled by client");
     }
@@ -680,7 +686,9 @@ export interface LiveScopeDestination {
  * a destination no model list can describe. A session with too many objects and
  * arrays is refused here, because its model would otherwise go unread.
  */
-export async function liveCallCreateModel(body: ArrayBuffer, contentType: string): Promise<string | undefined | Response> {
+export async function liveCallCreateModel(
+  body: ArrayBuffer, contentType: string, onSession?: (text: string) => void,
+): Promise<string | undefined | Response> {
   try {
     let session: unknown;
     if (contentType.toLowerCase().includes("multipart/form-data")) {
@@ -689,13 +697,15 @@ export async function liveCallCreateModel(body: ArrayBuffer, contentType: string
       if (typeof raw === "string" && exceedsJsonContainerLimit(raw)) {
         return formatErrorResponse(413, "invalid_request_error", jsonContainerLimitMessage());
       }
+      if (typeof raw === "string") onSession?.(raw);
       session = typeof raw === "string" ? JSON.parse(raw) : undefined;
     } else {
       session = (JSON.parse(new TextDecoder().decode(body)) as { session?: unknown } | null)?.session;
     }
     const model = (session as { model?: unknown } | null | undefined)?.model;
     return typeof model === "string" && model.trim() ? model.trim() : undefined;
-  } catch {
+  } catch (error) {
+    rethrowRequestContainerCapacity(error);
     return undefined;
   }
 }
@@ -865,7 +875,7 @@ export async function handleLive(
   if (inboundBodyOrError instanceof Response) return inboundBodyOrError;
   const inboundBody = inboundBodyOrError;
 
-  const model = await liveCallCreateModel(inboundBody, inboundContentType);
+  const model = await liveCallCreateModel(inboundBody, inboundContentType, text => chargeRequestContainersOf(req, text));
   if (model instanceof Response) return model;
   const relay = await resolveLiveRelay(req, config, logCtx, turnAdmissionLease, { admission, model });
   if (relay instanceof Response) return relay;
