@@ -64,7 +64,7 @@ test("release history checks run with complete git history in gates", () => {
   expect(checkout?.with?.["fetch-depth"]).toBe(0);
 });
 
-type SelectionInputs = { event_name: string; ci: string; native: string; desktop?: string; docker?: string; lane?: string; ref?: string };
+type SelectionInputs = { event_name: string; ci: string; native: string; desktop?: string; docker?: string; lane?: string; ref?: string; wantMacos?: string };
 
 function term(source: string, inputs: SelectionInputs): string | boolean {
   const text = source.trim();
@@ -80,12 +80,13 @@ function term(source: string, inputs: SelectionInputs): string | boolean {
   if (text === "github.event.inputs.lane") return inputs.lane ?? "";
   if (text === "github.ref") return inputs.ref ?? "";
   if (text === "always()") return true;
-  const output = /^needs\.changes\.outputs\.([a-z-]+)$/.exec(text);
+  const output = /^needs\.changes\.outputs\.([a-z_-]+)$/.exec(text);
   if (output) {
     if (output[1] === "ci") return inputs.ci;
     if (output[1] === "native") return inputs.native;
     if (output[1] === "desktop") return inputs.desktop ?? "false";
     if (output[1] === "docker") return inputs.docker ?? "false";
+    if (output[1] === "want_macos") return inputs.wantMacos ?? "false";
   }
   throw new Error(`unsupported expression term: ${text}`);
 }
@@ -263,6 +264,8 @@ type GateInputs = {
   docker?: string;
   keyring?: string;
   fast?: string;
+  wantWindows?: string;
+  wantMacos?: string;
 };
 
 const PR_WITHOUT_NATIVE: GateInputs = {
@@ -289,6 +292,8 @@ function gateEnvironment(inputs: GateInputs, results: Record<string, string>): R
     CHANGES_DOCKER: inputs.docker ?? "false",
     CHANGES_KEYRING: inputs.keyring ?? "false",
     ...(inputs.fast === undefined ? {} : { CHANGES_FAST: inputs.fast }),
+    ...(inputs.wantWindows === undefined ? {} : { WANT_WINDOWS: inputs.wantWindows }),
+    ...(inputs.wantMacos === undefined ? {} : { WANT_MACOS: inputs.wantMacos }),
     LANE: inputs.lane,
     // `needs` serializes as an object per job, and the gate reads
     // `.value.result` out of it. Passing a flat name-to-string map makes jq
@@ -442,10 +447,9 @@ describe("the native path filter", () => {
 
 describe("the native-gated jobs", () => {
   test("keep macOS off pull requests and leave desktop-shell on the native filter", () => {
-    // platform-macos and widget run on macOS runners, which pull requests never pay for.
-    for (const name of MACOS_JOBS) {
-      expect(`${name}:${jobs[name]?.if}`).toBe(`${name}:github.event_name != 'pull_request'`);
-    }
+    // platform-macos and widget run on macOS runners. A pull request pays for the shards only when asked.
+    expect(jobs.widget?.if).toBe("github.event_name != 'pull_request'");
+    expect(jobs["platform-macos"]?.if).toBe("github.event_name != 'pull_request' || needs.changes.outputs.want_macos == 'true'");
     // desktop-shell runs on ubuntu, so pull requests keep selecting it through the
     // native filter, widened by the package-affecting desktop filter.
     expect(jobs["desktop-shell"]?.if).toBe(
@@ -621,6 +625,23 @@ describe("the aggregate gate", () => {
       .map(name => [name, fast[name] === "requested" ? "success" : "skipped"]));
     expect(runGate({ ...PR_WITHOUT_NATIVE, fast: "true" }, consistent).bad).toBe("");
     expect(runGate({ ...PR_WITHOUT_NATIVE, fast: "true" }, { ...consistent, test: "success" }).bad).toContain("test was not requested");
+  });
+
+  test.skipIf(cannotRunGate)("a label requests its platform shards, and skipping them fails the gate", () => {
+    for (const [want, job] of [["wantWindows", "platform-windows"], ["wantMacos", "platform-macos"]] as const) {
+      // The label counts on an out-of-scope pull request too.
+      for (const ci of ["true", "false"]) {
+        const inputs = { ...PR_WITHOUT_NATIVE, ci, [want]: "true" };
+        const { expectations } = runGate(inputs, {});
+        for (const name of ["platform-windows", "platform-macos", "widget", "macos-control"]) {
+          expect(`${name}:${expectations[name]}`).toBe(`${name}:${name === job ? "requested" : "not-requested"}`);
+        }
+        const skipped = Object.fromEntries(Object.entries(expectations)
+          .map(([name, expected]) => [name, expected === "requested" && name !== job ? "success" : "skipped"]));
+        expect(runGate(inputs, skipped).bad.trim()).toBe(`${job} was requested by pull_request but reported 'skipped'`);
+        expect(runGate(inputs, { ...skipped, [job]: "success" }).bad).toBe("");
+      }
+    }
   });
 
   test.skipIf(cannotRunGate)("never requests macOS on a native pull request, but still requests desktop-shell", () => {
