@@ -72,8 +72,9 @@ export function completeRowsEnd(fd: number, from: number, now: number): number {
 }
 
 /**
- * How many of the rows, which were appended in order, the ledger already holds after `from`. It can have
- * grown by a lot since, so it is read in chunks.
+ * How many of the rows, which were appended in order, the ledger already holds after `from`. Only a line of its
+ * own counts: if another program's row was glued to a row that was cut off right before its line feed, nobody
+ * can read either. The ledger can have grown by a lot since, so it is read in chunks.
  */
 function countArrivedRows(path: string, from: number, rows: Buffer[]): number {
   if (rows.length === 0) return 0;
@@ -85,26 +86,26 @@ function countArrivedRows(path: string, from: number, rows: Buffer[]): number {
     throw error;
   }
   try {
-    const overlap = Math.max(0, ...rows.map(row => row.length));
-    const buffer = Buffer.allocUnsafe(8 * CHUNK_BYTES + overlap);
+    const longest = Math.max(...rows.map(row => row.length));
+    const chunk = Buffer.allocUnsafe(CHUNK_BYTES);
     let arrived = 0;
-    let kept = 0;
-    for (let position = from; ;) {
-      const count = readSync(fd, buffer, kept, buffer.length - kept, position);
-      if (count <= 0) return arrived;
+    /** The start of a line that goes on in the next chunk. One byte more than any row is enough to tell. */
+    let begun: Buffer = Buffer.alloc(0);
+    for (let position = from; arrived < rows.length;) {
+      const count = readSync(fd, chunk, 0, chunk.length, position);
+      // The last row may still lack its line feed.
+      if (count <= 0) return begun.equals(rows[arrived]!) ? arrived + 1 : arrived;
       position += count;
-      const window = buffer.subarray(0, kept + count);
-      let searched = 0;
-      while (arrived < rows.length) {
-        const index = window.indexOf(rows[arrived]!, searched);
-        if (index < 0) break;
-        searched = index + rows[arrived]!.length;
-        arrived += 1;
+      let start = 0;
+      for (let end = chunk.subarray(0, count).indexOf(LF); end >= 0 && arrived < rows.length; end = chunk.subarray(0, count).indexOf(LF, start)) {
+        const line = begun.length > 0 ? Buffer.concat([begun, chunk.subarray(start, end)]) : chunk.subarray(start, end);
+        if (line.equals(rows[arrived]!)) arrived += 1;
+        begun = Buffer.alloc(0);
+        start = end + 1;
       }
-      // A row can lie across two chunks.
-      kept = Math.min(overlap, window.length - searched);
-      window.copy(buffer, 0, window.length - kept);
+      begun = Buffer.concat([begun, chunk.subarray(start, Math.min(count, start + longest + 1))]).subarray(0, longest + 1);
     }
+    return arrived;
   } finally {
     closeSync(fd);
   }

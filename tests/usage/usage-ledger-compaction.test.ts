@@ -163,6 +163,20 @@ describe("compressing", () => {
     }
   });
 
+  test("a moved row that another program's row was glued to does not count as arrived", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact();
+    const [pending] = pendingFiles();
+    const safe = statSync(join(usageSegmentsDir(ledger), pending!)).size;
+    await compact({ now: later });
+    writeFileSync(join(usageSegmentsDir(ledger), pending + "." + safe + "@0.retired"), rows(0, 502));
+    // The move ended right before the last line feed, and nobody ran it again before the next request.
+    writeFileSync(ledger, row(500) + row(501).trim() + row(502));
+    await compact({ now: later });
+    const complete = seen().filter(line => !line.includes("}{")).map(line => Number(JSON.parse(line).requestId.slice(1)));
+    expect(complete).toEqual(range(502));
+  });
+
   test("a late row that equals one already in the current file is kept as well", async () => {
     writeFileSync(ledger, rows(0, 500));
     const open = openSync(ledger, "a");
