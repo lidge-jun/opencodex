@@ -637,14 +637,13 @@ jobs:
     needs: changes
     if: github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true')
     runs-on: ${{ vars.LIDGE_RUNNERS == 'on' && (github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository || contains(fromJSON('["OWNER","MEMBER","COLLABORATOR"]'), github.event.pull_request.author_association)) && fromJSON('["self-hosted","linux","x64","lidge"]') || 'ubuntu-latest' }}
-    # A fifth of the suite. 20 rather than 15 is headroom for hosted runners:
-    # ubuntu-latest shards were cancelled at the 15-minute wall in their last
-    # batches with no failing tests (#8651 shard 1 at batch 62/65 and shard 5 at
-    # 66/66; also #8585, #8645, #8841, #8861, #8887), and a cancelled shard is
-    # neither a pass nor a fail. A shard far beyond 20 minutes is still wedged,
-    # not slow. The old 30-minute ceiling was margin for the Windows leg, which
-    # no longer runs here (see platform-windows).
-    timeout-minutes: 20
+    # A fifth of the suite. Green hosted shards took 13 to 19 minutes on
+    # 2026-12-22, and one was cancelled at the old 20-minute wall at batch 63/67
+    # with no failing test (#10006 shard 1; #8651 and others hit the 15-minute
+    # wall before it). A cancelled shard is neither a pass nor a fail. 30 also
+    # leaves time to repeat a failed batch. A shard far beyond that is wedged,
+    # not slow.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -707,7 +706,7 @@ jobs:
       - name: Test in fresh-process batches
         env:
           TEST_SHARD: ${{ matrix.shard }}/5
-          BUN_TEST_SHARD_LIMIT_SECONDS: '1020' # the job limit minus setup and three minutes
+          BUN_TEST_SHARD_LIMIT_SECONDS: '1620' # the job limit minus setup and three minutes
         run: bash scripts/ci/run-bun-test-batches.sh "$TEST_SHARD"
 
   # Fast lane: the tests closest to the diff; the batched dev dispatch is the backstop.

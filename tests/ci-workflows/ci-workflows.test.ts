@@ -116,7 +116,7 @@ describe("GitHub Actions hardening", () => {
     // in cleanup. Linux shards hold 20m: hosted runners were cancelled at 15m in
     // their last batches with no failing tests (#8651). Far longer is wedged.
     expect(ci.jobs?.["select-windows-runner"]?.["timeout-minutes"]).toBe(2);
-    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(20);
+    expect(ci.jobs?.test?.["timeout-minutes"]).toBe(30);
     expect(ci.jobs?.gates?.["timeout-minutes"]).toBe(15);
     // 30 with four shards: run 43508374033 cancelled all four at the 20-minute
     // wall with no failing tests, and no fifth macOS slot exists for another
