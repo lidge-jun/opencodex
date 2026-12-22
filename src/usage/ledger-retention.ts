@@ -21,6 +21,7 @@
 import { writeSync } from "node:fs";
 import { atomicWriteFileStreamed } from "../config/atomic-write";
 import { currentUsageLogRevision, openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "./ledger-file";
+import { readLedgerLayout } from "./ledger-layout";
 import {
   usageLogIdentityKey,
   usageLogPath,
@@ -47,7 +48,7 @@ export type UsageLedgerRetentionResult =
   | { kind: "disabled" }
   | { kind: "unchanged"; currentBytes: number }
   | { kind: "replaced"; currentBytes: number; removedBytes: number }
-  | { kind: "deferred"; currentBytes: number; reason: "revision-changed" | "no-boundary" };
+  | { kind: "deferred"; currentBytes: number; reason: "revision-changed" | "no-boundary" | "split" };
 
 /**
  * The first LF at or after `from`, so the retained span starts on a row boundary.
@@ -114,6 +115,8 @@ export function enforceUsageLedgerSizeLimit(
     return captured ? { kind: "unchanged", currentBytes: captured.size } : { kind: "disabled" };
   }
   const path = usageLogPath();
+  // The rows are in several files. The compactor drops whole old ones instead (ledger-compaction.ts).
+  if (readLedgerLayout(path) !== null) return { kind: "deferred", currentBytes: captured.size, reason: "split" };
   // Trim below the ceiling rather than to it, so an append does not immediately re-cross the
   // line and make every subsequent append pay for a full rewrite.
   const target = Math.floor(maxBytes * USAGE_LEDGER_RETENTION_TARGET_RATIO);

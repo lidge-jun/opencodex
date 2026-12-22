@@ -109,6 +109,7 @@ import {
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "./log";
+import { usageLedgerStoredBytes } from "./ledger-file";
 import {
   readUsageLedgerRowsAtOffsets,
   scanUsageLedgerCooperatively,
@@ -1711,7 +1712,7 @@ export type UsageFilterIndexHealth =
 
 export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
   const path = indexPathForCurrentHome();
-  if (!existsSync(path)) return { state: "missing", ledgerBytes: currentUsageLogRevision()?.size ?? 0 };
+  if (!existsSync(path)) return { state: "missing", ledgerBytes: usageLedgerStoredBytes() };
   let db: Database;
   try {
     db = new Database(path, { readonly: true });
@@ -1750,7 +1751,7 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
     if (meta.indexedRows > 0 && !hasPublishedRows(db, meta.generation)) {
       return { state: "stale", reason: "rows_missing" };
     }
-    return { state: "current", lagBytes: revision.size - meta.indexedOffset };
+    return { state: "current", lagBytes: usageLedgerStoredBytes(meta.indexedOffset) };
   } catch (error) {
     return isBusyError(error) ? { state: "busy" } : { state: "stale", reason: "unreadable" };
   } finally {

@@ -66,6 +66,8 @@ export interface ServedRuntimeRecord {
   readonly command: readonly string[];
   readonly version: string;
   readonly servedAt: string;
+  /** Set by every version that can read a usage history with compressed parts. */
+  readonly readsCompressedUsage?: true;
 }
 
 /** Bound on retained installs; the file is operator-facing state, not a log. */

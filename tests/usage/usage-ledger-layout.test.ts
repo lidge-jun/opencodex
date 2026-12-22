@@ -4,11 +4,14 @@ import { appendFileSync, copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { queryRequestHistory, closeRequestHistoryIndex } from "../../src/routing/history/indexer";
-import { currentUsageLogRevision, openUsageLedger } from "../../src/usage/ledger-file";
+import { buildIndexFile } from "../../src/routing/history/build-file";
+import { usageLedgerRetentionStatus } from "../../src/server/usage-ledger-retention";
+import { inspectUsageFilterIndexHealth, refreshUsageFilterIndexForHome } from "../../src/usage/filter-index";
+import { currentUsageLogRevision, openUsageLedger, usageLedgerStoredBytes } from "../../src/usage/ledger-file";
 import { LEDGER_MANIFEST_NAME, ledgerManifestText, partFileName, pendingFileName, readLedgerLayout, USAGE_LEDGER_GAP_BYTES, USAGE_LEDGER_MAX_ROW_BYTES, UsageLedgerIncompleteError, usageSegmentsDir } from "../../src/usage/ledger-layout";
 import { writeLedgerPart } from "../../src/usage/ledger-part";
 import { scanUsageLedgerCooperatively } from "../../src/usage/ledger-scanner";
-import { appendUsageEntry, readRecentUsageEntries, readUsageEntries, readUsageSnapshotForManagement, resetUsageReadCacheForTests, usageLogIdentityKey, usageLogPath, type PersistedUsageEntry } from "../../src/usage/log";
+import { appendUsageEntry, readRecentUsageEntries, readUsageEntries, readUsageSnapshotForManagement, resetUsageReadCacheForTests, usageLogIdentityKey, usageLogPath, usageLogRevisionKey, type PersistedUsageEntry } from "../../src/usage/log";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 let home = "";
@@ -103,6 +106,29 @@ describe("reading a split ledger", () => {
     expect(twice.counts).toEqual({ parsed: 64, invalid: 1, oversized: 0 });
     expect(twice.offsets.slice(0, 63)).toEqual(renamed.offsets);
     expect(usageLogIdentityKey(currentUsageLogRevision())).toBe(identity);
+  });
+
+  test("sizes, lag and progress count rows only, and replacing the plain file is not a rewrite", async () => {
+    writeFileSync(usageLogPath(), lines(0, 40));
+    const rows = statSync(usageLogPath()).size;
+    const pending = renameLedger();
+    expect(usageLedgerStoredBytes()).toBe(rows);
+    await refreshUsageFilterIndexForHome({});
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "current", lagBytes: 0 });
+    const revision = usageLogRevisionKey(currentUsageLogRevision());
+    // No usage.jsonl exists yet. The compressed files have other times than the plain one.
+    await compress(pending);
+    expect(usageLogRevisionKey(currentUsageLogRevision())).toBe(revision);
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "current", lagBytes: 0 });
+    writeFileSync(usageLogPath(), lines(40, 45));
+    const added = statSync(usageLogPath()).size;
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "current", lagBytes: added });
+    renameLedger();
+    expect(inspectUsageFilterIndexHealth()).toEqual({ state: "current", lagBytes: added });
+    expect(usageLedgerRetentionStatus().currentBytes).toBe(rows + added);
+    const reports: Array<[number, number]> = [];
+    buildIndexFile(join(home, "build.sqlite"), "test", currentUsageLogRevision()!, (read, total) => { reports.push([read, total]); });
+    expect(reports.at(-1)).toEqual([rows + added, rows + added]);
   });
 
   test("an index built before the rename continues after it", async () => {

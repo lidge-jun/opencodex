@@ -1,0 +1,179 @@
+/** When the server compresses old usage rows, what it reports, and the commands around it. */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { olderInstallOnHome, startUsageLedgerCompaction, type UsageLedgerCompaction, type UsageLedgerCompactionOptions } from "../../src/server/usage-ledger-compaction";
+import { configureUsageLedger, startConfiguredLedgerCompaction } from "../../src/server/usage-ledger-retention";
+import { readCompactionFailure } from "../../src/usage/ledger-compaction";
+import type { CompactionReply, CompactionRequest } from "../../src/usage/ledger-compaction-worker";
+import { usageSegmentsDir } from "../../src/usage/ledger-layout";
+import { appendUsageEntry, resetUsageReadCacheForTests, usageLogPath } from "../../src/usage/log";
+import { acquireSpendLedgerOwner } from "../../src/lib/spend-ledger-owner";
+import { repoPath } from "../helpers/repo-root";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+let home = "";
+let previousHome: string | undefined;
+let active: UsageLedgerCompaction | null = null;
+
+beforeEach(() => {
+  previousHome = process.env.OPENCODEX_HOME;
+  home = mkdtempSync(join(tmpdir(), "ocx-ledger-schedule-"));
+  process.env.OPENCODEX_HOME = home;
+  resetUsageReadCacheForTests();
+});
+afterEach(async () => {
+  active?.stop();
+  await active?.drain();
+  active = null;
+  configureUsageLedger({});
+  if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = previousHome;
+  removeTreeWithRetry(home);
+});
+
+const row = (id: number): string => JSON.stringify({ requestId: "r" + id, timestamp: 1000 + id, provider: "a", model: "m", status: 200, durationMs: 5, usageStatus: "reported" }) + "\n";
+const rows = (from: number, to: number): string => Array.from({ length: to - from }, (_, index) => row(from + index)).join("");
+const parts = (): string[] => existsSync(usageSegmentsDir(usageLogPath())) ? readdirSync(usageSegmentsDir(usageLogPath())).filter(name => name.endsWith(".zst")) : [];
+
+function start(options: Partial<UsageLedgerCompactionOptions> & { replies?: CompactionReply[] } = {}) {
+  const requests: CompactionRequest[] = [];
+  const { promise: called, resolve: markCalled } = Promise.withResolvers<void>();
+  const { replies = [{ type: "done", outcome: { kind: "idle" } }], ...rest } = options;
+  active = startUsageLedgerCompaction({
+    settings: () => ({ enabled: true }), isIdle: () => true, onLedgerReplaced: () => {}, startDelayMs: 0, rotateBytes: 5000,
+    run: async request => { requests.push(request); markCalled(); return replies[Math.min(requests.length, replies.length) - 1]!; },
+    ...rest,
+  });
+  return { requests, called };
+}
+
+describe("when it runs", () => {
+  test("a small ledger starts no timer, and the append that makes it large does", async () => {
+    writeFileSync(usageLogPath(), rows(0, 5));
+    const timers = spyOn(globalThis, "setTimeout");
+    const { requests, called } = start();
+    try {
+      active!.noteAppend();
+      expect(timers).not.toHaveBeenCalled();
+    } finally { timers.mockRestore(); }
+    appendFileSync(usageLogPath(), rows(5, 100));
+    active!.noteAppend();
+    active!.noteAppend();
+    await called;
+    await active!.drain();
+    expect(requests).toEqual([{ ledgerPath: usageLogPath(), rotate: true, rotateBytes: 5000 }]);
+  });
+
+  test("the setting off and a plain ledger do nothing at all", async () => {
+    writeFileSync(usageLogPath(), rows(0, 100));
+    configureUsageLedger({});
+    expect(await startConfiguredLedgerCompaction(() => true)).toBeNull();
+    const { requests } = start({ settings: () => ({ enabled: false }) });
+    active!.noteAppend();
+    await active!.drain();
+    expect(requests).toEqual([]);
+    expect(existsSync(usageSegmentsDir(usageLogPath()))).toBe(false);
+  });
+
+  test("a failure is logged once, stays visible and is not tried again by the next append", async () => {
+    writeFileSync(usageLogPath(), rows(0, 100));
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { requests, called } = start({ replies: [{ type: "failed", reason: "the disk did not confirm a full flush (errno 45)" }] });
+      await called;
+      await active!.drain();
+      active!.noteAppend();
+      await active!.drain();
+      expect(requests).toHaveLength(1);
+      expect(warnings).toHaveBeenCalledTimes(1);
+      expect(String(warnings.mock.calls[0])).toContain("no space is being saved");
+      expect(readCompactionFailure(usageLogPath())!.reason).toContain("full flush");
+      active!.stop();
+      // The same reason after a restart is not logged again, and success clears it.
+      const again = start({ replies: [{ type: "failed", reason: "the disk did not confirm a full flush (errno 45)" }] });
+      await again.called;
+      await active!.drain();
+      expect(warnings).toHaveBeenCalledTimes(1);
+      active!.stop();
+      const good = start();
+      await good.called;
+      await active!.drain();
+      expect(readCompactionFailure(usageLogPath())).toBeNull();
+    } finally { warnings.mockRestore(); }
+  });
+
+  test("an older install that used this home lately stops it with an explanation", async () => {
+    writeFileSync(usageLogPath(), rows(0, 100));
+    const command = [process.execPath, repoPath("package.json")];
+    const now = Date.now();
+    const record = { command, version: "2.100.30", servedAt: new Date(now).toISOString() };
+    expect(olderInstallOnHome([record], now)).toBe(record);
+    expect(olderInstallOnHome([{ ...record, readsCompressedUsage: true }], now)).toBeNull();
+    expect(olderInstallOnHome([{ ...record, servedAt: new Date(now - 31 * 86_400_000).toISOString() }], now)).toBeNull();
+    expect(olderInstallOnHome([{ ...record, command: [join(home, "gone")] }], now)).toBeNull();
+    writeFileSync(join(home, "serving-runtimes.json"), JSON.stringify({ runtimes: [record] }));
+    const { promise: warned, resolve } = Promise.withResolvers<string>();
+    const warnings = spyOn(console, "warn").mockImplementation(message => { resolve(String(message)); });
+    try {
+      const { requests } = start();
+      expect(await warned).toContain("2.100.30");
+      expect(requests).toEqual([]);
+      expect(readFileSync(usageLogPath(), "utf8")).toBe(rows(0, 100));
+    } finally { warnings.mockRestore(); }
+  });
+
+  test("the real worker compresses while requests are appended, and removes the plain file", async () => {
+    writeFileSync(usageLogPath(), rows(0, 3000));
+    configureUsageLedger({ usageLedgerCompression: true });
+    const { promise: finished, resolve } = Promise.withResolvers<void>();
+    const { called } = start({ run: undefined, graceMs: 0, rotateBytes: 100_000 });
+    void called;
+    const poll = setInterval(() => { if (parts().length > 0 && !readdirSync(usageSegmentsDir(usageLogPath())).some(name => name.endsWith(".pending.jsonl"))) resolve(); }, 10);
+    for (let id = 0; id < 20; id += 1) {
+      appendUsageEntry({ requestId: "late" + id, timestamp: 9000 + id, provider: "a", model: "m", status: 200, durationMs: 5, usageStatus: "reported" });
+      await Bun.sleep(1);
+    }
+    await finished;
+    clearInterval(poll);
+    await active!.drain();
+    const { stdout } = Bun.spawnSync([process.execPath, repoPath("src/cli/index.ts"), "storage", "ledger", "print"], { env: { ...process.env, OPENCODEX_HOME: home, HOME: home } });
+    const printed = stdout.toString().trim().split("\n").map(line => JSON.parse(line).requestId as string);
+    expect(printed.toSorted()).toEqual([...Array.from({ length: 3000 }, (_, id) => "r" + id), ...Array.from({ length: 20 }, (_, id) => "late" + id)].toSorted());
+  });
+});
+
+describe("ocx storage ledger", () => {
+  const run = (...args: string[]) => {
+    const child = Bun.spawnSync([process.execPath, repoPath("src/cli/index.ts"), "storage", "ledger", ...args], { env: { ...process.env, OPENCODEX_HOME: home, HOME: home }, stderr: "pipe" });
+    return { code: child.exitCode, out: child.stdout.toString(), err: child.stderr.toString() };
+  };
+
+  test("shows the saving, prints every row, and restores only with --yes and without a running proxy", async () => {
+    const original = rows(0, 20_000);
+    writeFileSync(usageLogPath(), original);
+    const { compactUsageLedger } = await import("../../src/usage/ledger-compaction");
+    await compactUsageLedger({ ledgerPath: usageLogPath(), rotate: true, rotateBytes: 5000, graceMs: 0 });
+    appendFileSync(usageLogPath(), row(20_000));
+    const status = JSON.parse(run("--json").out);
+    expect(status).toMatchObject({ compression: false, historyBytes: original.length + row(20_000).length, compressedParts: 1, waitingFiles: 0 });
+    expect(status.storedBytes).toBeLessThan(status.historyBytes / 4);
+    expect(run("print").out).toBe(original + row(20_000));
+
+    expect(run("restore").out).toContain("Nothing was changed");
+    expect(parts()).toHaveLength(1);
+    const lease = acquireSpendLedgerOwner(home);
+    try {
+      const refused = run("restore", "--yes");
+      expect(refused.code).toBe(1);
+      expect(refused.err).toContain("ocx stop");
+      expect(parts()).toHaveLength(1);
+    } finally { lease.release(); }
+    const restored = run("restore", "--yes");
+    expect(restored).toMatchObject({ code: 0, err: "" });
+    expect(readFileSync(usageLogPath(), "utf8")).toBe(original + row(20_000));
+    expect(statSync(usageLogPath()).size).toBe(status.historyBytes);
+    expect(existsSync(usageSegmentsDir(usageLogPath()))).toBe(false);
+  });
+});

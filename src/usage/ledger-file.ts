@@ -6,7 +6,7 @@
  * (`log.ts`) and replacing the file (`ledger-retention.ts`) are not reads and stay with their owners.
  */
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
-import { fillLedgerGap, readLedgerLayout, UsageLedgerIncompleteError, usageSegmentsDir, type LedgerLayout, type LedgerPiece } from "./ledger-layout";
+import { fillLedgerGap, readLedgerLayout, UsageLedgerIncompleteError, type LedgerLayout, type LedgerPiece } from "./ledger-layout";
 import { openLedgerPart, type LedgerPart } from "./ledger-part";
 import { usageLogPath } from "./log-normalize";
 
@@ -48,6 +48,8 @@ export interface UsageLedgerFile {
    * 0 means the ledger ends at `position`.
    */
   read(target: Buffer, targetOffset: number, length: number, position: number): number;
+  /** Row bytes between two offsets, without the filler that follows a renamed file. */
+  storedBytes(from: number, to: number): number;
   close(): void;
 }
 
@@ -86,6 +88,7 @@ function openSingleFile(path: string): UsageLedgerFile {
     },
     stat,
     read: file.read,
+    storedBytes: (from, to) => Math.max(0, to - from),
     close: file.close,
   };
 }
@@ -147,17 +150,19 @@ function openSplitLedger(path: string, layout: LedgerLayout): UsageLedgerFile {
     throw error;
   }
   const { identity, currentStart, base } = layout;
-  const newest = layout.pieces.at(-1)?.path ?? usageSegmentsDir(path);
+  // Without a usage.jsonl the times say nothing: compressing gives the same rows a file with new ones.
+  // The size and the identity show every real change.
+  const bornNs = BigInt(Math.round(identity.birthtimeMs * 1e6));
   const size = (): number => currentStart - base + (current ? Number(current.stat().size) : 0);
   return {
     path,
     revision() {
-      const times = current ? current.times() : statSync(newest);
-      return { path, ...identity, size: size(), mtimeMs: Number(times.mtimeMs), ctimeMs: Number(times.ctimeMs) };
+      const times = current?.times() ?? { mtimeMs: identity.birthtimeMs, ctimeMs: identity.birthtimeMs };
+      return { path, ...identity, size: size(), ...times };
     },
     stat() {
-      const { mtimeNs, ctimeNs } = current ? current.stat() : statSync(newest, { bigint: true });
-      return { dev: identity.dev, ino: identity.ino, size: size(), birthtimeNs: BigInt(Math.round(identity.birthtimeMs * 1e6)), mtimeNs, ctimeNs };
+      const { mtimeNs, ctimeNs } = current?.stat() ?? { mtimeNs: bornNs, ctimeNs: bornNs };
+      return { dev: identity.dev, ino: identity.ino, size: size(), birthtimeNs: bornNs, mtimeNs, ctimeNs };
     },
     read(target, targetOffset, length, from) {
       if (length <= 0) return 0;
@@ -170,6 +175,13 @@ function openSplitLedger(path: string, layout: LedgerLayout): UsageLedgerFile {
       const count = piece.read(target, targetOffset, Math.min(length, end - position), position);
       if (count === 0) throw new UsageLedgerIncompleteError(`${piece.path} ended early`);
       return count;
+    },
+    storedBytes(from, to) {
+      const filler = pieces.reduce((sum, piece) => {
+        const overlap = Math.min(to + base, piece.nextStart) - Math.max(from + base, piece.end());
+        return sum + Math.max(0, overlap);
+      }, 0);
+      return Math.max(0, to - from - filler);
     },
     close,
   };
@@ -207,6 +219,22 @@ export function currentUsageLogRevision(): UsageLogRevision | null {
   }
   try {
     return ledger.revision();
+  } finally {
+    ledger.close();
+  }
+}
+
+/** Row bytes from an offset to the end of the ledger; 0 when there is none. */
+export function usageLedgerStoredBytes(from = 0): number {
+  let ledger: UsageLedgerFile;
+  try {
+    ledger = openUsageLedger();
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
+  try {
+    return ledger.storedBytes(from, ledger.stat().size);
   } finally {
     ledger.close();
   }

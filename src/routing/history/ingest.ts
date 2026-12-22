@@ -242,6 +242,7 @@ export function ingestSourceTail(
     const size = options.endOffset === undefined
       ? stat.size
       : Math.min(stat.size, options.endOffset);
+    const storedSize = ledger.storedBytes(0, size);
     const readBuffer = Buffer.allocUnsafe(REQUEST_HISTORY_READ_CHUNK_BYTES);
     let position = fromOffset;
     let nextOffset = fromOffset;
@@ -280,7 +281,7 @@ export function ingestSourceTail(
         oversized = true;
       }
       position += bytesRead;
-      options.onProgress?.(position, size);
+      options.onProgress?.(ledger.storedBytes(0, position), storedSize);
     }
     if (pending.length > 0) commitBatch();
     setMeta(dbHandle, HISTORY_META_KEYS.indexedOffset, nextOffset);
