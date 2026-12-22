@@ -60,7 +60,7 @@ Un cuerpo que supere su límite por solicitud sigue recibiendo HTTP **413**. Si 
 
 ## Límite de objetos y arrays
 
-El cuerpo JSON de una solicitud puede contener como máximo **1.000.000 de objetos y arrays**. Este límite es fijo e independiente de `maxInboundBodyBytes`. El proxy los cuenta antes de analizar el cuerpo. Si se supera el límite, responde con HTTP **413** y no se contacta con ningún proveedor. `/v1/chat/completions` responde **400**, igual que con cualquier cuerpo que no puede leer. Un cliente WebSocket recibe un mensaje de error con estado 413.
+El cuerpo JSON de una solicitud puede contener como máximo **1.000.000 de objetos y arrays**. Este límite es fijo e independiente de `maxInboundBodyBytes`. El proxy los cuenta antes de analizar el cuerpo. Si se supera el límite, responde con HTTP **413** y no se contacta con ningún proveedor. `/v1/chat/completions` responde **400**, igual que con cualquier cuerpo que no puede leer. Un cliente WebSocket recibe un mensaje de error con estado 413. Los mensajes de una conexión de voz en vivo que ya está abierta se tratan por separado.
 
 Los corchetes y llaves dentro de cadenas no cuentan, por lo que los textos largos y las imágenes no se ven afectados. La sesión real más grande medida para este límite tenía unos 11.000. Si una solicitud lo alcanza, envía menos definiciones de herramientas o más sencillas, o inicia una conversación más corta.
 

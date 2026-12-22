@@ -107,6 +107,7 @@ One JSON request body may contain at most **1,000,000 objects and arrays**. This
 separate from `maxInboundBodyBytes`. The proxy counts them before it parses the body. A body above the
 limit is refused with HTTP **413**, and no provider is contacted. `/v1/chat/completions` answers **400**,
 as it does for every body it cannot read. A WebSocket client gets an error frame with status 413.
+Frames on a live voice connection that is already open are handled separately.
 
 Brackets inside strings do not count, so long text and images are not affected. The largest real
 session measured for this limit had about 11,000. If a request reaches it, send fewer or simpler tool
