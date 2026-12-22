@@ -93,6 +93,12 @@ mock.module(repoPath("src/update/install-detection.mjs"), () => ({
   detectInstallOwnershipFromPath: () => ({ installer: "bun" }),
 }));
 mock.module(repoPath("src/update/registry-integrity.mjs"), () => ({ checkRegistryPackageIntegrity: () => ({ ok: true, integrity: "sha512-fixture" }) }));
+// The package root here is the checkout, so the real probe would write beside it and refuse the
+// update when that folder is read-only (for example a checkout directly under the drive root).
+const installDirAccess = await import("../../src/update/install-dir-access.mjs");
+mock.module(repoPath("src/update/install-dir-access.mjs"), () => ({ ...installDirAccess,
+  probeInstallDirectoryWritable: (dir: string) => ({ ok: true, dir }),
+}));
 const liveness = await import("../../src/server/proxy-liveness");
 const actualIdentity = liveness.proxyIdentityAt;
 mock.module(repoPath("src/server/proxy-liveness.ts"), () => ({ ...liveness, proxyIdentityAt: async (targetPort: number, options: { hostname?: string; expectedPid?: number }, io: Parameters<typeof actualIdentity>[2]) => {

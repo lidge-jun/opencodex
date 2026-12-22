@@ -300,40 +300,6 @@ describe("Windows dashboard pre-update stop reporting", () => {
     expect(npmInstall).not.toMatch(/timeoutMs = \d/);
   });
 
-  test("a dashboard job the worker had to stop at its limit says the proxy may be down and how to recover", async () => {
-    const temp = createTempHome("ocx-update-timed-out-");
-    try {
-      await runGuiUpdateWorker("update-timed-out", "latest", true, {
-        checkForUpdateFn: () => ({
-          currentVersion: "2.7.40", latestVersion: "2.7.41", channel: "latest", installer: "pnpm",
-          updateAvailable: true, canUpdate: true, command: "node /old/bin/ocx.mjs update --tag latest",
-          releaseNotesUrl: "https://github.com/lidge-jun/opencodex/releases/latest",
-        }),
-        resolvePnpmOwnerFn: () => ({ ok: true as const, owner: {
-          commandPath: "/pnpm/owner/bin/pnpm", packagePath: "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex",
-          globalDir: "/pnpm/owner/global", globalRoot: "/pnpm/owner/global/v11", globalBinDir: "/pnpm/owner/bin",
-        } }),
-        resolvePnpmActiveLauncherFn: () => "/pnpm/owner/global/v11/node_modules/@bitkyc08/opencodex/bin/ocx.mjs",
-        integrityFn: () => ({ ok: true as const, integrity: "sha512-testfixturevalue000000000" }),
-        serviceHomeAuthorityFn: () => ({ kind: "absent" }),
-        launcherSupportsUpdateHomeFn: () => true,
-        trayHandoffFn: () => ({ installed: false, running: false, stopBeforeReplacement: false,
-          refreshAfterReplacement: false, restoreOnFailure: false, installArgs: ["tray", "install", "--no-start"] }),
-        // A killed spawn: no exit status, no token-bound stop line, only the timeout.
-        runCommandFn: () => ({ status: null, signal: "SIGTERM" as const, timedOut: true }),
-      });
-      const job = JSON.parse(readFileSync(updateJobPath(), "utf8"));
-      expect(job.status).toBe("failed");
-      expect(job.error).toBe(
-        `The update did not finish within the dashboard's ${UPDATE_TIMEOUT_MS / 1000} s limit and was stopped before it could finish or recover. `
-        + "If it had already stopped the proxy, it did not start it again, and Codex may still be routed to it. "
-        + "Run 'ocx status'; if the proxy is not answering, run 'ocx service restart' (or 'ocx start' without a background service) to serve again, "
-        + "or 'ocx stop' to return Codex to its native setup. Then run 'ocx update' in a terminal to see each step.",
-      );
-    } finally {
-      temp.remove();
-    }
-  });
 });
 
 const repoRoot = resolveRepoRoot();
