@@ -312,6 +312,7 @@
   "mistral-reasoning-efforts.test.ts": "providers",
   "mistral-recovery.test.ts": "providers",
   "model-capability-inference.test.ts": "providers",
+  "model-feed.test.ts": "providers",
   "model-discovery-skip-invalid-rows.test.ts": "providers",
   "model-presets.test.ts": "providers",
   "model-rename-migration.test.ts": "providers",

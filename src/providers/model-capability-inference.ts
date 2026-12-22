@@ -32,7 +32,8 @@ type Tier = Map<string, Candidate | null>;
 
 // Original vendors only: a hosting vendor or reseller entry is not evidence of the model's own
 // capability. Mirrors the vendor list of `src/codex/catalog/vendor-context.ts`.
-const VENDORS = new Set(["anthropic", "openai", "google", "moonshot", "minimax", "deepseek", "xai", "zai", "mistral", "xiaomi"]);
+export const MODEL_CAPABILITY_VENDORS = Object.freeze(["anthropic", "openai", "google", "moonshot", "minimax", "deepseek", "xai", "zai", "mistral", "xiaomi"] as const);
+const VENDORS = new Set<string>(MODEL_CAPABILITY_VENDORS);
 const AGGREGATORS = ["openrouter", "opencode-go"];
 const MULTI_VENDOR_HOSTS = new Set(["google-vertex", "google-antigravity"]);
 

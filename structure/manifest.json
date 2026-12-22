@@ -791,6 +791,13 @@
       "documents": ["src/config/live-reconcile.ts", "src/cli/models-runtime.ts", "src/types/provider.ts", "src/config/schema/leaf-validators.ts", "src/server/management/model-routes.ts", "src/usage/cost.ts", "src/usage/credit-billing.ts", "src/usage/user-cost-overlays.ts", "src/usage/user-cost-validation.ts", "src/usage/price-catalog.ts", "src/usage/price-catalog-version.ts", "src/usage/provider-pricing.ts", "src/usage/provider-cost.ts", "src/server/management/model-row-price.ts", "gui/src/components/ModelPriceDialog.tsx"]
     },
     {
+      "path": "model-feed.md",
+      "tier": 2,
+      "title": "Model Feed Payload",
+      "scope": "Pure validation and frozen in-memory representation of the ocx.model-feed/1 payload.",
+      "documents": ["src/model-feed/"]
+    },
+    {
       "path": "clients/export-model-names.md",
       "tier": 5,
       "title": "Client Export Model Names",
