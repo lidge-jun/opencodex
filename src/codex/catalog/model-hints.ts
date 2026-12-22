@@ -424,6 +424,23 @@ export function applyProviderConfigHints(
     ?? azureWindow
     ?? inferredWindow?.contextWindow
     ?? (providerCap !== undefined ? resolveUnknownRoutedContextWindow(providerCap) : undefined);
+  const reasoningModel = reasoningCapabilities.supportsReasoning === true
+    || (reasoningCapabilities.supportsReasoning !== false
+      && ((reasoningEfforts?.length ?? 0) > 0 || model.capabilities?.includes("reasoning") === true));
+  const reserveReasoningOutputHeadroom = registryEntryForProviderDestination(prov)?.reserveReasoningOutputHeadroom === true
+    && reasoningModel
+    && maxOutputTokens !== undefined
+    && maxOutputTokens > 0
+    && hintedWindow !== undefined
+    && maxOutputTokens <= Math.floor(hintedWindow / 2);
+  const effectiveContextWindow = reserveReasoningOutputHeadroom && hintedWindow !== undefined && maxOutputTokens !== undefined
+    ? hintedWindow - maxOutputTokens
+    : hintedWindow;
+  const boundedInput = reserveReasoningOutputHeadroom && effectiveContextWindow !== undefined
+    ? Math.min(effectiveContextWindow, projectedLimits.maxInputTokens ?? configuredMaxInput ?? effectiveContextWindow)
+    : configuredMaxInput !== undefined
+      ? projectedLimits.maxInputTokens ?? configuredMaxInput
+      : undefined;
   const hinted = withVisionSidecarInput({
     ...modelWithoutServiceTier,
     ...(!model.contextWindowInference && previousContextCap !== undefined
@@ -431,16 +448,12 @@ export function applyProviderConfigHints(
     ...(inferredWindow ? { contextWindowInference: inferredWindow } : {}),
     ...(displayName !== undefined ? { displayName } : {}),
     ...(providerAlias !== undefined ? { providerAlias } : {}),
-    ...(hintedWindow !== undefined ? { contextWindow: hintedWindow } : {}),
+    ...(effectiveContextWindow !== undefined ? { contextWindow: effectiveContextWindow } : {}),
     ...(inputModalities ? { inputModalities } : {}),
     ...(reasoningEfforts !== undefined ? { reasoningEfforts } : {}),
     ...(configuredPersistentReasoning(prov, model.id) ? { configuredPersistentReasoning: true } : {}),
     ...(suppressSyntheticMax ? { suppressSyntheticMax: true } : {}),
-    ...(configuredMaxInput !== undefined
-      ? {
-        maxInputTokens: projectedLimits.maxInputTokens ?? configuredMaxInput,
-      }
-      : {}),
+    ...(boundedInput !== undefined ? { maxInputTokens: boundedInput } : {}),
     ...(maxOutputTokens !== undefined ? { maxOutputTokens } : {}),
     ...reasoningCapabilities,
     ...(defaultReasoningEffort ? { defaultReasoningEffort } : {}),

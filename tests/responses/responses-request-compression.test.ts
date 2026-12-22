@@ -13,6 +13,7 @@ import {
   bindUpstreamRequestCompressionConfig,
   compressUpstreamRequestBody,
   currentUpstreamRequestCompression,
+  NANOGPT_AUTO_COMPRESSION_MIN_BYTES,
   resolveUpstreamRequestCompression,
   setUpstreamRequestCompressionForTests,
 } from "../../src/server/responses/request-compression";
@@ -331,5 +332,34 @@ describe("final HTTP send compression", () => {
 
   test("compressUpstreamRequestBody reports nothing for off", () => {
     expect(compressUpstreamRequestBody(endpoint, json(4096), new Headers(), "off")).toBeNull();
+  });
+
+  test("NanoGPT large Chat and Responses bodies gzip automatically under the Vercel payload cap", async () => {
+    bind("off");
+    const capture = captureFetch();
+    const nanoEndpoint = "https://nano-gpt.com/api/v1/chat/completions";
+    const below = JSON.stringify({ input: "a".repeat(NANOGPT_AUTO_COMPRESSION_MIN_BYTES - 20) });
+    const above = JSON.stringify({ input: "a".repeat(NANOGPT_AUTO_COMPRESSION_MIN_BYTES) });
+    expect(Buffer.byteLength(below, "utf8")).toBeLessThan(NANOGPT_AUTO_COMPRESSION_MIN_BYTES);
+    expect(Buffer.byteLength(above, "utf8")).toBeGreaterThanOrEqual(NANOGPT_AUTO_COMPRESSION_MIN_BYTES);
+
+    await sendWithConnectionPolicy(capture.execute, nanoEndpoint, {
+      method: "POST", body: below, headers: { "content-length": "999" },
+    });
+    await sendWithConnectionPolicy(capture.execute, nanoEndpoint, {
+      method: "POST", body: above, headers: { "content-length": "999" },
+    });
+
+    expect(capture.calls[0]!.init?.body).toBe(below);
+    expect(sentHeaders(capture.calls[0]!.init).has("content-encoding")).toBe(false);
+    expect(sentHeaders(capture.calls[1]!.init).get("content-encoding")).toBe("gzip");
+    expect(sentHeaders(capture.calls[1]!.init).has("content-length")).toBe(false);
+    expect(decode("gzip", capture.calls[1]!.init?.body)).toBe(above);
+
+    // The provider-wide rule covers the Responses path and the API-host alias, and keeps gzip
+    // even when the canonical ChatGPT opt-in is set to zstd (NanoGPT rejects zstd).
+    expect(compressUpstreamRequestBody("https://api.nano-gpt.com/api/v1/responses", above, new Headers(), "zstd")?.encoding).toBe("gzip");
+    expect(compressUpstreamRequestBody("https://gateway.example/v1/chat/completions", above, new Headers(), "off")).toBeNull();
+    expect(compressUpstreamRequestBody(nanoEndpoint, above, new Headers({ "content-encoding": "gzip" }), "off")).toBeNull();
   });
 });
