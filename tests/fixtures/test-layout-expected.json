@@ -90,6 +90,7 @@
   "ci-gui-typecheck-gate.test.ts": "ci-workflows",
   "ci-pr-hygiene-approvals.test.ts": "ci-workflows",
   "ci-privacy-gate.test.ts": "ci-workflows",
+  "ci-pull-request-labels.test.ts": "ci-workflows",
   "ci-review-lanes.test.ts": "ci-workflows",
   "ci-scope-gaps.test.ts": "ci-workflows",
   "ci-scope-reduction.test.ts": "ci-workflows",

@@ -21,7 +21,7 @@ Only people with triage access can add a label, so a fork cannot request these j
 MODIFY `.github/workflows/ci.yml`
 
 - `on.pull_request.types`: `opened`, `synchronize`, `reopened`, `labeled`, `unlabeled`.
-- `changes`: a `labels` step with `GH_TOKEN: ${{ github.token }}` calls `gh api --paginate repos/$REPO/issues/$NUMBER/labels?per_page=100`, validates that every page is an array of named labels and writes `full`, `want_windows` and `want_macos`. An API error or a malformed answer fails the job.
+- `changes`: a `labels` step runs the new `scripts/ci/pull-request-labels.sh`, which reads every page of the label list and writes `full`, `windows` and `macos`. An API error or a malformed answer fails the job.
 - `platform-windows` and `platform-macos` also run on a pull request whose output is `true`. On a pull request both use hosted runners.
 - `ci`: the expectation table derives both jobs from the same outputs. The count of Windows results runs whenever Windows was requested.
 - The policy comment at the top of the file states the new rule.

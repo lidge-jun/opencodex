@@ -24,7 +24,7 @@ emit() {
   printf 'test lane: %s (%s)\n' "$([ "$1" = true ] && echo fast || echo full)" "$2"
   if [ "$event" = "pull_request" ] && [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
     if [ "$1" = "true" ]; then
-      printf '**Fast test lane**: gates + `test changed`. Add the `ci:full` label and push to run the five full shards.\n' >> "$GITHUB_STEP_SUMMARY"
+      printf '**Fast test lane**: gates + `test changed`. Add the `ci:full` label to run the five full shards.\n' >> "$GITHUB_STEP_SUMMARY"
     else
       printf '**Full test lane** (%s).\n' "$2" >> "$GITHUB_STEP_SUMMARY"
     fi
