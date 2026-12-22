@@ -2,7 +2,7 @@ import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { codexCliUpdateRecoveryBlocksAdmission } from "../codex/cli-update-recovery";
 import { windowsCodexCliChildGone } from "../codex/windows-cli-recovery";
-import { windowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
+import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 
 const LOCK = ".ocx-codex-cli-apply.lock", RECORDS = "codex-cli-update-recovery";
 const MAX_FILES = 1024;
@@ -27,8 +27,10 @@ interface Probes {
 const defaults: Probes = {
   platform: process.platform,
   blocks(configDir) {
-    const timeouts = windowsOwnerAclTimeouts(), blocks = codexCliUpdateRecoveryBlocksAdmission(configDir, true);
-    return blocks && windowsOwnerAclTimeouts() > timeouts ? null : blocks;
+    return withWindowsOwnerAclTimeouts(() => {
+      const blocks = codexCliUpdateRecoveryBlocksAdmission(configDir, true);
+      return blocks && windowsOwnerAclTimedOut() ? null : blocks;
+    });
   },
   processAlive(pid) {
     try { process.kill(pid, 0); return true; }
@@ -68,14 +70,14 @@ function describeRecords(folder: string, probes: Probes): { records: OpenRecord[
   return { records, unclear };
 }
 
-/** The npm folders a selected Codex command can belong to: next to it on Windows, one level up elsewhere. */
-function lockFolders(commands: readonly (string | null | undefined)[], platform: NodeJS.Platform): string[] {
-  const found = new Map<string, string>();
+/** Leftover locks with the command they were found for: next to it on Windows, one level up elsewhere. */
+function findLocks(commands: readonly string[], platform: NodeJS.Platform): { lock: string; command: string }[] {
+  const found = new Map<string, { lock: string; command: string }>();
   for (const command of commands) {
-    if (!command || !isAbsolute(command)) continue;
     for (const folder of [dirname(command), dirname(dirname(command))]) {
       const lock = join(folder, LOCK);
-      if (isFolder(lock)) found.set(platform === "win32" ? lock.toLowerCase() : lock, lock);
+      const key = platform === "win32" ? lock.toLowerCase() : lock;
+      if (!found.has(key) && isFolder(lock)) found.set(key, { lock, command });
     }
   }
   return [...found.values()];
@@ -90,9 +92,9 @@ function storedCommand(configDir: string): string | null {
 }
 
 /** PowerShell also ends a quoted text at a typographic quote, as in a user folder named O’Brien. Doubled, it stands for itself. */
-function removal(path: string, platform: NodeJS.Platform): string {
-  return platform === "win32" ? "Remove-Item -Recurse -Force -LiteralPath '" + path.replace(/['\u2018-\u201b]/g, "$&$&") + "'"
-    : "rm -r '" + path.replaceAll("'", "'\\''") + "'";
+function quoted(path: string, platform: NodeJS.Platform): string {
+  return platform === "win32" ? "'" + path.replace(/['\u2018-\u201b]/g, "$&$&") + "'"
+    : "'" + path.replaceAll("'", "'\\''") + "'";
 }
 
 /**
@@ -100,13 +102,15 @@ function removal(path: string, platform: NodeJS.Platform): string {
  * a lock without a record can belong to an update that is still preparing. Null when there is nothing.
  */
 export function checkCodexUpdateLeftovers(configDir: string, commands: readonly (string | null | undefined)[], probes: Probes = defaults): CodexUpdateLeftovers | null {
-  const folder = join(configDir, RECORDS), locks = lockFolders([...commands, storedCommand(configDir)], probes.platform);
+  const windows = probes.platform === "win32", folder = join(configDir, RECORDS);
+  const known = [...commands, storedCommand(configDir)].filter((command): command is string => !!command && isAbsolute(command));
+  const locks = findLocks(known, probes.platform);
   const blocks = probes.blocks(configDir);
   const { records, unclear } = blocks === false ? { records: [], unclear: false } : describeRecords(folder, probes);
   const open = blocks ?? (records.length > 0 || unclear);
   if (locks.length === 0 && !open) return null;
   const lines: string[] = [];
-  for (const lock of locks) lines.push("  !!  A Codex update left its lock, so the next update is refused: " + lock);
+  for (const { lock } of locks) lines.push("  !!  A Codex update left its lock, so the next update is refused: " + lock);
   if (open) lines.push("  !!  A Codex update has an open record, so Codex settings and updates can be refused: " + folder);
   const parents = [...new Set(records.map(record => record.parentPid))].filter(pid => probes.processAlive(pid));
   const child = open && (records.length === 0 || unclear || records.some(record => record.child === "unknown"));
@@ -115,11 +119,17 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
       : "      It is not recorded whether that update is still running.");
   if (parents.length > 0) lines.push("      The program that started it is still running (process " + parents.join(", ") + ").");
   lines.push("      1. Wait if the dashboard shows an update that is running now.",
-    "      2. Run 'codex --version'. The installed version shows whether the update worked.",
-    "      3. Stop OpenCodex with 'ocx stop', and close the OpenCodex app if you use it.");
+    "      2. Stop OpenCodex with 'ocx stop', and close the OpenCodex app if you use it.");
   if (child) lines.push("         Then restart the computer, so that no process of the update is left. Stop OpenCodex again if it starts by itself.");
-  lines.push("      4. Remove what is left" + (probes.platform === "win32" ? ", in PowerShell:" : ":"));
-  for (const path of [...locks, ...(open ? [folder] : [])]) lines.push("         " + removal(path, probes.platform));
+  lines.push("      3. Check the installed version. It shows whether the update worked" + (windows ? ". In PowerShell:" : ":"));
+  // Without a lock, the updated installation is not known for sure. The selected one is the best guess.
+  const installed = locks.length > 0 ? [...new Set(locks.map(({ command }) => command))] : known.slice(0, 1);
+  if (installed.length === 0) lines.push("         codex --version");
+  for (const command of installed) lines.push("         " + (windows ? "& " : "") + quoted(command, probes.platform) + " --version");
+  lines.push("      4. Remove what is left" + (windows ? ", in PowerShell:" : ":"));
+  for (const path of [...locks.map(({ lock }) => lock), ...(open ? [folder] : [])]) {
+    lines.push("         " + (windows ? "Remove-Item -Recurse -Force -LiteralPath " : "rm -r ") + quoted(path, probes.platform));
+  }
   lines.push("      5. Start OpenCodex again with 'ocx start'.");
   return { lines, failed: true };
 }

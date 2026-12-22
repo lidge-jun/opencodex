@@ -51,7 +51,7 @@ describe("ocx doctor after an unfinished Codex update", () => {
     expect(report.failed).toBe(true);
     expect(report.lines[0]).toBe("  !!  A Codex update left its lock, so the next update is refused: " + s.lock);
     expect(text).toContain("It is not recorded whether that update is still running.");
-    expect(text).toContain("Run 'codex --version'. The installed version shows whether the update worked.");
+    expect(report.lines.filter(line => line.endsWith(" --version"))).toEqual(["         & '" + s.command.replace("'\u2018\u2019\u201a\u201b", "''\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201b") + "' --version"]);
     expect(text).not.toContain(RESTART);
     expect(report.lines.filter(line => REMOVE.test(line))).toEqual(["         Remove-Item -Recurse -Force -LiteralPath '" + s.lock.replace("'\u2018\u2019\u201a\u201b", "''\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201b") + "'"]);
     expect(readdirSync(s.lock)).toEqual(["stage"]);
@@ -124,6 +124,17 @@ describe("ocx doctor after an unfinished Codex update", () => {
       answers.add(refused);
     }
     expect(answers.size).toBe(2);
+  });
+
+  test("the version is asked of the installation with the lock, else of the selected one", () => {
+    const s = setup(), other = join(s.prefix, "..", "other", "codex.cmd"), version = (commands: (string | null)[], blocks: boolean) =>
+      checkCodexUpdateLeftovers(s.config, commands, probes({ blocks, platform: "linux" }))!.lines.filter(line => line.endsWith("--version")).map(line => line.trim());
+    const plain = (path: string) => "'" + path.replaceAll("'", "'\\''") + "' --version";
+    s.record({ phase: "armed" });
+    expect(version([other, s.command], true)).toEqual([plain(other)]);
+    expect(version([null], true)).toEqual(["codex --version"]);
+    mkdirSync(s.lock);
+    expect(version([other, s.command], true)).toEqual([plain(s.command)]);
   });
 
   test("a running starter is named, and lock and record are both listed", () => {

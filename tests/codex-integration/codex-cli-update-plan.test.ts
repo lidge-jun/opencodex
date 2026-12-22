@@ -152,6 +152,17 @@ describe("Codex CLI update dry-run plan", () => {
     expect((await plan(false)).refusal).toBe("windows_inspection_deferred");
   });
 
+  test("a permission check of something else that runs out of time does not change the reason of a plan", async () => {
+    const late = Promise.withResolvers<void>();
+    const plan = createCodexCliUpdatePlan(planDeps({ platform: "win32",
+      inspect: async () => { await late.promise; return report({ reason: "windows_inspection_deferred", managed: false, provenance: "unknown" }); } }));
+    setWindowsOwnerAclAsyncRunnerForTests(async () => ({ success: false, timedOut: true, stdout: "" }));
+    try { expect(await verifyWindowsEntriesAclAsync([{ path: "C:\npm", directory: true, policy: "private" }], 5_000)).toBe(false); }
+    finally { setWindowsOwnerAclAsyncRunnerForTests(null); }
+    late.resolve();
+    expect((await plan).refusal).toBe("windows_inspection_deferred");
+  });
+
   test("a Windows standalone installer refuses as not managed and reports its version", async () => {
     let queries = 0;
     let scans = 0;

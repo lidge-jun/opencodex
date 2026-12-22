@@ -1,3 +1,4 @@
+import { AsyncLocalStorage } from "node:async_hooks";
 import { resolveTrustedWindowsPowerShellExe } from "./windows-elevation";
 import { waitForSubprocessExit } from "./bounded-subprocess";
 
@@ -340,11 +341,16 @@ function entryMatchesPolicy(parsed: ParsedEntry | null, entry: WindowsAclEntry, 
   }
 }
 
-let timeouts = 0;
-/** How many checks of this realm did not finish in time. A refusal alone does not say that. */
-export const windowsOwnerAclTimeouts = (): number => timeouts;
+interface TimeoutScope { count: number; readonly outer?: TimeoutScope }
+const timeoutScope = new AsyncLocalStorage<TimeoutScope>();
+/** Runs one operation that asks later whether one of its own checks ran out of time. Checks of others do not count. */
+export function withWindowsOwnerAclTimeouts<T>(run: () => T): T {
+  return timeoutScope.run({ count: 0, outer: timeoutScope.getStore() }, run);
+}
+/** Whether a check of the surrounding operation did not finish in time. A refusal alone does not say that. */
+export const windowsOwnerAclTimedOut = (): boolean => (timeoutScope.getStore()?.count ?? 0) > 0;
 function noted(result: WindowsOwnerAclResult): WindowsOwnerAclResult {
-  if (result.timedOut) timeouts++;
+  if (result.timedOut) for (let scope = timeoutScope.getStore(); scope; scope = scope.outer) scope.count++;
   return result;
 }
 

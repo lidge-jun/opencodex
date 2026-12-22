@@ -1325,7 +1325,8 @@ unrelated packages and shims, capped at 4,096 entries, 512 MiB total and 384 MiB
 bytes and identities must be preserved. Larger or unsafe prefixes, ARM64, shim repair, native apps
 and other installation managers remain unsupported. Unknown child lifetime or incomplete handle cleanup retains staging and
 the installation lease. Do not delete its lock while a process of that update can still be running: when a later
-update or a Codex setting is refused, `ocx doctor` names what is left and gives the steps to clear it. Readback includes auxiliary files,
+update or a Codex setting is refused, `ocx doctor` names what is left and gives the steps to clear it. If the update used an explicit `CODEX_CLI_PATH`, set the
+same value for `ocx doctor`, so that it looks at the same installation. Readback includes auxiliary files,
 new/absent backing roots and npm's hidden lockfile. `not_applied` means scoped installation state
 was observed unchanged, not that npm performed no I/O anywhere.
 Installation directories and staging require trusted POSIX ownership and permissions throughout their

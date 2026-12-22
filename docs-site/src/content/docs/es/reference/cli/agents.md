@@ -942,7 +942,8 @@ ARM64, la reparación de shims, las aplicaciones nativas y otros gestores de ins
 admitirse. Si no se conoce la duración de los hijos o la limpieza de handles queda incompleta,
 se conservan la preparación y el bloqueo de instalación. No borres el bloqueo mientras pueda seguir activo
 un proceso de esa actualización: si después se rechaza otra actualización o un ajuste de Codex, `ocx doctor`
-indica qué ha quedado y da los pasos para eliminarlo.
+indica qué ha quedado y da los pasos para eliminarlo. Si la actualización usó un `CODEX_CLI_PATH` explícito,
+usa el mismo valor con `ocx doctor` para que examine la misma instalación.
 La lectura posterior incluye archivos auxiliares, raíces de respaldo nuevas o ausentes y el archivo
 de bloqueo oculto de npm. `not_applied` significa que se observó sin cambios el estado de instalación
 dentro del ámbito inspeccionado, no que npm no haya hecho E/S en ningún lugar.

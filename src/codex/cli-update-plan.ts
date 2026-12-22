@@ -1,5 +1,5 @@
 import { execFile, type ExecFileException } from "node:child_process";
-import { windowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
+import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -641,13 +641,15 @@ const NOT_EVALUATED: CodexCliUpdateSession = Object.freeze({ state: "not-evaluat
  * whichever check happened to run first.
  */
 export async function createCodexCliUpdatePlan(deps: CodexCliUpdatePlanDeps = {}): Promise<CodexCliUpdatePlan> {
+  return withWindowsOwnerAclTimeouts(() => createPlan(deps));
+}
+async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdatePlan> {
   const channel: CodexCliUpdateChannel = deps.channel ?? "latest";
   const platform = deps.platform ?? process.platform;
   const inspect = deps.inspect ?? inspectCodexCliInstall;
   // A check that ran out of time is refused like any other, but the user can try again. Say which it was.
-  const timeouts = windowsOwnerAclTimeouts();
   const orTimeout = (refusal: CodexCliUpdateRefusal): CodexCliUpdateRefusal =>
-    platform === "win32" && windowsOwnerAclTimeouts() > timeouts ? "permission_check_timeout" : refusal;
+    platform === "win32" && windowsOwnerAclTimedOut() ? "permission_check_timeout" : refusal;
   // The planId binds the observed file set, so the plan is the one caller that
   // pays the bounded content read; a bare ownership check leaves it unobserved.
   const report = await inspect({ ...(deps.inspectionDeps ?? {}), observeInstallContent: true });
