@@ -3,6 +3,7 @@ import { join } from "node:path";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
 import { ConfigMutationLockError, withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
+import { initializeConfigOwnership, recordOwnedConfigPath } from "../lib/config-ownership";
 import type { OcxConfig } from "../types";
 import {
   MODEL_FEED_ENVELOPE_MAX_BYTES,
@@ -166,6 +167,8 @@ export function acceptModelFeedEnvelope(
   }
   const targetPath = options.filePath ?? modelFeedFilePath(configDir);
   try {
+    initializeConfigOwnership(configDir);
+    recordOwnedConfigPath(configDir, targetPath);
     return withConfigMutationLockSync(() => {
       // The in-memory snapshot can be older than a copy published by another process. Read and
       // verify the file while the same transaction that will publish a replacement is held.

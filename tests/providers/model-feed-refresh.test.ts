@@ -1,12 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync, createHash, sign } from "node:crypto";
-import { mkdtempSync, readFileSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { decodePublicKey } from "../../src/update/minisign.mjs";
 import { MODEL_FEED_TRUSTED_COMMENT_FORMAT } from "../../src/model-feed/envelope";
 import { MODEL_FEED_ENVELOPE_MAX_BYTES, modelFeedStatus, resetModelFeedForTests } from "../../src/model-feed/reader";
 import { MODEL_FEED_URL, refreshModelFeed } from "../../src/model-feed/refresh";
+import { configPathOwnership } from "../../src/lib/config-ownership";
 import { repoPath } from "../helpers/repo-root";
 
 const dirs: string[] = [];
@@ -33,6 +34,16 @@ function response(status: number, body: Uint8Array | ReadableStream<Uint8Array>,
 }
 
 describe("model feed refresh", () => {
+  test("claims a new home before refresh and leaves a populated home unclaimed", async () => {
+    const signed = keyAndEnvelope(1);
+    for (const populated of [false, true]) {
+      const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
+      if (populated) writeFileSync(join(dir, "personal"), "keep");
+      expect((await refreshModelFeed({ configDir: dir, trustedKeys: [signed.key], fetchImpl: async () => response(200, signed.envelope) })).status).toBe("updated");
+      expect(configPathOwnership(dir, join(dir, "model-feed.json"))).toBe(populated ? "unowned" : "listed");
+    }
+  });
+
   test("increases failure backoff to one hour and resets it after success", async () => {
     const signed = keyAndEnvelope(1);
     const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
