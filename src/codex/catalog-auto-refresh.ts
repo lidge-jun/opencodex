@@ -232,19 +232,19 @@ async function tick(): Promise<void> {
     // and the unref'd timer is left running so flipping the minutes back on is
     // picked up without a process restart.
     if (configured === 0) return;
-    // A connected Child reads its model roster from the Home. It must not run either
-    // provider discovery or local Codex convergence on its own Home.
-    if (config.runtimeRole === "client") return;
     // Hubs refresh their own Pool roster independently of local-client ownership. A sibling
     // still leaves discovery to the live owner. Other unmanaged installs refresh only the
-    // OpenCodex provider roster through the same path as GET /api/models.
+    // OpenCodex provider roster, unless they opted into convergence, which gathers it itself.
+    // A connected client is left out: its models come from its Home.
     const { shouldSyncCodexOnStart } = await import("./desired-state");
     const { siblingOfLivePort } = await import("./sibling-start");
     const codexManaged = shouldSyncCodexOnStart(config);
     const sibling = siblingOfLivePort();
     const hubDiscovery = config.runtimeRole === "hub" && !codexManaged && sibling === null;
-    const ownProviderRefresh = !codexManaged && !hubDiscovery && sibling === null;
-    if (!codexManaged && !hubDiscovery && !ownProviderRefresh) return;
+    const optedIn = config.catalogAutoRefresh?.enabled === true;
+    const ownProviderRefresh = !codexManaged && !optedIn && sibling === null
+      && config.runtimeRole !== "hub" && config.runtimeRole !== "client";
+    if (!codexManaged && !hubDiscovery && !ownProviderRefresh && !optedIn) return;
     // A stop or restart landed while the config resolved: this tick no longer owns the timer,
     // so it must neither count as a refresh nor adopt a cadence for a generation that is gone.
     if (entryGeneration !== generation) return;
@@ -262,17 +262,15 @@ async function tick(): Promise<void> {
       if (config.catalogAutoRefresh?.enabled !== true) return;
     }
     if (ownProviderRefresh) {
-      // This is the shared discovery path used by GET /api/models. It refreshes provider caches,
-      // applies the existing new-model policy, and by default returns before the Codex catalog
-      // convergence funnel. Explicit enabled:true falls through to today's opt-in convergence.
+      // The discovery path of GET /api/models: it refreshes provider caches and applies the
+      // new-model policy. Stop here, because everything below can write CODEX_HOME.
       const { fetchAllModels } = await import("../server/management/shared");
       if (entryGeneration !== generation) return;
       await fetchAllModels(config, {
         isCurrent: () => entryGeneration === generation,
         skipCodexRuntimeProbe: true,
       });
-      if (entryGeneration !== generation) return;
-      if (config.catalogAutoRefresh?.enabled !== true) return;
+      return;
     }
     // Config-surface healing precedes catalog work: a desktop app rewrite that stripped the
     // injected routing keys leaves the catalog file untouched, so the converge below would
