@@ -1,5 +1,6 @@
 /** Process-local recall of the last completed combo response on an explicit session lane. */
 import { getCombo, targetKey } from "../../combos/types";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { captureConfigGeneration, type GenerationContext } from "../../lib/state-store-sweeper";
 import type { OcxComboDefaultEffort, OcxConfig, OcxComboTarget } from "../../types";
 import { generationAlreadyReconciled } from "../../lib/generation-fence";
@@ -143,9 +144,8 @@ export function recallComboForLane(
   const entry = recall.get(lane);
   if (!entry) return undefined;
   const combo = getCombo(config, entry.comboId);
-  const provider = config.providers[entry.target.provider];
+  const provider = resolveComboTargetProvider(config, entry.target).provider;
   if (entry.orphaned || Date.now() - entry.at >= RECALL_TTL_MS
-    || !Object.hasOwn(config.providers, entry.target.provider)
     || !provider || provider.disabled === true
     || !combo?.targets.some(target => targetKey(target) === targetKey(entry.target))) {
     forgetUnusableEntry(lane, entry);
@@ -184,9 +184,8 @@ export function peekComboTargetForLane(
   const entry = lane ? recall.get(lane) : undefined;
   if (!entry || entry.comboId !== comboId) return undefined;
   const combo = getCombo(config, entry.comboId);
-  const provider = config.providers[entry.target.provider];
+  const provider = resolveComboTargetProvider(config, entry.target).provider;
   if (entry.orphaned || Date.now() - entry.at >= RECALL_TTL_MS
-    || !Object.hasOwn(config.providers, entry.target.provider)
     || !provider || provider.disabled === true
     || !combo?.targets.some(target => targetKey(target) === targetKey(entry.target))) return undefined;
   return {
