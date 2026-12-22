@@ -12,6 +12,7 @@ import { comboRequestHasAudioInput, comboRequestHasImageInput } from "./request"
 import { jevDecisionBackendFor } from "./jev";
 import { isDecisionsEndpoint } from "./jev-decision-contract";
 import { targetKey, type NormalizedComboConfig } from "./types";
+import { resolveComboTargetProvider } from "./target-provider";
 
 /**
  * How one `union` combo member serves this request.
@@ -31,7 +32,7 @@ export interface ComboTargetRoute {
 /** Resolves a combo target to its concrete route; `undefined` when it does not resolve. */
 export type ComboTargetRouter = (target: Pick<OcxComboTarget, "provider" | "model">) => ComboTargetRoute | undefined;
 
-type ComboCapabilityConfig = Pick<OcxConfig, "providers" | "customModels" | "providerContextCaps" | "visionSidecar">;
+type ComboCapabilityConfig = Pick<OcxConfig, "providers" | "customModels" | "providerContextCaps" | "visionSidecar" | "codexAccountNamespaces">;
 
 type ComboVisionProbe = (route: ComboTargetRoute, parsed: OcxParsedRequest) => Promise<boolean>;
 
@@ -180,7 +181,7 @@ export async function comboCapabilityGate(
   const visionChecks = new Map<string, ComboTargetRoute>();
   const judged = new Map<string, { image: ComboTargetService; context: ContextFit }>();
   for (const target of combo.targets) {
-    if (config.providers[target.provider]?.disabled === true) continue;
+    if (resolveComboTargetProvider(config, target).provider?.disabled === true) continue;
     const key = targetKey(target);
     const resolved = route(target);
     if (!isAdmitted(target, resolved, parsed)) continue;

@@ -111,3 +111,4 @@ export {
   type JevModelInvokeResult,
 } from "./jev-model-backend";
 export { resolveJevComboDecision, type ResolveJevComboDecisionOptions } from "./jev-dispatch";
+export { assertComboCodexAccountBinding } from "./target-provider";

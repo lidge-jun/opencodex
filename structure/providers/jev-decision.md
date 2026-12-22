@@ -104,8 +104,12 @@ caller cancellation takes precedence over the local outcome at those checkpoints
 is best effort and never awaited. The separate decision deadline remains a `timeout` gate. Its request builder
 receives `model`, `descriptiveCriteria`, and optional canonical gateway `url` after authorization/credential resolution; its answer parser
 runs inside the cancellation boundary. Without caller cancellation, question-specific local refusals and
-invalid answers retain their existing gates. `tests/routing/jev-service-exchange.test.ts` exercises this seam
-independently of route questions; `tests/routing/jev-typesafe-golden.test.ts` keeps the unchanged route bytes authoritative.
+invalid answers retain their existing gates. Each failed exchange also carries an internal kind: `configuration`
+for an unusable or missing row, `authorization` for a destination denial, `preparation` for a local question
+refusal or over-cap request, `answer` for an oversized, malformed or rejected remote answer, and `transport` for
+redirects, HTTP failures, timeouts, and network errors. Public decision gates are unchanged.
+`tests/routing/jev-service-exchange.test.ts` exercises this seam independently of route questions and pins the
+classification; `tests/routing/jev-typesafe-golden.test.ts` keeps the unchanged route bytes authoritative.
 Missing credentials or safe state, transport failures, and invalid answers fail open to the first eligible
 target; no response can escape the configured choice map.
 The direct TypeSafe and System One decision destinations are checked against the parent API key's resolved

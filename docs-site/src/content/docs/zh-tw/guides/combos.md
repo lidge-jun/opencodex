@@ -102,6 +102,26 @@ context 上限或覆寫已宣告的能力。它會改變精確路由的優先順
 移除 combo 會在下次 sync 時恢復正常原生路由與目錄身份。
 :::
 
+## Codex 帳號命名空間目標
+
+目標的 `provider` 可以填寫 `codexAccountNamespaces` 中設定的選擇器，而不是實體供應商鍵。OpenCodex 透過與直接 `<selector>/<model>` 路由相同的帳號解析所有者解析：目標使用標準 `openai` 供應商，且只使用對應的已儲存 Codex 帳號，並將裸原生模型 ID 送往上游。只有裸原生 OpenAI 系列模型 ID 有效，且標準 `openai` 供應商必須已設定並啟用。
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+兩個選擇器可以把同一模型指向不同帳號；重複校驗會區分不同綁定，而一般重複的 `provider/model` 目標仍視為重複。若對應帳號缺失、已移除、已暫停、額度耗盡、冷卻中、需要重新驗證或不可用，該目標會視為不可用，只會故障切換到 combo 的其他目標，絕不會回退到預設帳號或同一目標中的其他帳號。解析出的帳號在派送期間保持固定；修改對應從下一個請求生效；從已儲存設定中移除選擇器會使 combo 驗證失敗，載入器會像處理未設定的目標供應商一樣丟棄該 combo。實體供應商目標維持原有行為。
+
 ## 選擇策略
 
 ### Failover：有序的主與後備
