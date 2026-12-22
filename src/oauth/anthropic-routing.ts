@@ -24,7 +24,6 @@ import { REFRESH_SKEW_MS } from "./refresh-policy";
 import { captureOAuthAccountSelection, commitOAuthAccountSelection, credentialGeneration, getAccountSet, getAccountCredential, getAccountCredentialWithStatus } from "./store";
 import type { OAuthAccessSnapshot } from "./index";
 import { getCachedProviderAccountQuota } from "../providers/quota";
-import { fallbackCodexAccountLogLabel } from "../codex/account-label";
 import {
   normalizeAccountPoolStickyLimit,
   normalizeAccountPoolStrategy,
@@ -34,9 +33,31 @@ import {
   peekRoundRobinAccount,
   seedPoolRotationAccount,
 } from "../codex/pool-rotation";
-import type { OcxAccountPoolQuotaWindow, OcxAccountPoolRotationStrategy, OcxConfig } from "../types";
+import type { OcxAccountPoolRotationStrategy, OcxConfig } from "../types";
 import { sweepExpiredOnWrite } from "../lib/state-store-sweeper";
-import { retainedUtf8Bytes } from "../lib/admission";
+import {
+  anthropicQuotaWindow,
+  compareScoredAccounts,
+  formatAnthropicAccountOrdinal,
+  formatAnthropicProviderForLog,
+  normalizeAccountPoolQuotaWindow,
+  normalizeAffinityComponent,
+  parseAccountPoolQuotaWindow,
+  parseRateLimitReset,
+  parseRetryAfterMs,
+  rejectedQuotaWindowsIn,
+  rejectedWindowsResetAt,
+  usesDeclaredRouteOrder,
+  type OAuthAccountSelection,
+  type ScoredAccount,
+} from "./anthropic-routing-score";
+export {
+  anthropicQuotaWindow,
+  formatAnthropicAccountOrdinal,
+  formatAnthropicProviderForLog,
+  normalizeAccountPoolQuotaWindow,
+  parseAccountPoolQuotaWindow,
+};
 import { resolveAnthropicModelRouteForInstance, routeCandidates, type AnthropicRouteDecision } from "./anthropic-model-routes";
 import type { ProviderQuota } from "../providers/quota-types";
 import { clearAllAnthropicCooldownGenerations, anthropicCooldownRecoveryFor } from "../providers/quota/anthropic-cooldown-recovery";
@@ -61,11 +82,8 @@ export type AnthropicRateLimitHeaders = Pick<Headers, "get">;
 /** Backoff only when upstream supplies no usable deadline. */
 const DEFAULT_COOLDOWN_MS = 60_000;
 const ACCOUNT_REFUSAL_COOLDOWN_MS = 10 * 60_000;
-const MAX_AFFINITY_COMPONENT_BYTES = 512;
 const UNKNOWN_USAGE_SCORE = 100;
 const DEFAULT_AUTO_SWITCH_THRESHOLD = 80;
-const DEFAULT_QUOTA_WINDOW: OcxAccountPoolQuotaWindow = "five-hour";
-const VALID_QUOTA_WINDOWS = new Set<OcxAccountPoolQuotaWindow>(["five-hour", "weekly", "max-utilization"]);
 /** Cap same-request 429 rotations so short Retry-After cannot infinite-loop. */
 export const ANTHROPIC_POOL_MAX_FAILOVERS_PER_REQUEST = 3;
 
@@ -139,140 +157,6 @@ interface AnthropicAccountHold {
   resetAt?: number;
 }
 
-function normalizeAffinityComponent(value: string | null | undefined): string {
-  const normalized = value?.trim() ?? "";
-  return normalized && retainedUtf8Bytes(normalized) <= MAX_AFFINITY_COMPONENT_BYTES ? normalized : "";
-}
-
-function delayUntil(timestamp: number, now: number): number | undefined {
-  const delay = timestamp - now;
-  return Number.isFinite(new Date(timestamp).getTime()) && Number.isFinite(delay) && delay > 0
-    ? delay : undefined;
-}
-
-function parseRetryAfterMs(value: string | null | undefined, now: number): number | undefined {
-  const text = value?.trim();
-  if (!text) return undefined;
-  if (/^\d+(?:\.\d+)?$/.test(text)) {
-    const seconds = Number(text);
-    if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
-    return delayUntil(now + Math.max(Math.ceil(seconds * 1000), 1), now);
-  }
-  return delayUntil(Date.parse(text), now);
-}
-
-/** Windows whose unified status a refusal reported as rejected, independent of any reset header. */
-function rejectedQuotaWindowsIn(headers: AnthropicRateLimitHeaders | null | undefined): AnthropicQuotaWindow[] {
-  if (!headers) return [];
-  return ([["5h", "five-hour"], ["7d", "weekly"]] as const)
-    .filter(([window]) => headers.get(`anthropic-ratelimit-unified-${window}-status`)?.trim() === "rejected")
-    .map(([, quotaWindow]) => quotaWindow);
-}
-
-function parseRateLimitReset(
-  headers: AnthropicRateLimitHeaders | null | undefined,
-  now: number,
-): { delayMs: number; rejectedQuotaWindows: AnthropicQuotaWindow[] } | undefined {
-  if (!headers) return undefined;
-  let latest: number | undefined;
-  const rejectedQuotaWindows: AnthropicQuotaWindow[] = [];
-  for (const [window, quotaWindow] of [["5h", "five-hour"], ["7d", "weekly"]] as const) {
-    if (headers.get(`anthropic-ratelimit-unified-${window}-status`)?.trim() !== "rejected") continue;
-    rejectedQuotaWindows.push(quotaWindow);
-    const resetSeconds = Number(headers.get(`anthropic-ratelimit-unified-${window}-reset`)?.trim());
-    if (!Number.isFinite(resetSeconds) || resetSeconds <= 0) continue;
-    const resetAt = resetSeconds * 1000;
-    if (delayUntil(resetAt, now) === undefined) continue;
-    if (latest === undefined || resetAt > latest) latest = resetAt;
-  }
-  if (latest === undefined && !rejectedQuotaWindows.length
-    && headers.get("anthropic-ratelimit-unified-status")?.trim() === "rejected") {
-    const resetAt = Number(headers.get("anthropic-ratelimit-unified-reset")?.trim()) * 1000;
-    if (delayUntil(resetAt, now) !== undefined) latest = resetAt;
-  }
-  if (latest === undefined) return undefined;
-  return { delayMs: latest - now, rejectedQuotaWindows };
-}
-
-/**
- * When every window a refusal reported as rejected reopens, per upstream's reset headers; undefined
- * unless each rejected window carries a usable reset. Unlike `parseRateLimitReset`, which picks the
- * best available admission deadline, this is reported to the client as the usage-limit reset, so a
- * weekly window with no reset cannot hide behind a five-hour one that has one.
- */
-function rejectedWindowsResetAt(headers: AnthropicRateLimitHeaders | null | undefined, now: number): number | undefined {
-  if (!headers) return undefined;
-  const usableReset = (header: string): number | undefined => {
-    const resetAt = Number(headers.get(header)?.trim()) * 1000;
-    return Number.isFinite(resetAt) && delayUntil(resetAt, now) !== undefined ? resetAt : undefined;
-  };
-  const rejected = rejectedQuotaWindowsIn(headers);
-  if (!rejected.length) {
-    return headers.get("anthropic-ratelimit-unified-status")?.trim() === "rejected"
-      ? usableReset("anthropic-ratelimit-unified-reset") : undefined;
-  }
-  let latest = 0;
-  for (const window of rejected) {
-    const resetAt = usableReset(`anthropic-ratelimit-unified-${window === "five-hour" ? "5h" : "7d"}-reset`);
-    if (resetAt === undefined) return undefined;
-    latest = Math.max(latest, resetAt);
-  }
-  return latest;
-}
-
-interface ScoredAccount {
-  accountId: string;
-  hasKnownUsage: boolean;
-  score: number;
-  fiveHourTieBreak: number;
-  /** True only under the opt-in weekly window; see compareScoredAccounts. */
-  knownFirst: boolean;
-}
-
-function compareScoredAccounts(a: ScoredAccount, b: ScoredAccount): number {
-  // known-before-unknown belongs to the OPT-IN windows (weekly, max-utilization), not the
-  // legacy five-hour default. Applying it unconditionally changed ordering for operators who
-  // never opted in: an account measured at 100% would sort ahead of an unmeasured one purely
-  // because it had a reading. The accepted scope preserves the five-hour default exactly.
-  if (a.knownFirst && b.knownFirst && a.hasKnownUsage !== b.hasKnownUsage) {
-    return a.hasKnownUsage ? -1 : 1;
-  }
-  return a.score - b.score || a.fiveHourTieBreak - b.fiveHourTieBreak;
-}
-
-function usesDeclaredRouteOrder(eligible: readonly string[], decision: AnthropicRouteDecision | null): boolean {
-  return decision !== null && (!decision.fallback || eligible.some(id => decision.accounts.includes(id)));
-}
-
-type OAuthAccountSelection = NonNullable<ReturnType<typeof captureOAuthAccountSelection>>;
-
-export function parseAccountPoolQuotaWindow(raw: unknown): OcxAccountPoolQuotaWindow | null {
-  if (typeof raw === "string" && VALID_QUOTA_WINDOWS.has(raw as OcxAccountPoolQuotaWindow)) {
-    return raw as OcxAccountPoolQuotaWindow;
-  }
-  return null;
-}
-
-export function normalizeAccountPoolQuotaWindow(raw: unknown): OcxAccountPoolQuotaWindow {
-  return parseAccountPoolQuotaWindow(raw) ?? DEFAULT_QUOTA_WINDOW;
-}
-
-export function anthropicQuotaWindow(config: AnthropicAccountPoolConfig): OcxAccountPoolQuotaWindow {
-  return normalizeAccountPoolQuotaWindow(config.quotaWindow);
-}
-
-export function formatAnthropicAccountOrdinal(accountId: string): string {
-  return fallbackCodexAccountLogLabel(accountId);
-}
-
-export function formatAnthropicProviderForLog(
-  providerName: string,
-  accountId: string | null | undefined,
-  _config?: OcxConfig,
-): string {
-  if (!accountId) return providerName;
-  return `${providerName}-${formatAnthropicAccountOrdinal(accountId)}`;
-}
 
 export { oauthSessionKeyFromParts as anthropicSessionKeyFromParts } from "./session-affinity-key";
 

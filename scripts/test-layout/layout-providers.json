@@ -1,4 +1,5 @@
 {
+  "reasoning-effort-diagnostic-boundary.test.ts": "providers",
   "generic-oauth-exhausted-sibling.test.ts": "oauth",
   "resolved-model-policy-catalog-reuse.test.ts": "providers",
   "m365-copilot-security.test.ts": "providers",
@@ -119,6 +120,9 @@
   "claude-cli-fixture-stdout-flush.test.ts": "providers",
   "claude-cli-hardening.test.ts": "providers",
   "claude-cli-sdk-parity.test.ts": "providers",
+  "claude-cli-sdk-structured-output.test.ts": "providers",
+  "claude-cli-structured-output.test.ts": "providers",
+  "claude-cli-structured-output-http.test.ts": "providers",
   "alibaba-token-plan-developer-role.test.ts": "providers",
   "provider-quota-probe-isolation.test.ts": "providers",
   "api-key-cooldown-store.test.ts": "providers",

@@ -92,3 +92,25 @@ describe("5.6 beside 5.5", () => {
     expect(defaultsToProgressUpdates("claude-opus-5")).toBe(false);
   });
 });
+
+// Every rule is a version floor, so the next release inherits the newest known contract instead of
+// repeating the 400s. Only Sonnet 5.5's between_tools is specific to one version.
+describe("unreleased versions inherit the newest contract", () => {
+  test.each(["claude-opus-5-9", "claude-sonnet-5-9", "claude-sonnet-6-0", "claude-opus-6", "anthropic/claude-sonnet-6.0"])("%s", async modelId => {
+    const { body } = await wire(modelId, { reasoning: "none", toolChoice: "required", temperature: 0.2, topP: 0.9 }, [TOOL]);
+    expect(body.thinking).toBeUndefined();
+    expect(body.output_config).toEqual({ effort: "low" });
+    expect(body.tool_choice).toEqual({ type: "auto" });
+    expect(body.temperature).toBeUndefined();
+    expect(body.top_p).toBeUndefined();
+    expect(sidecarThinkingOff(modelId)).toEqual({ output_config: { effort: "low" } });
+  });
+
+  test("a future Fable keeps its always-on contract, and an unknown family gets no guessed rule", () => {
+    expect(rejectsForcedToolChoice("claude-fable-6")).toBe(true);
+    expect(sidecarThinkingOff("claude-fable-6")).toEqual({ output_config: { effort: "low" } });
+    for (const rule of [usesAdaptiveThinking, usesBetweenToolsFloor, rejectsForcedToolChoice, rejectsSamplingParameters, defaultsToProgressUpdates]) {
+      expect(rule("claude-novel-6")).toBe(false);
+    }
+  });
+});

@@ -942,7 +942,7 @@ describe("opencodex config defaults", () => {
 
   test("config candidates validate Claude Code subagent effort levels", () => {
     const base = getDefaultConfig();
-    for (const subagentEffort of ["low", "medium", "high", "xhigh", "max"]) {
+    for (const subagentEffort of ["low", "medium", "high", "xhigh", "max", "persistent"]) {
       expect(validateConfigCandidate({
         ...base,
         claudeCode: { ...base.claudeCode, subagentEffort },

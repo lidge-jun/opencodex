@@ -13,6 +13,7 @@ const openaiCodes = [
   "usage_limit_reached", "slow_down", "misalignment_policy_violation", "invalid_prompt", "bio_policy", "model_not_in_plan",
   "upstream_reset_replay_refused", "upstream_response_refused", "upstream_no_response", "upstream_closed_before_response", "claude_subscription_cooldown",
   "model_not_found", "model_not_allowed_for_key", "undeclared_tool_call", "required_tool_contract_unsatisfied",
+  "structured_output_not_conforming", "structured_output_schema_invalid",
   "translation_buffer_limit", "invalid_refusal", "unsupported_feature", "agent_assertion_unsupported", "upstream_error",
   "upstream_sse_truncated", "upstream_sse_error", "upstream_sse_unterminated", "upstream_sse_invalid", "upstream_stream_incomplete", "upstream_stream_error", "upstream_stall_timeout",
   "upstream_incomplete", "server_busy", "outbound_body_too_large", "codex_no_account", "memory_model_target_unavailable", "intercept_target_unavailable",
@@ -41,6 +42,8 @@ export const CLIENT_ERROR_CONTRACTS = {
   invalid_refusal: "upstream refusal representations are inconsistent",
   undeclared_tool_call: "Upstream emitted a client tool call outside this request's declared tool catalog.",
   required_tool_contract_unsatisfied: "The provider did not return the tool call required by this request.",
+  structured_output_not_conforming: "The provider's final output did not conform to the requested structured output format.",
+  structured_output_schema_invalid: "The requested structured output schema is invalid or unsupported by the provider.",
   transport_failed: "The proxy could not reach or read the provider.",
   stream_incomplete: "The provider stream ended before the request completed.",
 } as const;
@@ -85,7 +88,7 @@ const CODE_MESSAGES: ReadonlyMap<string, string> = new Map([
   ["upstream_stream_incomplete", CLIENT_ERROR_CONTRACTS.stream_incomplete],
   ["upstream_reset_replay_refused", CLIENT_ERROR_CONTRACTS.replay_refused],
   ["upstream_response_refused", CLIENT_ERROR_CONTRACTS.replay_refused],
-  ...["cyber_policy", "invalid_prompt", "misalignment_policy_violation", "bio_policy", "model_not_in_plan", "translation_buffer_limit", "invalid_refusal", "undeclared_tool_call", "required_tool_contract_unsatisfied"].map(code => [code, CLIENT_ERROR_CONTRACTS[code as ClientErrorContract]] as const),
+  ...["cyber_policy", "invalid_prompt", "misalignment_policy_violation", "bio_policy", "model_not_in_plan", "translation_buffer_limit", "invalid_refusal", "undeclared_tool_call", "required_tool_contract_unsatisfied", "structured_output_not_conforming", "structured_output_schema_invalid"].map(code => [code, CLIENT_ERROR_CONTRACTS[code as ClientErrorContract]] as const),
 ]);
 export function clientErrorCodeMessage(code: string | undefined): string | undefined {
   return CODE_MESSAGES.get(code ?? "");

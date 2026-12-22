@@ -1,0 +1,41 @@
+/**
+ * Capabilities Anthropic publishes per row on GET /v1/models: `max_tokens`, a support record per
+ * effort level, and `image_input` (platform.claude.com/docs/en/api/models/list, read 2026-12-22).
+ * Without them a Claude model known only from live discovery showed no output limit, no effort
+ * control and no image input until a release seeded it.
+ */
+const EFFORT_LEVELS = ["low", "medium", "high", "xhigh", "max"] as const;
+
+function record(value: unknown): Record<string, unknown> | undefined {
+  return value !== null && typeof value === "object" && !Array.isArray(value)
+    ? value as Record<string, unknown>
+    : undefined;
+}
+
+/** The support flag of one capability; undefined when the row does not state it. */
+function supported(value: unknown): boolean | undefined {
+  const flag = record(value)?.supported;
+  return typeof flag === "boolean" ? flag : undefined;
+}
+
+export interface AnthropicModelCapabilities {
+  maxOutputTokens?: unknown;
+  efforts?: string[];
+  inputModalities?: string[];
+}
+
+/** Undefined unless the row has Anthropic's shape, so no other provider's catalog changes. */
+export function anthropicModelCapabilities(item: Record<string, unknown>): AnthropicModelCapabilities | undefined {
+  const capabilities = record(item.capabilities);
+  const effort = record(capabilities?.effort);
+  const effortSupported = supported(effort);
+  const image = supported(capabilities?.image_input);
+  if (item.type !== "model" || (effortSupported === undefined && image === undefined)) return undefined;
+  return {
+    maxOutputTokens: item.max_tokens,
+    ...(effortSupported === undefined ? {} : {
+      efforts: effortSupported ? EFFORT_LEVELS.filter(level => supported(effort?.[level]) === true) : [],
+    }),
+    ...(image === undefined ? {} : { inputModalities: image ? ["text", "image"] : ["text"] }),
+  };
+}
