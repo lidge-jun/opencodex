@@ -323,14 +323,31 @@ describe("restoring", () => {
     writeFileSync(ledger, rows(0, 1200));
     await compact({ now: later });
     appendFileSync(ledger, row(1200));
-    const open = openSync(ledger, "a");
+    // Windows does not replace a file that is open, so there the rows come through handles of their own.
+    const open = process.platform === "win32" ? null : openSync(ledger, "a");
+    const append = (text: string): void => { if (open === null) appendFileSync(ledger, text); else writeSync(open, text); };
     await restore({ onStep: name => {
-      if (name === "restore-marked") writeSync(open, row(1201));
-      if (name === "restore-committed" && process.platform !== "win32") writeSync(open, row(1202));
+      if (name === "restore-marked") append(row(1201));
+      if (name === "restore-linked") append(row(1202));
+      if (name === "restore-committed") append(row(1203));
     } });
-    closeSync(open);
-    expect(ids()).toEqual(range(process.platform === "win32" ? 1202 : 1203));
+    if (open !== null) closeSync(open);
+    expect(ids().toSorted((a, b) => a - b)).toEqual(range(1204));
   });
+
+  test.if(process.platform === "win32")("Windows: it stops while another program has usage.jsonl open, and loses nothing", async () => {
+    writeFileSync(ledger, rows(0, 1200));
+    await compact({ now: later });
+    appendFileSync(ledger, row(1200));
+    const open = openSync(ledger, "a");
+    try {
+      await expect(restore()).rejects.toThrow("has usage.jsonl open");
+      writeSync(open, row(1201));
+      expect(ids()).toEqual(range(1202));
+    } finally { closeSync(open); }
+    expect((await restore()).kind).toBe("restored");
+    expect(readFileSync(ledger, "utf8")).toBe(rows(0, 1202));
+  }, 30_000);
 });
 
 test("a program that appends all the time loses nothing to compressing and restoring", async () => {
@@ -377,12 +394,13 @@ describe("rows that arrive while a restore runs", () => {
     const renamed = openSync(ledger, "a");
     await compact();
     appendFileSync(ledger, row(500));
-    const replaced = openSync(ledger, "a");
+    // Windows does not switch the file while anybody has it open.
+    const replaced = process.platform === "win32" ? null : openSync(ledger, "a");
     crash("restore", "restore-committed");
     writeSync(renamed, row(501));
-    writeSync(replaced, row(502));
     closeSync(renamed);
-    closeSync(replaced);
+    if (replaced === null) appendFileSync(ledger, row(502));
+    else { writeSync(replaced, row(502)); closeSync(replaced); }
     expect((await restore()).kind).toBe("restored");
     expect(ids().toSorted((a, b) => a - b)).toEqual(range(503));
   });

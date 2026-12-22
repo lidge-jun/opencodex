@@ -4,6 +4,7 @@
  * All three work on the files directly. Status and print also work while the proxy runs. Restore
  * needs the lease the proxy holds, so it refuses while one is running.
  */
+import { execFileSync } from "node:child_process";
 import { readdirSync, statSync } from "node:fs";
 import { join } from "node:path";
 import { CliUsageError, printData, rejectArgs, takeFlag } from "./runtime-api";
@@ -102,18 +103,39 @@ async function print(): Promise<void> {
   }
 }
 
+/** One line per process whose command line contains "batch": process id, tab, command line. */
+const WINDOWS_BATCH_PROCESSES = [
+  "$ErrorActionPreference='Stop'",
+  "Get-CimInstance Win32_Process | Where-Object { $_.ProcessId -ne $PID -and $_.CommandLine -match 'batch' }"
+    + " | ForEach-Object { [string]$_.ProcessId + [char]9 + ($_.CommandLine -replace '\\s+', ' ') }",
+].join("; ");
+
+/** Throws when the processes cannot be listed, which must not look like "none is running". */
+async function listProcesses(): Promise<Array<{ pid: number; commandLine: string }>> {
+  if (process.platform !== "win32") return (await import("../codex/app-server-processes")).listProcessSnapshots();
+  // The shared Windows listing only returns Codex processes, so it never sees `ocx batch`.
+  const { resolveTrustedWindowsPowerShellExe } = await import("../lib/windows-elevation");
+  const output = execFileSync(resolveTrustedWindowsPowerShellExe(), [
+    "-NoProfile", "-NoLogo", "-NonInteractive", "-Command", WINDOWS_BATCH_PROCESSES,
+  ], { encoding: "utf-8", stdio: ["ignore", "pipe", "ignore"], timeout: 30_000, windowsHide: true });
+  return output.split(/\r?\n/).flatMap(line => {
+    const [pid, commandLine] = line.split("\t");
+    return pid && commandLine ? [{ pid: Number(pid), commandLine }] : [];
+  });
+}
+
 /**
  * OpenCodex processes that may write to this history without the lease: a proxy of an older version,
  * which the pid file of this home names, and `ocx batch`, which does not say which home it uses.
  */
 async function possibleWriters(): Promise<string[]> {
-  const [{ readPidFileValue, isLikelyOcxProcess, isOcxCommandLine }, { isProcessAlive }, { listProcessSnapshots }] = await Promise.all([
-    import("../config/process-state"), import("../lib/process-control"), import("../codex/app-server-processes"),
+  const [{ readPidFileValue, isLikelyOcxProcess, isOcxCommandLine }, { isProcessAlive }] = await Promise.all([
+    import("../config/process-state"), import("../lib/process-control"),
   ]);
   const found: string[] = [];
   const proxy = readPidFileValue();
   if (proxy !== null && proxy !== process.pid && isProcessAlive(proxy) && isLikelyOcxProcess(proxy)) found.push(`a proxy (process ${proxy})`);
-  for (const { pid, commandLine } of listProcessSnapshots()) {
+  for (const { pid, commandLine } of await listProcesses()) {
     if (pid === process.pid || pid === proxy) continue;
     if (isOcxCommandLine(commandLine) && /(?:^|[\s"'])batch(?:$|[\s"'])/i.test(commandLine)) found.push(`ocx batch (process ${pid})`);
   }
