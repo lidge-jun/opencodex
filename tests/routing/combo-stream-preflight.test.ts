@@ -1886,3 +1886,11 @@ describe("combo preflight replay under a stalled reader (#8601)", () => {
     expect(buffered.map(chunk => chunk.byteLength)).toEqual([0, 0, 0]);
   });
 });
+
+test("a named frame without data commits combo preflight before a retryable error", async () => {
+  const wire = 'event: response.created\n\nevent: error\ndata: {"type":"error","code":"server_is_overloaded"}\n\n';
+  const response = new Response(wire, { headers: { "content-type": "text/event-stream" } });
+  const result = await preflightComboStreamResponse(response, { model: "m", provider: "p" }, () => true);
+  expect(result.kind).toBe("accepted");
+  expect(await result.response.text()).toBe(wire);
+});

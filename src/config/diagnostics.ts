@@ -242,6 +242,8 @@ export function mergeConfigDefaults(parsed: unknown): unknown {
     ...defaults,
     ...raw,
     subagentModelsVersion: raw.subagentModelsVersion,
+    providerDefaultModelsVersion: raw.providerDefaultModelsVersion,
+    helperModelDefaultsVersion: raw.helperModelDefaultsVersion,
     multiAgentMode: raw.multiAgentMode,
     multiAgentSurfaceAdvisoryVersion: raw.multiAgentSurfaceAdvisoryVersion,
   };

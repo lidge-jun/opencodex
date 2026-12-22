@@ -386,6 +386,11 @@ that native rung is unverified. On the Claude side, `claude-opus-4.6` and `claud
 reject a native `xhigh` (HTTP 400 in the 2026-11-07 probe), so `KIRO_NO_XHIGH_NATIVE_MODELS`
 routes that rung to the emulated block instead.
 
+The Claude Opus and Sonnet 5.6 rows are preemptive as of 2026-12-22: Kiro had not listed
+them, and their native `output_config` effort fields mirror 5.5 without a live probe. Their
+schema-key handling retains the default restrictions; the 5.5 exceptions do not extend to 5.6.
+Sonnet 5.6 mirrors Sonnet 5.5 for the legacy `minimal` emulation path.
+
 `KIRO_NATIVE_EFFORTS` is `low`, `medium`, `high`, `xhigh`, `max`. For `minimal`
 `buildKiroPayload` throws, and the request becomes HTTP 400 `invalid_request_error` before
 anything is sent, unless `kiroEmulatesUnsupportedEffort` accepts the model. Responses includes
@@ -393,7 +398,7 @@ the adapter detail; Messages and Chat Completions use the fixed request-rejected
 `minimal` is the only outside-ladder value a caller's own request can deliver: the
 Responses parser folds `ultra` to `max` for both surfaces — the Messages translator copies
 `output_config.effort` through verbatim and hands the translated body to the same parser — and
-combo resolution draws from the catalog's `low`..`max` ladder. The emulation set is the seven
+combo resolution draws from the catalog's `low`..`max` ladder. The emulation set includes the seven
 Claude ids #8451 moved to native effort —
 `claude-opus-4.8`, `claude-opus-4.7`, `claude-opus-4.6`, `claude-sonnet-5.5`, `claude-sonnet-5`,
 `claude-sonnet-4.6`, `claude-haiku-5.5` — and they emulated every effort before the change, so
@@ -408,7 +413,7 @@ keep the emulated path: `kiroThinkingBudget` has no `ultra` entry, so the reques
 a reasoning signal. Other unsupported values still fail native validation.
 `tests/providers/kiro/kiro-pinned-effort-ultra.test.ts` covers the pin forms and client surfaces.
 
-The split is operator-visible. A `minimal` request reaches the seven as the emulated thinking
+The split is operator-visible. A `minimal` request reaches the seven and Sonnet 5.6 as emulated thinking
 block with no error, while the same request to Opus 5, Opus 5.5 or a native GPT model is a 400
 `invalid_request_error` with the surface split described above. This is an enumerated fallback,
 not a general unknown-effort path: a value outside both the ladder and this set still throws. A

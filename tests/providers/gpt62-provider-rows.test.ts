@@ -1,7 +1,7 @@
 import { describe, expect, test } from "bun:test";
 import { DEVIN_MODEL_CONTEXT_WINDOWS, DEVIN_STATIC_MODELS } from "../../src/adapters/devin/live-models";
 import { kiroNativeEffortField, kiroReasoningMode } from "../../src/adapters/kiro/reasoning";
-import { providerConfigSeed } from "../../src/providers/derive";
+import { enrichProviderFromRegistry, providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry, PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { currentGenDefaultViolations } from "../helpers/current-gen-defaults";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
@@ -71,16 +71,29 @@ describe("GPT-6.2 preemptive provider rows", () => {
     }
   });
 
-  test("TokenLab keeps its default and seeds API limits; OpenRouter opts both routes into Fast", () => {
+  test("TokenLab seeds API limits; OpenRouter opts both routes into Fast", () => {
     const tokenlab = getProviderRegistryEntry("tokenlab")!;
     const openrouter = getProviderRegistryEntry("openrouter")!;
-    expect(tokenlab.defaultModel).toBe("gpt-5.6-terra");
+    expect(tokenlab.defaultModel).toBe("gpt-6.2-sol");
     for (const model of GPT62) {
       expect(tokenlab.modelContextWindows?.[model]).toBe(1_050_000);
       expect(tokenlab.modelMaxOutputTokens?.[model]).toBe(128_000);
       expect(tokenlab.modelInputModalities?.[model]).toEqual(["text", "image"]);
       expect(openrouter.modelSupportsServiceTier?.[`openai/${model}`]).toBe(true);
     }
+  });
+
+  test("BizRouter sends its verified Sol model on Responses at the canonical destination", () => {
+    const entry = getProviderRegistryEntry("bizrouter")!;
+    const seed = providerConfigSeed(entry);
+    expect(entry.defaultModel).toBe("openai/gpt-6.2-sol");
+    for (const inbound of INBOUNDS) {
+      expect(resolveWireProtocolOverride("bizrouter", "openai/gpt-6.2-sol", seed, inbound).adapter).toBe("openai-responses");
+      expect(resolveWireProtocolOverride("bizrouter", "openai/gpt-6.2-sol", { ...seed, baseUrl: "https://other.example/v1" }, inbound).adapter).toBe("openai-chat");
+    }
+    const custom = { ...seed, baseUrl: "https://other.example/v1" };
+    enrichProviderFromRegistry("bizrouter", custom);
+    expect(custom.baseUrl).toBe("https://other.example/v1");
   });
 
   test("a GPT-6.2 default is listed and verified for its preset, and Cursor has no seed", () => {

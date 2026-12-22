@@ -341,6 +341,8 @@ export const configSchema = z.object({
   openaiProviderTierVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   // Invalid hand edits must not discard an otherwise usable config.
   googleAntigravityStaticCatalogVersion: z.union([z.literal(1), z.literal(2)]).optional().catch(undefined),
+  providerDefaultModelsVersion: z.number().int().positive().optional().catch(undefined),
+  helperModelDefaultsVersion: z.number().int().positive().optional().catch(undefined),
   subagentModelsVersion: z.number().int().positive().optional().catch(undefined),
   subagentModels: z.array(z.string().min(1)).optional().catch(undefined),
   // A hand-edited advisory version must not cost the operator their providers; a bad
@@ -1045,6 +1047,7 @@ export const configSchema = z.object({
         // too, not just via the management API; each combo is excluded from its own check.
         for (const issue of comboConfigIssues(id, raw, config.providers, {
           combos: combos as Record<string, import("../../types").OcxComboConfig>,
+          codexAccountNamespaces: accountNamespaces,
           excludeComboId: id,
           normalizeDecisionModel: model => lexicalDecisionModelBase(model, config.cursorEffortRows === true),
         })) {

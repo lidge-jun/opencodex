@@ -1174,8 +1174,8 @@ describe("codex-journal", () => {
     // ENOENT is the one benign unlink failure: the file is already gone, which is the
     // outcome the removal wanted.
     expect(body).toContain('=== "ENOENT"');
-    // And completeness still gates journal deletion.
-    expect(body).toMatch(/if \(complete\) \{\s*try \{ publishCodexArtifact\(JOURNAL_PATH, held, \(_path, hooks\) => removeJournal\(hooks\)\)/);
+    // And completeness still gates journal deletion (a coordinated restore may also defer it).
+    expect(body).toMatch(/if \(complete(?: && !options\.deferRemoval)?\) \{\s*try \{ publishCodexArtifact\(JOURNAL_PATH, held, \(_path, hooks\) => removeJournal\(hooks\)\)/);
   });
 
   test("a sibling instance neither restores, injects over, nor drops the live owner's journal", () => {

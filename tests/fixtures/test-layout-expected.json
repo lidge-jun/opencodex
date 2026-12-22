@@ -124,6 +124,7 @@
   "claude-config-root-writer-barrier.test.ts": "claude-integration",
   "claude-context-accounting.test.ts": "claude-integration",
   "claude-context-windows.test.ts": "claude-integration",
+  "catalog-anthropic-live-hints.test.ts": "codex-integration",
   "claude-desktop-1m.test.ts": "claude-integration",
   "claude-desktop-alias-recovery.test.ts": "claude-integration",
   "claude-desktop-cli.test.ts": "claude-integration",
@@ -485,6 +486,7 @@
   "config-opencode-go-upgrade.test.ts": "config",
   "config-opencode-zen-upgrade.test.ts": "config",
   "config-ownership-concurrent-record.test.ts": "config",
+  "config-ownership-first-command.test.ts": "config",
   "config-ownership-removal.test.ts": "config",
   "config-ownership-uninstall.test.ts": "config",
   "config-rebase-provenance-writers.test.ts": "config",
@@ -1376,6 +1378,8 @@
   "zz-pr-coderabbit-readiness-revalidation.test.ts": "ci-workflows",
   "cli-agy-task.test.ts": "cli",
   "agy-delegation-config.test.ts": "config",
+  "jev-model-profile-routing.test.ts": "routing",
   "provider-header-env-refs.test.ts": "providers",
-  "generation-fence.test.ts": "lib"
+  "generation-fence.test.ts": "lib",
+  "usage-claude-5-6-pricing.test.ts": "usage"
 }

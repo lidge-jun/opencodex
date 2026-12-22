@@ -90,9 +90,9 @@ describe("GPT-6.1 Terra provider rows", () => {
     }, "responses").adapter).toBe("openai-chat");
   });
 
-  test("TokenLab retains the 5.6 default and seeds Terra limits", () => {
+  test("TokenLab uses the verified Sol default and seeds Terra limits", () => {
     const entry = getProviderRegistryEntry("tokenlab")!;
-    expect(entry.defaultModel).toBe("gpt-5.6-terra");
+    expect(entry.defaultModel).toBe("gpt-6.2-sol");
     expect(entry.models).toContain("gpt-5.6-terra");
     expect(entry.modelContextWindows?.[TERRA]).toBe(1_050_000);
     expect(entry.modelMaxOutputTokens?.[TERRA]).toBe(128_000);
@@ -105,7 +105,7 @@ describe("GPT-6.1 Terra provider rows", () => {
     expect(currentGenDefaultViolations([{ id: "preemptive", defaultModel: TERRA, models: [TERRA] }], /gpt-6[.-]1-terra/))
       .toContain(`preemptive: default ${TERRA} is not a verified current-generation default`);
     expect(getProviderRegistryEntry("cursor")!.models).not.toContain(TERRA);
-    expect(getProviderRegistryEntry("openai-apikey")!.defaultModel).toBe("gpt-5.5");
+    expect(getProviderRegistryEntry("openai-apikey")!.defaultModel).toBe("gpt-6.2-sol");
     expect(getProviderRegistryEntry("github-copilot")!.defaultModel).toBe("gpt-5.3-codex");
   });
 });

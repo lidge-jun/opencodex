@@ -74,11 +74,11 @@ quietly when the server predates its route:
 
 - Provider settings: `gui/src/components/provider-workspace/ProviderProtocolPanel.tsx` sits under
   the adapter field and reads `GET /api/protocols?provider=<name>` on the settings `apiBase`
-  (`fetchProtocolProviderSummary`; a 404 or a body without `provider` hides it). It names the
-  adapter as the upstream wire the provider receives, the decision source and the per-model
-  overrides, and has no control of its own: the adapter field above it still saves through
-  `onUpdateProvider` → `PATCH /api/providers`, and the panel only says what an unsaved choice would
-  send. It is not an API exposure switch; those are the API page's cards.
+  (`fetchProtocolProviderSummary`; a 404 or missing `provider` hides it). It shows the upstream
+  wire, source and model overrides. When `vllm` saves Responses but the catalog selects Chat,
+  it explains why and shows examples. Add Provider and the JSON editor confirm this mismatch
+  against the target’s catalog before saving. The panel is read-only. Adapter edits use
+  `onUpdateProvider` → `PATCH /api/providers`. The API page controls client API exposure.
 - Compatibility matrix: inbound and upstream protocol filters
   (`gui/src/pages/compatibility-protocol-filter.tsx`). The Lab subject list has no protocol, so
   while a filter is active `gui/src/pages/compatibility-protocol-pairs.ts` reads the listed
@@ -594,7 +594,7 @@ Anthropic Fast pricing applies a 2x list-price multiplier only when the response
 `tests/usage/usage-anthropic-fast-pricing.test.ts` pins that distinction. The request-metrics recovery
 label `anthropic-fast-downgrade` projects to `fast_downgrade`, separate from reasoning-effort `effort_downgrade`.
 
-Cursor Claude Fast pricing applies the published Fast tuples to Opus 4.8, Opus 5 and Opus 5.5.
-Explicit `-fast` model IDs use the Fast tuple directly; a Cursor variant tier outcome applies
-the same 2x multiplier to a base model estimate. Opus 4.7 remains standard-priced because its
-upstream Fast mode is unavailable. Configured model prices retain precedence over compiled rows. Main-account protection copy uses the effective short/long thresholds from the server projection. The main account card and setting render an amber advisory for possible usage outside opencodex, including when the admission policy is off; warning detection and expiry belong to [main-account observations](providers/openai-accounts.md#main-account-policy-observations).
+Cursor Claude Fast pricing applies the published Fast tuples to Opus 4.8, Opus 5, Opus 5.5 and Opus 5.6.
+Explicit `-fast` model IDs use the Fast tuple directly; a Cursor variant tier outcome applies the same 2x multiplier to a base model estimate. Opus 5.6 Fast is 8 / 40 / 0.40 / 10 per million tokens; Sonnet 5.6 has no Fast price.
+Opus 4.7 remains standard-priced because its upstream Fast mode is unavailable. Anthropic's Opus 5.6 and Sonnet 5.6 expected rows use 4 / 20 / 0.20 / 5 and 2 / 10 / 0.10 / 2.50, respectively, with cache reads at 0.05x input. Configured model prices retain
+precedence over compiled rows. Main-account protection copy uses the effective short/long thresholds from the server projection. The main account card and setting render an amber advisory for possible usage outside opencodex, including when the admission policy is off; warning detection and expiry belong to [main-account observations](providers/openai-accounts.md#main-account-policy-observations).

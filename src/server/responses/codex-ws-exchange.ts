@@ -341,6 +341,23 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
       ...(sentFrame ? { wsFrame: sentFrame.kind, requestBytes: sentFrame.bytes } : {}),
     });
 
+    const noteTerminalEvent = (eventType: string, payload: Record<string, unknown>): void => {
+      if (!nativeControl && isCodexWsTerminalEvent(eventType)) {
+        terminalEvent = eventType;
+        terminalErrorStatus = eventType === "error" ? (codexWsWrapperStatus(payload) ?? null) : null;
+      }
+    };
+
+    // A precommit WS refusal is finalized by the same attempt diagnostics as a
+    // committed response: record the websocket wire and stage so usage.jsonl
+    // does not report wire=null/codexWsStage=null for these rejections.
+    const markWsRejection = (rejection: Response): Response => {
+      markCodexWsPreludeProjection(rejection);
+      markCodexWsStage(rejection, stageRecord(sentFrame?.bytes ?? null));
+      markWsWire(rejection);
+      return rejection;
+    };
+
     const commitResponse = () => {
       if (responseCommitted) return;
       responseCommitted = true;
@@ -875,7 +892,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               ) })
               : retainReplayRefusal(projection);
             if (cacheMissStatus === 429) rejection.headers.set(REPLAY_REFUSAL_NO_RETRY_HEADER, REPLAY_REFUSAL_NO_RETRY_VALUE);
-            markCodexWsPreludeProjection(rejection);
+            noteTerminalEvent(type, normalized.payload);
+            markWsRejection(rejection);
             resolve(rejection);
             return;
           }
@@ -907,6 +925,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               options.onPhysicalDispatch?.(frameText);
               if (terminal || signal?.aborted) return;
               recoveryAdmissionPending = false;
+              firstFrameAt = null;
+              firstResponseAt = null;
               ws.send(frameText);
               noteFrameSent(incrementalPlan, frameText);
               options.onFrameSent?.(prepared.serviceTier, prepared.model);
@@ -923,7 +943,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
               const rejection = wrappedRejectionResponse({ type: "error", status: cacheMissStatus ?? 400,
                 error: normalized.payload.error, headers: normalized.payload.headers }, metadata?.snapshot() ?? new Headers(), metadataContext);
               if (!rejection) throw new Error("Invalid cache-miss refusal");
-              markCodexWsPreludeProjection(rejection);
+              noteTerminalEvent(type, normalized.payload);
+              markWsRejection(rejection);
               resolve(rejection);
             }
           })().catch(error => { if (terminal && !responseCommitted) reject(error); else failStream(error); });
@@ -946,7 +967,8 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
             cleanup();
             try { controller.close(); } catch { /* unused stream already closed */ }
             session.dispose();
-            markCodexWsPreludeProjection(rejection);
+            noteTerminalEvent(type, normalized.payload);
+            markWsRejection(rejection);
             resolve(rejection);
             return;
           }
@@ -999,10 +1021,7 @@ export function codexWsExchange(options: ExchangeOptions): Promise<Response> {
         else deferredCommit = true;
         // Record the terminal the upstream sent as soon as it is accepted, before the relay-size and
         // queue checks below: a body failure that follows is still an exchange that received it.
-        if (!nativeControl && isCodexWsTerminalEvent(type)) {
-          terminalEvent = type;
-          terminalErrorStatus = type === "error" ? (codexWsWrapperStatus(normalized.payload) ?? null) : null;
-        }
+        noteTerminalEvent(type, normalized.payload);
       }
       const prefix = encoder.encode(`event: ${type}\ndata: `);
       const suffix = encoder.encode("\n\n");

@@ -137,7 +137,7 @@ import { isProcessAlive, ProxyOwnershipRefusedError, refusalNextStep, stopProxy 
 import { startupDataPlaneToken } from "../lib/service-secrets";
 import { assertNotAdminToken, diagnoseService, isServiceOwnershipError, serviceCommand, serviceEnvironmentOwnedHere, serviceStartableFromTray, serviceStatePaths, serviceStatusSummary, uninstallServiceIfInstalled, uninstallServiceDetailed } from "../service";
 import { completeWindowsServiceStopReceipt } from "../service/cli-windows-stop";
-import { acquireOwnershipMutationLease } from "../service/ownership-mutation-lease.mjs";
+import { acquireHomeMutationLease, acquireOwnershipMutationLease } from "../service/home-mutation-lease";
 import { formatStartupRoutingDetail, startupHealthSummary } from "../codex/autostart-health";
 import { injectSystemEnv, reconcileShellHook, revertSystemEnv, uninstallShellHook } from "../server/system-env";
 import { startTokenGuardian } from "../oauth/token-guardian";
@@ -454,7 +454,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   owner.live = await releaseStaleServiceOwner(owner.live, { ...restartParent, supervised: supervisedServiceChild }); // stale-proxy-takeover.ts
   if (!owner.live) siblingStart = await recoverStartStateUnderOwnershipLease({
     supervised: supervisedServiceChild,
-    acquireLease: () => acquireOwnershipMutationLease(serviceStatePaths()),
+    acquireLease: acquireHomeMutationLease,
     decide: () => serviceChildOwnershipDecisionForClassifiedChild(supervisedServiceChild),
     stayOut: refusal => { console.error("❌ " + refusal); process.exit(serviceStayOutExitCode()); },
     recover: () => recoverStartJournalAfterOwnerRecheck(owner, siblingStart),
@@ -525,7 +525,7 @@ async function handleStart(options: { block?: boolean } = {}) {
   let boundStart: BoundStart;
   try {
     boundStart = await bindAndPublishStartOwnership({
-      acquireLease: () => acquireOwnershipMutationLease(serviceStatePaths()),
+      acquireLease: acquireHomeMutationLease,
       bind: async () => {
         const leasedChildOwnership = serviceChildOwnershipDecisionForClassifiedChild(supervisedServiceChild);
         if (leasedChildOwnership.kind === "stay-out") {
@@ -671,7 +671,7 @@ async function handleStart(options: { block?: boolean } = {}) {
     if (teardown.restoreNativeCodex) {
       try {
         if (!codexHomeIsAbsent(getCodexHome())) {
-          const restored = restoreNativeCodex({ withWriteGuard: restoreGuard.run });
+          const restored = restoreNativeCodex({ stopping: true, withWriteGuard: restoreGuard.run });
           if (!restored.success) {
             cleanupSucceeded = false;
             console.error(`⚠️  Native Codex restore failed during shutdown: ${restored.message}`);
@@ -824,7 +824,7 @@ async function handleEnsure(options: { existingIsSuccess?: boolean; forceStart?:
   const owner = await findProxyOwnerBeforeJournalRecovery({ probeConfiguredPort: true, deferPidCleanup: true });
   if (!owner.live) await recoverStartStateUnderOwnershipLease({
     supervised: false,
-    acquireLease: () => acquireOwnershipMutationLease(serviceStatePaths()),
+    acquireLease: acquireHomeMutationLease,
     decide: () => ({ kind: "proceed" }),
     stayOut: () => { throw new Error("ordinary ensure has no service stay-out decision"); },
     recover: () => recoverStartJournalAfterOwnerRecheck(owner),
@@ -1525,7 +1525,7 @@ async function handleStopUnlocked(snapshot: GuardedStopSnapshot | undefined, onF
     historyDeferred: historyDeferredNonces !== null,
     exitCode: Number(process.exitCode ?? 0),
   };
-  if (record.settlementEvidence) record.teardownObligationsRemain = pendingTeardownOutstanding();
+  if (record.settlementEvidence || historyOnlyFailure) record.teardownObligationsRemain = pendingTeardownOutstanding();
   const summary = summarizeStopRun(record, signals);
   if (snapshot && !stopFailed) {
     return guardFinalStopSummary(record, () => observeGuardedStopped(snapshot.manager),
