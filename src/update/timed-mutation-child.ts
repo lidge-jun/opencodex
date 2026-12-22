@@ -26,23 +26,24 @@ export const OUTPUT_TAIL_BYTES = 1024 * 1024;
  * could exhaust the worker while the child is still replacing files.
  */
 function tailCollector(): { push: (chunk: Buffer | string) => void; text: () => string } {
-  let chunks: Buffer[] = [];
-  let bytes = 0;
-  const compact = () => {
-    const joined = Buffer.concat(chunks);
-    const tail = joined.length > OUTPUT_TAIL_BYTES ? Buffer.from(joined.subarray(joined.length - OUTPUT_TAIL_BYTES)) : joined;
-    chunks = [tail];
-    bytes = tail.length;
-    return tail;
-  };
+  // One fixed ring: retaining the chunks themselves would cost an object per event, however small.
+  let ring: Buffer | undefined;
+  let next = 0;
+  let wrapped = false;
   return {
     push(chunk) {
-      const next = Buffer.from(chunk as Buffer);
-      chunks.push(next);
-      bytes += next.length;
-      if (bytes > OUTPUT_TAIL_BYTES * 2) compact();
+      ring ??= Buffer.alloc(OUTPUT_TAIL_BYTES);
+      const bytes = Buffer.from(chunk as Buffer);
+      const kept = bytes.subarray(Math.max(0, bytes.length - OUTPUT_TAIL_BYTES));
+      const first = kept.copy(ring, next);
+      if (first < kept.length) kept.copy(ring, 0, first);
+      if (next + kept.length >= OUTPUT_TAIL_BYTES) wrapped = true;
+      next = (next + kept.length) % OUTPUT_TAIL_BYTES;
     },
-    text: () => compact().toString("utf8"),
+    text() {
+      if (!ring) return "";
+      return (wrapped ? Buffer.concat([ring.subarray(next), ring.subarray(0, next)]) : ring.subarray(0, next)).toString("utf8");
+    },
   };
 }
 

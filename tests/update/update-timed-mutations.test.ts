@@ -151,6 +151,24 @@ test("a noisy child keeps only a bounded tail, with the stop marker at the end i
   expect(child.killCalls).toBe(0);
 });
 
+test("the retained tail is exact for tiny, wrapping and oversized chunks", async () => {
+  const child = new FakeChild();
+  const timer = clock();
+  const running = runMutationChild(() => true, "package", "fixture", ["update"], { timeoutMs: 10 }, {
+    spawnFn: fakeSpawn(child, {}), setTimer: timer.setTimer, clearTimer: timer.clearTimer,
+  });
+  let sent = "";
+  const send = (chunk: string) => { sent += chunk; child.stdout.emit("data", chunk); };
+  send("a".repeat(OUTPUT_TAIL_BYTES - 3));
+  for (let i = 0; i < 500; i++) send(String(i % 10));
+  send("b".repeat(OUTPUT_TAIL_BYTES - 700) + "end-of-large-chunk");
+  child.stderr.emit("data", "c".repeat(OUTPUT_TAIL_BYTES + 5) + "tail");
+  child.close(1);
+  const result = await running;
+  expect(result.stdout === sent.slice(-OUTPUT_TAIL_BYTES)).toBe(true);
+  expect(result.stderr === "c".repeat(OUTPUT_TAIL_BYTES - 4) + "tail").toBe(true);
+});
+
 test("a late package failure uses the child's exit and dashboard stop reason", async () => {
   const child = new FakeChild();
   const timer = clock();
