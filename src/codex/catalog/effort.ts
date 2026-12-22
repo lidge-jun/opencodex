@@ -568,7 +568,8 @@ export function catalogEffortCompatibility(
       || (effort !== "persistent" && codexVersionSupportsCustomEfforts(version)));
     // Codex cannot read a level without a name either, so it counts as an empty one.
     const nameOf = (value: unknown): string => typeof value === "string" ? value : "";
-    const listed = Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels as unknown[] : [];
+    // The list itself is required: without one, Codex rejects the whole file.
+    const listed = Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels as unknown[] : [null];
     const rejected = listed.map(level => nameOf((level as { effort?: unknown } | null)?.effort)).filter(effort => !accepts(effort));
     const fallback = entry.default_reasoning_level != null && !accepts(nameOf(entry.default_reasoning_level))
       ? [nameOf(entry.default_reasoning_level)]

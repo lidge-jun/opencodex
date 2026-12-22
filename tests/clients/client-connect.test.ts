@@ -1242,12 +1242,12 @@ function runDesktopLifecycleScenario(mode: string) {
         return Response.json({ ok: true });
       }
       if (url.endsWith("/v1/catalog")) {
-        if (mode === "sync-claim") { prepared(); return Response.json({ models: [{ slug: "new/model" }] }); }
+        if (mode === "sync-claim") { prepared(); return Response.json({ models: [{ slug: "new/model", supported_reasoning_levels: [] }] }); }
         if (mode === "sync-generation-change") {
           saveClient(client => { client.tokenFingerprint = newHash; }); fs.writeFileSync(tokenPath, newKey);
-          return Response.json({ models: [{ slug: "new/model" }] });
+          return Response.json({ models: [{ slug: "new/model", supported_reasoning_levels: [] }] });
         }
-        if (mode === "sync-queued-guard") return Response.json({ models: [{ slug: "new/model" }] });
+        if (mode === "sync-queued-guard") return Response.json({ models: [{ slug: "new/model", supported_reasoning_levels: [] }] });
         if (mode === "recover-probe-error") throw new Error("fixture probe unavailable");
         const value = new Headers(init.headers).get("x-opencodex-api-key");
         const oldAdmitted = !committed;

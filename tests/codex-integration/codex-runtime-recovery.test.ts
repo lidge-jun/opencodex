@@ -120,7 +120,7 @@ test("connected sync refuses an incompatible override without replacing the save
 
 test("connected sync makes a compatible override available to consumers without the override", async () => {
   const f = fixture();
-  const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
+  const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [], default_reasoning_level: "max" }] });
   const bundled = await import("../../src/codex/catalog/bundled");
   const observe = bundled.loadBundledCatalogObservation;
   const env: NodeJS.ProcessEnv = { ...f.deps.env, CODEX_CLI_PATH: f.newer };
@@ -176,7 +176,7 @@ test("connected sync confirms the effective selection without the override befor
     },
   }));
   try {
-    const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
+    const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [], default_reasoning_level: "max" }] });
     const before = readFileSync(state, "utf8");
     expect(() => assertClientCatalogCompatible(catalog)).toThrow("shared catalog");
     expect(readFileSync(state, "utf8")).toBe(before);
@@ -208,7 +208,7 @@ test("connected sync shares a compatible absolute PATH discovery with other laun
     },
   }));
   try {
-    const catalog = JSON.stringify({ models: [{ slug: "example", default_reasoning_level: "max" }] });
+    const catalog = JSON.stringify({ models: [{ slug: "example", supported_reasoning_levels: [], default_reasoning_level: "max" }] });
     // A normal Hub/Link enrollment must not turn the first PATH hit into an
     // unpinned discovery that a later full resolve would immediately replace.
     expect(assertClientCatalogCompatible(catalog, catalogObserver(undefined))).toBeUndefined();

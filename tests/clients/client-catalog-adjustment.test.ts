@@ -115,12 +115,20 @@ describe("the catalog gate", () => {
     ["a bare name", { ...row("vendor/b", []), supported_reasoning_levels: ["low"] }],
     ["null", { ...row("vendor/b", []), supported_reasoning_levels: [null] }],
     ["a number", { ...row("vendor/b", []), supported_reasoning_levels: [{ effort: 3 }] }],
+    ["a missing list", { slug: "vendor/b" }],
+    ["null instead of a list", { slug: "vendor/b", supported_reasoning_levels: null }],
+    ["a name instead of a list", { slug: "vendor/b", supported_reasoning_levels: "low" }],
     ["a default that is not a name", { ...row("vendor/b", ["low"]), default_reasoning_level: 3 }],
   ])("a level written as %s is refused on every Codex", (_name, bad) => {
     const body = catalog(row("vendor/a", ["low"]), bad);
     for (const version of ["0.137.0", "0.179.0"]) {
       expect(() => written(body, { ...old, observedVersion: () => version })).toThrow(ClientCatalogIncompatibleError);
     }
+  });
+
+  test("a model without reasoning levels or without a default is accepted", () => {
+    const body = catalog(row("vendor/a", []), row("vendor/b", ["low"]), { ...row("vendor/c", ["low"]), default_reasoning_level: null });
+    expect(written(body, old)).toBe(body);
   });
 
   test("the selection is confirmed against the bytes that are written", () => {

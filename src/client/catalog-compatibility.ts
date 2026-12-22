@@ -122,7 +122,7 @@ export class ClientCatalogIncompatibleError extends Error {
   readonly affectedModels: readonly string[];
 
   constructor(unsupportedEfforts: readonly string[], affectedModels: readonly string[]) {
-    const efforts = unsupportedEfforts.map(effort => effort || "(without a name)").join(", ");
+    const efforts = unsupportedEfforts.map(effort => effort || "(missing or malformed)").join(", ");
     const models = affectedModels.length > 3
       ? `${affectedModels.slice(0, 3).join(", ")} and ${affectedModels.length - 3} more`
       : affectedModels.join(", ");
