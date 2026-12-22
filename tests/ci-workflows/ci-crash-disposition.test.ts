@@ -147,6 +147,7 @@ const FAKE_BUN = [
   "#!/bin/sh",
   // The report parser is real code under test, so it runs on the real Bun.
   'case "$1" in */batch-failures.ts) exec "$FIXTURE_REAL_BUN" "$@" ;; esac',
+  'case "$1" in */windows-test-set.ts) grep -E "$FIXTURE_WINDOWS_SET"; exit "$FIXTURE_WINDOWS_STATUS" ;; esac',
   'if [ "$1" = "-e" ]; then printf "%s\\n" "$FIXTURE_ISOLATED"; exit "${FIXTURE_MANIFEST_STATUS:-0}"; fi',
   "files=0",
   'for arg in "$@"; do',
@@ -240,12 +241,14 @@ type RunnerOptions = {
   report?: "none" | "partial" | "unknown";
   shardLimitSeconds?: string;
   firstSeconds?: string;
+  windowsSet?: string;
+  windowsStatus?: string;
 };
 
 function runBatches(
   mode: "green" | "crash" | "timeout" | "assert" | "isolated-assert" | "hang" | "hang-ignore-term"
     | "flaky" | "repeat-crash" | "repeat-hang" | "assert-then-crash",
-  fileScope: "general" | "all" = "general",
+  fileScope: "general" | "all" | "windows" = "general",
   options: RunnerOptions = {},
 ): RunnerResult {
   const directory = mkdtempSync(join(tmpdir(), "ocx-batch-disposition-"));
@@ -296,6 +299,8 @@ function runBatches(
         FIXTURE_CHILD_PID: childPidFile,
         FIXTURE_REAL_BUN: process.execPath,
         FIXTURE_REPORT: options.report ?? "",
+        FIXTURE_WINDOWS_SET: options.windowsSet ?? ".",
+        FIXTURE_WINDOWS_STATUS: options.windowsStatus ?? "0",
         FIXTURE_FIRST_SECONDS: options.firstSeconds ?? "0",
         GITHUB_STEP_SUMMARY: summary,
         ...(options.shardLimitSeconds === undefined ? {} : { BUN_TEST_SHARD_LIMIT_SECONDS: options.shardLimitSeconds }),
@@ -352,6 +357,20 @@ describe.skipIf(process.platform === "win32")("the hosted batch runner, executed
     expect(run.calls.map(call => Number(call.split("|", 1)[0]))).toEqual([1, 1, 3, 2]);
     expect(run.output).toContain("7 files in 4 primary Bun processes (scope all");
     expect(run.calls.some(call => call.includes(DEDICATED_FILE))).toBe(true);
+  }, SPAWN_BUDGET_MS);
+
+  test("windows scope runs exactly the listed files, dedicated families included", () => {
+    const run = runBatches("green", "windows", { windowsSet: "bravo|echo|" + DEDICATED_FILE });
+    expect(run.status, run.output).toBe(0);
+    expect(run.calls.flatMap(filesOf).sort()).toEqual(["bravo.test.ts", "echo.test.ts", DEDICATED_FILE].map(file => "tests/" + file).sort());
+  }, SPAWN_BUDGET_MS);
+
+  test("an empty or failed Windows selection stops the shard before any test", () => {
+    for (const options of [{ windowsSet: "no-such-file" }, { windowsStatus: "3" }]) {
+      const run = runBatches("green", "windows", options);
+      expect(run.status, run.output).not.toBe(0);
+      expect(run.calls).toEqual([]);
+    }
   }, SPAWN_BUDGET_MS);
 
   test("unsharded single-worker control selects every file and dedicated family exactly once", () => {

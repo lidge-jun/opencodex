@@ -127,7 +127,7 @@ describe("GitHub Actions hardening", () => {
     expect(ci.jobs?.["macos-control"]?.["timeout-minutes"]).toBe(75);
     // Higher than the Linux shards on purpose: at 15 the Windows leg cancelled a
     // shard mid-suite, which reports as neither pass nor fail (#2152).
-    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(55);
+    expect(ci.jobs?.["platform-windows"]?.["timeout-minutes"]).toBe(45);
     expect(ci.jobs?.["keyring-smoke"]?.["timeout-minutes"]).toBe(8);
     // Same lesson as the Windows shards above, one job later: at 8 the Windows leg
     // spent ~7 minutes installing dependencies and was cancelled at the wall before
@@ -204,21 +204,20 @@ describe("GitHub Actions hardening", () => {
       expect(`${jobName}:${String(checkout?.with?.["fetch-tags"])}`).toBe(`${jobName}:true`);
     }
 
-    // Windows shards more finely than Linux. Nine reached 30 minutes in run 40756291846 and
-    // eleven in run 43257334898; refreshed weights and fourteen restore margin while keeping
-    // the bound unchanged. The matrix, runner shard spec, job name and aggregate leg count
-    // must move together.
+    // The Windows part of a release runs the tests that can differ there, in eight shards;
+    // ci-windows-test-set.test.ts covers the set and the workflow that runs the rest.
+    // The matrix, runner shard spec, job name and aggregate leg count must move together.
     const windowsShards = (ci.jobs?.["platform-windows"] as {
       strategy?: { matrix?: { shard?: number[] } };
     })?.strategy?.matrix?.shard ?? [];
-    expect(windowsShards).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10, 11, 12, 13, 14]);
+    expect(windowsShards).toEqual([1, 2, 3, 4, 5, 6, 7, 8]);
     expect(windowsShards).toEqual(windowsShards.map((_, i) => i + 1));
     const windowsSteps = (ci.jobs?.["platform-windows"] as {
       steps?: Array<{ name?: string; env?: Record<string, string>; run?: string }>;
     })?.steps ?? [];
     const windowsTest = windowsSteps.find(step => step.name === "Test in fresh-process batches");
     expect(windowsTest?.env?.TEST_SHARD).toBe(`\${{ matrix.shard }}/${windowsShards.length}`);
-    expect(windowsTest?.env?.BUN_TEST_FILE_SCOPE).toBe("all");
+    expect(windowsTest?.env?.BUN_TEST_FILE_SCOPE).toBe("windows");
     expect(windowsTest?.env?.BUN_TEST_BATCH_SIZE).toBe("6");
     expect(windowsTest?.env?.BUN_TEST_BATCH_TIMEOUT_SECONDS).toBe("480");
     // The 25 sequential Bun processes are one logical runner. On Windows the preload's

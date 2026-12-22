@@ -52,8 +52,8 @@ if [[ ! "$SHARD_LIMIT_SECONDS" =~ ^(0|[1-9][0-9]*)$ ]]; then
   echo "BUN_TEST_SHARD_LIMIT_SECONDS must be 0 or a positive integer, got: $SHARD_LIMIT_SECONDS" >&2
   exit 64
 fi
-if [[ "$TEST_FILE_SCOPE" != "general" && "$TEST_FILE_SCOPE" != "all" ]]; then
-  echo "BUN_TEST_FILE_SCOPE must be general or all, got: $TEST_FILE_SCOPE" >&2
+if [[ "$TEST_FILE_SCOPE" != "general" && "$TEST_FILE_SCOPE" != "all" && "$TEST_FILE_SCOPE" != "windows" ]]; then
+  echo "BUN_TEST_FILE_SCOPE must be general, all or windows, got: $TEST_FILE_SCOPE" >&2
   exit 64
 fi
 if [[ -n "$TEST_PARALLEL" && ! "$TEST_PARALLEL" =~ ^[1-9][0-9]*$ ]]; then
@@ -137,8 +137,7 @@ is_general_test_file() {
   if [[ "$TEST_FILE_SCOPE" == "general" ]]; then
     case "$path" in
       # Dedicated Linux CI jobs run these in their own Bun process (ci.yml storage-policy /
-      # api-usage). Windows sets scope=all because its manual platform leg has always covered
-      # the full suite and batching must not silently shrink that platform contract.
+      # api-usage). The Windows and macOS legs have no such jobs, so their scopes keep these files.
       # Match by basename at any depth so the exclusion survives the tests/ domain layout.
       */api-storage-policy*.test.ts|*/api-storage.test.ts|*/api-usage.test.ts)
         return 1
@@ -385,6 +384,14 @@ for path in "${ALL_TEST_FILES[@]}"; do
     GENERAL_FILES+=("$path")
   fi
 done
+if [[ "$TEST_FILE_SCOPE" == "windows" ]]; then
+  # A failed or empty selection must stop the shard. It never means that nothing is left to test.
+  windows_files="$(printf '%s\n' "${GENERAL_FILES[@]}" | "$BUN_BIN" "$batch_script_dir/windows-test-set.ts")"
+  GENERAL_FILES=()
+  while IFS= read -r path; do
+    [[ -z "$path" ]] || GENERAL_FILES+=("${path%$'\r'}")
+  done <<< "$windows_files"
+fi
 if (( ${#GENERAL_FILES[@]} == 0 )); then
   echo "No tests selected for shard ${SHARD_SPEC}." >&2
   exit 1

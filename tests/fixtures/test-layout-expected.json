@@ -96,6 +96,7 @@
   "ci-scope-reduction.test.ts": "ci-workflows",
   "ci-shard-balance.test.ts": "ci-workflows",
   "ci-structure-gate.test.ts": "ci-workflows",
+  "ci-windows-test-set.test.ts": "ci-workflows",
   "ci-workflows.test.ts": "ci-workflows",
   "cl01-claude-outbound-review-regressions.test.ts": "routing",
   "cl01-openai-chat-review-regressions.test.ts": "routing",

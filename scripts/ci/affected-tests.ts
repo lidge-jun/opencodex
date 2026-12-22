@@ -67,7 +67,7 @@ export function parsedImports(path: string, source: string): string[] {
 }
 
 /** The source without comments, or unchanged when Bun cannot parse it. Strings keep their text. */
-function withoutComments(path: string, source: string): string {
+export function withoutComments(path: string, source: string): string {
   try {
     return transpilerFor(path).transformSync(source.replace(/^#!.*/, ""));
   } catch {

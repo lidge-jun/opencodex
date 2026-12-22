@@ -4,5 +4,5 @@
 2. Run typecheck, structure, privacy, file size, layout and the whole `tests/ci-workflows` directory.
 3. Independent review of the diff, with the retry rule, the label path and the evidence policy as its focus. GitHub Actions changes need an explicit security review under `MAINTAINERS.md`.
 4. After the release is published, rebase, push, open the pull request and create the labels. The pull request changes `ci.yml`, so it runs the full Linux lane itself.
-5. Merge, then dispatch `lane=all` and `lane=windows-full` once on `dev`.
+5. Merge, then dispatch `ci.yml` with `lane=all` and `windows-full.yml` once on `dev`.
 6. Measure the first 20 default pull requests with the method from 001 and record the result here. Count how many runs a label restarted. If the target is missed, record the cause and open a follow-up.

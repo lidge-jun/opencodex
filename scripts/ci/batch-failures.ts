@@ -6,7 +6,9 @@
  *
  * Prints one failing file per line and exits 0. Exits 3 with a reason when the report does not
  * account for the whole batch. scripts/ci/run-bun-test-batches.sh repeats a failed batch only
- * after exit 0, so every doubt here keeps the shard red.
+ * after exit 0, so every doubt here keeps the shard red. The question is whether the report is
+ * complete, so this checks nesting and counts. It is not an XML validator: Bun writes the report, and
+ * code that could forge one could forge a valid one.
  */
 import { readFileSync } from "node:fs";
 
