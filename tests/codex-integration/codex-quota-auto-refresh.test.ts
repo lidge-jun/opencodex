@@ -223,32 +223,68 @@ describe("Codex quota window auto refresh", () => {
     expect(calls.warm).toBe(2);
   });
 
-  test("readings from before a completed scheduled start cannot start the same window again", async () => {
+  /** A due five-hour start: refused at minute 2, then successful at minute 8 without quota headers. */
+  async function headerlessStart() {
     const { cfg, now, publish, deps } = idleFixture({ fiveHour: true });
     const row = cfg.codexQuotaAutoRefresh!["pool-a"]!;
     row.nextFiveHourResetAt = now + 60_000;
     row.lastFiveHourResetAt = now - 86_400_000;
     writeFileSync(join(testHome, "config.json"), JSON.stringify(cfg));
     const live = loadConfig();
-    const minutes: number[] = [];
-    let refuse = true;
+    const starts: number[] = [];
+    let attempts = 0;
+    let during: (() => void) | undefined;
+    const at = (minute: number) => { setSystemTime(new Date(now + minute * 60_000)); return now + minute * 60_000; };
+    const read = (minute: number) => {
+      const time = at(minute);
+      publish(time, { shortPercent: 0, shortWindowSeconds: 18_000, shortResetAt: time + 18_000_000 });
+    };
     const sweep = async (minute: number, reading: boolean) => {
-      const at = now + minute * 60_000;
-      setSystemTime(new Date(at));
-      if (reading) publish(at, { shortPercent: 0, shortWindowSeconds: 18_000, shortResetAt: at + 18_000_000 });
-      await runCodexQuotaAutoRefresh(live, at, { ...deps, warmAccount: async () => {
-        if (refuse) { refuse = false; throw new CodexWarmupError("http_status", "refused"); }
-        minutes.push(minute); // Succeeds without quota headers, so no newer reading exists.
+      if (reading) read(minute);
+      at(minute);
+      await runCodexQuotaAutoRefresh(live, undefined, { ...deps, warmAccount: async () => {
+        if (++attempts === 1) throw new CodexWarmupError("http_status", "refused");
+        during?.();
+        during = undefined;
+        starts.push(minute);
       } });
     };
+    for (const minute of [2, 4, 6]) await sweep(minute, true);
+    return { starts, read, sweep, during: (run: () => void) => { during = run; } };
+  }
+
+  test("readings from before a completed scheduled start cannot start the same window again", async () => {
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
-      for (const minute of [2, 4, 6, 8]) await sweep(minute, true);
+      const { starts, sweep } = await headerlessStart();
+      await sweep(8, true);
       for (const minute of [10, 12]) await sweep(minute, false);
-      expect(minutes).toEqual([8]);
+      expect(starts).toEqual([8]);
       // Two later readings that still slide show that the window did not start.
       for (const minute of [14, 16]) await sweep(minute, true);
-      expect(minutes).toEqual([8, 16]);
+      expect(starts).toEqual([8, 16]);
+    } finally { warn.mockRestore(); setSystemTime(); }
+  });
+
+  test("readings taken while the successful request is prepared cannot start the window again", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { starts, read, sweep, during } = await headerlessStart();
+      during(() => { read(8.05); read(9.1); });
+      await sweep(8, false);
+      await sweep(10, false);
+      expect(starts).toEqual([8]);
+    } finally { warn.mockRestore(); setSystemTime(); }
+  });
+
+  test("a clock set back after a start still lets new readings start an idle window", async () => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const { starts, sweep } = await headerlessStart();
+      await sweep(8, false);
+      expect(starts).toEqual([8]);
+      for (const minute of [6.1, 7.5]) await sweep(minute, true);
+      expect(starts).toEqual([8, 7.5]);
     } finally { warn.mockRestore(); setSystemTime(); }
   });
 

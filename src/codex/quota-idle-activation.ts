@@ -41,7 +41,7 @@ function sliding(sample: ReadonlyQuotaHistorySample, key: ActivationWindow): boo
 export function observedActivation(
   rows: readonly ReadonlyQuotaHistorySample[], generation: number, quota: StoredAccountQuota | null,
   setting: ActivationSetting, retained: CodexQuotaAutoRefreshWindows, now: number,
-  holds: CodexQuotaAutoRefreshWindows = {}, sentAt: CodexQuotaAutoRefreshWindows = {},
+  holds: CodexQuotaAutoRefreshWindows = {}, readBefore: CodexQuotaAutoRefreshWindows = {},
 ) {
   const start: CodexQuotaAutoRefreshWindows = {};
   const anchored: CodexQuotaAutoRefreshWindows = {};
@@ -62,7 +62,7 @@ export function observedActivation(
     if (normalizeResetAt(weekly ? quota.weeklyResetAt : quota.shortResetAt) !== current.reset
       || (weekly ? quota.weeklyPercent : quota.shortPercent) !== current.used) continue;
     const last = normalizeResetAt(weekly ? setting.lastWeeklyResetAt : setting.lastFiveHourResetAt) ?? 0;
-    if (prior.observedAt <= Math.max(last, sentAt[key] ?? 0)) continue;
+    if (prior.observedAt <= last) continue;
     if ((latest.source === "response-header" || prior.source === "response-header")
       && current.used >= previous.used && current.reset > due && current.reset === previous.reset
       && (current.used > 0 || latest.observedAt - prior.observedAt >= GAP)) {
@@ -72,6 +72,8 @@ export function observedActivation(
     if (due <= now + FRESH || latest.observedAt - prior.observedAt < GAP
       || !sliding(prior, key) || !sliding(latest, key)) continue;
     if ((holds[key] ?? 0) > now) continue;
+    // Readings from before our own successful request say nothing about its result.
+    if (prior.observedAt <= (readBefore[key] ?? 0)) continue;
     start[key] = current.reset;
   }
   return { start, anchored };
