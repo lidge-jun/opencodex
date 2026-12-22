@@ -65,6 +65,8 @@
     "docs:clients:check": "bun scripts/generate-client-support-matrix.ts --check",
     "skill:surface": "bun scripts/generate-ocx-skill-surface.ts",
     "skill:surface:check": "bun scripts/generate-ocx-skill-surface.ts --check",
+    "reasoning:lists": "bun scripts/shipped-reasoning-lists.ts",
+    "reasoning:lists:check": "bun scripts/shipped-reasoning-lists.ts --check",
     "structure:index": "bun scripts/structure-ssot.ts --fix",
     "structure:check": "bun scripts/structure-ssot.ts",
     "ratchet:update": "bun scripts/file-size-ratchet.ts --update",

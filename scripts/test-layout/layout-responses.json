@@ -16,6 +16,7 @@
   "passthrough-media-type.test.ts": "responses",
   "passthrough-override.test.ts": "responses",
   "persistent-mode-input.test.ts": "responses",
+  "responses-new-reasoning-level.test.ts": "responses",
   "persistent-request-path.test.ts": "responses",
   "pool-retry-client-metadata.test.ts": "responses",
   "provider-upstream-deadlines.test.ts": "responses",

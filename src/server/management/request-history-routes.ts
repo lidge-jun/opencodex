@@ -16,7 +16,7 @@ import {
   requestHistoryRowById,
   REQUEST_HISTORY_MAX_PAGE_SIZE,
 } from "../../routing/history/indexer";
-import { InvalidCursorError } from "../../routing/history/cursor";
+import { decodeHistoryCursor, InvalidCursorError } from "../../routing/history/cursor";
 import { requestLogEntryFromPersistedUsage } from "../request-log";
 import { publicLogUsage, requestLogDto } from "./shared";
 import { historyResponse } from "./history-response";
@@ -94,6 +94,7 @@ async function readRequestHistory(ctx: ManagementContext, ready: () => Promise<v
     }
     const cursor = url.searchParams.get("cursor");
     try {
+      if (cursor !== null && decodeHistoryCursor(cursor) === null) throw new InvalidCursorError();
       await ready();
       const page = await queryRequestHistory({
         provider: url.searchParams.get("provider")?.trim() || undefined,

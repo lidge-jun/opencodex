@@ -8,6 +8,8 @@
   "catalog-auto-refresh-client-fanout.test.ts": "codex-integration",
   "catalog-auto-refresh-link-fanout.test.ts": "codex-integration",
   "catalog-auto-refresh-scheduler.test.ts": "codex-integration",
+  "catalog-auto-refresh-own-models.test.ts": "codex-integration",
+  "catalog-auto-refresh-real-boundaries.test.ts": "codex-integration",
   "catalog-auto-review-override.test.ts": "codex-integration",
   "catalog-auto-review-row.test.ts": "codex-integration",
   "catalog-context-window-ladder.test.ts": "codex-integration",

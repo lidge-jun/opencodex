@@ -223,6 +223,9 @@ arguments, schemas and cache markers remain unchanged. Ambiguous declarations ar
 An account switch may start a cold cache; this does not transfer caches or guarantee cache hits.
 For inline tool changes in system messages, send the required `inline-tools-2026-09-15` beta;
 the first-party native builder preserves it with typed blocks independently of client recognition.
+On a translated route the provider gets the resulting tool list: added tools are included, a new
+definition replaces the old one, and tools removed for good are left out. If every tool was removed,
+the list stays and `tool_choice` becomes `none`. Forcing a removed tool is an invalid request.
 See [Claude’s inline tool contract](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages).
 
 ## Quickstart
@@ -680,7 +683,12 @@ shell to `claude-opus-5-5[1m]` and `claude-sonnet-5-5[1m]`. It reads the version
 installed files without starting Claude Code, using `PATH` as it is when the file loads. If it
 cannot tell the version, the shared values stay. Apps that get their environment only from
 `launchctl` always use the shared values. If such an app runs an older Claude Code, set both slots
-in OpenCodex; that choice then applies everywhere.
+in OpenCodex. A value you exported in your shell, or set with `launchctl` before opencodex
+injected that key, still wins, so change or remove it first.
+
+Each slot is handled on its own. `claude-env.sh` switches it only while it is unset in OpenCodex and
+holds exactly the automatic value. A value you export yourself is kept, unless it is identical to the
+automatic one.
 
 Disable with `claudeCode.systemEnv: false` in the configuration or with the GUI toggle. This
 feature is macOS-only; on other platforms, use `ocx claude`.

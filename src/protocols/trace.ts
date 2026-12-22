@@ -64,6 +64,8 @@ export interface ProtocolTraceAttempt {
 
 const requestMarks = new WeakMap<object, EntryMark | BlockedMark | { kind: "gemini-native" }>();
 const attemptMarks = new WeakMap<object, AttemptMark>();
+/** Reasons recorded by the core, where a Responses request has no mark and a combo child has its own context. */
+const extraReasons = new WeakMap<object, ProtocolReasonCode[]>();
 const shadowInputs = new WeakMap<object, ProtocolPlanInput>();
 const suppressedContexts = new WeakSet<object>();
 
@@ -183,6 +185,21 @@ export function addProtocolEntryReason(logCtx: object, code: ProtocolReasonCode)
     const mark = requestMarks.get(logCtx);
     if (mark?.kind !== "entry") return;
     mark.reasonCodes = boundedReasons([...mark.reasonCodes, code]);
+  } catch {
+    /* a trace must never fail the request it describes */
+  }
+}
+
+/**
+ * Add a reason to the final trace whatever the inbound protocol. Kept per attempt too, because a
+ * combo child logs into its own context while its attempt is shared with the request's row.
+ */
+export function addProtocolReason(logCtx: object & { activeAttempt?: object }, code: ProtocolReasonCode): void {
+  if (protocolTraceSuppressed(logCtx)) return;
+  try {
+    for (const key of [logCtx, logCtx.activeAttempt]) {
+      if (key) extraReasons.set(key, boundedReasons([...(extraReasons.get(key) ?? []), code]));
+    }
   } catch {
     /* a trace must never fail the request it describes */
   }
@@ -345,7 +362,8 @@ function observedTrace(
     else if (mark && lane === "native") final = pathFor(inbound, lane, inbound);
     else return undefined;
 
-    const reasonCodes = boundedReasons([...(mark?.reasonCodes ?? []), pathReason(final)]);
+    const extra = [logCtx, ...live].flatMap(key => extraReasons.get(key) ?? []);
+    const reasonCodes = boundedReasons([...extra, ...(mark?.reasonCodes ?? []), pathReason(final)]);
     const features = mark?.features ?? [];
     const effects = features.length > 0
       ? featureEffectsForPath(inbound, final.requestPath, features).effects.slice(0, PROTOCOL_DTO_LIMITS.featureEffects)
