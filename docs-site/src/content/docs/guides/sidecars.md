@@ -49,7 +49,7 @@ When a Responses client requests hosted `web_search` or `web_search_preview` for
 1. **Drops** the hosted `web_search` tool and exposes a synthetic `web_search(query)` function tool
    to the routed model instead. The original hosted-tool options are retained for the sidecar call.
 2. Runs the routed model in a small **agentic loop**. When it calls `web_search`, opencodex uses the
-   selected sidecar backend: OpenAI runs hosted `web_search` with `gpt-5.6-luna` by default;
+   selected sidecar backend: OpenAI runs hosted `web_search` with `gpt-6-luna` by default;
    Anthropic runs `web_search_20250305` with `claude-sonnet-5` by default. The streamed answer and
    citations become a tool result. xAI runs Grok hosted `web_search` with `grok-4.6` by default and,
    when enabled, adds hosted `x_search` to the same request.
@@ -188,9 +188,11 @@ With `imageInput: "auto"`, intersection combos advertise image input when every 
 and union combos advertise it when any member accepts it. Sidecar-backed image support counts toward
 both policies. Clients such as the Codex app use this catalog entry to enable attachments. When
 `visionSidecar.model` is absent or blank, the OpenAI execution path, Dashboard, and management API
-use the `gpt-5.6-luna` fallback. Startup still migrates an explicitly persisted legacy
-`gpt-5.4-mini` value to `gpt-5.6-luna`; that migration applies to a stored value, not to an absent
-model field.
+use the `gpt-6-luna` fallback. Startup still migrates an explicitly persisted legacy
+`gpt-5.4-mini` value to `gpt-6-luna`; that migration applies to a stored value, not to an absent
+model field. The fallback was `gpt-5.6-luna` before 2026-12-22. On upgrade, a stored `gpt-5.6-luna`
+in `webSearchSidecar.model`, `visionSidecar.model` or `tokenGuardian.codexWarmupModel` moves to
+`gpt-6-luna` once. If you choose `gpt-5.6-luna` again afterwards, it stays.
 Saving a multimodal combo from the dashboard enrolls its non-image members automatically: the
 Combos page sends them as `visionSidecarTargets` on `PUT /api/combos`, which writes the exact
 text-only declaration on the member's provider, so no manual config edit and reload is needed.
@@ -227,7 +229,7 @@ sidecar-backed by default; Zen routes are unchanged and were not probed in this 
   cached.
 
 The management API and Dashboard picker list models that can accept image input. When the matching
-backend is available, `gpt-5.6-luna` (OpenAI) and `claude-haiku-4-5` (Anthropic) are always offered
+backend is available, `gpt-6-luna` (OpenAI) and `claude-haiku-4-5` (Anthropic) are always offered
 as baseline options. `PUT /api/sidecar-settings` may retain an unknown custom/ahead-of-catalog id.
 A routed Vision Sidecar requires a resolvable model allowed by the caller and the proxy’s
 self-fetch credential. A custom model with unknown image capability can still be used when it
@@ -238,7 +240,7 @@ meets those conditions.
   "visionSidecar": {
     "enabled": true,
     "backend": "openai",
-    "model": "gpt-5.6-luna",
+    "model": "gpt-6-luna",
     "reasoning": "medium",
     "maxDescriptionsPerTurn": 8,
     "timeoutMs": 45000

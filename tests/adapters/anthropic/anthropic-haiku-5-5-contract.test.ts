@@ -63,6 +63,13 @@ describe("Claude Haiku 5.5 wire contract", () => {
     expect(sonnet.tool_choice).toEqual({ type: "auto" });
   });
 
+  test("Opus 5.5 and later get the forced tool choice downgraded instead of a 400 (#10009)", async () => {
+    for (const modelId of ["claude-opus-5-5", "claude-opus-5-6", "claude-opus-6"]) expect(rejectsForcedToolChoice(modelId)).toBe(true);
+    for (const modelId of ["claude-opus-5", "claude-opus-4-8"]) expect(rejectsForcedToolChoice(modelId)).toBe(false);
+    const opus56 = await wireBody("claude-opus-5-6", { toolChoice: { name: "lookup" } }, [TOOL]);
+    expect(opus56.tool_choice).toEqual({ type: "auto" });
+  });
+
   test.each([
     ["claude-haiku-4-5", false, false, false, false],
     ["claude-haiku-5-4", false, false, false, false],

@@ -1,8 +1,9 @@
+import { AGY_FORCED_TOOL_CHOICE_MESSAGE } from "./messages";
 import { writeFile } from "node:fs/promises";
 import { join } from "node:path";
 import { fileURLToPath } from "node:url";
 import { randomUUID } from "node:crypto";
-import { CODE_MODE_EXEC_TOOL_NAME, declaresCodeModeExec, namespacedToolName, type AdapterEvent, type OcxParsedRequest, type OcxTool } from "../../types";
+import { CODE_MODE_EXEC_TOOL_NAME, declaresCodeModeExec, namespacedToolName, requiresToolCall, type AdapterEvent, type OcxParsedRequest, type OcxTool } from "../../types";
 import { debugProviderDiagnostic } from "../../lib/debug";
 import { jsonUtf8Bytes } from "../../lib/json-byte-size";
 import { TRANSLATOR_MAX_CALL_ARGUMENT_BYTES } from "../../lib/translator-budget";
@@ -22,6 +23,8 @@ export class AgyToolCatalogError extends Error {}
 function tooManyTools(count: number): AgyToolCatalogError {
   return new AgyToolCatalogError(`The client tool catalog has ${count} tools; the Antigravity CLI (ACP) provider can expose at most ${CODEBUDDY_TOOL_LIMITS.maxTools}. Disable unused MCP servers or tools, or use Codex code mode.`);
 }
+
+export { AGY_FORCED_TOOL_CHOICE_MESSAGE };
 
 function boundedDescription(text: string): string {
   if (Buffer.byteLength(text, "utf8") <= MAX_REDUCED_EXEC_DESCRIPTION_BYTES) return text;
@@ -47,9 +50,9 @@ function boundedDescription(text: string): string {
 function boundedCatalog(parsed: OcxParsedRequest): { request: OcxParsedRequest; declared?: number } {
   const tools = parsed.context.tools;
   const choice = parsed.options.toolChoice;
+  if (requiresToolCall(choice)) throw new AgyToolCatalogError(AGY_FORCED_TOOL_CHOICE_MESSAGE);
   if (!Array.isArray(tools) || tools.length <= CODEBUDDY_TOOL_LIMITS.maxTools) return { request: parsed };
   if (choice === "none" || (typeof choice === "object" && choice !== null)) return { request: parsed };
-  if (choice === "required") throw tooManyTools(tools.length);
   if (tools.some(tool => !tool || typeof tool !== "object" || typeof tool.name !== "string")) {
     throw new AgyToolCatalogError("The client tool catalog contains an invalid tool definition.");
   }

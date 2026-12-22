@@ -30,7 +30,7 @@ import {
 } from "../config";
 import { flushConfigDirHardeningAndReaps } from "../config/paths";
 import { trackBackgroundWork } from "../lib/background-work";
-import { migrateStartupSubagentModels } from "./subagent-models-startup";
+import { migrateStartupHelperModels, migrateStartupSubagentModels } from "./subagent-models-startup";
 import { migrateStartupReserveCapability } from "./reserve-capability-startup";
 import { migrateStartupXaiResponses } from "./xai-responses-startup";
 import { migrateStartupZaiResponses } from "./zai-responses-startup";
@@ -175,7 +175,6 @@ export {
 } from "./auth-cors";
 export { disableResponsesRequestTimeout, linkAbortSignal } from "./responses";
 import { runClaudeAuthModeMigration } from "../claude/auth-mode-migration";
-import { runRetiredCodexModelMigration } from "../codex/retired-model-migration";
 import {
   bindNativeMainStartupLifecycle,
   blockNativeMainStartupForUnownedServiceHome,
@@ -222,13 +221,13 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // Captured before loadConfig() starts the optional ACL flight so stop() drains the same dir
   // even if OPENCODEX_HOME changes underneath a long-lived process.
   const startupConfigDir = getConfigDir();
-  const startupConfig = migrateStartupReserveCapability(migrateStartupSubagentModels(
+  const startupConfig = migrateStartupReserveCapability(migrateStartupHelperModels(migrateStartupSubagentModels(
     runModelRenameStartupMigration(
       runDevinProviderMergeStartupMigration(
         runAlibabaRegionStartupMigration(runOpenAiTierStartupMigration(loadConfig())),
       ),
     ),
-  ));
+  )));
   // Reconcile disk-backed presets first: it replaces provider rows and must not undo
   // an in-memory wire upgrade when that upgrade's persistence is temporarily unavailable.
   reconcileOAuthProviders(startupConfig);
@@ -251,11 +250,6 @@ function startServerWithSpendLedgerOwner(port: number | undefined, deps: StartSe
   // indistinguishable from "never chose". Pin those to subscription once so an upgrade
   // never silently moves a deliberate subscriber onto proxy.
   if (runClaudeAuthModeMigration(config)) saveConfig(config);
-  // Retired Codex-login models: a stored gpt-5.4-mini is a guaranteed 404 for the search and
-  // vision sidecars and for pool warmup, so it moves to gpt-5.6-luna. Extracted so the rule is
-  // testable on its own; see src/codex/retired-model-migration.ts for why exact equality also
-  // rewrites an explicit choice.
-  if (runRetiredCodexModelMigration(config)) saveConfig(config);
   // Resolve unattended service-home authority before any Codex lock, cache, owner,
   // journal, or credential path. Both positive foreign evidence and an unprovable
   // ownership state are non-authority.

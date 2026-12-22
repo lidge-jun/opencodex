@@ -488,6 +488,10 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   openaiProviderTierVersion?: 1 | 2;
   /** One-time migration marker for Antigravity's static-catalog defaults. */
   googleAntigravityStaticCatalogVersion?: 1 | 2;
+  /** One-time marker for moving saved rows off a released preset's older default (stale-model-roster-migration). */
+  providerDefaultModelsVersion?: number;
+  /** One-time marker for moving stored Codex-login helper models to the current Luna (retired-model-migration). */
+  helperModelDefaultsVersion?: number;
   /** Claude Code inbound + launcher settings. */
   claudeCode?: OcxClaudeCodeConfig;
   /** Opt-in weekly reserve for explicitly marked caller-forward Claude subscription turns. */
@@ -1502,7 +1506,7 @@ export interface OcxTokenGuardianConfig {
   codexWarmupEnabled?: boolean;
   /** Max age before a Codex pool account is revalidated via `/codex/responses`. Default 691200 (8d). */
   codexWarmupMaxAgeSeconds?: number;
-  /** Model used for optional Codex pool warmup. Default gpt-5.6-luna. */
+  /** Model used for optional Codex pool warmup. Default gpt-6-luna. */
   codexWarmupModel?: string;
 }
 

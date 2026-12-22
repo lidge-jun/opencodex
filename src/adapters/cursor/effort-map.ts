@@ -39,6 +39,11 @@ const CURSOR_MODEL_EFFORT_TIERS: Record<string, readonly string[]> = {
   // 260923 Opus 5.5: live GetUsableModels roster advertises low..max in both regular and fast forms.
   "claude-opus-5-5": ["low", "medium", "high", "xhigh", "max"],
   "claude-opus-5-5-fast": ["low", "medium", "high", "xhigh", "max"],
+  // Cursor's docs list both Claude 5.6 models, but the live GetUsableModels roster was not observed.
+  // Both use flat regular ids; only Opus has a Fast id and neither has a thinking variant.
+  "claude-opus-5-6": ["low", "medium", "high", "xhigh", "max"],
+  "claude-opus-5-6-fast": ["low", "medium", "high", "xhigh", "max"],
+  "claude-sonnet-5-6": ["low", "medium", "high", "xhigh", "max"],
   // 260929 preemptive Sonnet 5.5: Anthropic documents low..max; flat ids like Opus 5.5 until the
   // live GetUsableModels roster lists the model.
   // 261008 preemptive Haiku 5.5: flat regular low..max ids, per Cursor docs.

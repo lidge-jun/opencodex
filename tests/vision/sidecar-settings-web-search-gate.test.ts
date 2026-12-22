@@ -66,7 +66,10 @@ describe("web-search membership gate", () => {
   test("auth-slot models pass even with no login (settings must not be login-order-dependent)", async () => {
     const candidates = await webSearchCandidateRows(config());
     expect(candidates).toEqual([]);
+    expect(webSearchModelIsRejected("openai", "gpt-6-luna", candidates)).toBe(false);
+    // The slot before 261222: choosing it on purpose still saves when the picker hides it.
     expect(webSearchModelIsRejected("openai", "gpt-5.6-luna", candidates)).toBe(false);
+    expect(webSearchModelIsRejected("anthropic", "gpt-5.6-luna", candidates)).toBe(true);
     expect(webSearchModelIsRejected("anthropic", "claude-haiku-4-5", candidates)).toBe(false);
     expect(webSearchModelIsRejected("openai", "claude-haiku-4-5", candidates)).toBe(true);
   });
@@ -92,11 +95,11 @@ describe("option list", () => {
     managementRows = [{ provider: "openai", id: "gpt-5.6-terra", disabled: false, native: true }];
     const cfg = config();
     const options = webSearchModelOptionsFrom(cfg, await webSearchCandidateRows(cfg));
-    expect(options.map(o => o.value)).toEqual(["claude-haiku-4-5", "gpt-5.6-luna", "gpt-5.6-terra"]);
-    expect(options.find(o => o.value === "gpt-5.6-luna")).toMatchObject({
+    expect(options.map(o => o.value)).toEqual(["claude-haiku-4-5", "gpt-5.6-terra", "gpt-6-luna"]);
+    expect(options.find(o => o.value === "gpt-6-luna")).toMatchObject({
       authSlot: true,
       backend: "openai",
-      model: "gpt-5.6-luna",
+      model: "gpt-6-luna",
     });
     expect(options.find(o => o.value === "claude-haiku-4-5")).toMatchObject({
       authSlot: true,
@@ -189,7 +192,7 @@ describe("HTTP contract on /api/sidecar-settings", () => {
   test("rejection body's allowedModels includes the always-legal auth slots", async () => {
     const candidates = await webSearchCandidateRows(config());
     const rejection = webSearchModelRejection("webSearch.model", "openai", "o3-mini", candidates);
-    expect(rejection.allowedModels).toContain("gpt-5.6-luna");
+    expect(rejection.allowedModels).toContain("gpt-6-luna");
     expect(rejection.allowedModels).toContain("claude-haiku-4-5");
   });
 });

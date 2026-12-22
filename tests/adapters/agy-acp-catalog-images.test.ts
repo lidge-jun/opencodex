@@ -10,7 +10,8 @@ import { join } from "node:path";
 import { clearKeptSessionsForTests, createAgyAcpAdapter } from "../../src/adapters/agy-acp/adapter";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { createTurnWorkspace } from "../../src/adapters/agy-acp/process";
-import { AgyToolCatalogError, stageClientTools } from "../../src/adapters/agy-acp/client-tools";
+import { fixedProxyErrorMessage } from "../../src/lib/client-error-body";
+import { AGY_FORCED_TOOL_CHOICE_MESSAGE, AgyToolCatalogError, stageClientTools } from "../../src/adapters/agy-acp/client-tools";
 import {
   acpPromptBlocks, MAX_ACP_IMAGE_ENCODED_BYTES, MAX_ACP_IMAGES, MAX_ACP_TOTAL_IMAGE_ENCODED_BYTES, UnsupportedAcpMedia,
 } from "../../src/adapters/agy-acp/acp";
@@ -124,17 +125,37 @@ describe("automatic code-mode catalogs over the tool cap", () => {
 
   test("keeps explicit tool choices on the bridge contract", async () => {
     const codeMode = [execTool, waitTool, ...fixtures(128)];
-    const required = await rejection(withTools(codeMode, "required"));
-    expect(required).toBeInstanceOf(AgyToolCatalogError);
-    expect((required as Error).message).toContain("at most 128");
     const allowed = await rejection(withTools(codeMode, { allowedTools: codeMode.map(tool => tool.name), mode: "auto" }));
     expect(allowed).toBeInstanceOf(Error);
     expect(allowed).not.toBeInstanceOf(AgyToolCatalogError);
-    await staged(withTools(codeMode, { name: "fixture_7" }), async (_result, root) => {
-      const catalog = JSON.parse(await fsPromises.readFile(join(root, "client-tools.json"), "utf8")) as Array<{ name: string }>;
-      expect(catalog.map(tool => tool.name)).toEqual(["fixture_7"]);
-    });
     await staged(withTools(codeMode, "none"), result => expect(result.servers).toEqual([]));
+  });
+
+  test("refuses every forced tool choice before staging, whatever the catalog size (#10009)", async () => {
+    const small = fixtures(1);
+    const forced: OcxParsedRequest["options"]["toolChoice"][] = [
+      "required",
+      { name: "fixture_0" },
+      { allowedTools: ["fixture_0"], mode: "required" },
+    ];
+    for (const choice of forced) {
+      for (const tools of [small, [execTool, waitTool, ...fixtures(128)]]) {
+        const refused = await rejection(withTools(tools, choice));
+        expect(refused).toBeInstanceOf(AgyToolCatalogError);
+        expect((refused as Error).message).toBe(AGY_FORCED_TOOL_CHOICE_MESSAGE);
+      }
+    }
+    await staged(withTools(small, "auto"), result => expect(result.servers).not.toEqual([]));
+  });
+
+  test("runTurn refuses a forced tool choice with a 400 before starting a prompt (#10009)", async () => {
+    let prompted = false;
+    const request = withTools(fixtures(1), { name: "fixture_0" });
+    const result = await run(script((frame) => { if (frame.method === "session/prompt") prompted = true; }), { parsed: request });
+    expect(errorCode(result)).toBe("agy_acp_tool_catalog");
+    expect(JSON.stringify(result)).toContain("cannot force a tool call");
+    expect(JSON.stringify(result)).toContain("invalid_request_error");
+    expect(prompted).toBe(false);
   });
 
   test("runTurn returns the actionable catalog error before starting a prompt", async () => {
@@ -556,4 +577,9 @@ describe("image fitting across retained ACP sessions", () => {
       removeTreeWithRetry(root);
     }
   });
+});
+
+test("the forced tool_choice refusal keeps its text for Chat and Messages clients (#10009)", () => {
+  expect(fixedProxyErrorMessage(AGY_FORCED_TOOL_CHOICE_MESSAGE)).toBe(AGY_FORCED_TOOL_CHOICE_MESSAGE);
+  expect(fixedProxyErrorMessage(AGY_FORCED_TOOL_CHOICE_MESSAGE + " extra")).toBeUndefined();
 });

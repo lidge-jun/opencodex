@@ -38,7 +38,7 @@ describe("TokenLab provider", () => {
     expect(preset).toMatchObject({
       sponsor: "standard", sponsorUrl: "https://tokenlab.sh/r/OPENCODEX",
     });
-    expect(KEY_LOGIN_PROVIDERS.tokenlab?.defaultModel).toBe("gpt-5.6-terra");
+    expect(KEY_LOGIN_PROVIDERS.tokenlab?.defaultModel).toBe("gpt-6.2-sol");
     const provider = config().providers.tokenlab!;
     expect(provider).not.toHaveProperty("modelDiscovery");
     expect(provider).not.toHaveProperty("preserveCustomDestination");
