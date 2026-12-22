@@ -1,0 +1,149 @@
+/** The moment a restore or a deletion hands over to another file: nothing that arrives then is overwritten, skipped or hidden. */
+import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { appendFileSync, chmodSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { compactUsageLedger, restoreUsageLedger, waitingRowBytes, type CompactionOptions, type CompactionStep } from "../../src/usage/ledger-compaction";
+import { openUsageLedger, readUsageLedgerToEnd } from "../../src/usage/ledger-file";
+import { usageSegmentsDir } from "../../src/usage/ledger-layout";
+import { repoPath } from "../helpers/repo-root";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+
+let home = "";
+let ledger = "";
+
+beforeEach(() => {
+  home = mkdtempSync(join(tmpdir(), "ocx-ledger-switch-"));
+  ledger = join(home, "usage.jsonl");
+});
+afterEach(() => {
+  chmodSync(home, 0o700);
+  removeTreeWithRetry(home);
+});
+
+const row = (id: number): string => JSON.stringify({ requestId: "r" + id, timestamp: id, note: "x".repeat(id % 50) }) + "\n";
+const rows = (from: number, to: number): string => Array.from({ length: to - from }, (_, index) => row(from + index)).join("");
+const ids = (): number[] => {
+  const file = openUsageLedger(ledger);
+  try {
+    return readUsageLedgerToEnd(file).toString("utf8").split("\n").filter(line => line.trim() !== "").map(line => Number(JSON.parse(line).requestId.slice(1)));
+  } finally { file.close(); }
+};
+const range = (to: number): number[] => Array.from({ length: to }, (_, index) => index);
+const later = (): number => Date.now() + 60 * 60_000 + 1000;
+const compact = (extra: Partial<CompactionOptions> = {}) => compactUsageLedger({ ledgerPath: ledger, rotate: true, rotateBytes: 20_000, partBytes: 16_000, ...extra });
+const restore = (extra: Partial<CompactionOptions> = {}) => restoreUsageLedger({ ledgerPath: ledger, settleMs: 0, ...extra });
+const oldFiles = (): string[] => existsSync(usageSegmentsDir(ledger)) ? readdirSync(usageSegmentsDir(ledger)).filter(name => !name.endsWith(".json")) : [];
+const cli = (...args: string[]) => {
+  const { exitCode, stdout, stderr } = Bun.spawnSync([process.execPath, repoPath("src/cli/index.ts"), "storage", "ledger", ...args], { env: { ...process.env, OPENCODEX_HOME: home, HOME: home }, stderr: "pipe" });
+  return { code: exitCode, out: stdout.toString(), err: stderr.toString() };
+};
+const at = (wanted: CompactionStep, work: () => void) => {
+  let done = false;
+  return (step: CompactionStep): void => { if (step === wanted && !done) { done = true; work(); } };
+};
+
+describe("the switch at the end of a restore", () => {
+  test("does not replace a usage.jsonl that another program has just created", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact();
+    expect(existsSync(ledger)).toBe(false);
+    await restore({ onStep: at("restore-linked", () => appendFileSync(ledger, row(500))) }).catch(() => {});
+    expect(ids()).toEqual(range(501));
+    await restore();
+    expect(ids()).toEqual(range(501));
+    expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
+  });
+
+  test.skipIf(process.platform === "win32" || process.getuid?.() === 0)("keeps the second name of the replaced file when the disk does not confirm it", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact();
+    writeFileSync(ledger, rows(500, 510));
+    const open = openSync(ledger, "a");
+    // Without read permission the folder can still be changed, but not opened for the flush after it.
+    const failed = restore({ onStep: at("restore-linked", () => { writeSync(open, row(510)); chmodSync(home, 0o300); }) });
+    await expect(failed).rejects.toThrow();
+    closeSync(open);
+    chmodSync(home, 0o700);
+    await restore();
+    expect(ids()).toEqual(range(511));
+    expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
+  });
+
+  test("keeps the replaced file when another program put its own usage.jsonl there after a restore was cut off", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact({ now: later });
+    writeFileSync(ledger, rows(500, 510));
+    await expect(restore({ onStep: at("restore-linked", () => { throw new Error("stopped"); }) })).rejects.toThrow("stopped");
+    renameSync(ledger, ledger + ".other");
+    rmSync(ledger + ".other");
+    writeFileSync(ledger, rows(510, 512));
+    await expect(restore()).rejects.toThrow("The rows it held before are in");
+    await expect(compact({ now: later })).rejects.toThrow("The rows it held before are in");
+    const replaced = oldFiles().find(name => name.startsWith("replaced"))!;
+    expect(readFileSync(join(usageSegmentsDir(ledger), replaced), "utf8")).toBe(rows(500, 510));
+    expect(waitingRowBytes(ledger)).toBe(rows(500, 510).length);
+  });
+});
+
+test("a late row is moved although another program appends the same row at that moment", async () => {
+  writeFileSync(ledger, rows(0, 500));
+  const open = openSync(ledger, "a");
+  await compact();
+  const step = (name: CompactionStep): void => {
+    if (name === "retired") writeSync(open, row(500));
+    if (name === "late-rows-recorded") appendFileSync(ledger, row(500));
+  };
+  await compact({ now: later, onStep: step });
+  closeSync(open);
+  expect(readdirSync(usageSegmentsDir(ledger)).filter(name => name.endsWith(".retired"))).toEqual([]);
+  expect(ids()).toEqual([...range(501), 500]);
+});
+
+test("rows that a cut-off run left in an old file are reported, and print refuses until they are back", async () => {
+  writeFileSync(ledger, rows(0, 500));
+  await compact();
+  writeFileSync(ledger, rows(500, 510));
+  const open = openSync(ledger, "a");
+  const cut = at("restore-committed", () => { writeSync(open, row(510)); throw new Error("stopped"); });
+  await expect(restore({ onStep: cut })).rejects.toThrow("stopped");
+  closeSync(open);
+  expect(waitingRowBytes(ledger)).toBe(row(510).length);
+  expect(JSON.parse(cli("--json").out)).toMatchObject({ waitingRowBytes: row(510).length });
+  const refused = cli("print");
+  expect(refused).toMatchObject({ code: 1, out: "" });
+  expect(refused.err).toContain("nothing was printed");
+  await restore();
+  expect(waitingRowBytes(ledger)).toBe(0);
+  expect(cli("print").out).toBe(rows(0, 511));
+}, 60_000);
+
+test("print keeps a row that starts with blanks and leaves only the filler out", async () => {
+  writeFileSync(ledger, rows(0, 499) + "  " + row(499));
+  await compact();
+  writeFileSync(ledger, " " + row(500));
+  expect(cli("print").out).toBe(rows(0, 499) + "  " + row(499) + " " + row(500));
+}, 60_000);
+
+test("an open ledger keeps its parts when the size limit deletes them", async () => {
+  writeFileSync(ledger, rows(0, 2000));
+  await compact({ now: later });
+  const file = openUsageLedger(ledger);
+  try {
+    await compact({ now: later, maxBytes: 30_000 });
+    expect(ids()[0]).toBeGreaterThan(0);
+    expect(readUsageLedgerToEnd(file).toString("utf8")).toStartWith(rows(0, 2000));
+  } finally { file.close(); }
+});
+
+test("a renamed file that lost its end is refused by reading, compressing and restoring", async () => {
+  writeFileSync(ledger, rows(0, 500));
+  await compact();
+  const pending = join(usageSegmentsDir(ledger), oldFiles().find(name => name.endsWith(".pending.jsonl"))!);
+  truncateSync(pending, statSync(pending).size - 1);
+  const left = oldFiles();
+  expect(() => ids()).toThrow("shorter than when it was renamed");
+  await expect(compact({ now: later })).rejects.toThrow("shorter than when it was renamed");
+  await expect(restore()).rejects.toThrow("shorter than when it was renamed");
+  expect(oldFiles()).toEqual(left);
+});

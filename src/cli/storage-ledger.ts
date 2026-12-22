@@ -30,30 +30,47 @@ interface LedgerStatus {
   compressedParts: number;
   /** Renamed plain files that are still there. They go once their compressed copies are proven. */
   waitingFiles: number;
+  /** Bytes of late rows that readers do not see until a run that was cut off has been finished. */
+  waitingRowBytes: number;
   problem?: { since: string; reason: string };
 }
 
 async function readStatus(): Promise<LedgerStatus> {
-  const [{ loadConfig }, { usageLogPath }, layoutModule, { readCompactionFailure }] = await Promise.all([
+  const [{ loadConfig }, { usageLogPath }, layoutModule, { readCompactionFailure, waitingRowBytes }] = await Promise.all([
     import("../config"), import("../usage/log"), import("../usage/ledger-layout"), import("../usage/ledger-compaction"),
   ]);
   const path = usageLogPath();
-  const plain = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
-  const status: LedgerStatus = { compression: loadConfig().usageLedgerCompression === true, historyBytes: plain, storedBytes: plain, compressedParts: 0, waitingFiles: 0 };
-  const layout = layoutModule.readLedgerLayout(path, { allowOverflow: true });
-  for (const piece of layout?.pieces ?? []) {
-    if (piece.kind === "pending") {
-      status.historyBytes += statSync(piece.path).size;
-      status.waitingFiles += 1;
-      continue;
+  const measure = (): LedgerStatus | null => {
+    const layout = layoutModule.readLedgerLayout(path, { allowOverflow: true });
+    const plain = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+    const status: LedgerStatus = {
+      compression: loadConfig().usageLedgerCompression === true, historyBytes: plain, storedBytes: plain, compressedParts: 0, waitingFiles: 0, waitingRowBytes: waitingRowBytes(path),
+    };
+    for (const piece of layout?.pieces ?? []) {
+      if (piece.kind === "pending") {
+        status.historyBytes += statSync(piece.path).size;
+        status.waitingFiles += 1;
+        continue;
+      }
+      const part = layoutModule.openLedgerPiece(piece, layout!.original);
+      status.historyBytes += part.end - part.start;
+      status.compressedParts += 1;
+      part.close();
     }
-    const part = layoutModule.openLedgerPiece(piece, layout!.original);
-    status.historyBytes += part.end - part.start;
-    status.compressedParts += 1;
-    part.close();
+    // Every file counts, also a compressed copy whose original is still there.
+    if (layout) for (const name of readdirSync(layoutModule.usageSegmentsDir(path))) status.storedBytes += statSync(join(layoutModule.usageSegmentsDir(path), name)).size;
+    return layoutModule.readLedgerLayout(path, { allowOverflow: true })?.names === layout?.names ? status : null;
+  };
+  // The proxy can rename or delete a file meanwhile. Then its rows would count twice or not at all.
+  let status: LedgerStatus | null = null;
+  for (let attempt = 1; status === null; attempt += 1) {
+    try {
+      status = measure();
+      if (status === null && attempt === MEASURE_ATTEMPTS) throw new Error("the request history kept changing while it was measured; try again");
+    } catch (error) {
+      if (attempt === MEASURE_ATTEMPTS || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
+    }
   }
-  // Every file counts, also a compressed copy whose original is still there.
-  if (layout) for (const name of readdirSync(layoutModule.usageSegmentsDir(path))) status.storedBytes += statSync(join(layoutModule.usageSegmentsDir(path), name)).size;
   const problem = readCompactionFailure(path);
   return problem ? { ...status, problem } : status;
 }
@@ -65,15 +82,29 @@ function statusLines(status: LedgerStatus): string[] {
     `Request history: ${megabytes(status.historyBytes)}, on disk: ${megabytes(status.storedBytes)}${saved > 0 ? ` (${megabytes(saved)} saved)` : ""}`,
     ...(status.compressedParts > 0 ? [`Compressed parts: ${status.compressedParts}`] : []),
     ...(status.waitingFiles > 0 ? ["An older plain file is kept until its compressed copy has been checked."] : []),
+    ...(status.waitingRowBytes > 0 ? [`${status.waitingRowBytes} bytes of late rows are not shown yet. ${FINISH_HINT}`] : []),
     ...(status.problem ? [`Not saving more space since ${status.problem.since}: ${status.problem.reason}`, "No rows were lost. OpenCodex tries again after a day or after a restart."] : []),
   ];
 }
 
 const PRINT_CHUNK_BYTES = 1024 * 1024;
+const MEASURE_ATTEMPTS = 5;
+const LATE_ROW_ATTEMPTS = 30;
+const FINISH_HINT = "The proxy adds them on its own when it is idle. Without it, run `ocx storage ledger restore --yes`.";
 
-/** Whole rows only: the blank filler between files is left out, everything else stays byte for byte. */
+/**
+ * Whole rows only: the blank filler between files is left out, everything else stays byte for byte. It
+ * refuses while rows wait in an old file, because a script would take the output for the whole history.
+ */
 async function print(): Promise<void> {
-  const { openUsageLedger } = await import("../usage/ledger-file");
+  const [{ openUsageLedger }, { usageLogPath }, { waitingRowBytes }] = await Promise.all([
+    import("../usage/ledger-file"), import("../usage/log"), import("../usage/ledger-compaction"),
+  ]);
+  // While the proxy moves such rows this lasts milliseconds.
+  for (let attempt = 1, waiting = 0; (waiting = waitingRowBytes(usageLogPath())) > 0; attempt += 1) {
+    if (attempt === LATE_ROW_ATTEMPTS) throw new Error(`${waiting} bytes of late rows are not in the history yet, so nothing was printed. ${FINISH_HINT}`);
+    await Bun.sleep(100);
+  }
   const ledger = openUsageLedger();
   const write = (bytes: Buffer): Promise<void> => new Promise((resolve, reject) => {
     process.stdout.write(bytes, error => error ? reject(error) : resolve());
@@ -89,7 +120,8 @@ async function print(): Promise<void> {
       const kept: Buffer[] = [];
       let from = 0;
       for (let end = bytes.indexOf(0x0a); end >= 0; end = bytes.indexOf(0x0a, from)) {
-        if (bytes[from] !== 0x20 && end > from) kept.push(bytes.subarray(from, end + 1));
+        // Only a line that starts like the filler has to be looked at as a whole.
+        if (end > from && (bytes[from]! > 0x20 || bytes.subarray(from, end).toString("latin1").trim() !== "")) kept.push(bytes.subarray(from, end + 1));
         from = end + 1;
       }
       rest = bytes.subarray(from);

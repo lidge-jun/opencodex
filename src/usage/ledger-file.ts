@@ -111,13 +111,24 @@ function openPiece(piece: LedgerPiece, original: LedgerIdentity): OpenPiece {
     };
   }
   let part: LedgerPart | undefined;
-  // Opened on first use: most reads want the newest rows only.
-  const opened = (): LedgerPart => part ??= openLedgerPiece(piece, original);
+  // Held from the start, so the size limit cannot delete it under a slow reader. Its description is read
+  // on first use: most reads want the newest rows only.
+  let fd: number | undefined = openSync(piece.path, "r");
+  const opened = (): LedgerPart => {
+    if (part) return part;
+    const held = fd;
+    fd = undefined;
+    return part = openLedgerPiece(piece, original, held);
+  };
   return {
     ...piece,
     end: () => opened().end,
     read: (target, targetOffset, length, position) => opened().read(target, targetOffset, length, position),
-    close: () => part?.close(),
+    close: () => {
+      part?.close();
+      if (fd !== undefined) closeSync(fd);
+      fd = undefined;
+    },
   };
 }
 

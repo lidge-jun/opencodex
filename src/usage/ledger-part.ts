@@ -166,7 +166,10 @@ function readDescription(path: string, fd: number, size: number): LedgerPartDesc
   const position = size - FOOTER_BYTES - length;
   if (length > MAX_DESCRIPTION_BYTES || position < 8) throw new LedgerPartError(path, "has an invalid description");
   const bytes = Buffer.alloc(length);
-  if (readFully(at, bytes, length, position) !== length || Bun.hash.xxHash32(bytes) !== footer.readUInt32LE(12)) {
+  // Without a valid header in front of it, `zstd -dc` could not skip the description.
+  const header = Buffer.alloc(8);
+  if (readFully(at, header, 8, position - 8) !== 8 || header.readUInt32LE(0) !== DESCRIPTION_MAGIC || header.readUInt32LE(4) !== length
+    || readFully(at, bytes, length, position) !== length || Bun.hash.xxHash32(bytes) !== footer.readUInt32LE(12)) {
     throw new LedgerPartError(path, "has a damaged description");
   }
   let value: unknown;
@@ -179,8 +182,8 @@ function readDescription(path: string, fd: number, size: number): LedgerPartDesc
   return value;
 }
 
-export function openLedgerPart(path: string): LedgerPart {
-  const fd = openSync(path, "r");
+/** Takes over `fd`, also when it throws. */
+export function openLedgerPart(path: string, fd: number = openSync(path, "r")): LedgerPart {
   try {
     const size = fstatSync(fd).size;
     const { ledgerId, start, end, nextStart, sha256, frames } = readDescription(path, fd, size);

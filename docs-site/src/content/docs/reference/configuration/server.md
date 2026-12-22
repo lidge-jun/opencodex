@@ -657,9 +657,12 @@ ocx storage ledger restore   # back to one plain usage.jsonl
   turn compression off with `ocx config set usageLedgerCompression false`, run `ocx stop` and then
   `ocx storage ledger restore --yes`. Without the restore, OpenCodex still finishes a file that is
   already waiting to be compressed.
+- **Disks without hard links**, for example exFAT, cannot be restored safely, so compression does not
+  start there. The status command says so.
 - **Backups** need both `usage.jsonl` and `usage-segments/`.
 - **Scripts** that read `usage.jsonl` directly see only the newest rows. Use
-  `ocx storage ledger print`, or `zstd -dc` for a single file.
+  `ocx storage ledger print`, or `zstd -dc` for a single file. If a crash left rows in an old file,
+  `print` stops with an error until OpenCodex has put them back.
 - **With `usageLedgerMaxBytes`**, the limit still counts the size before compression. Whole old
   files are removed, so slightly more history than the limit asks for can stay. This goes on if
   you turn compression off, until you run the restore command.

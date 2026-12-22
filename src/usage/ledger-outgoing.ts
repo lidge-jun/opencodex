@@ -10,9 +10,9 @@
  *   2. The rows up to a fixed end are appended to usage.jsonl and flushed.
  *   3. `<name>.<that end>.retired` says that they arrived.
  *
- * Only the end that was really moved counts as covered. A crash after 1 repeats the round and looks behind
- * `<position>` for the rows that already arrived. The file is deleted when it holds nothing after
- * `<covered>`.
+ * Only the end that was really moved counts as covered. A round that was cut off after 1 is repeated, and
+ * only then are the rows behind `<position>` compared, because some may have arrived. The file is deleted
+ * when it holds nothing after `<covered>`.
  */
 import { closeSync, fstatSync, openSync, readSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
@@ -112,8 +112,11 @@ function countArrivedRows(path: string, from: number, rows: Buffer[]): { arrived
   }
 }
 
-/** Appends the rows between two offsets to the ledger, unless they arrived after `movingTo`, and flushes. */
-export function moveRows(fd: number, from: number, to: number, ledgerPath: string, movingTo: number): void {
+/**
+ * Appends the rows between two offsets to the ledger and flushes. `resumed` says that an earlier try may
+ * have written some of them after `movingTo`. Otherwise an equal row there is another program's.
+ */
+export function moveRows(fd: number, from: number, to: number, ledgerPath: string, movingTo: number, resumed: boolean): void {
   if (to <= from) return;
   const late = readExactly(fd, from, to - from);
   const rows: Buffer[] = [];
@@ -123,14 +126,21 @@ export function moveRows(fd: number, from: number, to: number, ledgerPath: strin
     if (row.length > 0) rows.push(row);
     start += row.length + 1;
   }
-  const { arrived, endsInRow } = countArrivedRows(ledgerPath, movingTo, rows);
+  const { arrived, endsInRow } = countArrivedRows(ledgerPath, movingTo, resumed ? rows : []);
   const missing = rows.slice(arrived).flatMap(row => [row, Buffer.from("\n")]);
   // The ledger, or an earlier try, may end in the middle of a row.
   if (endsInRow) missing.unshift(Buffer.from("\n"));
   const target = openSync(ledgerPath, "a", 0o600);
   try {
     const bytes = Buffer.concat(missing);
-    for (let written = 0; written < bytes.length;) written += writeSync(target, bytes, written, bytes.length - written);
+    let written = 0;
+    try {
+      while (written < bytes.length) written += writeSync(target, bytes, written, bytes.length - written);
+    } catch (error) {
+      // A full disk can end this inside a row. The next program's row must not continue it.
+      if (written > 0 && bytes[written - 1] !== LF) try { writeSync(target, "\n"); } catch { /* the error below says it */ }
+      throw error;
+    }
     // Also when nothing was missing: an earlier try may have ended before its flush.
     flushFileToDisk(target);
   } finally {
@@ -182,9 +192,10 @@ function moveAndDelete(path: string, { ledgerPath, now, step }: OutgoingOptions)
     step("unlinked");
     // The file has no name any more, so this cannot be repeated after a crash. Only a program that
     // was stopped in the middle of an append since the file was renamed can still get here.
-    moveRows(fd, covered, fstatSync(fd).size, ledgerPath, ledgerSize(ledgerPath));
+    moveRows(fd, covered, fstatSync(fd).size, ledgerPath, ledgerSize(ledgerPath), false);
     return true;
   });
+  let resumed = movingTo !== undefined;
   for (let round = 0; ; round += 1) {
     if (movingTo === undefined) {
       const { size, end } = withFile(fd => ({ size: fstatSync(fd).size, end: completeRowsEnd(fd, covered, now()) }));
@@ -201,9 +212,10 @@ function moveAndDelete(path: string, { ledgerPath, now, step }: OutgoingOptions)
     const start = movingTo;
     covered = withFile(fd => {
       const end = completeRowsEnd(fd, covered, now());
-      moveRows(fd, covered, end, ledgerPath, start);
+      moveRows(fd, covered, end, ledgerPath, start, resumed);
       return end;
     });
+    resumed = false;
     step("late-rows-moved");
     rename(outgoingName(name, covered));
     movingTo = undefined;

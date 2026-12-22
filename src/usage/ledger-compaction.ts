@@ -19,8 +19,8 @@ import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdi
 import { basename, dirname, join } from "node:path";
 import { flushDirectoryToDisk, flushFileToDisk, flushPathToDisk, renameDurably } from "../lib/durable-sync";
 import {
-  isLedgerPieceName, lateLedgerBytes, LEDGER_MANIFEST_NAME, ledgerIdentityText, ledgerManifestText, openLedgerPiece, partFileName, pendingFileName, readLedgerLayout, readRestoreMark,
-  restoredHead, usageSegmentsDir, type LedgerIdentity, type LedgerLayout, type LedgerManifest, type LedgerPiece,
+  isLedgerPieceName, isPendingFileName, lateLedgerBytes, LEDGER_MANIFEST_NAME, ledgerIdentityText, ledgerManifestText, openLedgerPiece, partFileName, pendingFileName,
+  readLedgerLayout, readRestoreMark, restoredHead, usageSegmentsDir, type LedgerIdentity, type LedgerLayout, type LedgerManifest, type LedgerPiece,
 } from "./ledger-layout";
 import { completeRowsEnd, CUT_OFF_ROW_MS, deleteOutgoingFile, isInUse, moveRows, outgoingName, parseOutgoingName, type OutgoingStep } from "./ledger-outgoing";
 import { openLedgerPart, writeLedgerPart, type LedgerRead } from "./ledger-part";
@@ -39,6 +39,9 @@ const SPACE_RESERVE_BYTES = 64 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
 const TEMPORARY_SUFFIX = ".tmp";
 const RESTORE_NAME = "restore" + TEMPORARY_SUFFIX;
+const LINK_PROBE_NAME = "link" + TEMPORARY_SUFFIX;
+const NO_SECOND_NAME = "this disk cannot give a file a second name, which a safe restore needs. Nothing was changed";
+const COPY_HINT = "`ocx storage ledger print` still writes out every row";
 /** The usage.jsonl that a restore replaced, as an outgoing file. */
 const REPLACED_NAME = "replaced";
 /** An append opens, writes and closes at once. After this long, none that began before a rename is left. */
@@ -232,8 +235,15 @@ class Run {
       const outgoing = parseOutgoingName(fileName);
       if (!outgoing) continue;
       // A restore that never happened: this is a second name of the usage.jsonl in use.
-      if (sameFile(join(this.dir, fileName), this.options.ledgerPath)) unlinkSync(join(this.dir, fileName));
-      else clear = this.deleteOutgoingFile(join(this.dir, fileName)) && clear;
+      const path = join(this.dir, fileName);
+      if (sameFile(path, this.options.ledgerPath)) unlinkSync(path);
+      // Its rows are in the restored file, but another program put its own file there instead.
+      else if (outgoing.name === REPLACED_NAME && readRestoreMark(this.options.ledgerPath).state !== "committed") {
+        // With a lost manifest this can also be a finished restore, which the layout recognizes and explains.
+        readLedgerLayout(this.options.ledgerPath, { allowOverflow: true });
+        throw new LedgerCompactionError(`usage.jsonl was replaced by another program while a restore ran. The rows it held before are in ${path}`);
+      }
+      else clear = this.deleteOutgoingFile(path) && clear;
     }
     return clear;
   }
@@ -248,6 +258,8 @@ class Run {
    * readers recognize a restored file by it if the manifest is lost. False when a file has to wait.
    */
   async deletePieces(plain: Record<string, number>): Promise<boolean> {
+    // A run that ended right after the switch may not have made it durable, and this deletes the originals.
+    flushDirectoryToDisk(dirname(this.options.ledgerPath));
     await Bun.sleep(this.options.settleMs ?? RESTORE_SETTLE_MS);
     let clear = true;
     for (const name of readdirSync(this.dir).sort().reverse()) {
@@ -265,6 +277,7 @@ class Run {
         this.step("retired");
       }
       if (parseOutgoingName(basename(path))) clear = this.deleteOutgoingFile(path) && clear;
+      else if (isPendingFileName(name)) throw new LedgerCompactionError(`${path} is not part of the restored file, so it is kept`);
       else if (isLedgerPieceName(name) || name.endsWith(TEMPORARY_SUFFIX) || name === LEDGER_STATUS_NAME) removeIfPresent(path);
       else continue;
       this.step("restore-piece-deleted");
@@ -280,20 +293,34 @@ class Run {
   rename(): void {
     const { ledgerPath } = this.options;
     const layout = readLedgerLayout(ledgerPath);
+    // The name says how long the file is at least, so this is measured before the flush makes it true.
+    const { size, birthtimeMs } = statSync(ledgerPath);
     // The rows were appended without a flush; from here on this file is an original others rely on.
     flushPathToDisk(ledgerPath);
     const { dev, ino } = statSync(ledgerPath, { bigint: true });
-    const { size, birthtimeMs } = statSync(ledgerPath);
     const identity: LedgerIdentity = layout?.original ?? { dev: dev.toString(), ino: ino.toString(), birthtimeMs };
     mkdirSync(this.dir, { recursive: true, mode: 0o700 });
     const start = layout?.currentStart ?? 0;
     const target = join(this.dir, pendingFileName(identity, start, size));
     if (existsSync(target)) throw new LedgerCompactionError("the renamed file already exists");
+    this.assertRestorable();
     renameDurably(ledgerPath, target);
     this.step("renamed");
     const renamed = readLedgerLayout(ledgerPath)!;
     writeManifest(this.dir, identity, { start: renamed.base, currentStart: renamed.currentStart });
     this.step("recorded");
+  }
+
+  /** A restore needs second names, which some disks do not have. Better not to start than to have no way back. */
+  private assertRestorable(): void {
+    const probe = join(this.dir, LINK_PROBE_NAME);
+    removeIfPresent(probe);
+    try {
+      linkSync(this.options.ledgerPath, probe);
+    } catch (error) {
+      throw new LedgerCompactionError(`${NO_SECOND_NAME} (${(error as NodeJS.ErrnoException).code})`);
+    }
+    unlinkSync(probe);
   }
 
   async withPending<T>(layout: LedgerLayout, piece: LedgerPiece, work: (context: {
@@ -435,16 +462,22 @@ export async function compactUsageLedger(options: CompactionOptions): Promise<Co
       if (wait > 0) delayMs = Math.max(delayMs, wait);
     }
   };
-  await finishPending();
-  // One renamed file at a time, so a file that cannot be compressed never becomes two.
-  if (delayMs === 0 && run.shouldRename()) {
-    try {
-      run.rename();
-    } catch (error) {
-      if ((error as NodeJS.ErrnoException).code === "EBUSY") return { kind: "in-use" };
-      throw error;
-    }
+  try {
     await finishPending();
+    // One renamed file at a time, so a file that cannot be compressed never becomes two.
+    if (delayMs === 0 && run.shouldRename()) {
+      try {
+        run.rename();
+      } catch (error) {
+        if ((error as NodeJS.ErrnoException).code === "EBUSY") return { kind: "in-use" };
+        throw error;
+      }
+      await finishPending();
+    }
+  } catch (error) {
+    // Nobody else applies the limit to a split ledger, so a file that cannot be compressed must not stop it.
+    try { run.enforceLimit(); } catch { /* the first error says why nothing is saved */ }
+    throw error;
   }
   run.enforceLimit();
   return delayMs > 0 ? { kind: "waiting", delayMs } : { kind: "idle" };
@@ -457,7 +490,53 @@ function readRestoredPlain(ledgerPath: string): Record<string, number> {
   return mark.plain;
 }
 
+/**
+ * Bytes of rows that reached an old file late and are not in the ledger yet, because the run that moves
+ * them was cut off. Readers do not see them until the next run or restore has finished it.
+ */
+export function waitingRowBytes(ledgerPath: string): number {
+  const dir = usageSegmentsDir(ledgerPath);
+  let names: string[];
+  try { names = readdirSync(dir); } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return 0;
+    throw error;
+  }
+  const mark = readRestoreMark(ledgerPath);
+  return names.reduce((sum, name) => {
+    const path = join(dir, name);
+    const outgoing = parseOutgoingName(name);
+    const covered = outgoing?.name === REPLACED_NAME && mark.state !== "committed" ? 0
+      : outgoing?.covered ?? (mark.state === "committed" ? mark.plain[name] : undefined);
+    if (covered === undefined || sameFile(path, ledgerPath)) return sum;
+    return sum + Math.max(0, (statSync(path, { throwIfNoEntry: false })?.size ?? 0) - covered);
+  }, 0);
+}
+
 export type RestoreOutcome = { kind: "plain" } | { kind: "restored"; bytes: number };
+
+/** Whether the restored file has its final name, or that is not known. Then nothing may be taken back. */
+function mayBeSwitched(temporary: string, ledgerPath: string): boolean {
+  try {
+    return statSync(temporary, { throwIfNoEntry: false }) === undefined || sameFile(temporary, ledgerPath);
+  } catch {
+    return true;
+  }
+}
+
+/** Give the restored file its name where no usage.jsonl was. One that appeared since must not be replaced. */
+function publishAsNew(temporary: string, ledgerPath: string): void {
+  // On Windows a move without "replace" does that. Elsewhere a rename always replaces, but a link never does.
+  if (process.platform === "win32") return renameDurably(temporary, ledgerPath);
+  try {
+    linkSync(temporary, ledgerPath);
+  } catch (error) {
+    const { code } = error as NodeJS.ErrnoException;
+    throw new LedgerCompactionError(code === "EEXIST" ? WRITTEN_MEANWHILE : `${NO_SECOND_NAME} (${code}). ${COPY_HINT}`);
+  }
+  flushDirectoryToDisk(dirname(ledgerPath));
+}
+
+const WRITTEN_MEANWHILE = "another program wrote to the usage history; run the command again";
 
 /**
  * Put every row back into one plain usage.jsonl and remove the parts. Also the way out when a renamed
@@ -537,7 +616,10 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     }
     const readCurrent: LedgerRead = (target, offset, length, position) => readSync(current!, target, offset, length, position);
     let copied = 0;
+    /** Which file was copied, because usage.jsonl could name another one later. */
+    let copiedFile: { dev: bigint; ino: bigint } | undefined;
     if (current !== undefined) {
+      copiedFile = fstatSync(current, { bigint: true });
       copied = completeRowsEnd(current, 0, run.now());
       await copy(readCurrent, 0, copied);
     }
@@ -557,7 +639,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     // A second name keeps the replaced file until rows that still reach it have been moved.
     let second = "";
     for (let attempt = 1; !committed; attempt += 1) {
-      if (current === undefined && existsSync(ledgerPath)) throw new LedgerCompactionError("another program wrote to the usage history; run the command again");
+      if (current === undefined && existsSync(ledgerPath)) throw new LedgerCompactionError(WRITTEN_MEANWHILE);
       if (current !== undefined) {
         const end = completeRowsEnd(current, copied, run.now());
         if (end > copied) {
@@ -573,7 +655,12 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
         try {
           linkSync(ledgerPath, second);
         } catch (error) {
-          throw new LedgerCompactionError(`this disk cannot give usage.jsonl a second name, which a safe restore needs (${(error as NodeJS.ErrnoException).code})`);
+          throw new LedgerCompactionError(`${NO_SECOND_NAME} (${(error as NodeJS.ErrnoException).code}). ${COPY_HINT}`);
+        }
+        const linked = statSync(second, { bigint: true });
+        if (linked.dev !== copiedFile!.dev || linked.ino !== copiedFile!.ino) {
+          unlinkSync(second);
+          throw new LedgerCompactionError(WRITTEN_MEANWHILE);
         }
         flushDirectoryToDisk(run.dir);
       }
@@ -584,10 +671,18 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
         closeSync(output);
       }
       try {
-        renameDurably(temporary, ledgerPath, { replace: true });
+        // Windows cannot flush a folder. Flushing the file under its second name makes that name durable.
+        if (process.platform === "win32" && second !== "") flushPathToDisk(second);
+        if (current === undefined) publishAsNew(temporary, ledgerPath);
+        else renameDurably(temporary, ledgerPath, { replace: true });
         committed = true;
       } catch (error) {
-        if (second !== "") unlinkSync(second);
+        if (mayBeSwitched(temporary, ledgerPath)) {
+          // The second name is all that is left of the replaced file. The next run finishes from here.
+          committed = true;
+          throw new LedgerCompactionError(`the disk did not confirm the restored usage.jsonl (${error instanceof Error ? error.message : String(error)}). No file was removed; run the command again`);
+        }
+        if (second !== "" && sameFile(second, ledgerPath)) unlinkSync(second);
         if (!isInUse(error)) throw error;
         if (attempt === SWITCH_ATTEMPTS) throw new LedgerCompactionError("another program has usage.jsonl open; run the command again when it has ended");
         await Bun.sleep(SWITCH_RETRY_MS);

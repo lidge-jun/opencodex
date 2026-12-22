@@ -1,0 +1,333 @@
+/**
+ * Stops or fails compressing and restoring at every single file operation, one after the other, while other
+ * programs keep appending. Afterwards the rows are compared with a list that the test keeps itself.
+ *
+ * What can happen at an operation:
+ * - "fail": it does nothing and reports an error.
+ * - "late": it is carried out and then reports an error, like a flush that the disk does not confirm.
+ * - "kill": it and everything after it never happens, as when the process ends.
+ * - "short": a write stores half of its bytes and reports an error, like a disk that just became full.
+ * - "twice": as "kill", and the run that continues afterwards is stopped as well, each time elsewhere.
+ *
+ * The one documented limit is left out: a program that opened the file before the wait and writes to it
+ * between the last size check and the deletion.
+ */
+import { afterAll, beforeAll, describe, expect, mock, test } from "bun:test";
+import * as nodeFs from "node:fs";
+import { tmpdir } from "node:os";
+import { basename, join } from "node:path";
+
+const real = { ...nodeFs };
+const realFfi = { ...(await import("bun:ffi")) };
+
+type Mode = "fail" | "late" | "kill" | "short" | "twice";
+class Stopped extends Error {}
+/** Called before each operation. Throws for "fail" and "kill"; true asks for an error afterwards. */
+let before: ((operation: string, target: string) => boolean) | null = null;
+/** While this file runs, a flush of macOS only counts as an operation. */
+let running = false;
+let shortWrite = false;
+
+const ERROR = (operation: string): Error => Object.assign(new Error("injected " + operation), { code: "EIO" });
+function guarded<T extends unknown[], R>(operation: string, work: (...args: T) => R): (...args: T) => R {
+  return (...args) => {
+    if (!before) return work(...args);
+    // A process that ends closes its files as well.
+    if (operation === "closeSync") return work(...args);
+    const late = before(operation, String(args[0]));
+    if (late && shortWrite && args[1] instanceof Uint8Array) {
+      const bytes = args[1].subarray(Number(args[2] ?? 0));
+      real.writeSync(args[0] as number, bytes.subarray(0, bytes.length >> 1), 0, bytes.length >> 1, args[4] as number | null);
+      throw ERROR(operation);
+    }
+    const result = work(...args);
+    if (late) throw ERROR(operation);
+    return result;
+  };
+}
+
+const OPERATIONS = [
+  "openSync", "closeSync", "readSync", "writeSync", "fstatSync", "statSync", "existsSync", "readdirSync", "readFileSync",
+  "linkSync", "unlinkSync", "renameSync", "mkdirSync", "rmdirSync", "statfsSync", "fsyncSync",
+] as const;
+
+let compaction: typeof import("../../src/usage/ledger-compaction");
+let files: typeof import("../../src/usage/ledger-file");
+let layouts: typeof import("../../src/usage/ledger-layout");
+
+beforeAll(async () => {
+  const wrapped = { ...real, ...Object.fromEntries(OPERATIONS.map(name => [name, guarded(name, real[name] as (...args: unknown[]) => unknown)])) };
+  mock.module("node:fs", () => ({ ...wrapped, default: wrapped }));
+  // The full flush of macOS and the move of Windows are system calls. The flush itself is left out here: it
+  // takes most of the time and cannot be observed without cutting the power.
+  mock.module("bun:ffi", () => ({
+    ...realFfi,
+    dlopen: (...args: Parameters<typeof realFfi.dlopen>) => {
+      if (!running) return realFfi.dlopen(...args);
+      if (process.platform === "darwin") {
+        const flush = guarded("flush", () => 0);
+        return { symbols: { fcntl: () => flush(), __error: () => null }, close() {} };
+      }
+      const library = realFfi.dlopen(...args);
+      return { symbols: Object.fromEntries(Object.entries(library.symbols).map(([name, call]) => [name, guarded(name, call as (...args: unknown[]) => unknown)])), close: () => library.close() };
+    },
+  }));
+  compaction = await import("../../src/usage/ledger-compaction");
+  files = await import("../../src/usage/ledger-file");
+  layouts = await import("../../src/usage/ledger-layout");
+  running = true;
+});
+afterAll(() => {
+  running = false;
+  before = null;
+  mock.module("node:fs", () => ({ ...real, default: real }));
+  mock.module("bun:ffi", () => realFfi);
+});
+
+const HOUR = 60 * 60_000;
+const later = (): number => Date.now() + 2 * HOUR;
+
+/** One home, its other programs, and the list of every row they were told is written. */
+class World {
+  readonly home = real.mkdtempSync(join(tmpdir(), "ocx-ledger-faults-"));
+  readonly ledger = join(this.home, "usage.jsonl");
+  readonly written: string[] = [];
+  /** A program that opened usage.jsonl before it got another name and still writes to it. */
+  private held: number | null = null;
+  private next = 0;
+
+  row(): string {
+    return JSON.stringify({ requestId: "r" + this.next++, timestamp: 1, note: "x".repeat(this.next % 40) }) + "\n";
+  }
+  append(count = 1): void {
+    for (; count > 0; count -= 1) {
+      const row = this.row();
+      real.appendFileSync(this.ledger, row);
+      this.written.push(row.trim());
+    }
+  }
+  hold(): void { this.held = real.openSync(this.ledger, "a"); }
+  appendHeld(): void {
+    if (this.held === null) return;
+    // Already deleted, and the last look at it is over: see the limit at the top of this file.
+    if (process.platform !== "win32" && real.fstatSync(this.held).nlink === 0) return;
+    const row = this.row();
+    real.writeSync(this.held, row);
+    this.written.push(row.trim());
+  }
+  letGo(): void {
+    if (this.held !== null) real.closeSync(this.held);
+    this.held = null;
+  }
+  /** Whether the program holds this very file. */
+  holds(path: string): boolean {
+    if (this.held === null) return false;
+    const file = real.statSync(path, { bigint: true, throwIfNoEntry: false });
+    return file !== undefined && file.ino === real.fstatSync(this.held, { bigint: true }).ino;
+  }
+  seen(): string[] {
+    const file = files.openUsageLedger(this.ledger);
+    try {
+      return files.readUsageLedgerToEnd(file).toString("utf8").split("\n").filter(line => line.trim() !== "");
+    } finally { file.close(); }
+  }
+  compact(now = later): Promise<unknown> {
+    return compaction.compactUsageLedger({ ledgerPath: this.ledger, rotate: true, rotateBytes: 1000, partBytes: 1500, settleMs: 0, now });
+  }
+  restore(): Promise<unknown> {
+    return compaction.restoreUsageLedger({ ledgerPath: this.ledger, settleMs: 0, now: later });
+  }
+  remove(): void {
+    this.letGo();
+    real.rmSync(this.home, { recursive: true, force: true });
+  }
+}
+
+interface Scenario { prepare(world: World): Promise<void>; run(world: World): Promise<unknown> }
+
+const scenarios: Record<string, Scenario> = {
+  "compressing a plain ledger": {
+    async prepare(world) { world.append(60); world.hold(); },
+    run: world => world.compact(Date.now),
+  },
+  "compressing it and deleting the plain file": {
+    async prepare(world) { world.append(60); world.hold(); },
+    run: world => world.compact(),
+  },
+  "deleting a plain file that got late rows": {
+    async prepare(world) { world.append(60); world.hold(); await world.compact(Date.now); world.appendHeld(); world.append(2); },
+    run: world => world.compact(),
+  },
+  "restoring parts and a current file": {
+    async prepare(world) { world.append(60); await world.compact(); world.append(5); world.hold(); },
+    run: world => world.restore(),
+  },
+  "restoring while no usage.jsonl exists": {
+    async prepare(world) { world.append(60); world.hold(); await world.compact(Date.now); },
+    run: world => world.restore(),
+  },
+  "restoring parts, a renamed file with late rows and a current file": {
+    async prepare(world) {
+      world.append(60); await world.compact(); world.append(60); world.hold(); await world.compact(Date.now); world.appendHeld(); world.append(3);
+    },
+    run: world => world.restore(),
+  },
+};
+
+/** Runs a scenario once and returns what is wrong afterwards. */
+async function attempt({ prepare, run }: Scenario, position: number, mode: Mode, writes: boolean): Promise<{ operations: string[]; problems: string[] }> {
+  const world = new World();
+  const operations: string[] = [];
+  const problems: string[] = [];
+  let dead = false;
+  shortWrite = mode === "short";
+  try {
+    await prepare(world);
+    before = (operation, target) => {
+      if (dead) throw new Stopped();
+      const index = operations.push(operation + " " + basename(target)) - 1;
+      const near = writes && Math.abs(index - position) <= 1;
+      if (near) world.append();
+      // See the limit at the top of this file.
+      if (operation === "unlinkSync" && target.endsWith(".retired") && world.holds(target)) world.letGo();
+      if (near) world.appendHeld();
+      if (index !== position) return false;
+      if (mode === "late" || (mode === "short" && operation === "writeSync")) return true;
+      dead = mode === "kill" || mode === "twice";
+      throw dead ? new Stopped() : ERROR(operation);
+    };
+    let failure: unknown;
+    try { await run(world); } catch (error) { failure = error; } finally { before = null; }
+    // The other programs go on.
+    world.append();
+    world.appendHeld();
+    world.letGo();
+    // What a reader gets now: every row, an error, or fewer rows while the ledger knows that some wait.
+    const compare = (when: string, exact: boolean): void => {
+      let seen: string[];
+      try { seen = world.seen(); } catch (error) {
+        if (exact) problems.push(when + ": " + String(error));
+        return;
+      }
+      const count = new Map<string, number>();
+      for (const row of seen) count.set(row, (count.get(row) ?? 0) + 1);
+      const lost = world.written.filter(row => !count.has(row));
+      const twice = [...count].filter(([, times]) => times > 1);
+      const unknown = [...count.keys()].filter(row => !world.written.includes(row));
+      if (lost.length > 0 && (exact || compaction.waitingRowBytes(world.ledger) === 0)) problems.push(when + ": " + lost.length + " lost, for example " + lost[0]);
+      if (twice.length > 0) problems.push(when + ": " + twice.length + " more than once");
+      if (unknown.length > 0) problems.push(when + ": " + unknown.length + " damaged, for example " + unknown[0]);
+    };
+    compare("right after it", false);
+    if (mode === "twice") {
+      let left = position * 7 % 60;
+      before = () => { if (left-- <= 0) throw new Stopped(); return false; };
+      try { await (position % 2 ? world.restore() : world.compact()); } catch { /* stopped again */ } finally { before = null; }
+      world.append();
+      compare("after the second stop", false);
+    }
+    await world.compact(Date.now);
+    compare("after the next pass", false);
+    await world.restore();
+    compare("after a restore", true);
+    if (real.existsSync(layouts.usageSegmentsDir(world.ledger))) problems.push("files are left: " + real.readdirSync(layouts.usageSegmentsDir(world.ledger)).join(", "));
+    if (problems.length > 0) problems.unshift(mode + " at " + position + " (" + (operations[position] ?? "none") + ")" + (failure ? ", " + String(failure) : ""));
+  } catch (error) {
+    problems.push(mode + " at " + position + " (" + (operations[position] ?? "none") + "): the next run failed: " + String(error));
+  } finally {
+    before = null;
+    world.remove();
+  }
+  return { operations, problems };
+}
+
+describe.each(Object.keys(scenarios))("%s", name => {
+  test.each(["kill", "fail", "late", "short", "twice"] as const)("%s at every file operation keeps every row exactly once", async mode => {
+    const problems: string[] = [];
+    let position = 0;
+    for (let reached = true; reached; position += 1) {
+      const outcome = await attempt(scenarios[name]!, position, mode, true);
+      problems.push(...outcome.problems);
+      reached = position < outcome.operations.length;
+    }
+    expect(problems.slice(0, 12)).toEqual([]);
+    expect(position).toBeGreaterThan(50);
+  }, 600_000);
+});
+
+/** The manifest says whether a restore has switched files. Without it, readers must refuse or be right. */
+describe.each(Object.keys(scenarios).filter(name => name.startsWith("restoring")))("%s, cut off at every operation", name => {
+  test.each(["deleted", "damaged"] as const)("with a %s manifest no row is read twice and no older row is missing", async state => {
+    const { prepare, run } = scenarios[name]!;
+    const problems: string[] = [];
+    let refused = 0;
+    let position = 0;
+    for (let reached = true; reached; position += 1) {
+      const world = new World();
+      try {
+        await prepare(world);
+        const older = [...world.written];
+        let index = 0;
+        let dead = false;
+        reached = false;
+        before = operation => {
+          if (dead) throw new Stopped();
+          if (Math.abs(index - position) <= 1 && operation !== "unlinkSync") { world.append(); world.appendHeld(); }
+          if (index++ < position) return false;
+          reached = dead = true;
+          throw new Stopped();
+        };
+        try { await run(world); } catch { /* stopped */ } finally { before = null; }
+        const manifest = join(layouts.usageSegmentsDir(world.ledger), layouts.LEDGER_MANIFEST_NAME);
+        if (state === "deleted") real.rmSync(manifest, { force: true });
+        else if (real.existsSync(manifest)) real.writeFileSync(manifest, real.readFileSync(manifest, "utf8").replace('"start":0', '"start":1'));
+        let seen: string[];
+        try { seen = world.seen(); } catch { refused += 1; continue; }
+        const once = new Set(seen);
+        if (once.size !== seen.length) problems.push("stopped at " + position + ": " + (seen.length - once.size) + " rows twice");
+        const missing = older.filter(row => !once.has(row)).length;
+        if (missing > 0) problems.push("stopped at " + position + ": " + missing + " older rows missing");
+        const late = world.written.filter(row => !once.has(row)).length;
+        if (late > 0 && compaction.waitingRowBytes(world.ledger) === 0) problems.push("stopped at " + position + ": " + late + " late rows missing without a word");
+      } finally {
+        before = null;
+        world.remove();
+      }
+    }
+    expect(problems).toEqual([]);
+    expect(position).toBeGreaterThan(50);
+    // Some states cannot be told apart without the manifest, but most of them can.
+    expect(refused).toBeLessThan(position);
+  }, 600_000);
+});
+
+test("a disk that gives no file a second name stops a restore with an explanation and changes nothing", async () => {
+  for (const name of ["restoring parts and a current file", "restoring while no usage.jsonl exists"]) {
+    const world = new World();
+    try {
+      await scenarios[name]!.prepare(world);
+      world.letGo();
+      before = operation => {
+        if (operation === "linkSync") throw Object.assign(new Error("not supported"), { code: "ENOTSUP" });
+        return false;
+      };
+      let failure: unknown;
+      try { await world.restore(); } catch (error) { failure = error; } finally { before = null; }
+      expect(String(failure)).toContain("cannot give a file a second name");
+      expect(world.seen().sort()).toEqual([...world.written].sort());
+    } finally { world.remove(); }
+  }
+  // Compressing does not even start there, because there would be no way back.
+  const world = new World();
+  try {
+    world.append(60);
+    before = operation => {
+      if (operation === "linkSync") throw Object.assign(new Error("not supported"), { code: "ENOTSUP" });
+      return false;
+    };
+    let failure: unknown;
+    try { await world.compact(); } catch (error) { failure = error; } finally { before = null; }
+    expect(String(failure)).toContain("cannot give a file a second name");
+    expect(real.readFileSync(world.ledger, "utf8").trim().split("\n")).toEqual(world.written);
+  } finally { world.remove(); }
+});

@@ -79,6 +79,14 @@ test("damage anywhere is reported and never returned as rows", async () => {
   }
   writeFileSync(broken, Buffer.concat([good, Buffer.from("\n")]));
   expect(() => openLedgerPart(broken)).toThrow(LedgerPartError);
+  // The header in front of the description: its magic number and its length.
+  const header = good.length - 24 - good.readUInt32LE(good.length - 16) - 8;
+  for (const at of [header, header + 4]) {
+    const copy = Buffer.from(good);
+    copy[at]! ^= 1;
+    writeFileSync(broken, copy);
+    expect(() => openLedgerPart(broken)).toThrow(LedgerPartError);
+  }
 });
 
 test("a part is refused when the original or the expected range differs", async () => {

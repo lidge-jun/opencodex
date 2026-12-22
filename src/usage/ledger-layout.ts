@@ -72,6 +72,7 @@ export class UsageLedgerIncompleteError extends Error {
 
 const NAME = /^(\d{16})-(\d{16})(?:\+(\d+))?\.(\d+)_(\d+)_(\d+(?:\.\d+)?)\.(pending\.jsonl|jsonl\.zst)$/;
 export const isLedgerPieceName = (name: string): boolean => NAME.test(name);
+export const isPendingFileName = (name: string): boolean => NAME.exec(name)?.at(-1) === "pending.jsonl";
 const IDENTITY = /^(\d+)_(\d+)_(\d+(?:\.\d+)?)$/;
 const offsetText = (offset: number): string => {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError("invalid ledger offset");
@@ -173,8 +174,8 @@ function readManifest(dir: string): StoredManifest | null {
 }
 
 /** Opens a compressed piece. A name can be copied, so what the part says about itself has to agree with it. */
-export function openLedgerPiece(piece: LedgerPiece, original: LedgerIdentity): LedgerPart {
-  const part = openLedgerPart(piece.path);
+export function openLedgerPiece(piece: LedgerPiece, original: LedgerIdentity, fd?: number): LedgerPart {
+  const part = openLedgerPart(piece.path, fd);
   const wrong = part.start !== piece.start || part.nextStart !== piece.nextStart ? "holds another range than its name says"
     : part.ledgerId !== ledgerIdentityText(original) ? "belongs to another ledger" : undefined;
   if (wrong === undefined) return part;
@@ -236,6 +237,7 @@ function endsWithLineFeed(path: string, size: number): boolean {
 function pendingLateBytes(path: string, start: number, nextStart: number, allowOverflow: boolean): number {
   const { size } = statSync(path);
   const end = start + size;
+  if (end < nextStart - USAGE_LEDGER_GAP_BYTES) throw new UsageLedgerIncompleteError(`${path} is shorter than when it was renamed`);
   // A full gap leaves no room for the LF that ends a row that was cut off.
   if (!allowOverflow && (end > nextStart || (end === nextStart && !endsWithLineFeed(path, size)))) {
     throw new UsageLedgerIncompleteError(`${path} grew by more than it may after it was renamed. Its rows are still there; run \`${USAGE_LEDGER_RESTORE_COMMAND}\` to put them back`);

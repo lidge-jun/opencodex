@@ -278,6 +278,19 @@ describe("size limit", () => {
     await compact({ rotate: false, maxBytes, now: later });
     expect(ids()[0]).toBeGreaterThan(kept[0]!);
   });
+
+  test("it also holds while a newer file cannot be compressed", async () => {
+    writeFileSync(ledger, rows(0, 2000));
+    await compact({ now: later });
+    appendFileSync(ledger, rows(2000, 2500));
+    const fail = (name: CompactionStep): void => { if (name === "part-written") throw new Error("no space"); };
+    const maxBytes = 60_000;
+    await expect(compact({ maxBytes, onStep: fail, now: later })).rejects.toThrow("no space");
+    expect(pendingFiles()).toHaveLength(1);
+    expect(ids()[0]).toBeGreaterThan(0);
+    expect(ids().at(-1)).toBe(2499);
+    expect(seen().reduce((sum, line) => sum + line.length + 1, 0)).toBeGreaterThanOrEqual(maxBytes * 0.9);
+  });
 });
 
 describe("restoring", () => {
