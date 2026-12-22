@@ -136,7 +136,7 @@ The first source that has an answer wins. Each field is decided separately.
 | Order | Limits, input types, reasoning levels | Request rules | Prices |
 | --- | --- | --- | --- |
 | 1 | User setting | User setting, where one exists | User price |
-| 2 | Live provider report for that account | Feed | Feed or built-in verified price, whichever was verified later |
+| 2 | Live provider report for that account | Feed | Feed or built-in verified price, by the rule below |
 | 3 | Feed | Built-in version rules | Other built-in prices |
 | 4 | Built-in data | | models.dev |
 | 5 | Inference | | OpenRouter |
@@ -145,17 +145,29 @@ The first source that has an answer wins. Each field is decided separately.
 
 1. **Live limits do not simply win today.** `clampObservedModelLimits` takes the lower of the live and built-in limit. Built-in OpenAI models ignore live limits completely, because the live row for GPT-6.1 Sol says 272,000 while OpenAI's published default is 500,000. Letting live values win everywhere would undo that correction. The proposal is to keep both behaviors and let the feed replace the built-in number inside them. The feed can then correct a built-in limit, but it cannot raise a limit above what a provider reports for an account.
 2. **One vendor price cannot override every provider.** Built-in prices are stored per provider, and a reseller, Cursor or a subscription plan can charge differently from the vendor. A feed price therefore applies directly only to the vendor's own provider. For other providers it is used where the vendor's built-in price is used today, after their own price and before models.dev.
-3. **An app update can be newer than the feed.** If the feed always won, an old feed row would hide a price corrected in a later release. The later `verifiedAt` wins, and the feed wins a tie.
-4. **Costs are calculated when they are displayed.** A changed price would rewrite the cost of past usage. The feed therefore keeps the full price history. A price change adds a row with a new `effectiveFrom`, and the validator refuses a feed that removes or edits an older price row without a stated correction. A request uses the latest row that was in effect when it was made. A request older than every feed row uses the built-in price. The price lookup is cached by provider and model only, so this needs the request time in that lookup.
-5. **Long-context and Fast surcharges stay in the app.** A feed price replaces only the base price. A new model with its own surcharge is underestimated until the format gains a field for it.
-6. **Providers that refuse online prices** (`skipOnlineCatalog`) also ignore feed prices.
+3. **An app update can be newer than the feed.** If the feed always won, an old feed row would hide a price corrected in a later release. A built-in price therefore replaces the feed price when it was verified later, but only for requests made on or after the day it was verified. A built-in price without a verification date never replaces a feed price.
+4. **Costs are calculated when they are displayed.** A changed price would rewrite the cost of past usage. The feed therefore keeps the full price history. A price change adds a row with a new `effectiveFrom`, and the validator refuses a feed that removes or edits an older price row without a stated correction. The price lookup is cached by provider and model only, so this needs the request time in that lookup.
+
+For the vendor's own provider, a request made on day D is priced in this order.
+
+1. Take the feed row with the latest `effectiveFrom` that is not after D. If there is none, use the built-in price exactly as today.
+2. If a built-in verified price has a later `verifiedAt` than that row, and that date is not after D, use the built-in price.
+3. Otherwise use the feed row.
+
+For example, a feed price takes effect and is verified on January 1, and a different built-in price is verified on March 1. A request in February keeps the feed price. A request in April uses the built-in price, until a feed row with a later `verifiedAt` replaces it.
+
+Requests older than every feed row keep today's limitation. They use the current built-in price, which an app update can change.
+
+**Long-context and Fast surcharges stay in the app.** A feed price replaces only the base price. A new model with its own surcharge is underestimated until the format gains a field for it.
+**Providers that refuse online prices** (`skipOnlineCatalog`) also ignore feed prices.
 
 Two limits come from Codex itself. A native GPT model needs a base prompt in its catalog row, and the feed carries no prompt text. The row therefore comes from the account's live model list, or from the Sol template for a configured model, and the feed only adjusts its numbers and effort levels.
 
 ## Client behavior
 
 - **Reading.** Request code reads an in-memory snapshot synchronously. It never waits for a download or a file. `src/router.ts`, `src/server/lifecycle.ts` and `src/server/responses/core.ts` must not import the downloader. The import graph test gains that rule.
-- **Storage.** The last good envelope is kept in the OpenCodex home and verified again when it is loaded. The highest accepted revision is stored next to it and survives turning the feed off. If both files are lost, the minimum revision built into the app applies.
+- **Storage.** The last accepted envelope is kept as one file in the OpenCodex home, replaced atomically, and verified again when it is loaded. Its own revision is the highest accepted revision, so the two cannot disagree after a crash. A new envelope must have a higher revision. The same revision is accepted only with identical payload bytes, which changes nothing.
+- **Lost or damaged copy.** A missing, unreadable or unverifiable file counts as no copy, and the minimum revision built into the app applies. Someone who can also control the download could then replay an older signed feed down to that minimum. Turning the feed off keeps the file, so this does not happen through the setting.
 - **Refresh.** It runs with the existing catalog refresh, at most once an hour, and uses `If-None-Match` only while a verified copy is in memory. An unexpected "not modified" answer counts as a failure. A failure keeps the last good copy and is recorded.
 - **Installs that do not manage Codex.** The refresh currently stops early for them. The feed and OpenCodex's own model list are refreshed before that point. `CODEX_HOME` is still written only with opt-in.
 - **Linked machines.** A child asks only its Home, through a read-only route that returns the same envelope. The child verifies the signature itself, so a Home cannot alter the feed. If the Home is too old to have the route, the child keeps what it has.
