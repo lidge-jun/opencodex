@@ -192,6 +192,8 @@ export interface CapturedTurn {
   blocks: PromptBlock[];
   /** Model output blocks (thinking, assistant text, tool calls) returned for this turn. */
   responseBlocks?: PromptBlock[];
+  /** The model output was not retained because it exceeded the inspector's memory budget. */
+  responseCaptureOmitted?: boolean;
   totalEstimatedTokens: number;
   divergence: PrefixDivergence;
   cacheCutoff: CacheCutoffEstimate;
