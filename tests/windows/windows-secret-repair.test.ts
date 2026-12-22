@@ -253,6 +253,22 @@ describe.skipIf(!refusable)("repair of a private file without permissions", () =
     expect(repairOwnedSecretPathSync(path)).toBe("failed");
   });
 
+  test("a file that is replaced during the last look is not changed", async () => {
+    const path = damagedFile("auth.json");
+    for (const repair of [repairOwnedSecretPathSync, repairOwnedSecretPath]) {
+      let reads = 0;
+      setWindowsPermissionReaderForTests(target => {
+        const state = read(target);
+        // The first look, the check for a private list, and the last look before the first command.
+        if (++reads === 3) renameSync(damagedFile("other.json", "other"), target);
+        return state;
+      });
+      expect(await repair(path)).toBe("failed");
+      expect(reads).toBe(3);
+    }
+    expect(commands).toEqual([]);
+  });
+
   test("a file that is replaced before the first command is not reported as repaired", () => {
     const path = damagedFile("auth.json");
     let swapped = false;

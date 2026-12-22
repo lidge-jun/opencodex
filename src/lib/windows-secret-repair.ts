@@ -73,7 +73,8 @@ function repairSteps(path: string, before: BigIntStats, options: SecretRepairOpt
     required: true, retryTimedOutOnce: true, expectedObject: before.dev + ":" + before.ino,
     mayChange(read, userSid) {
       const now = inspect(path);
-      refused = typeof now === "string" ? now : refusal(read, userSid, options);
+      // The file may also have been replaced while its permissions were read.
+      refused = typeof now === "string" ? now : !sameFileIdentity(before, now) ? "failed" : refusal(read, userSid, options);
       return refused === undefined;
     },
   };
