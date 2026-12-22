@@ -95,6 +95,7 @@ each candidate and skips one that cannot carry the request.
 
 Claude Opus 5.5 and later, Sonnet 5.5 and later, and Fable 5.1 and later answer HTTP 400 when a request
 forces a tool. That covers a named tool, Messages `any`, `"required"`, and allowed tools in required mode.
+This section is about tools the client runs. A forced hosted tool, such as web search, is handled as before.
 OpenCodex refuses such a request before anything is sent, with HTTP 400 `invalid_request_error` in the
 client's own format. The message names the model and this setting. The refusal does not affect the
 provider's health, cooldown or spend. In a combo or a routing policy, a member that can honor the

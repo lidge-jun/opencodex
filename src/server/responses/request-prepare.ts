@@ -89,7 +89,7 @@ import {
 } from "../../responses/state";
 import { assertModelNotDenied, modelDeniedResponse, ModelDeniedError, projectModelDeniedLog } from "../../lib/denied-models";
 import { formatErrorResponse } from "../../bridge";
-import { assertMandatoryToolChoice, refuseMandatoryToolChoice } from "./mandatory-tool-choice";
+import { assertMandatoryToolChoice, refuseForcedChoiceBeforeRecovery, refuseMandatoryToolChoice } from "./mandatory-tool-choice";
 import { mapCodexAuthContextErrorToResponse } from "./codex-auth-error";
 import type { OcxConfig, OcxParsedRequest } from "../../types";
 import { buildToolBridgeMaps } from "./collaboration";
@@ -1309,6 +1309,7 @@ export async function prepareResponsesRequest(
     unreadableEncryptedAgentTask = hasUnreadableEncryptedAgentTask(
       (body as { input?: unknown } | undefined)?.input,
     );
+    const forcedChoiceRefusal = unreadableEncryptedAgentTask && refuseForcedChoiceBeforeRecovery({ body, route, config, req, options, logCtx }); if (forcedChoiceRefusal) return forcedChoiceRefusal;
     if (unreadableEncryptedAgentTask) try {
       const result = await recoverEncryptedAgentTaskWithResult(
         req,

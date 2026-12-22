@@ -1,7 +1,9 @@
 import { protocolFromInboundWire } from "../../protocols/contract";
-import { claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
+import { carriesCompactionTrigger, claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
 import { addProtocolReason, markProtocolBlocked } from "../../protocols/trace";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
+import type { RouteResult } from "../../router";
+import { resolveWireProtocolOverride } from "../adapter-resolve";
 import type { RequestLogContext } from "../request-log";
 import { chatCanPreserveMandatoryToolChoice } from "./combo-required-tool-contract";
 import type { HandleResponsesOptions } from "./core-options";
@@ -41,6 +43,22 @@ export function assertMandatoryToolChoice(input: MandatoryToolChoiceInput): void
   const handling = forcedToolChoiceHandling(input.config, requestUserAgent(input.req, options));
   if (handling.action === "refuse") throw new MandatoryToolChoiceUnavailableError(modelId);
   addProtocolReason(input.logCtx, handling.reason);
+}
+
+/**
+ * The refusal for a direct route, given early because encrypted-task recovery would send upstream
+ * first. The check after the route settles stays the final one.
+ */
+export function refuseForcedChoiceBeforeRecovery(input: {
+  body: unknown; route: RouteResult; config: OcxConfig; req: Request;
+  options: Pick<HandleResponsesOptions, "clientUserAgent" | "inboundWire">; logCtx: RequestLogContext;
+}): Response | undefined {
+  const { body, route, config, req, options, logCtx } = input;
+  if (route.routeKind === "policy" || route.providerName === "github-copilot" || carriesCompactionTrigger(body)) return undefined;
+  const provider = resolveWireProtocolOverride(route.providerName, route.modelId, route.provider, options.inboundWire ?? "responses", route.staticPolicy);
+  if (!claudeRejectsForcedChoice(body, provider.adapter, route.modelId)
+    || forcedToolChoiceHandling(config, requestUserAgent(req, options)).action !== "refuse") return undefined;
+  return refuseMandatoryToolChoice(logCtx, options, route.modelId);
 }
 
 /** The client-facing 400 when no candidate is left to try. */

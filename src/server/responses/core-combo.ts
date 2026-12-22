@@ -566,6 +566,8 @@ export async function executeComboResponses(
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
   // A quota-only pin that only lacks paid-call consent is refused for consent, as a new turn is.
   let pinBlockedByConsent = false;
+  // A quota-only pin whose Claude model rejects the forced choice is refused for that, naming the model.
+  let pinBlockedByForcedChoice: string | undefined;
   const toolLoopPinRaw = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
     ? undefined
     : toolLoopPinnedPick({
@@ -576,6 +578,7 @@ export async function executeComboResponses(
       eligible: target => {
         const allowed = maySpendOnTarget(target);
         if (!allowed && combo.quotaOnlyFallback) pinBlockedByConsent = true;
+        if (allowed && !museToolEligible(target) && forcedChoiceModel) pinBlockedByForcedChoice = target.model;
         return allowed && targetEligible(target);
       },
       quotaExhausted,
@@ -587,6 +590,7 @@ export async function executeComboResponses(
   }
   if (!toolLoopPin && combo.quotaOnlyFallback && isToolLoopContinuation(body)) {
     if (options.abortSignal?.aborted) return clientCancelledResponse();
+    if (pinBlockedByForcedChoice) return refuseMandatoryToolChoice(logCtx, options, pinBlockedByForcedChoice);
     return pinBlockedByConsent ? comboMeteredConsentRefused() : toolLoopTargetUnavailableResponse();
   }
   // The route identity the lane recorded for a quota-only pin, checked again when its child sends.

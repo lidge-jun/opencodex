@@ -10,6 +10,7 @@
  */
 import { rejectsForcedToolChoice } from "../adapters/anthropic-model-contract";
 import { ADVISOR_SERVER_TOOL_NAME } from "../adapters/anthropic/advisor-tool";
+import { HOSTED_TOOL_TYPES } from "../responses/schema";
 import type { OcxConfig } from "../types";
 import type { ProtocolReasonCode } from "./contract";
 import { resolveProtocolSettings } from "./settings";
@@ -41,48 +42,58 @@ export function forcedToolChoiceHandling(
     : { action: "refuse" };
 }
 
-// OpenCodex runs these itself, or drops them on the Anthropic wire. A choice only they can satisfy
-// never reaches Claude as the caller's forced choice, so there is nothing to refuse.
-const HOSTED_TOOL_TYPES = new Set([
-  "web_search", "web_search_preview", "file_search", "computer_use_preview", "computer_use",
-  "code_interpreter", "image_generation", "image_gen", "video_read",
-]);
+// OpenCodex or the provider runs these. A choice only they can satisfy is not a forced client tool.
+// The client runs `tool_search` itself, although Responses declares it like a hosted tool.
+const HOSTED_TYPES: ReadonlySet<string> = new Set(HOSTED_TOOL_TYPES.filter(type => type !== "tool_search"));
 
 type Rec = Record<string, unknown>;
 const isRec = (value: unknown): value is Rec => !!value && typeof value === "object" && !Array.isArray(value);
+const isClientTool = (entry: unknown): entry is Rec => isRec(entry) && !HOSTED_TYPES.has(String(entry.type));
 
+/** Declared tools, including inline ones, with each namespace followed by its members. */
 function declaredToolEntries(body: Rec): unknown[] {
   const inline = Array.isArray(body.input) ? body.input.flatMap(item => isRec(item)
     && (item.type === "additional_tools" || item.type === "tool_search_output") && Array.isArray(item.tools) ? item.tools : []) : [];
-  return [...(Array.isArray(body.tools) ? body.tools : []), ...inline];
+  return [...(Array.isArray(body.tools) ? body.tools : []), ...inline]
+    .flatMap(entry => isRec(entry) && entry.type === "namespace" && Array.isArray(entry.tools) ? [entry, ...entry.tools] : [entry]);
 }
 
 /** Whether this Responses-shaped body forces one of the client's own tools. */
 export function forcesClientTool(rawBody: unknown): boolean {
   if (!isRec(rawBody)) return false;
   const choice = rawBody.tool_choice;
-  const isClientTool = (entry: unknown) => isRec(entry) && !HOSTED_TOOL_TYPES.has(String(entry.type));
   if (choice === "required") return declaredToolEntries(rawBody).some(isClientTool);
   if (!isRec(choice)) return false;
+  if (choice.type === "tool_search") return true;
   if (choice.type === "allowed_tools") {
     return choice.mode === "required" && Array.isArray(choice.tools) && choice.tools.some(isClientTool);
   }
   if ((choice.type !== "function" && choice.type !== "custom") || typeof choice.name !== "string" || choice.name.trim() === "") return false;
   const declared = declaredToolEntries(rawBody);
-  if (declared.some(entry => isClientTool(entry) && (entry as Rec).name === choice.name)) return true;
+  if (declared.some(entry => isClientTool(entry) && entry.name === choice.name)) return true;
   // A function choice may name a declared hosted tool ("web_search"), or Anthropic's hosted advisor,
   // whose declaration is carried outside the body and may have been withheld by the spend policy.
   return choice.name !== ADVISOR_SERVER_TOOL_NAME
-    && !(HOSTED_TOOL_TYPES.has(choice.name) && declared.some(entry => isRec(entry) && !isClientTool(entry)));
+    && !(HOSTED_TYPES.has(choice.name) && declared.some(entry => isRec(entry) && !isClientTool(entry)));
 }
 
-/** The same question for an Anthropic Messages body, where a typed tool runs at the provider. */
+// Anthropic defines these tools and the client runs them. Its other typed tools run at the provider.
+const ANTHROPIC_CLIENT_TOOL = /^(?:custom$|bash_|text_editor_|computer_|memory_)/;
+
+/** The same question for an Anthropic Messages body. */
 export function forcesClientMessagesTool(body: Readonly<Rec>): boolean {
   const choice = body.tool_choice;
   if (!isRec(choice) || (choice.type !== "any" && choice.type !== "tool")) return false;
   const tools = Array.isArray(body.tools) ? body.tools : [];
-  return tools.some(tool => isRec(tool) && (tool.type === undefined || tool.type === "custom")
+  return tools.some(tool => isRec(tool) && (tool.type === undefined || ANTHROPIC_CLIENT_TOOL.test(String(tool.type)))
     && (choice.type === "any" || tool.name === choice.name));
+}
+
+/** What to do with a Messages body sent without the bridge; undefined when nothing is forced. */
+export function forcedMessagesToolChoiceHandling(
+  body: Readonly<Rec>, modelId: string, config: Pick<OcxConfig, "protocols">, userAgent: string | null | undefined,
+): ForcedToolChoiceHandling | undefined {
+  return rejectsForcedToolChoice(modelId) && forcesClientMessagesTool(body) ? forcedToolChoiceHandling(config, userAgent) : undefined;
 }
 
 /**

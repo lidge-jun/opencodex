@@ -78,7 +78,7 @@ Bajo `reject`, una ruta directa se juzga en el ingreso una vez que su proveedor 
 
 ## Elección forzada de herramienta en modelos Claude
 
-Claude Opus 5.5 y posteriores, Sonnet 5.5 y posteriores, y Fable 5.1 y posteriores responden HTTP 400 cuando una solicitud fuerza una herramienta. Esto incluye una herramienta con nombre, `any` en Messages, `"required"` y las herramientas permitidas en modo obligatorio. OpenCodex rechaza esa solicitud antes de enviar nada, con HTTP 400 `invalid_request_error` en el formato propio del cliente. El mensaje nombra el modelo y este ajuste. El rechazo no afecta a la salud, la espera ni el gasto del proveedor. En un combo o una política de enrutamiento se sigue probando un miembro que pueda cumplir la elección, y la solicitud solo se rechaza cuando ninguno puede.
+Claude Opus 5.5 y posteriores, Sonnet 5.5 y posteriores, y Fable 5.1 y posteriores responden HTTP 400 cuando una solicitud fuerza una herramienta. Esto incluye una herramienta con nombre, `any` en Messages, `"required"` y las herramientas permitidas en modo obligatorio. Esta sección trata de las herramientas que ejecuta el cliente. Una herramienta alojada forzada, como la búsqueda web, se trata como antes. OpenCodex rechaza esa solicitud antes de enviar nada, con HTTP 400 `invalid_request_error` en el formato propio del cliente. El mensaje nombra el modelo y este ajuste. El rechazo no afecta a la salud, la espera ni el gasto del proveedor. En un combo o una política de enrutamiento se sigue probando un miembro que pueda cumplir la elección, y la solicitud solo se rechaza cuando ninguno puede.
 
 `protocols.forcedToolChoice` cambia este comportamiento:
 

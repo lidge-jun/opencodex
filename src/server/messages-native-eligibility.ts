@@ -9,8 +9,7 @@ import { anthropicBodyElidesBlockedSkill } from "../claude/inbound";
 import { isClaudeWebSearchToolName } from "../claude/outbound";
 import type { ProtocolReasonCode } from "../protocols/contract";
 import { featuresFromMessagesBody } from "../protocols/features";
-import { rejectsForcedToolChoice } from "../adapters/anthropic-model-contract";
-import { forcesClientMessagesTool } from "../protocols/forced-tool-choice";
+import { forcedMessagesToolChoiceHandling } from "../protocols/forced-tool-choice";
 import { credentialDomainFor } from "../protocols/opaque-state";
 import { resolveProtocolSettings } from "../protocols/settings";
 import type { RouteResult } from "../router";
@@ -55,6 +54,8 @@ export interface NativeMessagesSelector {
    * and judges OAuth from config alone.
    */
   oauthFailoverQuorum?: boolean;
+  /** The client's User-Agent, read only by the forced `tool_choice` rule; a preview has none. */
+  clientUserAgent?: string | null;
   /** Runtime sidecar plan availability; absent for config-only callers. */
   webSearchBackendAvailable?: boolean;
 }
@@ -137,7 +138,7 @@ function credentialDeclineReason(
  * - an image would reach a model the operator declared unable to read it;
  * - operator policy only the bridge applies would engage (pinned effort, blocked-skill elision,
  *   the web-search sidecar);
- * - the model rejects the forced `tool_choice`, which the bridge refuses or replaces.
+ * - the model rejects the forced `tool_choice` and policy refuses it, which the bridge does.
  */
 export function nativeMessagesDeclineReason(
   route: RouteResult,
@@ -161,8 +162,8 @@ export function nativeMessagesDeclineReason(
     return "vision-preprocessing";
   }
   if (bridgeOnlyPolicyApplies(route, body, config, selector)) return "bridge-only-policy";
-  // The bridge refuses this choice or replaces it with "auto"; sent as is, Anthropic answers 400.
-  if (rejectsForcedToolChoice(route.modelId) && forcesClientMessagesTool(body)) return "forced-tool-choice";
+  // The bridge refuses this choice. With "auto" the sender replaces it here, so no native tool is lost.
+  if (forcedMessagesToolChoiceHandling(body, route.modelId, config, selector.clientUserAgent)?.action === "refuse") return "forced-tool-choice";
   return undefined;
 }
 

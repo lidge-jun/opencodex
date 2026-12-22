@@ -10,6 +10,8 @@ import { nativeMessagesDeclineReason } from "../../src/server/messages-native-el
 import type { RequestLogContext } from "../../src/server/request-log";
 import { handleResponses } from "../../src/server/responses";
 import type { OcxConfig } from "../../src/types";
+import { codexHeaders, encryptedInput, recoverySse, routedConfig } from "../helpers/agent-task-recovery";
+import { resetAgentTaskRecoveryState } from "../../src/server/responses/agent-task-recovery";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -61,8 +63,8 @@ type Setting = "refuse" | "auto" | undefined;
 interface Wire { provider: string; body: Record<string, any> }
 
 async function send(protocol: Protocol, {
-  setting, userAgent, named = true, stream = false, model = `anth/${OPUS}`, combo, native = false, direct = false, compaction = false,
-}: { setting?: Setting; userAgent?: string; named?: boolean; stream?: boolean; model?: string; combo?: { provider: string; model: string }[]; native?: boolean; direct?: boolean; compaction?: boolean } = {}) {
+  setting, userAgent, named = true, stream = false, model = `anth/${OPUS}`, combo, native = false, direct = false, compaction = false, quotaOnly = false, override, headers,
+}: { setting?: Setting; userAgent?: string; named?: boolean; stream?: boolean; model?: string; combo?: { provider: string; model: string }[]; native?: boolean; direct?: boolean; compaction?: boolean; quotaOnly?: boolean; override?: Record<string, unknown>; headers?: Record<string, string> } = {}) {
   const wires: Wire[] = [];
   const upstream = (provider: string, streamed: () => Response, buffered: () => Response) => (async (_input: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body));
@@ -76,7 +78,7 @@ async function send(protocol: Protocol, {
       anth: { adapter: "anthropic", baseUrl: "https://anth.invalid", authMode: "key", apiKey: "sk-ant-fixture", models: [OPUS, "claude-opus-5", "claude-haiku-4-5"], fetch: upstream("anth", claudeToolTurn, claudeToolMessage) },
       gpt: { adapter: "openai-chat", baseUrl: "https://gpt.invalid/v1", authMode: "key", apiKey: "sk-fixture", models: ["g"], fetch: upstream("gpt", chatToolTurn, chatToolMessage) },
     },
-    ...(combo ? { combos: { pair: { strategy: "failover", targets: combo } } } : {}),
+    ...(combo ? { combos: { pair: { strategy: "failover", targets: combo, ...(quotaOnly ? { quotaOnlyFallback: true, allowMeteredTargets: true } : {}) } } } : {}),
   } as unknown as OcxConfig;
   const selected = combo ? "combo/pair" : model;
   const schema = { type: "object", properties: { op: { type: "string" } } };
@@ -93,8 +95,8 @@ async function send(protocol: Protocol, {
   };
   const path = { messages: "/v1/messages", chat: "/v1/chat/completions", responses: "/v1/responses" }[protocol];
   const req = new Request(`http://localhost${path}`, {
-    method: "POST", body: JSON.stringify(bodies[protocol]),
-    headers: { "content-type": "application/json", ...(userAgent === undefined ? {} : { "user-agent": userAgent }) },
+    method: "POST", body: JSON.stringify({ ...bodies[protocol], ...override }),
+    headers: { "content-type": "application/json", ...headers, ...(userAgent === undefined ? {} : { "user-agent": userAgent }) },
   });
   const logCtx = { model: "", provider: "", inboundProtocol: protocol } as RequestLogContext;
   const response = protocol === "messages" ? await handleClaudeMessages(req, config, logCtx)
@@ -170,6 +172,8 @@ describe("a forced tool_choice on a Claude model that rejects it", () => {
   test("the native Messages lane leaves the decision to the bridge", async () => {
     expectRefusal("messages", await send("messages", { native: true }));
     const auto = await send("messages", { native: true, setting: "auto" });
+    expect(auto.trace).toMatchObject({ mode: "native" });
+    expect(auto.trace?.reasonCodes).toContain("forced-tool-choice-auto-by-setting");
     expect(auto.wires[0]!.body.tool_choice).toEqual({ type: "auto" });
     const accepted = await send("messages", { native: true, model: "anth/claude-opus-5" });
     expect(accepted.wires[0]!.body.tool_choice).toEqual({ type: "tool", name: "todo" });
@@ -221,6 +225,28 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
   });
 });
 
+describe("Anthropic-defined tools beside a client tool", () => {
+  const bash = { type: "bash_20250124", name: "bash" };
+  const mixed = { tools: [bash, { name: "todo", input_schema: { type: "object" } }], tool_choice: { type: "any" } };
+  const claude = [{ provider: "anth", model: OPUS }];
+
+  for (const combo of [undefined, claude]) test(`auto keeps them on the native lane (${combo ? "combo" : "direct"})`, async () => {
+    const result = await send("messages", { native: true, setting: "auto", combo, override: mixed });
+    expect(result.response.status).toBe(200);
+    expect(result.wires).toHaveLength(1);
+    expect(result.wires[0]!.body.tool_choice).toEqual({ type: "auto" });
+    expect(result.wires[0]!.body.tools.map((tool: { name: string }) => tool.name)).toEqual(["bash", "todo"]);
+    expect(result.trace?.reasonCodes).toContain("forced-tool-choice-auto-by-setting");
+  });
+  test("a forced Anthropic-defined tool that the client runs follows the same rule", async () => {
+    const override = { ...mixed, tool_choice: { type: "tool", name: "bash" } };
+    expectRefusal("messages", await send("messages", { native: true, override }));
+    const auto = await send("messages", { native: true, userAgent: OPENCODE_1, override });
+    expect(auto.wires[0]!.body.tool_choice).toEqual({ type: "auto" });
+    expect(auto.wires[0]!.body.tools).toEqual([bash]);
+  });
+});
+
 describe("a combo with a forced tool_choice", () => {
   const claude = { provider: "anth", model: OPUS };
   for (const protocol of ["messages", "chat", "responses"] as const) {
@@ -238,6 +264,48 @@ describe("a combo with a forced tool_choice", () => {
       expect(again.trace?.reasonCodes).toContain("forced-tool-choice-auto-by-setting");
     });
   }
+});
+
+describe("refusals that another check would otherwise pre-empt", () => {
+  test("a quota-only combo names the model when its tool loop continues with a forced choice", async () => {
+    const input = [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }];
+    const quota = { combo: [{ provider: "anth", model: OPUS }], quotaOnly: true, headers: { "thread-id": "forced-choice-lane" } };
+    const first = await send("responses", { ...quota, override: { tool_choice: "auto", store: false } });
+    expect(first.response.status).toBe(200);
+    const call = (JSON.parse(first.text) as { output: { type: string; call_id: string }[] }).output.find(item => item.type === "function_call")!;
+    expectRefusal("responses", await send("responses", { ...quota, override: { tool_choice: "required", store: false, input: [...input,
+      { type: "function_call", call_id: call.call_id, name: "todo", arguments: "{}" },
+      { type: "function_call_output", call_id: call.call_id, output: "done" }] } }));
+  });
+
+  test("an encrypted agent task is not recovered for a request that is refused anyway", async () => {
+    resetAgentTaskRecoveryState();
+    const run = async (tool_choice: string) => {
+      const urls: string[] = [];
+      const realFetch = globalThis.fetch;
+      globalThis.fetch = (async (input: unknown) => {
+        urls.push(new URL(String(input)).host);
+        return String(input).includes("chatgpt.com") ? new Response(recoverySse("Do the task.")) : claudeToolMessage();
+      }) as typeof globalThis.fetch;
+      try {
+        const base = routedConfig();
+        const config = { ...base, providers: { ...base.providers,
+          anth: { adapter: "anthropic", baseUrl: "https://anth.invalid", authMode: "key", apiKey: "sk-ant-fixture", models: [OPUS] } } } as unknown as OcxConfig;
+        const response = await handleResponses(new Request("http://localhost/v1/responses", { method: "POST",
+          headers: { ...Object.fromEntries(new Headers(codexHeaders())), "content-type": "application/json" },
+          body: JSON.stringify({ model: `anth/${OPUS}`, stream: false, input: encryptedInput(), tool_choice, tools: [{ type: "function", name: "todo", parameters: { type: "object" } }] }),
+        }), config, { model: "", provider: "" } as RequestLogContext);
+        return { status: response.status, text: await response.text(), urls };
+      } finally {
+        globalThis.fetch = realFetch;
+      }
+    };
+    const refused = await run("required");
+    expect(refused.status).toBe(400);
+    expect(refused.text).toContain("protocols.forcedToolChoice");
+    expect(refused.urls).toEqual([]);
+    expect((await run("auto")).urls).toEqual(["chatgpt.com", "anth.invalid"]);
+  });
 });
 
 describe("requests OpenCodex shapes itself", () => {
@@ -296,6 +364,9 @@ describe("which choices count as forcing a client tool", () => {
     [{ tools: [tool], tool_choice: { type: "function", name: "web_search" } }, true],
     [{ tools: [tool], tool_choice: { type: "function", name: "advisor" } }, false],
     [{ tools: [{ type: "function", name: "advisor" }], tool_choice: { type: "function", name: "advisor" } }, true],
+    [{ tools: [{ type: "namespace", name: "project", tools: [{ type: "function", name: "advisor" }] }], tool_choice: { type: "function", name: "advisor" } }, true],
+    [{ tools: [{ type: "tool_search" }], tool_choice: { type: "tool_search" } }, true],
+    [{ tools: [{ type: "mcp", server_label: "docs" }], tool_choice: "required" }, false],
     [{ tools: [{ type: "image_generation" }], tool_choice: { type: "image_generation" } }, false],
   ])("Responses body %j -> %p", (body, expected) => expect(forcesClientTool(body)).toBe(expected));
 

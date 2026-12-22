@@ -148,8 +148,7 @@ import { checkRepresentable, unrepresentableMessage } from "../protocols/guard";
 import { requestPathForLane } from "../protocols/path";
 import { resolveApiSurfaceSettings, resolveProtocolSettings } from "../protocols/settings";
 import { addProtocolReason, markProtocolBlocked, markProtocolEntry } from "../protocols/trace";
-import { forcedToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
-import { rejectsForcedToolChoice } from "../adapters/anthropic-model-contract";
+import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
 import { recordProtocolShadowPlan } from "../protocols/shadow-plan";
 import { captureAnthropicClientIdentity } from "../adapters/anthropic/client-identity";
 import { nativeMessagesDeclineReason, type NativeMessagesSelector } from "./messages-native-eligibility";
@@ -545,8 +544,7 @@ async function handleClaudeMessagesWithBudget(
       : () => (scannedFeatures ??= featuresFromMessagesBody(messagesBody));
     if (!reserveDowngraded && !effortRow && !fastRow && isRec(anthropicBody) && wantsNativePassthrough(req, config, requestPolicy, anthropicBody.model, cc, classifierNativePassthrough)) {
       // This lane never reaches the bridge, so the forced tool_choice rule is applied here (#10009).
-      const forcedChoice = rejectsForcedToolChoice(anthropicBody.model as string) && forcesClientMessagesTool(anthropicBody)
-        ? forcedToolChoiceHandling(config, req.headers.get("user-agent")) : undefined;
+      const forcedChoice = forcedMessagesToolChoiceHandling(anthropicBody, String(anthropicBody.model), config, req.headers.get("user-agent"));
       if (forcedChoice?.action === "refuse") {
         markProtocolBlocked(logCtx, { inbound: "messages", reasonCodes: ["forced-tool-choice"], features: messagesFeatures });
         if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
@@ -822,6 +820,7 @@ async function handleClaudeMessagesWithBudget(
   }
   const nativeSelector: NativeMessagesSelector = {
     effortRow: !!effortRow, fastRow: !!fastRow, routeSelector: String(internalBody.model ?? ""), claudeCode: cc,
+    clientUserAgent: req.headers.get("user-agent"),
     // PF-10: a stored second OAuth account turns on the bridge's rotation, so it stays there.
     ...(settledRoute?.provider.authMode === "oauth" && settledInstance
       ? { oauthFailoverQuorum: anthropicRoutingFor(settledInstance).hasAnthropicFailoverQuorum() } : {}),
@@ -966,7 +965,10 @@ async function handleClaudeMessagesWithBudget(
     let nativeBody: Rec;
     try {
       // Built from the source envelope when there is one, after the managed-client steps above.
-      nativeBody = nativeAnthropicProjection(envelope ? envelope.freshBody() : anthropicBody as Rec, translatorBudget);
+      const sourceBody = envelope ? envelope.freshBody() : anthropicBody as Rec;
+      const forcedChoice = forcedMessagesToolChoiceHandling(sourceBody, nativeMessagesRoute.modelId, config, nativeSelector.clientUserAgent);
+      if (forcedChoice?.action === "auto") addProtocolReason(logCtx, forcedChoice.reason);
+      nativeBody = nativeAnthropicProjection(forcedChoice?.action === "auto" ? withAutoMessagesToolChoice(sourceBody) : sourceBody, translatorBudget);
     } catch (err) {
       if (!isTranslatorBudgetExceededError(err)) throw err;
       if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 413, { closeReason: "non_stream" });
