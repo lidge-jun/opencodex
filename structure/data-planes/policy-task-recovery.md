@@ -6,5 +6,5 @@ request when a task first needs it. The handle is an empty frozen object. Login,
 map private to `src/server/responses/agent-task-recovery.ts`, and the fallback releases them when it returns. The handle admits only the
 tasks of the original body, bound to account and parent thread, and checks the original request again on each use. The
 login's expiry is checked before every send. One recovery runs per handle; its result is shared, and a failure is not
-sent again. A task that history expansion added is outside the handle and stays available to the first candidate only.
+sent again. A cancelled caller leaves the others waiting; the last one to leave, or the end of the request, stops it. A task that history expansion added is outside the handle and stays available to the first candidate only.
 Combos cannot be policy candidates. `tests/server/agent-task-recovery-policy.test.ts` pins this.

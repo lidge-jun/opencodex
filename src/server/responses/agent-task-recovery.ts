@@ -10,6 +10,8 @@ import {
   discardCachedAgentTaskRecovery,
   resetAgentTaskRecoveryCache,
   resolveCachedAgentTaskRecoveryWithResult,
+  waitForRecoveryFlight,
+  type RecoveryFlight,
   type AgentTaskRecoveryResolution,
   type AgentTaskRecoveryResolutionFailureReason,
 } from "./agent-task-recovery-cache";
@@ -339,7 +341,7 @@ interface RequestTaskRecoveryState {
   /** Tasks of the history that a candidate found in the shared cache, which may drop them before the next one. */
   texts: Map<string, string>;
   /** The one recovery of this request. Its failure is kept as well, so no candidate sends it again. */
-  recovery?: { task: string; result: Promise<AgentTaskRecoveryResolution> };
+  recovery?: { task: string; flight: RecoveryFlight };
 }
 const REQUEST_RECOVERIES = new WeakMap<RequestTaskRecovery, RequestTaskRecoveryState>();
 
@@ -356,9 +358,19 @@ export function openRequestTaskRecovery(req: Request, input: unknown, config: Oc
   return handle;
 }
 
-/** End of the request. A recovery still running can no longer hand its text to anyone. */
+/** The settled flight stays with the request, so its result, also a failure, answers every later candidate. */
+function startRequestRecovery(resolve: (signal: AbortSignal) => Promise<AgentTaskRecoveryResolution>): RecoveryFlight {
+  const controller = new AbortController();
+  const flight: RecoveryFlight = { controller, promise: resolve(controller.signal), waiters: 0, settled: false };
+  flight.promise = flight.promise.finally(() => { flight.settled = true; });
+  return flight;
+}
+
+/** End of the request. A recovery still running is stopped and can no longer hand its text to anyone. */
 export function releaseRequestTaskRecovery(handle: RequestTaskRecovery): void {
-  REQUEST_RECOVERIES.get(handle)?.texts.clear();
+  const state = REQUEST_RECOVERIES.get(handle);
+  state?.texts.clear();
+  state?.recovery?.flight.controller.abort(new DOMException("Request ended", "AbortError"));
   REQUEST_RECOVERIES.delete(handle);
 }
 
@@ -693,16 +705,19 @@ export async function recoverEncryptedAgentTaskWithResult(
   const admitted = admittedCandidateRecovery(req, input, config, context);
   if (!admitted.admitted) return { recovered: false, reason: admitted.reason };
   const { admission, cacheKey, envelope, requestRecovery: handle } = admitted.recovery;
-  const resolve = () => resolveCachedAgentTaskRecoveryWithResult(
+  const resolve = (abortSignal: AbortSignal | undefined) => resolveCachedAgentTaskRecoveryWithResult(
     cacheKey,
     options.cacheEntries ?? 200,
     signal => requestRecovery(admission, envelope, options, signal, context.onSend),
-    context.abortSignal,
+    abortSignal,
   );
   const state = handle && REQUEST_RECOVERIES.get(handle);
-  if (state) state.recovery ??= { task: cacheKey, result: resolve() };
+  // Checked before the request's one recovery is started, not only while waiting for it.
+  if (context.abortSignal?.aborted) return { recovered: false, reason: "caller_cancelled" };
+  if (state) state.recovery ??= { task: cacheKey, flight: startRequestRecovery(resolve) };
   if (state?.recovery && state.recovery.task !== cacheKey) return { recovered: false, reason: "recovery_unavailable" };
-  const result = await (state?.recovery?.result ?? resolve());
+  const result = await (state?.recovery
+    ? waitForRecoveryFlight(state.recovery.flight, context.abortSignal) : resolve(context.abortSignal));
   if (handle && !REQUEST_RECOVERIES.has(handle)) return { recovered: false, reason: "caller_cancelled" };
   if (!result.recovered) {
     return {

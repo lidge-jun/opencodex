@@ -215,6 +215,36 @@ describe("a request's own task recovery", () => {
     expect(chatgptSends()).toBe(1);
   });
 
+  test("one cancelled caller does not stop the recovery for another, and the last one to leave does", async () => {
+    let answer!: () => void;
+    const held = new Promise<void>(resolve => { answer = resolve; });
+    upstream([], () => held.then(recovered));
+    const handle = open();
+    const [first, second] = [new AbortController(), new AbortController()];
+    const cancelled = next(handle, encryptedInput(), { abortSignal: first.signal });
+    const waiting = next(handle, encryptedInput(), { abortSignal: second.signal });
+    first.abort();
+    expect(await cancelled).toEqual({ recovered: false, reason: "caller_cancelled" });
+    answer();
+    expect(await waiting).toEqual({ recovered: true });
+
+    resetAgentTaskRecoveryState();
+    sent = [];
+    let stopped = false;
+    globalThis.fetch = ((_input: unknown, init?: RequestInit) => new Promise((_resolve, reject) => {
+      sent.push({ host: "chatgpt.com", wire: "", task: "encrypted" });
+      init!.signal!.addEventListener("abort", () => { stopped = true; reject(init!.signal!.reason); }, { once: true });
+    })) as typeof fetch;
+    const alone = open();
+    const only = new AbortController();
+    const pending = next(alone, encryptedInput(), { abortSignal: only.signal });
+    only.abort();
+    expect(await pending).toEqual({ recovered: false, reason: "caller_cancelled" });
+    // The request's one recovery is used up, so a later candidate does not send again.
+    expect((await next(alone)).recovered).toBe(false);
+    expect([stopped, chatgptSends()]).toEqual([true, 1]);
+  });
+
   test("a failed recovery is remembered and not sent again", async () => {
     upstream([], () => new Response("no", { status: 403 }));
     const handle = open();
