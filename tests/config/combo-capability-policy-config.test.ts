@@ -54,6 +54,17 @@ const providers: OcxConfig["providers"] = {
 };
 
 describe("combo capabilityPolicy config", () => {
+  test("validates provider aliases against the resolved provider", () => {
+    const base = providers.a!;
+    const target = (provider: string) => ({ targets: [{ provider, model: "m1" }] });
+    const unique = { a: { ...base, alias: "team-alias" } };
+    expect(comboConfigIssues("u", target("team-alias"), unique)).toEqual([]);
+    expect(comboConfigIssues("u", target("unknown"), unique).some(issue => issue.message.includes("not configured"))).toBe(true);
+    expect(comboConfigIssues("u", target("team-alias"), { ...unique, b: { ...base, alias: "team-alias" } }).some(issue => issue.message.includes("ambiguous"))).toBe(true);
+    expect(comboConfigIssues("u", target("team-alias"), { a: { ...base, alias: "team-alias", disabled: true } }, { requireEnabledTarget: true }).length).toBeGreaterThan(0);
+    expect(comboConfigIssues("u", target("team-alias"), { a: { ...base, alias: "team-alias", adapter: "jev-decision" } }).some(issue => issue.message.includes("decision service"))).toBe(true);
+  });
+
   test("rejects values outside the closed sets", () => {
     expect(comboConfigIssues("u", { targets, capabilityPolicy: "primary" }, providers).map(issue => issue.path[0]))
       .toContain("capabilityPolicy");

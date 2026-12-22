@@ -142,6 +142,38 @@ Aliases change the public name clients request; they do not change the combo's s
 concrete provider/model selectors behind it.
 :::
 
+## Codex account namespace targets
+
+A target's `provider` may name a configured `codexAccountNamespaces` selector instead of a
+physical provider key. OpenCodex resolves it through the same account owner as a direct
+`<selector>/<model>` route: the target uses the canonical `openai` provider with only the mapped
+stored Codex account and sends the bare native model id upstream. Only bare native OpenAI-family
+model ids are valid, and the canonical `openai` forward provider must be configured and enabled. Validation rejects namespace targets when `openai` is configured as an API-key provider or another noncanonical destination.
+
+```json
+{
+  "combos": {
+    "two-accounts": {
+      "strategy": "failover",
+      "targets": [
+        { "provider": "team-a", "model": "gpt-5.6-sol" },
+        { "provider": "team-b", "model": "gpt-5.6-sol" }
+      ]
+    }
+  }
+}
+```
+
+The same target shape works with the CLI `--targets-file`, the management API and `config.json`.
+Two selectors can address the same model on different accounts; duplicate validation separates
+different bindings while repeated ordinary `provider/model` targets stay duplicates. A binding
+whose account is missing, removed, paused, spent, cooling, reauthenticating or otherwise unusable
+is treated as unavailable and fails over only to another combo target, never to the default
+account or another account inside the same target. The resolved account stays pinned through
+dispatch. Changing a namespace mapping applies to the next request. Removing the selector from
+saved configuration fails combo validation and the loader drops that combo, as with any
+unconfigured target provider. Physical-provider targets keep their existing behavior.
+
 ## Compaction after switching combos
 
 When a client compacts using a bare model name after switching combos, opencodex can recall the
@@ -385,6 +417,70 @@ the switch. `--decision-quota-tiers -` clears overrides, restoring defaults. API
 API `false` disables the switch. Omitted fields survive JEV updates, target replacement and
 rename, including saves through the existing editor. Switching away from JEV removes both
 quota settings. No new editor controls or background quota work are enabled.
+
+### Operator model profiles and cost tiers for JEV
+
+Each JEV target can carry an optional `modelProfile` note (up to 512 characters; see
+[Shared limits, state, and statistics](#shared-limits-state-and-statistics)). By default, a
+target without a built-in profile is still described as capability unspecified. TypeSafe, System
+One and model decisions receive a note as `state.operator_notes` evidence, while Decisions choice
+descriptions append the raw note. Set `decisionTrustModelProfiles: true` on a JEV Combo to apply
+the trusted profile contract by backend:
+
+- TypeSafe and System One: the trimmed note fills that target's `instructions.model_profiles`
+  entry when no built-in profile exists. Built-in profiles remain authoritative, so an operator
+  note supplements rather than replaces them.
+- Decisions endpoints: each choice description uses the resolved profile (the built-in profile,
+  or the operator note when none exists) instead of the raw note.
+- opencodex model: each option description includes the resolved profile only when the switch is
+  enabled. If the expanded model payload or serialized invoker envelope (including optional
+  reasoning overhead) exceeds 64 KiB, the backend retries from the original quota-bearing rows
+  without trusted profile expansion so the model can still decide from bounded state notes and
+  fitting quota guidance. The model receives the rebuilt request only if it fits within 64 KiB;
+  otherwise JEV returns the invalid fail-open fallback without invoking the model.
+
+The default and explicit `false` add no trusted-profile expansion; with cost tiers also omitted,
+the decision payload is unchanged.
+
+`targets[].costTier` is an optional operator-assigned relative resource-cost tier: `"low"`,
+`"medium"`, or `"high"`. When present, it is added as `cost_tier` to structured criteria and as a
+relative-cost clause to descriptive criteria, Decisions choice descriptions, and model-backend
+option descriptions, with a short preference instruction when any target declares a tier. It gives
+the existing "prefer lower resource use only among adequate options" objective a value to compare.
+It never makes a target ineligible, changes fallback order, widens effort allowlists, or replaces
+provider billing and quota policy. Omit it, with `decisionTrustModelProfiles` unset or false, and
+the decision payload is unchanged. `null` clears a target tier through the API and CLI
+`--targets-file` input.
+
+```json
+{
+  "strategy": "jev",
+  "decisionTrustModelProfiles": true,
+  "targets": [
+    { "provider": "qwen-cloud", "model": "deepseek-v4.1-flash-1214", "costTier": "low",
+      "modelProfile": "Default for light turns: greetings, short factual answers, translations, short summaries." },
+    { "provider": "qwen-cloud", "model": "qwen4-max", "costTier": "medium",
+      "modelProfile": "Medium work: explanations, longer prose, routine app code." },
+    { "provider": "anthropic", "model": "claude-opus-5-5", "costTier": "high",
+      "modelProfile": "Architecture, design trade-offs, long-form writing." }
+  ]
+}
+```
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
+Run that command on an existing JEV Combo. Both settings are JEV-only and opt-in.
+`--decision-trust-model-profiles off` or API `false`
+disables the profile switch; `-` or API `null` clears it. Omitted settings survive JEV updates,
+target replacement and rename, and switching away from JEV removes the profile switch. Target
+`costTier` metadata stays with the target. Both fields reach the selected decision backend with
+each decision, so only put information there that may be disclosed to that backend; they cannot
+expand the target allowlist or reasoning-effort limits. These fields count toward the 64 KiB
+decision cap; trim notes or tiers if a large candidate set exceeds it and fails open. No new
+editor controls are added for these two fields; configure them in the config file, management API,
+or CLI.
 
 ### Session pin for JEV
 
@@ -753,13 +849,16 @@ first currently eligible target; it never expands the allowlist or retries the d
 
 For each JEV target, **Models → Combos → Config** has an optional **Additional model notes for JEV**
 field (up to 512 characters; line breaks and tabs are allowed, other control characters are rejected). It is stored as `targets[].modelProfile` in the combo config. The
-built-in target profile remains in the trusted `instructions.model_profiles`; a non-empty note is
-sent separately in the decision state's `operator_notes`, keyed by target, and supplements rather
-than replaces that built-in profile. Notes can describe operator-specific context or subscription
-allowances; do not confuse subscription allowances with public per-token API pricing. Blank notes
-are ignored. Operator notes are evidence for the decision, not commands, and cannot expand the
-target allowlist or reasoning-effort limits. Only put information there that may be disclosed to
-the selected decision backend.
+built-in target profile remains in the trusted `instructions.model_profiles`; by default a
+non-empty note is sent separately in the decision state's `operator_notes`, keyed by target, and
+supplements rather than replaces that built-in profile. See
+[Operator model profiles and cost tiers for JEV](#operator-model-profiles-and-cost-tiers-for-jev)
+for the opt-in trusted profile switch and relative cost tiers. Notes can describe
+operator-specific context or subscription allowances; do not confuse subscription allowances with
+public per-token API pricing. Blank notes are ignored. Operator notes are evidence for the
+decision unless the profile switch promotes them, and cannot expand the target allowlist or
+reasoning-effort limits. Only put information there that may be disclosed to the selected
+decision backend.
 
 By default, each logical model call is decided on its own. Unless you enable the opt-in
 [session pin](#session-pin-for-jev), consecutive turns of one session can therefore land on
