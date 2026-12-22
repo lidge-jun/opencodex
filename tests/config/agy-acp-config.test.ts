@@ -391,6 +391,9 @@ describe("antigravity-acp configuration", () => {
     const row = PROVIDER_REGISTRY.find(entry => entry.id === AGY_ACP_PROVIDER_ID);
     expect(row?.models).toEqual([...AGY_ACP_SEED_MODELS]);
     expect(row?.defaultModel).toBe(AGY_ACP_DEFAULT_MODEL);
+    expect(AGY_ACP_SEED_MODELS).toContain("gemini-helium");
+    expect(row?.models).toContain("gemini-helium");
+    expect(row?.modelContextWindows?.["gemini-helium"]).toBe(1_048_576);
   });
 
   test("seeded ACP IDs are known for explicit routes and conservatively refused as unattended candidates", () => {

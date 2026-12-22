@@ -4,6 +4,12 @@
 manifest (`.opencodex-uninstall.json`) that bound what `ocx uninstall` may remove from the
 OpenCodex state root. The removal rules themselves are in [Config Surface](config.md).
 
+Ownership can be claimed only while the root is empty, so a writer calls
+`initializeConfigOwnership` before it creates anything there, its own lock files included. Saving
+the Codex runtime (`src/codex/runtime.ts`) does this before it takes the lock beside
+`codex-runtime.json`; otherwise a new home stays unowned and `ocx uninstall` refuses it
+(`tests/codex-integration/codex-catalog-writer.test.ts`).
+
 ## One lock for every manifest update
 
 Every manifest read-modify-write holds one cross-process lock, `.opencodex-uninstall.lock` in the

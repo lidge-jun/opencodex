@@ -54,6 +54,8 @@ const dependencies = {
   transactionalNpmUpdateSync: () => { trace.push("replacement"); packageReplaced = true; return { ok: true }; },
   transactionalNpmUpdateAsync: async () => { trace.push("replacement"); packageReplaced = true; return { ok: true }; },
   manualUpdateFailureGuidance, npmUpdateFailureGuidance,
+  probeInstallDirectoryWritable: dir => ({ ok: true, dir, code: null, systemDir: false, message: null }),
+  detectWindowsPathShadowing: () => ({ shadowed: false, first: null, others: [], currentIsShadowed: false, warning: null }),
   launcherUsableAfterNpmUpdate: () => observed !== "post-refusal-unverified",
   launcherStartHint: () => "fixture manual start",
 };

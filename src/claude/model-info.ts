@@ -22,6 +22,8 @@ import { desktop3pAlias } from "./desktop-3p";
 import { AUTO_CONTEXT_OFF, shouldMarkOneMillion, UNPAIRED_AUTO_CONTEXT, type AutoContextMode } from "./context-windows";
 import { isAnthropicClaudeRoute } from "./long-context";
 import { configuredRoutedModelLabel } from "../codex/catalog/model-hints";
+import { nativeModelSupportsPersistent } from "../codex/catalog/persistent-reasoning";
+import { persistentSelectorId } from "./persistent-mode";
 import type { OcxConfig } from "../types";
 
 const MODEL_INFO_CREATED_AT = "2026-01-01T00:00:00Z";
@@ -159,6 +161,7 @@ export function buildAnthropicModelInfos(
   // Operator label for a routed row (`providers.<p>.modelDisplayNames`); undefined keeps the
   // raw-id label. Native rows never consult it, so a configured name cannot rename a native.
   routedDisplayName?: (model: CatalogModel) => string | undefined,
+  nativePersistentEligible?: (slug: string) => boolean,
 ): AnthropicModelInfo[] {
   const out: AnthropicModelInfo[] = [];
   const seen = new Set<string>();
@@ -238,6 +241,19 @@ export function buildAnthropicModelInfos(
     out.push(fast);
     return fast;
   };
+  const pushPersistentVariant = (base: AnthropicModelInfo) => {
+    const id = persistentSelectorId(base.id);
+    if (realDiscoveryIds.has(id) || seen.has(id)) return;
+    seen.add(id);
+    const persistent = {
+      ...base,
+      id,
+      display_name: `${base.display_name} · Persistent`,
+      ...(base.description === undefined ? {} : { description: `${base.description} · Persistent` }),
+    };
+    out.push(persistent);
+    return persistent;
+  };
   for (const slug of nativeSlugs) {
     const id = idStyle === "readable" ? claudeCodeNativeAlias(slug) : aliasForRoute("native", slug);
     if (!id || seen.has(id)) continue;
@@ -255,6 +271,12 @@ export function buildAnthropicModelInfos(
     if (fastRows?.({ provider: "native", id: slug }) === true) {
       const fast = pushFastVariant(info);
       if (fast) push1mVariant(fast, nativeWindow, nativeMaxInput);
+    }
+    // Readable only: the Claude ingress decodes the marker on readable ids, while a Desktop 3P
+    // hash is registered per id and has no Persistent sibling to resolve.
+    if (idStyle === "readable" && nativeModelSupportsPersistent(slug) && (nativePersistentEligible?.(slug) ?? true)) {
+      const persistent = pushPersistentVariant(info);
+      if (persistent) push1mVariant(persistent, nativeWindow, nativeMaxInput);
     }
   }
   const nativeEnd = out.length;

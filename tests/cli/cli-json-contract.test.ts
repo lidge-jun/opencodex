@@ -23,7 +23,7 @@ const read = (rel: string): string => readFileSync(join(repoRoot, rel), "utf8");
 
 describe("--json is order-independent", () => {
   test("status does not require --json to be the lone argument", () => {
-    const src = read("src/cli/index.ts");
+    const src = read("src/cli/status-command.ts");
     // The exact defective form, kept as a string so a revert is caught rather than merely
     // discouraged by a comment.
     expect(src).not.toContain('statusArgs.length === 1 && statusArgs[0] === "--json"');
@@ -85,16 +85,16 @@ describe("doctor can gate a script", () => {
   test("doctorFailed is exported and resets per run", async () => {
     // Reset matters: the suite drives runDoctor several times in one process, and a sticky
     // flag would fail the second call because the first saw a problem.
-    const mod = await import("../../src/cli/doctor");
+    const mod = await import("../../src/cli/doctor-command");
     expect(typeof mod.doctorFailed).toBe("function");
-    const src = read("src/cli/doctor.ts");
+    const src = read("src/cli/doctor-command.ts");
     expect(src).toContain("doctorSawFailure = false;");
   });
 
   test("only FAIL-level checks fail the command, not WARN", () => {
     // WARN describes a degraded-but-working install. Failing on it would break pipelines
     // that are legitimately green, which is how a useful gate gets disabled by its users.
-    const src = read("src/cli/doctor.ts");
+    const src = read("src/cli/doctor-command.ts");
     expect(src).toContain('if (check.level === "FAIL") recordDoctorFailure();');
   });
 });

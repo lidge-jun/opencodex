@@ -81,6 +81,25 @@ describe("CCA Claude tool-result image ordering", () => {
     return { contents: (body.request ?? body).contents as GeminiTurn[], built, body };
   }
 
+  test("Vertex Gemini 3.8 keeps orphan text outside the matched response turn", async () => {
+    const vertex: OcxProviderConfig = {
+      ...provider, googleMode: "vertex", baseUrl: "https://aiplatform.googleapis.com",
+    };
+    const { contents } = await build([
+      user("inspect"),
+      assistant([{ id: "call_A", name: "first" }]),
+      result("call_A", "first"),
+      result("call_extra", "extra", "orphan text"),
+    ], vertex, "gemini-3.8-flash");
+    expect(contents.map(turn => turn.role)).toEqual(["user", "model", "user", "user"]);
+    expect(contents[2].parts).toEqual([
+      { functionResponse: { name: "first", id: "call_A", response: { result: "ok" } } },
+    ]);
+    expect(contents[3].parts).toEqual([
+      { text: "[tool_result without adjacent tool_use: extra (call_extra)]\norphan text" },
+    ]);
+  });
+
   for (const model of ["claude-sonnet-4-6", "claude-opus-5-5-high"]) {
     for (const stream of [false, true]) {
       test.each([false, true])(`${model} puts all three responses before both images (stream=${stream}, reversed=%p)`, async reversed => {

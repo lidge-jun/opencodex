@@ -553,9 +553,12 @@ export async function registerFreshWindowsSchedulerTask(
     }
     if (!allowUac) {
       throw new Error(
-        "Windows denied access to create the Task Scheduler task. "
-        + "With an operator present, run 'ocx service install --scheduler --allow-uac' to approve the UAC prompt, "
-        + "or run 'ocx service install --scheduler' from an already elevated terminal.",
+        replace
+          ? "Windows denied access to update the Task Scheduler task without an interactive UAC prompt. "
+            + "Run 'ocx service repair' from an elevated terminal (Run as administrator), or start the existing task with 'ocx service start'."
+          : "Windows denied access to create the Task Scheduler task. "
+            + "With an operator present, run 'ocx service install --scheduler --allow-uac' to approve the UAC prompt, "
+            + "or run 'ocx service install --scheduler' from an already elevated terminal.",
       );
     }
     // Register from the captured XML string inside the elevated process. Another
@@ -844,23 +847,33 @@ function recoverHeadlessWindowsReinstall(
   throw failure;
 }
 
+/** Permit UAC unless an explicit unattended-session signal is present. */
+export function windowsRepairAllowsUac(
+  env: NodeJS.ProcessEnv = process.env,
+  _stdinIsTTY?: boolean,
+): boolean {
+  return !(env.OCX_UPDATE_NO_UAC === "1" || env.CI || env.SSH_CONNECTION !== undefined || env.SSH_CLIENT !== undefined || env.SSH_TTY !== undefined);
+}
+
 /**
  * Re-register an already-installed scheduler task from a freshly staged definition.
  *
  * Reuses the fresh-install staging and registration path, so the same ownership and shape
- * validation applies and an access-denied `schtasks /create` still escalates through the
- * existing elevated fallback. The staged XML is removed on every exit. `mode` is the launch
- * mode of the registration being replaced, so a headless task is re-registered headless.
+ * validation applies. An access-denied `schtasks /create` escalates through UAC only when
+ * interactive UAC is permitted (`windowsRepairAllowsUac()`); explicitly unattended sessions fail fast
+ * so `repairService` can immediately restart the previous task instead of hanging on UAC.
  */
 export async function reregisterWindowsSchedulerTask(
   attemptNonce: string,
   expectedExistingXml: string,
   launcherExtension = preferredWindowsLauncherExtension(),
   mode: WindowsTaskLaunchMode = WINDOWS_TASK_INTERACTIVE_MODE,
+  options: { allowUac?: boolean } = {},
 ): Promise<void> {
+  const allowUac = options.allowUac ?? windowsRepairAllowsUac();
   const stagedXml = stageWindowsSchedulerRegistrationXml(attemptNonce, { launcherExtension }, mode);
   try {
-    await registerFreshWindowsSchedulerTask(stagedXml, attemptNonce, { allowUac: true, launcherExtension }, expectedExistingXml);
+    await registerFreshWindowsSchedulerTask(stagedXml, attemptNonce, { allowUac, launcherExtension }, expectedExistingXml);
   } finally {
     removeWindowsSchedulerRegistrationStage(stagedXml);
   }
@@ -968,6 +981,12 @@ export function assertWindowsNativeServiceAccountSupported(): void {
   }
 }
 
+/** True when the bounded principal lookup was stopped by its timeout rather than failing on its own. */
+export function principalLookupTimedOut(error: unknown): boolean {
+  return (error as NodeJS.ErrnoException | undefined)?.code === "ETIMEDOUT"
+    || Boolean((error as { signal?: unknown } | undefined)?.signal);
+}
+
 function readWindowsPrincipalSource(): string | null {
   if (process.platform !== "win32") return null;
   const ps = join(process.env.SystemRoot ?? "C:\\Windows", "System32", "WindowsPowerShell", "v1.0", "powershell.exe");
@@ -979,9 +998,17 @@ function readWindowsPrincipalSource(): string | null {
       "-NonInteractive",
       "-Command",
       "(Get-LocalUser -Name $env:USERNAME -ErrorAction SilentlyContinue).PrincipalSource",
-    ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true }).trim();
+    ], { encoding: "utf8", stdio: ["ignore", "pipe", "pipe"], windowsHide: true, timeout: 10_000 }).trim();
     return out || null;
-  } catch {
+  } catch (error) {
+    // A lookup that ran out of time proves nothing about the account type. Without the
+    // timeout this call would have blocked, never reaching the WinSW conversion, so refuse.
+    if (principalLookupTimedOut(error)) {
+      throw new Error(
+        "Could not determine within 10 seconds whether this Windows login is a Microsoft account, so the native (WinSW) "
+          + "service backend was not installed. Keep the Task Scheduler backend (`ocx service install`) or retry `ocx service install --native`.",
+      );
+    }
     return null;
   }
 }
