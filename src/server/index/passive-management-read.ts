@@ -37,7 +37,7 @@ export async function dispatchPassiveManagementRead(
     }
     if (enrollment && local.pathname === "/api/usage") {
       const { serveKeyScopedHubUsage } = await import("../hub-usage");
-      return serveKeyScopedHubUsage(local.searchParams, enrollment.keyId, enrollment.stillAdmitted, accept);
+      return serveKeyScopedHubUsage(local.searchParams, enrollment.keyId, enrollment.stillAdmitted, accept, signal);
     }
     return handleManagementAPI(inner, local, config, deps, undefined, sessionControl, { trustedLoopback: false });
   });
