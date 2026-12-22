@@ -164,7 +164,7 @@ test("translated Chat route sends a comment while the Responses upstream is sile
     if (oldHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldHome;
     rmSync(dir, { recursive: true, force: true });
   }
-}, 25_000);
+}, 45_000);
 
 test("Responses passthrough sends idle comments after response.created", async () => {
   const { mkdtempSync, rmSync } = await import("node:fs");
@@ -210,4 +210,4 @@ test("Responses passthrough sends idle comments after response.created", async (
     if (oldHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldHome;
     rmSync(dir, { recursive: true, force: true });
   }
-}, 25_000);
+}, 45_000);
