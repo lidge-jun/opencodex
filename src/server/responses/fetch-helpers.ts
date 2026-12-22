@@ -6,6 +6,7 @@ import { PROVIDER_HEADER_DEADLINE as HEADER_DEADLINE, type ProviderHeaderDeadlin
 import type { CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 import type { Server } from "bun";
 import {
+  CodexWsCooldownTurn,
   codexWsUpstreamFetch,
   currentBunRuntimeIdentity,
   shouldUseCodexWsUpstream,
@@ -402,6 +403,8 @@ export interface ProviderFetchOptions {
    * route decision), so a request that failover moves to another account takes that account's route.
    */
   account?: () => PoolAccountRoute | undefined;
+  /** One logical submission's frozen transport decisions, shared by internal retries. */
+  codexWsCooldown?: CodexWsCooldownTurn;
   /** Revalidate/rebuild a queued request at its physical send boundary, after pacing. */
   dispatchOverride?: (input: Parameters<typeof globalThis.fetch>[0], init: RequestInit, execute: typeof globalThis.fetch,
     reacquirePacing?: (provider: OcxProviderConfig, modelId?: string) => Promise<void>) => Promise<Response>;
@@ -583,6 +586,7 @@ export function providerFetch(
         options.onPhysicalDispatch?.(body);
         notified = true;
       };
+      const cooldownTurn = options.codexWsCooldown ?? new CodexWsCooldownTurn(options.codexWsCaller);
       const fallback = ((url: Parameters<typeof globalThis.fetch>[0], fallbackInit?: RequestInit) =>
         httpFetch(url, { ...fallbackInit, [WS_FALLBACK_RECEIPT]: notifyOnce } as RequestInit, reacquirePacing, null)) as typeof globalThis.fetch;
       // History slimming runs on the final URL and init of every WS send, including an init a
@@ -603,7 +607,13 @@ export function providerFetch(
           // is claimed first, then the replay guard records the full frame that left (#8453).
           recoveryDispatch = body => { dispatch(); options.onRecoveryPhysicalDispatch?.(body); };
           try { await send(); } finally { recoveryDispatch = undefined; }
-        }, estimatedInputTokens) : false, options.providerName, observe && ((serviceTier, model) => observe({ serviceTier, model }))),
+        }, estimatedInputTokens) : false, options.providerName, observe && ((serviceTier, model) => observe({ serviceTier, model })),
+        provider.upstreamWebsocketCooldown === true ? {
+          enabled: true,
+          provider,
+          account: options.account,
+          turn: cooldownTurn,
+        } : undefined),
         { provider, http: markEgressTransparentExecutor(fallback) });
       // A WS frame is a physical send like any other, so it runs the same override: that is where a
       // key-auth send is committed to its attempt row and the send budget is rebound to the

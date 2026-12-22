@@ -2,6 +2,7 @@ import { mutatePersistedConfig } from "../config";
 import { carryApiKeyBudgetUsage, recordApiKeyBudgetMigrationIntent } from "../server/api-key-budgets/runtime";
 import { projectModelRenames } from "./model-rename-migration";
 import { projectStaleContextWindows } from "./stale-context-window-migration";
+import { projectStaleReasoningLists } from "./stale-reasoning-list-migration";
 import { projectProviderDefaultMoves, projectStaleModelRosters } from "./stale-model-roster-migration";
 import { projectStaleVisionClassifications } from "./stale-vision-classification-migration";
 import { projectStaleNoVisionSeeds } from "./stale-no-vision-seed-migration";
@@ -18,15 +19,16 @@ import type { OcxConfig } from "../types";
 export function projectStartupConfigRepairs(config: OcxConfig): ReturnType<typeof projectModelRenames> {
   const renames = projectModelRenames(config);
   const windows = projectStaleContextWindows(renames.config);
-  const vision = projectStaleVisionClassifications(windows.config);
+  const reasoning = projectStaleReasoningLists(windows.config);
+  const vision = projectStaleVisionClassifications(reasoning.config);
   const noVision = projectStaleNoVisionSeeds(vision.config);
   const rosters = projectStaleModelRosters(noVision.config);
   const defaults = projectProviderDefaultMoves(rosters.config);
   const devinCli = projectDevinCliAuthMode(defaults.config);
   return {
     config: devinCli.config,
-    changed: renames.changed || windows.changed || vision.changed || noVision.changed || rosters.changed || defaults.changed || devinCli.changed,
-    warnings: [...renames.warnings, ...windows.warnings, ...vision.warnings, ...noVision.warnings, ...rosters.warnings, ...defaults.warnings, ...devinCli.warnings],
+    changed: renames.changed || windows.changed || reasoning.changed || vision.changed || noVision.changed || rosters.changed || defaults.changed || devinCli.changed,
+    warnings: [...renames.warnings, ...windows.warnings, ...reasoning.warnings, ...vision.warnings, ...noVision.warnings, ...rosters.warnings, ...defaults.warnings, ...devinCli.warnings],
   };
 }
 

@@ -1,6 +1,6 @@
 import { PROVIDER_DEFAULT_MODELS_VERSION } from "../../src/config/default-model-versions";
 import { afterEach, describe, expect, spyOn, test } from "bun:test";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -8,7 +8,7 @@ import {
   projectModelRenames,
   type ModelRename,
 } from "../../src/providers/model-rename-migration";
-import { runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
+import { projectStartupConfigRepairs, runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { providerConfigSeed } from "../../src/providers/derive";
 import { reconcileOAuthProviders } from "../../src/oauth";
@@ -638,6 +638,13 @@ describe("registry model rename migration (#1610)", () => {
   });
 });
 
+test("model renames carry the user's reasoning choice mark", () => {
+  const config = staleConfig();
+  config.providers[RENAME.provider]!.userReasoningEffortModels = [RENAME.from];
+  const result = projectModelRenames(config, [RENAME]);
+  expect(result.config.providers[RENAME.provider]!.userReasoningEffortModels).toEqual([RENAME.to]);
+});
+
 describe("model rename startup persistence", () => {
   const homes: string[] = [];
   const originalHome = process.env.OPENCODEX_HOME;
@@ -652,6 +659,79 @@ describe("model rename startup persistence", () => {
   function persistableStale(): OcxConfig {
     return { port: 10100, defaultProvider: "alibaba-token-plan-intl", ...staleConfig() } as OcxConfig;
   }
+
+  test("reasoning repair rebases a concurrent edit, logs once and does not write on a second start", () => {
+    isolate("ocx-reasoning-repair-");
+    const model = "deepseek-v4-pro";
+    const live = { port: 10100, defaultProvider: "deepseek", providers: { deepseek: {
+      adapter: "openai-chat", baseUrl: "https://api.deepseek.com", apiKey: "fixture",
+      modelReasoningEfforts: { [model]: ["high", "xhigh", "max"] },
+      modelReasoningEffortMap: { [model]: { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
+      unknownProviderKey: "kept",
+    } }, unknownTopLevelKey: "kept" } as unknown as OcxConfig;
+    saveConfig(live);
+    setPersistedConfigMutationBeforeCommitForTests(() => {
+      const raw = JSON.parse(readFileSync(getConfigPath(), "utf8"));
+      raw.providers.deepseek.concurrent = "kept";
+      writeFileSync(getConfigPath(), JSON.stringify(raw));
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      runModelRenameStartupMigration(live);
+      const saved = JSON.parse(readFileSync(getConfigPath(), "utf8"));
+      expect(saved.unknownTopLevelKey).toBe("kept");
+      expect(saved.providers.deepseek.unknownProviderKey).toBe("kept");
+      expect(saved.providers.deepseek.concurrent).toBe("kept");
+      expect(saved.providers.deepseek.modelReasoningEfforts[model]).toEqual(providerConfigSeed(PROVIDER_REGISTRY.find(e => e.id === "deepseek")!).modelReasoningEfforts![model]);
+      expect(warn.mock.calls).toHaveLength(1);
+      expect(warn.mock.calls[0]).toEqual(["[model-rename-migration] corrected saved reasoning metadata for 1 model(s)."]);
+      const first = readFileSync(getConfigPath(), "utf8");
+      const fileBefore = statSync(getConfigPath(), { bigint: true });
+      warn.mockClear();
+      runModelRenameStartupMigration(live);
+      expect(readFileSync(getConfigPath(), "utf8")).toBe(first);
+      const fileAfter = statSync(getConfigPath(), { bigint: true });
+      expect(fileAfter.ino).toBe(fileBefore.ino);
+      expect(fileAfter.mtimeNs).toBe(fileBefore.mtimeNs);
+      expect(warn.mock.calls).toHaveLength(0);
+    } finally { warn.mockRestore(); }
+  });
+
+  test("reasoning repair rechecks a concurrent manual choice under the write lock", () => {
+    isolate("ocx-reasoning-choice-race-");
+    const model = "deepseek-v4-pro";
+    const live = { port: 10100, defaultProvider: "deepseek", providers: { deepseek: {
+      adapter: "openai-chat", baseUrl: "https://api.deepseek.com", apiKey: "fixture",
+      modelReasoningEfforts: { [model]: ["high", "xhigh", "max"] },
+      modelReasoningEffortMap: { [model]: { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
+    } } } as unknown as OcxConfig;
+    saveConfig(live);
+    setPersistedConfigMutationBeforeCommitForTests(() => {
+      const raw = JSON.parse(readFileSync(getConfigPath(), "utf8"));
+      raw.providers.deepseek.userReasoningEffortModels = [model];
+      writeFileSync(getConfigPath(), JSON.stringify(raw));
+    });
+    runModelRenameStartupMigration(live);
+    const saved = JSON.parse(readFileSync(getConfigPath(), "utf8"));
+    expect(saved.providers.deepseek.userReasoningEffortModels).toEqual([model]);
+    expect(saved.providers.deepseek.modelReasoningEfforts[model]).toEqual(["high", "xhigh", "max"]);
+  });
+
+  test("reasoning repair stays active in memory if the config cannot be saved", () => {
+    isolate("ocx-reasoning-unsaved-");
+    const model = "deepseek-v4-pro";
+    const live = { port: 10100, defaultProvider: "deepseek", providers: { deepseek: {
+      adapter: "openai-chat", baseUrl: "https://api.deepseek.com", apiKey: "fixture",
+      modelReasoningEfforts: { [model]: ["high", "xhigh", "max"] },
+      modelReasoningEffortMap: { [model]: { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
+    } } } as unknown as OcxConfig;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      expect(() => runModelRenameStartupMigration(live)).not.toThrow();
+      expect(live.providers.deepseek!.modelReasoningEfforts![model]).toEqual(providerConfigSeed(PROVIDER_REGISTRY.find(e => e.id === "deepseek")!).modelReasoningEfforts![model]);
+      expect(warn.mock.calls.some(([line]) => typeof line === "string" && line.includes("persistence unavailable"))).toBe(true);
+    } finally { warn.mockRestore(); }
+  });
 
   test.each([
     ["orcarouter", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
@@ -797,7 +877,7 @@ describe("model rename startup persistence", () => {
   test("a fresh install with nothing to rename neither writes nor warns about persistence", () => {
     isolate("ocx-model-rename-fresh-");
     // As getDefaultConfig writes it: a new config starts past the one-time default moves.
-    const clean = { ...projectModelRenames(persistableStale()).config, providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION };
+    const clean = { ...projectStartupConfigRepairs(persistableStale()).config, providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION };
     const warn = spyOn(console, "warn").mockImplementation(() => {});
     try {
       expect(runModelRenameStartupMigration(clean)).toBe(clean);

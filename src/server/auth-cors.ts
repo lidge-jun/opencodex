@@ -997,6 +997,8 @@ export function providerManagementConfigError(
     delete canonicalCandidate.responsesSnapshotRepair;
     // Explicit history-loss opt-in changes request content, never auth or transport identity.
     delete canonicalCandidate.projectResponsesLiteHostedSearchHistory;
+    // Validated operator transport overlay, independent of the canonical auth/endpoint seed.
+    delete canonicalCandidate.upstreamWebsocketCooldown;
     // modelCosts is a user-owned display overlay, not part of the canonical
     // forward seed; it is validated separately below (providerModelCostsConfigError).
     delete canonicalCandidate.modelCosts;
@@ -1155,6 +1157,9 @@ export function providerManagementConfigError(
   if (raw.projectResponsesLiteHostedSearchHistory !== undefined && typeof raw.projectResponsesLiteHostedSearchHistory !== "boolean") {
     return `provider ${name} projectResponsesLiteHostedSearchHistory must be a boolean`;
   }
+  if (raw.upstreamWebsocketCooldown !== undefined && typeof raw.upstreamWebsocketCooldown !== "boolean") {
+    return `provider ${name} upstreamWebsocketCooldown must be a boolean`;
+  }
   if (raw.responsesSnapshotRepair !== undefined && typeof raw.responsesSnapshotRepair !== "boolean") {
     return `provider ${name} responsesSnapshotRepair must be a boolean`;
   }
@@ -1298,6 +1303,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   projectResponsesLiteHostedSearchHistory: "editor",
   dropResponsesReasoningItems: "editor",
   modelReasoningEffortsAuthoritative: "editor",
+  userReasoningEffortModels: "editor",
   decodesNativeCompactionBlobs: "editor",
   supportsNativeCompactionTrigger: "editor",
   supportsNativeCompactEndpoint: "editor",
@@ -1313,6 +1319,7 @@ const PROVIDER_CONFIG_FIELD_POLICY = {
   noProxy: "editor",
   upstreamHttpVersion: "editor",
   upstreamWebsocket: "editor",
+  upstreamWebsocketCooldown: "editor",
   directGeminiWireRenames: "editor",
   googleToolSchemaPolicy: "editor",
   disabled: "editor",

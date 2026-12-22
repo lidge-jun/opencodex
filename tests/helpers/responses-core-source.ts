@@ -37,6 +37,7 @@ export const RESPONSES_CORE_MODULES = [
   "native-steering-settings.ts",
   "native-steering-policy.ts",
   "native-steering-replay.ts",
+  "codex-ws-cooldown.ts",
   "codex-ws-correlation.ts",
   // Reached from native dispatch: acknowledged-prefix state and its physical-send accounting.
   "codex-ws-send-accounting.ts",

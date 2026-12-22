@@ -223,6 +223,9 @@ arguments, schemas and cache markers remain unchanged. Ambiguous declarations ar
 An account switch may start a cold cache; this does not transfer caches or guarantee cache hits.
 For inline tool changes in system messages, send the required `inline-tools-2026-09-15` beta;
 the first-party native builder preserves it with typed blocks independently of client recognition.
+On a translated route the provider gets the resulting tool list: added tools are included, a new
+definition replaces the old one, and tools removed for good are left out. If every tool was removed,
+the list stays and `tool_choice` becomes `none`. Forcing a removed tool is an invalid request.
 See [Claude’s inline tool contract](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages).
 
 ## Quickstart

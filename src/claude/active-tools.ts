@@ -42,3 +42,41 @@ export function activeMessagesTools(body: Readonly<Rec>): Rec[] {
   // Deferred definitions can still be loaded by tool search in the current turn.
   return [...anonymous, ...[...definitions].flatMap(([name, tools]) => withdrawn.has(name) ? [] : tools)];
 }
+
+/** Whether a system message defines a tool or withdraws one for good. Offering a declared tool again changes nothing by itself. */
+function changesTools(body: Readonly<Rec>): boolean {
+  return Array.isArray(body.messages) && body.messages.some(message => isRec(message) && message.role === "system"
+    && Array.isArray(message.content) && message.content.some(block => isRec(block) && isRec(block.tool)
+      && ((block.type === "tool_addition" && block.tool.type === "tool_definition" && isRec(block.tool.definition))
+        || (block.type === "tool_removal" && block.tool.type === "tool_reference"
+          && (message.clear_at === undefined || message.clear_at === "never")))));
+}
+
+/**
+ * The body as a route without system-message tool changes has to send it: `tools` holds the active
+ * tools (#10090). A body without such changes is returned as it is, so its catalog and its cached
+ * prefix stay byte for byte the same.
+ *
+ * With every tool withdrawn the catalog stays and `tool_choice` becomes `none`, because a provider
+ * may reject a history of tool calls without any tools. A forced choice is left alone: forcing a
+ * withdrawn tool is handled like forcing one that was never declared.
+ */
+export function withActiveMessagesTools<T extends Readonly<Rec>>(body: T): T {
+  if (!changesTools(body)) return body;
+  // A client definition for one turn is active beside the one it shadows; send only the first of the two.
+  // Hosted declarations and the caller's own duplicates all stay, because a restriction on any of them
+  // counts for the request.
+  const declared = new Set<unknown>(Array.isArray(body.tools) ? body.tools : []);
+  const names = new Set<unknown>();
+  const active = activeMessagesTools(body).filter(tool => {
+    if (!isRec(tool.input_schema)) return true;
+    const shadows = names.has(tool.name) && !declared.has(tool);
+    names.add(tool.name);
+    return !shadows;
+  });
+  const choice = isRec(body.tool_choice) ? body.tool_choice.type : undefined;
+  if (active.length === 0 && Array.isArray(body.tools) && body.tools.length > 0 && choice !== "any" && choice !== "tool") {
+    return { ...body, tool_choice: { type: "none" } };
+  }
+  return { ...body, tools: active };
+}

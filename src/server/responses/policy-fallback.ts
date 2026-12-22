@@ -1,3 +1,4 @@
+import { markInternalRequestBody } from "../request-decompress";
 import { comboFailureDecision, isProviderModerationRefusal } from "../../combos/failover";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { isVerifiedModelNotInPlanResponse } from "../../lib/errors";
@@ -9,6 +10,7 @@ import { linkRequestSessionLane } from "../request-log-conversation";
 import type { OcxConfig } from "../../types";
 import type { RouteCandidateTrace, RouteDecisionTraceV1 } from "../../routing/trace";
 import { handleResponses as handleResponsesCore } from "./core";
+import { openRequestTaskRecovery, releaseRequestTaskRecovery, type RequestTaskRecovery } from "./agent-task-recovery";
 import { requestPacingOverloadResponse } from "./pacing-overload";
 import { captureExplicitOpenAiCallerAuth } from "../../providers/openai-sidecar";
 import { captureCallerDirectAuth } from "../../providers/caller-authorization";
@@ -100,6 +102,7 @@ function requestWithCandidate(
   const headers = new Headers(req.headers);
   // The next candidate owns a different physical credential domain. Typed
   // admission and any claimed Claude snapshot stay in caller-owned CoreOptions.
+  // The right to read this request's encrypted task stays behind too, in `requestTaskRecovery`.
   headers.delete("authorization");
   headers.delete("chatgpt-account-id");
   headers.delete("content-encoding");
@@ -114,7 +117,7 @@ function requestWithCandidate(
   // A sessionless request keeps the lane it was already allocated. Without this the second
   // candidate reaches OpenCode Go under a different x-opencode-session than the first attempt,
   // which is the same conversation split the header exists to prevent.
-  linkRequestSessionLane(req, retryRequest);
+  linkRequestSessionLane(req, markInternalRequestBody(retryRequest));
   return retryRequest;
 }
 
@@ -209,6 +212,22 @@ export async function handleResponsesWithPolicyFallback(
   options: CoreOptions = {},
   deps: PolicyFallbackDeps = {},
 ): Promise<Response> {
+  const taskRecovery: { handle?: RequestTaskRecovery } = {};
+  try {
+    return await runPolicyCandidates(req, config, logCtx, options, deps, taskRecovery);
+  } finally {
+    if (taskRecovery.handle) releaseRequestTaskRecovery(taskRecovery.handle);
+  }
+}
+
+async function runPolicyCandidates(
+  req: Request,
+  config: OcxConfig,
+  logCtx: RequestLogContext,
+  options: NonNullable<CoreOptions>,
+  deps: PolicyFallbackDeps,
+  taskRecovery: { handle?: RequestTaskRecovery },
+): Promise<Response> {
   const runCore = deps.runCore ?? handleResponsesCore;
   const policyScope: PolicyRequestScope = options.policyRequestScope ?? { triedDestinations: new Set() };
   let requestBodyReadNotified = false;
@@ -219,6 +238,8 @@ export async function handleResponsesWithPolicyFallback(
     advisorAdmissionPolicy: options.advisorAdmissionPolicy ?? captureAdmissionPolicy(config, options.admission, options.admissionScope),
     hostedAdvisorSpendScope: captureHostedAdvisorSpendScope(options),
     policyRequestScope: policyScope,
+    requestTaskRecovery: () => rawBody && policyScope.eligibility
+      ? taskRecovery.handle ??= openRequestTaskRecovery(req, rawBody.input, config) : undefined,
     openAiSidecarAuth: options.openAiSidecarAuth === undefined
       ? captureExplicitOpenAiCallerAuth(req.headers, config) : options.openAiSidecarAuth,
     nativeCallerAuth: options.nativeCallerAuth === undefined
