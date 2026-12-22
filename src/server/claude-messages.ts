@@ -1084,6 +1084,7 @@ async function handleClaudeMessagesWithBudget(
     // Without this the replay would look native and a Responses-scoped wire default
     // would fire, disagreeing with the pre-flight decision above.
     inboundWire: "anthropic",
+    clientUserAgent: req.headers.get("user-agent"),
     ...(droppedMessagesJsonSchemaFormat ? { droppedMessagesJsonSchemaFormat } : {}),
     // An explicit empty `tools` array is a deny-all declaration the translation drops with
     // the rest of the catalog; carried separately so the undeclared-tool guard can still

@@ -530,8 +530,8 @@ a JEV combo's `decisionProvider` (see [Combos](/guides/combos/)).
   them there).
 - **Models without a thinking off switch:** Claude Opus 5.6 and Sonnet 5.6 reject both `thinking: disabled`
   and `between_tools`, so reasoning effort `none` is sent as `output_config.effort: "low"`. They also reject a
-  forced `tool_choice`, like Opus 5.5, Sonnet 5.5 and Fable 5.1. The adapter sends `auto` and, for a named tool, offers
-  only that tool, but the model may still answer without calling it.
+  forced `tool_choice`, like Opus 5.5, Sonnet 5.5 and Fable 5.1. OpenCodex refuses such a request by default, except from
+  OpenCode 1.x. See [Forced tool choice on Claude models](/guides/protocol-paths/#forced-tool-choice-on-claude-models).
 - **Adaptive thinking display:** adaptive-thinking models (Opus 4.7+, Sonnet 5, Fable) are asked
   for `thinking.display: "summarized"`, so a long think reaches Chat and Responses clients as
   reasoning deltas instead of minutes of heartbeats. A request that hides the reasoning summary

@@ -30,7 +30,7 @@ const USAGE = `Usage:
   ocx api protocols [--provider <name>] [--json]
   ocx api explain --model <id> --inbound <responses|chat|messages> [--feature <key>[,<key>]]... [--json]
   ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>]
-      [--rollout <switch>=<on|off>]... [--json]`;
+      [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]`;
 
 type Rec = Record<string, unknown>;
 function isRec(value: unknown): value is Rec {
@@ -72,6 +72,7 @@ export function protocolInfoLines(payload: unknown): string[] {
   }
   if (isRec(payload.settings)) {
     lines.push(`Unrepresentable features: ${text(payload.settings.unrepresentable)}`);
+    lines.push(`Forced tool choice on Claude models that reject it: ${text(payload.settings.forcedToolChoice)}`);
     if (isRec(payload.settings.rollout)) {
       for (const [name, on] of Object.entries(payload.settings.rollout)) {
         lines.push(`Rollout ${name}: ${on === true ? "on" : "off"}`);
@@ -152,6 +153,7 @@ async function explain(argv: string[], deps: RuntimeApiDeps): Promise<void> {
 export function protocolPolicyPatch(args: string[]): Rec | undefined {
   const messages = takeOption(args, "--messages");
   const unrepresentable = takeOption(args, "--unrepresentable");
+  const forcedToolChoice = takeOption(args, "--forced-tool-choice");
   const rolloutArgs = takeRepeated(args, "--rollout");
   const body: Rec = {};
   if (messages !== undefined) body.messagesEnabled = onOff("--messages", messages);
@@ -160,6 +162,12 @@ export function protocolPolicyPatch(args: string[]): Rec | undefined {
       throw new CliUsageError("--unrepresentable must be legacy or reject", USAGE);
     }
     body.unrepresentable = unrepresentable;
+  }
+  if (forcedToolChoice !== undefined) {
+    if (forcedToolChoice !== "default" && forcedToolChoice !== "refuse" && forcedToolChoice !== "auto") {
+      throw new CliUsageError("--forced-tool-choice must be default, refuse or auto", USAGE);
+    }
+    body.forcedToolChoice = forcedToolChoice;
   }
   if (rolloutArgs.length > 0) {
     const rollout: Rec = {};

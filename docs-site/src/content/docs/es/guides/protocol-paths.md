@@ -74,6 +74,30 @@ Cada solicitud que llegó a un proveedor, o fue rechazada antes de enviar, regis
 
 Bajo `reject`, una ruta directa se juzga en el ingreso una vez que su proveedor y el protocolo están determinados. Los combos y las políticas no se juzgan en el ingreso; con `nativeChatCombos` encendido, un combo de Chat juzga a cada candidato y omite uno que no puede llevar la solicitud.
 
+<a id="forced-tool-choice-on-claude-models"></a>
+
+## Elección forzada de herramienta en modelos Claude
+
+Claude Opus 5.5 y posteriores, Sonnet 5.5 y posteriores, y Fable 5.1 y posteriores responden HTTP 400 cuando una solicitud fuerza una herramienta. Esto incluye una herramienta con nombre, `any` en Messages, `"required"` y las herramientas permitidas en modo obligatorio. OpenCodex rechaza esa solicitud antes de enviar nada, con HTTP 400 `invalid_request_error` en el formato propio del cliente. El mensaje nombra el modelo y este ajuste. El rechazo no afecta a la salud, la espera ni el gasto del proveedor. En un combo o una política de enrutamiento se sigue probando un miembro que pueda cumplir la elección, y la solicitud solo se rechaza cuando ninguno puede.
+
+`protocols.forcedToolChoice` cambia este comportamiento:
+
+| Valor | Efecto |
+| --- | --- |
+| sin definir | Rechaza, salvo para OpenCode 1.x, que recibe `auto`. |
+| `refuse` | Rechaza para todos los clientes, incluido OpenCode 1.x. |
+| `auto` | Envía `auto` en su lugar para todos los clientes. Si se nombró una herramienta, es la única que se ofrece, pero el modelo puede responder sin llamarla. |
+
+OpenCode 1.x fuerza una herramienta para la salida estructurada y no reintenta tras un 400, por lo que las herramientas basadas en él conservan el comportamiento anterior. OpenCode 2.x reintenta por sí mismo. La excepción se reconoce por un User-Agent que empieza por `opencode/1`, y esa cabecera no decide nada más.
+
+Otros clientes que fuerzan una herramienta y no reintentan reciben ahora el 400. Envía `auto` y pide la herramienta en el prompt, o recupera el comportamiento anterior:
+
+```bash
+ocx api policy --forced-tool-choice auto      # default returns to the behavior without a setting
+```
+
+Cuando `auto` sustituye una elección forzada, la ruta de protocolo de la solicitud en **Logs** da la razón: `forced-tool-choice-auto-by-setting` o `forced-tool-choice-auto-for-opencode-1`. Un rechazo muestra `forced-tool-choice`. Las solicitudes que hace el propio OpenCodex, como la compactación y la búsqueda web, no se ven afectadas.
+
 <a id="rollout-switches"></a>
 
 ## Interruptores de despliegue

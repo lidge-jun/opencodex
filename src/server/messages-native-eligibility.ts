@@ -9,6 +9,8 @@ import { anthropicBodyElidesBlockedSkill } from "../claude/inbound";
 import { isClaudeWebSearchToolName } from "../claude/outbound";
 import type { ProtocolReasonCode } from "../protocols/contract";
 import { featuresFromMessagesBody } from "../protocols/features";
+import { rejectsForcedToolChoice } from "../adapters/anthropic-model-contract";
+import { forcesClientMessagesTool } from "../protocols/forced-tool-choice";
 import { credentialDomainFor } from "../protocols/opaque-state";
 import { resolveProtocolSettings } from "../protocols/settings";
 import type { RouteResult } from "../router";
@@ -33,6 +35,7 @@ export type NativeMessagesDeclineReason = Extract<
   | "vision-preprocessing"
   | "bridge-only-policy"
   | "compatibility-reject"
+  | "forced-tool-choice"
 >;
 
 /** Request facts the body cannot carry. */
@@ -133,7 +136,8 @@ function credentialDeclineReason(
  * - a synthetic effort or fast row needs the adapter that owns its wire rewrite;
  * - an image would reach a model the operator declared unable to read it;
  * - operator policy only the bridge applies would engage (pinned effort, blocked-skill elision,
- *   the web-search sidecar).
+ *   the web-search sidecar);
+ * - the model rejects the forced `tool_choice`, which the bridge refuses or replaces.
  */
 export function nativeMessagesDeclineReason(
   route: RouteResult,
@@ -157,6 +161,8 @@ export function nativeMessagesDeclineReason(
     return "vision-preprocessing";
   }
   if (bridgeOnlyPolicyApplies(route, body, config, selector)) return "bridge-only-policy";
+  // The bridge refuses this choice or replaces it with "auto"; sent as is, Anthropic answers 400.
+  if (rejectsForcedToolChoice(route.modelId) && forcesClientMessagesTool(body)) return "forced-tool-choice";
   return undefined;
 }
 

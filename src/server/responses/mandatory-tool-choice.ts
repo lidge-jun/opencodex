@@ -1,0 +1,56 @@
+import { protocolFromInboundWire } from "../../protocols/contract";
+import { claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
+import { addProtocolReason, markProtocolBlocked } from "../../protocols/trace";
+import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../types";
+import type { RequestLogContext } from "../request-log";
+import { chatCanPreserveMandatoryToolChoice } from "./combo-required-tool-contract";
+import type { HandleResponsesOptions } from "./core-options";
+import { MandatoryToolChoiceUnavailableError, mandatoryToolChoiceUnavailableResponse } from "./policy-request-scope";
+
+export interface MandatoryToolChoiceInput {
+  parsed: OcxParsedRequest;
+  provider: OcxProviderConfig;
+  modelId: string;
+  config: OcxConfig;
+  req: Request;
+  options: Pick<HandleResponsesOptions, "anthropicHostedAdvisorSelection" | "clientUserAgent" | "inboundWire">;
+  logCtx: RequestLogContext;
+}
+
+/** The ingress carries the client's User-Agent out of band; a direct Responses request still has its header. */
+export function requestUserAgent(req: Request, options: Pick<HandleResponsesOptions, "clientUserAgent">): string | null {
+  return options.clientUserAgent ?? req.headers.get("user-agent");
+}
+
+/**
+ * Throw when the settled destination cannot keep the caller's mandatory `tool_choice`. Runs before
+ * any send, so the refusal touches no cooldown, health or spend, and a combo or policy route can
+ * still try a candidate that can. When `auto` replaces the choice instead, the trace says so.
+ */
+export function assertMandatoryToolChoice(input: MandatoryToolChoiceInput): void {
+  const { parsed, provider, modelId, options } = input;
+  if (options.anthropicHostedAdvisorSelection) return;
+  if (provider.adapter === "openai-chat") {
+    if (!chatCanPreserveMandatoryToolChoice(parsed._rawBody, provider, modelId, parsed.context.tools ?? [])) {
+      throw new MandatoryToolChoiceUnavailableError();
+    }
+    return;
+  }
+  // A compaction summary never runs tools: the adapter sends "none" whatever the caller chose.
+  if (parsed._compactionRequest === true || !claudeRejectsForcedChoice(parsed._rawBody, provider.adapter, modelId)) return;
+  const handling = forcedToolChoiceHandling(input.config, requestUserAgent(input.req, options));
+  if (handling.action === "refuse") throw new MandatoryToolChoiceUnavailableError(modelId);
+  addProtocolReason(input.logCtx, handling.reason);
+}
+
+/** The client-facing 400 when no candidate is left to try. */
+export function refuseMandatoryToolChoice(
+  logCtx: RequestLogContext,
+  options: Pick<HandleResponsesOptions, "inboundWire">,
+  claudeModel: string | undefined,
+): Response {
+  if (claudeModel !== undefined) {
+    markProtocolBlocked(logCtx, { inbound: protocolFromInboundWire(options.inboundWire ?? "responses"), reasonCodes: ["forced-tool-choice"] });
+  }
+  return mandatoryToolChoiceUnavailableResponse(claudeModel);
+}

@@ -250,6 +250,11 @@ export interface HandleResponsesOptions {
    */
   inboundWire?: InboundWire;
   /**
+   * The original client's User-Agent, which a translating ingress does not forward. Read only by
+   * the forced `tool_choice` compatibility rule (src/protocols/forced-tool-choice.ts).
+   */
+  clientUserAgent?: string | null;
+  /**
    * A Messages `output_config.format` json_schema the shared translator dropped as
    * unrepresentable. Process-local; the Claude CLI adapter refuses it before spawn while other
    * destinations retain the translator's existing drop behavior.
