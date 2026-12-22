@@ -21,6 +21,7 @@ import * as bundled from "../../src/codex/catalog/bundled";
 import * as entitlements from "../../src/codex/model-entitlements";
 import * as appServerProcesses from "../../src/codex/app-server-processes";
 import * as managementConvergence from "../../src/codex/management-convergence";
+import * as managementShared from "../../src/server/management/shared";
 import { DEFAULT_CATALOG_PATH } from "../../src/codex/paths";
 import {
   CATALOG_AUTO_REFRESH_MIN_INTERVAL_MS,
@@ -848,14 +849,20 @@ describe("catalog auto-refresh without a managed Codex client", () => {
     writeFileSync(getConfigPath(), JSON.stringify(config), "utf8");
   }
 
-  test("an absent section stays dormant: no Codex sources and no converge", async () => {
+  test("an absent section refreshes own models without Codex sources or converge", async () => {
     writeIntegrationOffConfig();
-    await runCatalogAutoRefreshTickForTests();
-    expect(convergeFactoryCalls).toBe(0);
-    expect(bundled.loadBundledCodexCatalogAsync).not.toHaveBeenCalled();
-    expect(entitlements.ensureCodexEntitlementFreshness).not.toHaveBeenCalled();
-    expect(entitlements.discoverCodexNativeRoster).not.toHaveBeenCalled();
-    expect(catalogAutoRefreshTickCountForTests()).toBe(0);
+    const ownModels = spyOn(managementShared, "fetchAllModels").mockResolvedValue([]);
+    try {
+      await runCatalogAutoRefreshTickForTests();
+      expect(ownModels).toHaveBeenCalledTimes(1);
+      expect(convergeFactoryCalls).toBe(0);
+      expect(bundled.loadBundledCodexCatalogAsync).not.toHaveBeenCalled();
+      expect(entitlements.ensureCodexEntitlementFreshness).not.toHaveBeenCalled();
+      expect(entitlements.discoverCodexNativeRoster).not.toHaveBeenCalled();
+      expect(catalogAutoRefreshTickCountForTests()).toBe(1);
+    } finally {
+      ownModels.mockRestore();
+    }
   });
 
   test("an explicit enabled:true still converges but never reads Codex sources", async () => {
