@@ -216,7 +216,7 @@ namespace, and cannot use reserved bare native families such as `gpt-*`, `o1-*`,
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `targets` | `{ provider: string; model: string; weight?: number; lastResort?: boolean; metered?: boolean }[]` | required | Ordered concrete routes. `provider` may name a configured `codexAccountNamespaces` selector to bind a target to one stored Codex account; see [Codex account namespace targets](/guides/combos/#codex-account-namespace-targets). `weight` is 1–10000 and defaults to `1`. `lastResort` marks an emergency-only target; see `cooldownWaitPolicy`. `metered: true` requires key consent or loopback-only combo consent; see [consent](/guides/combos/#metered-fallback-consent). |
+| `targets` | `{ provider: string; model: string; weight?: number; lastResort?: boolean; metered?: boolean; modelProfile?: string; costTier?: "low" \| "medium" \| "high" }[]` | required | Ordered concrete routes. `provider` may name a configured `codexAccountNamespaces` selector to bind a target to one stored Codex account; see [Codex account namespace targets](/guides/combos/#codex-account-namespace-targets). `weight` is 1–10000 and defaults to `1`. `lastResort` marks an emergency-only target; see `cooldownWaitPolicy`. `metered: true` requires key consent or loopback-only combo consent; see [consent](/guides/combos/#metered-fallback-consent). Optional JEV metadata: `modelProfile` is a validated note of up to 512 characters that becomes a trusted `instructions.model_profiles` entry for TypeSafe and System One when `decisionTrustModelProfiles` is true and no built-in profile exists; Decisions uses the resolved profile in choice descriptions and the model backend appends it to option descriptions when enabled; `costTier` is an operator-assigned relative resource-cost tier (API `null` clears) used only as decision evidence. See [Operator model profiles and cost tiers for JEV](/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev). |
 | `allowMeteredTargets?` | `boolean` | `false` | Operator consent for local callers on a loopback-only proxy. A non-loopback listener disables this flag; configured-key and linked callers still need key consent. |
 | `strategy?` | `"failover" \| "round-robin" \| "random" \| "least-used" \| "reset-window" \| "jev"` | `"failover"` | Selection strategy. Target order is failover priority; weights shape round-robin and random draws; least-used follows recorded successes; reset-window follows the soonest quota reset; JEV makes one bounded decision for the initial eligible target and effort, then uses ordinary ordered fallback. |
 | `stickyLimit?` | `number` | `1` | Successful requests retained in one round-robin batch. Range 1–100. Applies only to round-robin. |
@@ -238,12 +238,20 @@ namespace, and cannot use reserved bare native families such as `gpt-*`, `o1-*`,
 | `decisionTimeoutMs?` | `number` | `4000` | `strategy: "jev"` only. Decision deadline before failing open, 1000–120000 ms. |
 | `decisionQuotaSignals?` | `boolean` | `false` | JEV only. Explicit `true` sends loaded advisory quota evidence to the selected backend; never changes hard eligibility or account selection. |
 | `decisionQuotaTiers?` | `{ moderate?: number; limited?: number; nearlyExhausted?: number }` | `{ limited: 70, nearlyExhausted: 90 }` | JEV only. Partial overrides merge with defaults; finite 0–100 values must be strictly ascending. `moderate` is absent unless explicit. Does not enable signals by itself. |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | JEV only. Explicit `true` uses each target's `modelProfile` note as its trusted `instructions.model_profiles` entry on TypeSafe and System One when no built-in profile exists; built-in profiles stay authoritative. Decisions uses the resolved profile in choice descriptions instead of the raw note, and the model backend appends it to option descriptions, only when enabled. Never changes eligibility or effort allowlists; unset or false adds no trusted-profile expansion, while configured cost tiers still affect the payload. |
 | `sessionPin?` | `{ ttlMs: number, effort?: "pinned" \| "per-turn" }` | off | JEV only. Keeps an explicit client session on the target JEV chose while the session stays active. `ttlMs` is the idle window, 60000–86400000. `effort: "per-turn"` asks JEV to choose effort on reused turns with multiple efforts available. `jevEffortMode: "client"` skips that decision. `null` clears. See [Session pin for JEV](/guides/combos/#session-pin-for-jev). |
 
 Quota settings, privacy and unknown-pool semantics are described in
-[Advisory quota signals for JEV](/guides/combos/#advisory-quota-signals-for-jev).
-Omitted settings survive JEV API updates/rename; `null` clears, `false` disables signals without
-clearing tiers, and switching to another strategy removes both settings.
+[Advisory quota signals for JEV](/guides/combos/#advisory-quota-signals-for-jev). Trusted profile
+notes and relative cost tiers are described in
+[Operator model profiles and cost tiers for JEV](/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
+Omitted settings survive JEV API updates/rename; `null` clears, `false` disables signals or profile
+trust without clearing tiers, and switching to another strategy removes JEV-only settings. Target
+`costTier` metadata stays with the target.
+When switching strategies through the API, omit JEV-only fields. Nullable fields can instead be
+cleared, for example with `decisionTrustModelProfiles: null`; sending that field as `true` is rejected.
+When resending a target, include its `modelProfile` to preserve the note; omitting it removes the
+note, and `modelProfile: null` is a validation error.
 
 ```json
 {

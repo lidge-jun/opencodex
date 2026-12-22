@@ -1355,6 +1355,12 @@ export interface OcxComboTarget {
    */
   modelProfile?: string;
   /**
+   * Optional JEV-only relative resource-cost tier. Added to decision criteria
+   * so "prefer lower resource use" has a value to compare; never changes
+   * target eligibility or effort allowlists. null clears management input.
+   */
+  costTier?: import("../combos/jev-decision-contract").JevCostTier | null;
+  /**
    * Marks an emergency-only target. Inert unless the combo sets
    * `cooldownWaitPolicy`, and never makes a target permanently ineligible —
    * see `OcxComboConfig.cooldownWaitPolicy` (#5691).
@@ -1459,6 +1465,14 @@ export interface OcxComboConfig {
   decisionQuotaSignals?: boolean | null;
   /** Partial 0..100 tier overrides; defaults limited 70/nearlyExhausted 90. null clears. */
   decisionQuotaTiers?: import("../combos/jev-quota-config").JevQuotaTiers | null;
+  /**
+   * JEV-only opt-in: on TypeSafe and System One, use each target's operator
+   * `modelProfile` as the trusted `instructions.model_profiles` entry when no built-in
+   * profile exists. Decisions and model backends use the resolved profile in descriptions
+   * instead. Built-in profiles remain authoritative. Off/unset adds no trusted-profile
+   * expansion; configured cost tiers still affect the payload.
+   */
+  decisionTrustModelProfiles?: boolean | null;
   /**
    * `strategy: "jev"` only, default off: keep an explicit client session on the target JEV chose
    * for it while the session stays active, so the provider prompt cache stays warm (#7525).

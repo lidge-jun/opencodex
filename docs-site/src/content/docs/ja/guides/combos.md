@@ -208,6 +208,26 @@ Codex v2 サブエージェントには重要な制限が 1 つあります ([�
 
 v1/base/v2 モードと完全な暗号化タスクのワークフローについては、[サブエージェントサーフェス](/guides/sub-agent-surface/) を参照してください。
 
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+## JEV のオペレーター モデル プロファイルとコスト ティア
+
+各 JEV ターゲットは任意の `modelProfile` メモ (最大 512 文字) と任意の相対コスト ティア `costTier` (`"low"`、`"medium"`、`"high"`) を持てます。既定では、組み込みプロファイルのないターゲットは機能未指定のまま説明されます。TypeSafe、System One、モデル判断にはメモが `state.operator_notes` として届き、Decisions の選択肢説明には生のメモが追加されます。JEV コンボで `decisionTrustModelProfiles: true` を設定すると、バックエンドごとに信頼されたプロファイル契約を適用します。
+
+- TypeSafe と System One: 組み込みプロファイルがない場合、トリムしたメモがそのターゲットの `instructions.model_profiles` エントリを埋めます。組み込みプロファイルが引き続き優先され、オペレーター メモは置き換えずに補完します。
+- Decisions エンドポイント: 生のメモの代わりに、解決済みプロファイル (組み込みプロファイル、なければオペレーター メモ) を各選択肢説明に使います。
+- opencodex モデル: このスイッチが有効な場合のみ、解決済みプロファイルを各オプション説明に含めます。展開後のモデル ペイロードまたはシリアライズされた呼び出しエンベロープ (任意の reasoning フィールドを含む) が 64 KiB を超える場合、バックエンドは元の quota 付き行から信頼済みプロファイル展開なしで再試行します。再構築したリクエストが 64 KiB に収まる場合のみモデルに渡され、収まらない場合はモデルを呼び出さずに `invalid` フォールバックを返します。
+
+スイッチが未設定または `false` の場合は信頼済みプロファイル展開が追加されません。コスト ティアも省略すると判断ペイロードは変わりません。
+
+`costTier` はオペレーターが割り当てる任意の相対リソース コスト ティア (`"low"`、`"medium"`、`"high"`) です。指定時は構造化基準に `cost_tier` を追加し、説明基準、Decisions の選択肢説明、モデル バックエンドのオプション説明に相対コスト条項を追加します。適格性、フォールバック順、effort 許可リスト、プロバイダーの課金やクォータ ポリシーは変更しません。`decisionTrustModelProfiles` が未設定または `false` で `costTier` を省略すると判断ペイロードは変更されず、`null` は API または `--targets-file` で `costTier` を消去します。どちらも JEV 専用の opt-in です。
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
+このコマンドは既存の JEV コンボに実行してください。
+
 ## コンボを管理する
 
 ### ダッシュボード

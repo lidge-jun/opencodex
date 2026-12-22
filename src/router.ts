@@ -1,3 +1,4 @@
+import { isCanonicalOpenAiAccountProvider } from "./providers/openai-forward-destination";
 import { isBareOpenAiFamilyModel } from "./codex/control-plane-models";
 import type { CodexAccountMode, OcxConfig, OcxProviderConfig } from "./types";
 import { createHash } from "node:crypto";
@@ -21,6 +22,7 @@ import { getCachedProviderRoutingQuota } from "./providers/quota-routing-cache";
 import { codexQuotaScopeForModel, getCodexQuotaHealthSnapshot } from "./codex/routing/health-store";
 import { codexPoolHasConfirmedUsageLimit, isCodexAccountHeldAtUsageLimit } from "./codex/routing/selection";
 import { hasOwnProvider } from "./config/provider-name";
+import { resolveProviderSelectorName } from "./providers/provider-selector";
 import { anthropicInstanceRowShapeMatches } from "./providers/anthropic-instance-id";
 import { isProviderApiKeyPaused } from "./providers/api-key-pause";
 import { reconcileRouterWarningMemos, routedProviderConfig } from "./providers/routed-config";
@@ -554,12 +556,7 @@ function routeModelInternal(
       if (!provider || provider.disabled === true) {
         throw new NoEnabledOpenAiProviderError(nativeModelId);
       }
-      // Registry routing backfills an omitted authMode on the built-in OpenAI row to forward.
-      // Mirror only that default here; explicit non-forward modes still fail closed.
-      const providerForCanonicalCheck = provider.authMode === undefined
-        ? { ...provider, authMode: "forward" as const }
-        : provider;
-      if (!isCanonicalOpenAiForwardProvider(providerForCanonicalCheck)) {
+      if (!isCanonicalOpenAiAccountProvider(provider)) {
         throw new NoEnabledOpenAiProviderError(nativeModelId);
       }
       const accountQualified = resolveBlockedModelRedirect(config, modelId);
@@ -599,47 +596,12 @@ function routeModelInternal(
   //    no such provider exists.
   if (slash > 0) {
     const requestedProvider = modelId.slice(0, slash);
-    const requestedLower = requestedProvider.toLowerCase();
     // Literal B is a reserved instance selector even before its row exists. Keep other
     // qualifiers, including exact uppercase custom keys, on the ordinary routing path.
     if (requestedProvider === "anthropic2" && !hasOwnProvider(config.providers, requestedProvider)) {
       throw new AnthropicSecondaryInstanceUnavailableError();
     }
-    let provName: string | undefined;
-
-    if (hasOwnProvider(config.providers, requestedProvider)) {
-      provName = requestedProvider;
-    } else {
-      // Pass 1: explicit configured provider aliases (operator override always wins)
-      const configuredMatches = Object.entries(config.providers).filter(([, provider]) =>
-        typeof provider.alias === "string" && provider.alias.trim().toLowerCase() === requestedLower,
-      );
-      if (configuredMatches.length === 1) {
-        provName = configuredMatches[0]![0];
-      } else if (configuredMatches.length > 1) {
-        throw new Error("provider alias '" + requestedProvider + "' is ambiguous: " + configuredMatches.map(([n]) => n).sort().join(", "));
-      } else {
-        // Pass 2: built-in registry aliases, only for providers that do NOT have an explicit alias override
-        // and whose registry alias has not been claimed by another configured provider name or alias
-        const registryMatches = Object.entries(config.providers).filter(([name, provider]) => {
-          if (provider.alias !== undefined) return false;
-          const regAlias = PROVIDER_REGISTRY.find(e => e.id === name)?.alias;
-          if (!regAlias || regAlias.toLowerCase() !== requestedLower) return false;
-          const claimedByOther = Object.entries(config.providers).some(([otherName, p]) =>
-            otherName !== name && (
-              otherName.toLowerCase() === requestedLower
-              || (typeof p.alias === "string" && p.alias.trim().toLowerCase() === requestedLower)
-            )
-          );
-          return !claimedByOther;
-        });
-        if (registryMatches.length === 1) {
-          provName = registryMatches[0]![0];
-        } else if (registryMatches.length > 1) {
-          throw new Error("provider alias '" + requestedProvider + "' is ambiguous across registry fallbacks: " + registryMatches.map(([n]) => n).sort().join(", "));
-        }
-      }
-    }
+    const provName = resolveProviderSelectorName(config.providers, requestedProvider);
     if (!provName) {
       // A genuine slash-containing native model id still falls through unchanged.
     } else {

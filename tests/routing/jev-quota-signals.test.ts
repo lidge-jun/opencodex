@@ -172,6 +172,8 @@ describe("loaded quota evidence", () => {
     }).map(row => row.quota?.tier)).toEqual(["nearly_exhausted", "healthy"]);
     expect(jevQuotaSignalForTarget(config, "openai", model, now, undefined, "team-a-account").tier).toBe("nearly_exhausted");
     expect(jevQuotaSignalForTarget(config, "openai", model, now, undefined, "team-b-account").tier).toBe("healthy");
+    config.providers.openai = { ...config.providers.openai, authMode: undefined };
+    expect(jevQuotaSignalForTarget(config, "openai", model, now, undefined, "team-a-account").tier).toBe("nearly_exhausted");
     config.providers.openai = { ...config.providers.openai, codexAccountMode: "direct" };
     expect(jevQuotaSignalForTarget(config, "openai", model, now, undefined, "team-a-account").tier).toBe("nearly_exhausted");
     expect(jevQuotaSignalForTarget(config, "openai", model, now).tier).toBe("unknown");

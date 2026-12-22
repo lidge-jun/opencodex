@@ -1924,8 +1924,7 @@ export async function prepareResponsesRequest(
         return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
       }
       const removedBinding = comboExpectedBindingRemoval(options.comboExpectedCodexAccount, route, liveConfig);
-      if (removedBinding) return removedBinding;
-      if (!collapsedPick) return undefined;
+      if (removedBinding || !collapsedPick) return removedBinding;
       // A pinned continuation must reach the target that issued its calls. Its selector is re-resolved from
       // the live config, and a row that changed or no longer resolves refuses the send.
       if (toolLoopPinnedRoutes.has(route) && (!comboStillHasTarget(liveConfig, collapsedPick.comboId, collapsedPick.target)

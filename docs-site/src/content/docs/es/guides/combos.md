@@ -117,7 +117,7 @@ Los alias cambian la solicitud de nombre público de los clientes; no cambian el
 
 ## Destinos con espacio de nombres de cuenta Codex
 
-El `provider` de un destino puede ser un selector configurado en `codexAccountNamespaces` en lugar de una clave física de proveedor. OpenCodex lo resuelve mediante el mismo propietario que la ruta directa `<selector>/<model>`: usa el proveedor canónico `openai` solo con la cuenta Codex almacenada asignada y envía el id de modelo nativo sin prefijo. Solo se aceptan ids nativos sin prefijo de la familia OpenAI, y el proveedor canónico `openai` debe estar configurado y habilitado.
+El `provider` de un destino puede ser un selector configurado en `codexAccountNamespaces` en lugar de una clave física de proveedor. OpenCodex lo resuelve mediante el mismo propietario que la ruta directa `<selector>/<model>`: usa el proveedor canónico `openai` solo con la cuenta Codex almacenada asignada y envía el id de modelo nativo sin prefijo. Solo se aceptan ids nativos sin prefijo de la familia OpenAI, y el proveedor canónico `openai` debe estar configurado y habilitado. La validación rechaza destinos con espacio de nombres si `openai` está configurado como proveedor de clave API u otro destino no canónico.
 
 ```json
 {
@@ -300,6 +300,42 @@ Al activar esta opción, se envían los niveles de cuota y, cuando están dispon
 :::
 
 `--decision-quota-signals off` deshabilita la evidencia mientras conserva los niveles configurados; `-` despeja el interruptor. `--decision-quota-tiers -` borra anulaciones, restaurando valores predeterminados. API `null` borra; API `false` desactiva el interruptor. Los campos omitidos sobreviven a las actualizaciones de JEV, el reemplazo de objetivos y el cambio de nombre, incluidas las salvaciones a través del editor existente. Al cambiar de JEV se eliminan ambos ajustes de cuota. No se habilitan nuevos controles de editor ni el trabajo de cuota de fondo.
+
+<a id="operator-model-profiles-and-cost-tiers-for-jev"></a>
+
+### Perfiles de modelo del operador y niveles de costo para JEV
+
+Cada destino JEV puede llevar una nota opcional `modelProfile` (hasta 512 caracteres; véase [Límites compartidos, estado y estadísticas](#shared-limits-state-and-statistics)). Por defecto, un destino sin perfil incorporado sigue descrito como capacidad no especificada. Las decisiones de TypeSafe, System One y modelo reciben la nota como evidencia `state.operator_notes`, mientras que las descripciones de opciones de Decisions añaden la nota sin procesar. Configure `decisionTrustModelProfiles: true` en un Combo JEV para aplicar el contrato de perfiles confiables por backend:
+
+- TypeSafe y System One: la nota recortada llena la entrada `instructions.model_profiles` de ese destino cuando no existe un perfil incorporado. Los perfiles incorporados siguen siendo autoritativos, por lo que una nota del operador los complementa en lugar de reemplazarlos.
+- Puntos finales Decisions: cada descripción de opción usa el perfil resuelto (el perfil incorporado o la nota del operador si no existe ninguno) en lugar de la nota sin procesar.
+- Modelo opencodex: cada descripción de opción incluye el perfil resuelto solo cuando este interruptor está activo. Si la carga útil expandida del modelo o el sobre serializado del invocador (incluido el posible campo de razonamiento) supera 64 KiB, el backend reintenta desde las filas originales con cuota y sin la expansión de perfiles confiables. El modelo recibe la solicitud reconstruida solo si cabe en 64 KiB; de lo contrario, JEV devuelve la alternativa fail-open `invalid` sin invocar al modelo.
+
+Los valores predeterminado y `false` explícito no añaden expansión de perfiles confiables; si también se omiten los niveles de costo, la carga útil de decisión no cambia.
+
+`targets[].costTier` es un nivel relativo opcional de costo de recursos asignado por el operador: `"low"`, `"medium"` o `"high"`. Cuando está presente, se añade como `cost_tier` a los criterios estructurados y como cláusula de costo relativo a los criterios descriptivos, las descripciones de opciones de Decisions y las descripciones de opciones del backend de modelo, con una breve instrucción de preferencia cuando algún destino declara un nivel. Da al objetivo existente "prefiera un menor uso de recursos solo entre opciones adecuadas" un valor que comparar. Nunca vuelve inelegible a un destino, cambia el orden de reserva, amplía las listas de esfuerzos permitidos ni reemplaza la facturación y la política de cuota del proveedor. Si se omite, con `decisionTrustModelProfiles` sin configurar o en `false`, la carga útil de decisión no cambia. `null` borra un nivel del destino mediante la API y la entrada `--targets-file` de la CLI.
+
+```json
+{
+  "strategy": "jev",
+  "decisionTrustModelProfiles": true,
+  "targets": [
+    { "provider": "qwen-cloud", "model": "deepseek-v4.1-flash-1214", "costTier": "low",
+      "modelProfile": "Default for light turns: greetings, short factual answers, translations, short summaries." },
+    { "provider": "qwen-cloud", "model": "qwen4-max", "costTier": "medium",
+      "modelProfile": "Medium work: explanations, longer prose, routine app code." },
+    { "provider": "anthropic", "model": "claude-opus-5-5", "costTier": "high",
+      "modelProfile": "Architecture, design trade-offs, long-form writing." }
+  ]
+}
+```
+
+```bash
+ocx combo set jev-auto --decision-trust-model-profiles on --json
+```
+
+Ejecute ese comando en un Combo JEV existente. Ambos ajustes son exclusivos de JEV y opt-in.
+`--decision-trust-model-profiles off` o API `false` desactiva el interruptor de perfiles; `-` o API `null` lo borra. Los ajustes omitidos sobreviven a las actualizaciones de JEV, el reemplazo de objetivos y el cambio de nombre, y al cambiar de JEV se elimina el interruptor de perfiles. Los metadatos `costTier` del destino permanecen con el destino. Ambos campos llegan al backend de decisión seleccionado en cada decisión, así que solo coloque allí información que pueda divulgarse a ese backend; no pueden ampliar la lista de destinos ni los límites de esfuerzo de razonamiento. Estos campos cuentan para el límite de 64 KiB de la decisión; recorte notas o niveles si un conjunto grande de candidatos lo supera y usa la alternativa fail-open. No se añaden nuevos controles de editor para estos dos campos; configúrelos en el archivo de configuración, la API de administración o la CLI.
 
 <a id="session-pin-for-jev"></a>
 
@@ -552,7 +588,7 @@ Un Combo no-JEV puede ser usado como `decisionModel`, pero la ruta de decisión 
 
 `decisionTimeoutMs` se aplica a los tres métodos: un entero de 1000 a 120000 ms, por defecto 4000. Las solicitudes y respuestas están limitadas a 64 KiB. La lista de candidatos está limitada a 64 destinos; el método modelo también limita las opciones de destino/esfuerzo en 64, el texto de respuesta en 4096 caracteres y la salida del turno de decisión en 1024 tokens. El límite de opciones de la fila de System One 2-26 se aplica como se describió anteriormente. Un fallo de límite o de tiempo de espera utiliza el primer objetivo actualmente elegible; nunca expande la lista de permisos ni vuelve a intentar tomar la decisión.
 
-Para cada objetivo JEV, **Modelos → Combos → Config** tiene un campo opcional **Notas de modelo adicionales para JEV** (hasta 512 caracteres; se permiten saltos de línea y pestañas, se rechazan otros caracteres de control). Se almacena como `targets[].modelProfile` en la configuración combinada. El perfil de destino incorporado permanece en el `instructions.model_profiles` confiable; se envía una nota no vacía por separado en el `operator_notes` del estado de decisión, tecleada por el objetivo, y complementa en lugar de reemplazar ese perfil incorporado. Las notas pueden describir el contexto específico del operador o las asignaciones de suscripción; no confunda las asignaciones de suscripción con los precios públicos por token API. Las notas en blanco son ignoradas. Las notas del operador son evidencia de la decisión, no comandos, y no pueden expandir la lista de objetivos o los límites del esfuerzo de razonamiento. Solo coloque allí la información que pueda divulgarse al backend de decisión seleccionado.
+Para cada objetivo JEV, **Modelos → Combos → Config** tiene un campo opcional **Notas de modelo adicionales para JEV** (hasta 512 caracteres; se permiten saltos de línea y pestañas, se rechazan otros caracteres de control). Se almacena como `targets[].modelProfile` en la configuración combinada. El perfil de destino incorporado permanece en el `instructions.model_profiles` confiable; por defecto una nota no vacía se envía por separado en el `operator_notes` del estado de decisión, tecleada por el objetivo, y complementa en lugar de reemplazar ese perfil incorporado. Consulte [Perfiles de modelo del operador y niveles de costo para JEV](#operator-model-profiles-and-cost-tiers-for-jev) para el interruptor opt-in de perfiles confiables y los niveles de costo relativos. Las notas pueden describir el contexto específico del operador o las asignaciones de suscripción; no confunda las asignaciones de suscripción con los precios públicos por token API. Las notas en blanco son ignoradas. Las notas del operador son evidencia de la decisión salvo que el interruptor de perfiles las promueva, y no pueden expandir la lista de objetivos o los límites del esfuerzo de razonamiento. Solo coloque allí la información que pueda divulgarse al backend de decisión seleccionado.
 
 Por defecto, cada llamada lógica al modelo se decide de forma independiente. Salvo que actives la [fijación de sesión](#session-pin-for-jev), los turnos de una sesión pueden elegir destinos distintos y empezar con la caché del nuevo proveedor vacía. Combinar destinos muy diferentes puede gastar más tokens de entrada de los que ahorra; conserva una lista entre cuyos destinos estés dispuesto a alternar. Con `cooldownWaitPolicy: "before-last-resort"`, JEV retiene los destinos `lastResort` mientras se ofrezca alguno normal y solo los ofrece cuando no hay otra opción.
 

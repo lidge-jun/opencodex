@@ -65,7 +65,7 @@ Codex Auth 페이지에서 이 picker 동작을 opt-in할 수 있습니다. 비�
 
 | Key | Type | Default | Meaning |
 | --- | --- | --- | --- |
-| `targets` | `{ provider: string; model: string; weight?: number }[]` | required | 순서가 있는 concrete route입니다. `provider`에는 `codexAccountNamespaces`에 설정된 selector를 지정해 대상을 저장된 Codex 계정에 고정할 수 있습니다. 자세한 내용은 [Codex 계정 네임스페이스 대상](/guides/combos/#codex-account-namespace-targets)을 참고하십시오. `weight`는 1–10000이며 기본값은 `1`입니다. |
+| `targets` | `{ provider: string; model: string; weight?: number; modelProfile?: string; costTier?: "low" \| "medium" \| "high" }[]` | required | 순서가 있는 concrete route입니다. `provider`에는 `codexAccountNamespaces`에 설정된 selector를 지정해 대상을 저장된 Codex 계정에 고정할 수 있습니다. 자세한 내용은 [Codex 계정 네임스페이스 대상](/guides/combos/#codex-account-namespace-targets)을 참고하십시오. `weight`는 1–10000이며 기본값은 `1`입니다. 선택적 JEV 메타데이터: `modelProfile`은 최대 512자의 검증된 노트이며 `decisionTrustModelProfiles`가 `true`이고 내장 프로필이 없는 경우 TypeSafe 및 System One의 신뢰할 수 있는 `instructions.model_profiles` 항목이 됩니다. 활성화하면 Decisions는 해석된 프로필을 선택 설명에 사용하고 모델 백엔드는 옵션 설명에 추가합니다. `costTier`는 운영자가 지정한 상대 리소스 비용 등급입니다(API `null`로 지움). `costTier`는 결정 증거로만 사용됩니다. [JEV 운영자 모델 프로필과 비용 등급](/ko/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev)을 참고하세요. |
 | `strategy?` | `"failover" \| "round-robin" \| "random" \| "least-used" \| "reset-window" \| "jev"` | `"failover"` | 선택 전략입니다. 대상 순서는 `failover` 우선순위이고, 가중치는 `round-robin`과 `random` 추첨 비율을 결정하며, `least-used`는 기록된 성공 횟수를 따르고, `reset-window`는 가장 가까운 할당량 재설정을 따릅니다. `jev`는 첫 번째 적격 대상과 effort를 한 번의 제한된 결정으로 선택한 뒤 일반적인 순서 기반 fallback을 사용합니다. |
 | `stickyLimit?` | `number` | `1` | 한 round-robin 배치에서 유지되는 성공 요청 수입니다. 범위는 1–100입니다. |
 | `defaultEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "ultra" \| null` | unset | `defaultEffort`는 콤보 기본값이 null이 아니고, 선택한 대상의 지원 목록이 알려져 있으며 비어 있지 않을 때 생략된 `reasoning.effort`를 채웁니다. 설정값을 지원하면 그대로 사용합니다. 그렇지 않으면 설정값 이하의 가장 높은 지원 단계를 사용하고, 그런 단계가 없으면 가장 낮은 지원 단계를 사용합니다. 지원 목록이 없거나 비어 있으면 기본값을 생략합니다. |
@@ -73,6 +73,7 @@ Codex Auth 페이지에서 이 picker 동작을 opt-in할 수 있습니다. 비�
 | `alias?` | `string` | — | 정규화된 picker slug 대신 쓰는 선택적 공개 model id입니다. |
 | `nativeAlias?` | `boolean` | `false` | 현재 지원되는 bare native id가 해당 비수식 id에만 우선하도록 합니다. 계정 또는 프로바이더로 수식된 OpenAI route는 별도로 유지됩니다. |
 | `displayName?` | `string` | — | catalog 표시 전용 label이며 native alias에서는 비어 있지 않아야 합니다. |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | JEV 전용. `true`이면 내장 프로필이 없을 때 각 대상의 `modelProfile` 노트를 TypeSafe 및 System One의 신뢰할 수 있는 `instructions.model_profiles` 항목으로 사용합니다. 내장 프로필이 계속 우선합니다. 활성화했을 때만 Decisions는 원본 노트 대신 해석된 프로필을 선택 설명에 사용하고 모델 백엔드는 옵션 설명에 추가합니다. 적격성이나 effort 허용 목록을 변경하지 않습니다. 생략하거나 `false`로 두면 신뢰 프로필 확장이 추가되지 않지만 설정된 비용 등급은 계속 페이로드에 영향을 줍니다. |
 
 ```json
 {

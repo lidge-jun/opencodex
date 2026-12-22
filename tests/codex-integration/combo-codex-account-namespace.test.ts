@@ -5,6 +5,7 @@ import {
   clearComboSelectionState,
   clearComboTargetCooldowns,
   comboConfigIssues,
+  comboExclusion,
   comboExclusionReasons,
   getCombo,
   normalizeComboConfig,
@@ -222,6 +223,14 @@ describe("combo target Codex account namespace validation", () => {
     expect(repeatedOrdinary.some(issue => issue.message.includes("duplicate combo target"))).toBe(true);
   });
 
+  test("rejects namespace targets when openai is a noncanonical API-key provider", () => {
+    const config = baseConfig();
+    config.providers.openai = { adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", authMode: "key", apiKey: "fixture-key" };
+    const issues = comboConfigIssues("dual", config.combos!.dual, config.providers, { codexAccountNamespaces: config.codexAccountNamespaces });
+    expect(issues).toContainEqual(expect.objectContaining({ path: ["targets", 0, "provider"], message: expect.stringContaining("canonical OpenAI forward provider") }));
+    expect(configSchema.safeParse(config).success).toBe(false);
+  });
+
   test("an unknown namespace remains an unconfigured target", () => {
     const config = baseConfig();
     const issues = comboConfigIssues("bad", {
@@ -342,6 +351,19 @@ describe("combo target Codex account namespace routing", () => {
     expect(pickComboTarget(config, "dual")?.target.provider).toBe(NS_B);
   });
 
+  test("an account cooldown is classed as quota, also after a later transient failure", () => {
+    const now = Date.now();
+    const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
+    const outcome = { now, modelId: MODEL, fixedAccount: true };
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 503, outcome);
+    expect(comboExclusion(config, "single", undefined, now).diagnostics.causes).toEqual({});
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, { ...outcome, retryAfter: "30" });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 503, outcome);
+    const exclusion = comboExclusion(config, "single", undefined, now);
+    expect(exclusion.reasons).toContain(": cooldown");
+    expect(exclusion.diagnostics).toMatchObject({ cause: "quota", causes: { quota: 1 } });
+  });
+
   test("waitForCooldownMs waits out a bound account cooldown", async () => {
     const now = Date.now();
     const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
@@ -446,6 +468,25 @@ describe("combo target Codex account namespace routing", () => {
     });
     expect(shortSlept).toEqual([]);
     expect(shortPick?.target.provider).toBe(NS_B);
+  });
+
+  test.each([false, true])("oversleep uses elapsed time in cooldown loop (defer=%s)", async defer => {
+    const now = Math.floor(Date.now() / 1000) * 1000;
+    const config = baseConfig({ combos: { single: {
+      strategy: "failover",
+      ...(defer ? { cooldownWaitPolicy: "before-last-resort" as const } : {}),
+      targets: [{ provider: NS_A, model: MODEL }, ...(defer ? [{ provider: NS_B, model: MODEL, lastResort: true }] : [])],
+    } } });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, { now, resetAt: (now + 10_000) / 1000, modelId: MODEL, fixedAccount: true });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, { now, retryAfter: "5", modelId: MODEL, fixedAccount: true });
+    let clock = now;
+    const dateSpy = spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const sleeps: number[] = [];
+      const pick = await pickComboTargetWithWait(config, "single", { now, waitForCooldownMs: 10_000, sleep: async ms => { sleeps.push(ms); clock += 15_000; } });
+      expect(sleeps).toEqual([10_000]);
+      expect(pick?.target.provider).toBe(NS_A);
+    } finally { dateSpy.mockRestore(); }
   });
 
   test("admitted binding selection ignores a live rebind while refusing namespace removal", () => {
@@ -593,6 +634,17 @@ describe("combo target Codex account namespace dispatch", () => {
       { account: "fixture-account-a", model: MODEL },
       { account: "fixture-account-b", model: MODEL },
     ]);
+  });
+
+  test("account decoration preserves private quota evidence", () => {
+    const config = baseConfig({ combos: { dual: { quotaOnlyFallback: true, targets: [{ provider: NS_A, model: MODEL }] } } });
+    const pick = pickComboTarget(config, "dual")!;
+    const evidence = comboPickQuotaBinding(pick);
+    expect(evidence).toBeDefined();
+    const decorated = withComboTargetBinding(captureComboTargetBindings(config.codexAccountNamespaces, [pick.target]), pick);
+    expect(decorated.codexAccountBinding?.accountId).toBe(ACCOUNT_A);
+    expect(comboPickQuotaBinding(decorated)).toBe(evidence);
+    expect(JSON.stringify(decorated)).not.toContain(evidence!);
   });
 
   test("stale and paused bindings refuse before any upstream send", async () => {

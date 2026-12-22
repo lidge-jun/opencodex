@@ -1,6 +1,8 @@
 import { codexAccountNamespaceAccountId } from "../codex/account-namespace-match";
 import { isBareOpenAiFamilyModel } from "../codex/control-plane-models";
-import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
+import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
+import { isCanonicalOpenAiAccountProvider } from "../providers/openai-forward-destination";
+import { resolveProviderSelectorName } from "../providers/provider-selector";
 import type { OcxComboTarget, OcxConfig, OcxProviderConfig } from "../types";
 
 export interface ComboCodexAccountBinding {
@@ -45,10 +47,11 @@ export function resolveComboTargetProvider(
       codexAccountId: accountId,
     };
   }
+  const providerName = resolveProviderSelectorName(config.providers, target.provider);
   return {
     namespaced: false,
-    providerName: target.provider,
-    provider: Object.hasOwn(config.providers, target.provider) ? config.providers[target.provider] : undefined,
+    providerName: providerName ?? target.provider,
+    provider: providerName === undefined ? undefined : config.providers[providerName],
   };
 }
 
@@ -61,10 +64,7 @@ export function comboAccountNamespaceTargetUsable(
   if (!isBareOpenAiFamilyModel(target.model)) return false;
   const provider = resolved.provider;
   if (!provider || provider.disabled === true) return false;
-  const providerForCanonicalCheck = provider.authMode === undefined
-    ? { ...provider, authMode: "forward" as const }
-    : provider;
-  return isCanonicalOpenAiForwardProvider(providerForCanonicalCheck);
+  return isCanonicalOpenAiAccountProvider(provider);
 }
 
 /** Reject a bridged Combo child that no longer resolves to its selected fixed account. */

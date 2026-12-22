@@ -4,7 +4,8 @@ import { resolveAnthropicModelRoute, routeCandidates } from "../oauth/anthropic-
 import type { OcxConfig } from "../types";
 import type { DecisionQuotaWindow } from "../providers/quota-decision-snapshot";
 import { readLoadedDecisionKeyQuota, readLoadedDecisionQuotaPool } from "../lib/decision-quota-sink";
-import { isCanonicalOpenAiForwardProvider } from "../providers/openai-tiers-destination";
+import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers-destination";
+import { isCanonicalOpenAiAccountProvider } from "../providers/openai-forward-destination";
 import { providerCodexAccountMode } from "../providers/registry";
 import { isAntigravityArgonIdentity } from "../providers/antigravity-quota-identity";
 import { NATIVE_RESERVE_MODEL } from "../codex/catalog/native-models";
@@ -55,7 +56,7 @@ export function jevQuotaSignalForTarget(config: OcxConfig, provider: string, mod
     const ids = new Set(routeCandidates(usable.map(account => account.id), route.decision));
     return jevQuotaPoolSignal(usable.filter(account => ids.has(account.id)).map(account => jevQuotaSignalFromWindows(account.windows, model, now, tiers)));
   }
-  if (isCanonicalOpenAiForwardProvider(row) && (fixedCodexAccountId !== undefined || providerCodexAccountMode(provider, row) === "pool")) {
+  if ((provider === OPENAI_CODEX_PROVIDER_ID ? isCanonicalOpenAiAccountProvider(row) : isCanonicalOpenAiForwardProvider(row)) && (fixedCodexAccountId !== undefined || providerCodexAccountMode(provider, row) === "pool")) {
     if (model.toLowerCase().split("/").at(-1) === NATIVE_RESERVE_MODEL) return unknown();
     if (fixedCodexAccountId !== undefined) {
       if (config.pausedCodexAccountIds?.includes(fixedCodexAccountId)) return unknown();

@@ -48,6 +48,12 @@ export function comboPickQuotaBinding(pick: ComboPick): string | undefined {
   return pickedQuotaBindings.get(pick);
 }
 
+/** Preserve private quota evidence when a pick is copied for dispatch. */
+export function copyComboPickQuotaBinding(source: object, destination: object): void {
+  const binding = pickedQuotaBindings.get(source as ComboPick);
+  if (binding !== undefined) pickedQuotaBindings.set(destination as ComboPick, binding);
+}
+
 interface SelectionState {
   lastCooldownReprobeAt?: number;
   activeKey?: string;
@@ -265,11 +271,18 @@ export function comboTargetSkipTrigger(
  * classified by the HTTP status its entry kept: 429/402 is quota, 401/403 is permission, and any
  * other or missing status is transient.
  */
-function exclusionCause(reason: ComboExclusionReason, comboId: string, target: OcxComboTarget, now: number,
+/** Only a 429 or 402 starts a Codex account cooldown; later transient failures merely keep one running. */
+function boundCodexAccountIsCooling(config: OcxConfig, target: OcxComboTarget, now: number): boolean {
+  const accountId = resolveComboTargetProvider(config, target).codexAccountId;
+  return accountId !== undefined && getCodexQuotaHealthSnapshot(accountId, codexQuotaScopeForModel(target.model), now) !== null;
+}
+
+function exclusionCause(config: OcxConfig, reason: ComboExclusionReason, comboId: string, target: OcxComboTarget, now: number,
   quotaOnly = false): ComboTargetUnavailableCause {
   if (reason === "quota exhausted") return "quota";
   if (reason === "ineligible for this request") return "unsupported";
   if (reason !== "cooldown") return "unavailable";
+  if (!quotaOnly && boundCodexAccountIsCooling(config, target, now)) return "quota";
   const status = comboTargetCooldownStatus(comboId, target, now);
   if (quotaOnly) return status === 401 || status === 403 ? "permission" : "transient";
   return status === 429 || status === 402 ? "quota" : status === 401 || status === 403 ? "permission" : "transient";
@@ -324,7 +337,7 @@ export function comboTargetUnavailableCause(
 ): ComboTargetUnavailableCause | undefined {
   const quotaOnly = getCombo(config, comboId)?.quotaOnlyFallback;
   const reason = targetExclusionReason(config, comboId, target, eligible, now, quotaOnly, quotaExhausted);
-  return reason ? exclusionCause(reason, comboId, target, now, quotaOnly) : undefined;
+  return reason ? exclusionCause(config, reason, comboId, target, now, quotaOnly) : undefined;
 }
 
 export function comboExclusion(
@@ -340,7 +353,7 @@ export function comboExclusion(
   const reasons = targets.flatMap((target, index) => {
     const reason = targetExclusionReason(config, comboId, target, eligible, now, combo?.quotaOnlyFallback, quotaExhausted);
     if (!reason) return [];
-    classes.push(exclusionCause(reason, comboId, target, now, combo?.quotaOnlyFallback));
+    classes.push(exclusionCause(config, reason, comboId, target, now, combo?.quotaOnlyFallback));
     return [`target ${index + 1} (${errorDestinationText(providerErrorDestinationLabel(target.provider))}): ${reason}`];
   }).join("; ");
   return {
@@ -918,15 +931,17 @@ export async function pickComboTargetWithWait(
       console.warn(
         `[combo] ${comboLogLabel(config, comboId)}: deferring last resort, waiting ${normalDelay}ms for ${comboTargetLogLabel(config, comboId, soonest.target)}`,
       );
+      const sleepStartedAt = Date.now();
       try {
         await (options.sleep ?? sleepWithAbort)(normalDelay, options.abortSignal);
       } catch (error) {
         if (options.abortSignal?.aborted) return null;
         throw error;
       }
-      spentWaitMs += normalDelay;
-      deferClock += normalDelay;
-      deferRemainingMs -= normalDelay;
+      const elapsedMs = Math.max(normalDelay, Date.now() - sleepStartedAt);
+      spentWaitMs += elapsedMs;
+      deferClock += elapsedMs;
+      deferRemainingMs -= elapsedMs;
       if (options.abortSignal?.aborted) return null;
       // The combo can be deleted or renamed while this request sleeps.
       if (!getCombo(config, comboId)) return null;
@@ -974,6 +989,7 @@ export async function pickComboTargetWithWait(
     console.warn(
       `[combo] ${comboLogLabel(config, comboId)}: all targets cooling, waiting ${delay}ms for ${comboTargetLogLabel(config, comboId, target)}`,
     );
+    const sleepStartedAt = Date.now();
     try {
       await (options.sleep ?? sleepWithAbort)(delay, options.abortSignal);
     } catch (error) {
@@ -983,8 +999,9 @@ export async function pickComboTargetWithWait(
     if (options.abortSignal?.aborted) return null;
     // Management updates can delete or rename the combo while this request sleeps.
     if (!getCombo(config, comboId)) return null;
-    clock += delay;
-    remainingWaitMs -= delay;
+    const elapsedMs = Math.max(delay, Date.now() - sleepStartedAt);
+    clock += elapsedMs;
+    remainingWaitMs -= elapsedMs;
     pick = pickComboTarget(config, comboId, {
       exclude: excluded,
       allowCooldownReprobe: false,
