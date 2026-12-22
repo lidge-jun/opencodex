@@ -34,6 +34,7 @@ import { decodeOverlayState } from "../shim-state-file";
 
 
 import { catalogBackupPathFor, ensureStrictCatalogFields, findNativeTemplate, legacyCatalogBackupPath, parseCatalogJson, readCatalog, readCatalogBackup } from "./catalog-read";
+import { withDerivedBaseInstructions } from "./native-instructions";
 import { findSupportedNativeTemplate, retainedNativeInheritanceTemplate } from "./native-template";
 import type { RawCatalog, RawEntry } from "./parsing";
 import { isSpawnableCodexCandidate } from "../exec-invocation";
@@ -869,7 +870,8 @@ export function loadCatalogTemplate(): RawEntry | null {
   const bundled = bundledCodexCatalogSnapshot();
   const fromRows = (catalog: RawCatalog | null) => {
     const template = findSupportedNativeTemplate(catalog
-      ? { ...catalog, models: (catalog.models ?? []).filter(isPlainObject) } : null);
+      // A current Codex writes models_cache.json without the top-level prompt field.
+      ? { ...catalog, models: (catalog.models ?? []).filter(isPlainObject).map(withDerivedBaseInstructions) } : null);
     // An emitted native has already passed strict normalization. Match that read surface,
     // including property insertion order, when the native survives only as source evidence.
     return template && template === retainedNativeInheritanceTemplate(catalog)

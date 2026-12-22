@@ -103,6 +103,7 @@
     "service-desktop-login-registration.test.ts": "service", "service-desktop-startup-health.test.ts": "service", "service-desktop-startup-linux.test.ts": "service", "service-desktop-startup.test.ts": "service", "service-desktop-runtime.test.ts": "service", "service-desktop-runtime-admission.test.ts": "service", "service-desktop-supervision-windows.test.ts": "service",
     "startup-health-packaged-probe.test.ts": "server",
     "discovered-native-models.test.ts": "codex-integration",
+    "day0-native-models.test.ts": "codex-integration",
     "responses-hosted-image-delivery.test.ts": "responses",
     "responses-hosted-image-display.test.ts": "responses",
     "responses-hosted-image-limits.test.ts": "responses",

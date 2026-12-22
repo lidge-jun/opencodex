@@ -353,6 +353,7 @@
   "combos.test.ts": "codex-integration",
   "compatibility-manifest.test.ts": "codex-integration",
   "configured-native-models.test.ts": "codex-integration",
+  "day0-native-models.test.ts": "codex-integration",
   "configured-ultrafast-picker.test.ts": "codex-integration",
   "context-compat.test.ts": "codex-integration",
   "custom-model-catalog-migration.test.ts": "codex-integration",
