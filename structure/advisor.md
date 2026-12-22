@@ -555,7 +555,7 @@ with a hard 4 MiB plus one-byte read bound even when an active transcript grows 
 (`loadWorkBuddySessionMessages`), and a 32-entry consultation store. Before accepting a new consultation, the store removes only entries that finished at least 30 minutes ago. If pending and retained entries still occupy all 32 slots, the API returns `429 advisor_capacity_exceeded`.
 The API, CLI (`ocx advisor consult`) and stdio MCP (`src/advisor/mcp-server.ts`, `ocx advisor mcp`, annotated `readOnlyHint: false, openWorldHint: true`) cap long-poll `waitMs` at `240_000` ms to stay below the 255s HTTP listener idle timeout.
 In `nextCallArguments` (`{ consultationId, afterElapsedMs }`), the cursor `afterElapsedMs` must be a nonnegative safe integer (0 through `Number.MAX_SAFE_INTEGER`). Clients that supply a progress token receive `notifications/progress` heartbeats.
-Hosts can share one stdio connection across chats with the same launch identity. It supports legacy initialization and MCP `2026-07-28` discovery. Discarding a discovery probe keeps the connection open.
+The host controls process reuse. Advisor uses `@modelcontextprotocol/server` for both legacy `initialize` and MCP `2026-07-28` `server/discover`. Discarding a discovery probe keeps the stdio connection open for legacy initialization.
 Each call retains its cancellation signal, progress token and budget label. Stdin EOF or a stdout write failure cancels and drains pending calls.
 The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
 those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.

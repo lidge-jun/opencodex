@@ -21,7 +21,11 @@ const advisorStdioFixture = `
     if (url !== "http://advisor.test.invalid/api/advisor/consult" || init.method !== "POST") {
       throw new Error("Unexpected fixture request");
     }
-    const { question, consultationId, budgetId, waitMs } = JSON.parse(init.body);
+    const payload = JSON.parse(init.body);
+    const { question, consultationId, budgetId, waitMs } = payload;
+    if ("taskId" in payload || "sessionId" in payload) console.error("Unexpected transcript selector");
+    if (question === "cancel me" && budgetId !== "task-a") console.error("Unexpected task budget");
+    if (question === "independent" && budgetId !== "session-b") console.error("Unexpected session budget");
     if (question === "start" && budgetId === "wire-test" && waitMs === 20_000) {
       return Response.json({ status: "in_progress", consultationId: "fixture-consult", elapsedMs: 31 });
     }
@@ -149,8 +153,8 @@ describe("Advisor MCP stdio", () => {
       call(5, continuation.nextCallArguments);
       expect((await reply(5)).result).toMatchObject({ content: [{ type: "text", text: "Fixture advice" }] });
 
-      call(6, { question: "cancel me" }, "cancel-progress");
-      call(7, { question: "independent" }, "independent-progress");
+      call(6, { question: "cancel me", taskId: "task-a", sessionId: "session-a" }, "cancel-progress");
+      call(7, { question: "independent", sessionId: "session-b" }, "independent-progress");
       await progress("cancel-progress");
       await progress("independent-progress");
       send("notifications/cancelled", { requestId: 6 });
@@ -167,6 +171,7 @@ describe("Advisor MCP stdio", () => {
       }
       const exit = await child.exited;
       const diagnostics = await stderr;
+      expect(diagnostics).not.toContain("Unexpected");
       expect(diagnostics).toContain("Fixture abort: cancel me");
       expect(diagnostics).toContain("Fixture abort: close me");
       expect(diagnostics).toContain("Fixture host returned");

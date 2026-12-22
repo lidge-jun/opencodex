@@ -11,8 +11,8 @@ Es distinto de los [subagentes](/es/reference/configuration/agents/), que el mod
 
 ## Clientes externos y contexto completo
 
-`ocx advisor mcp` admite clientes anteriores y clientes que negocian MCP `2026-07-28`.
-Codex puede compartir un proceso entre chats cuando coinciden la configuración de inicio, el directorio de trabajo y la cuenta. Una configuración específica del proyecto puede crear procesos separados. La solicitud al modelo empieza cuando un cliente llama a la herramienta de consulta.
+`ocx advisor mcp` admite `initialize` con MCP `2025-06-18` y `2025-11-25`, y `server/discover` con MCP `2026-07-28`. El descubrimiento y el listado de herramientas no inician ninguna consulta.
+La aplicación cliente decide si reutiliza un proceso entre chats. La compatibilidad con el protocolo por sí sola no garantiza la reutilización ni un proceso independiente para cada proyecto o cuenta.
 
 `autoMountMcp` está desactivado por defecto. Actívalo con `ocx advisor set --auto-mount-mcp on` para seguir rutas compatibles, o elige clientes con `--mcp-clients <ids>`. `auto` borra la lista explícita y `none` no selecciona clientes. Los clientes externos pueden usar `consult_advisor` mediante `ocx advisor mcp`, o `ocx advisor consult --question "..."` y consultar el resultado con `ocx advisor consult --consultation-id <id>`. Se exige consentimiento vigente.
 

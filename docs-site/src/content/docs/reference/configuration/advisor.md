@@ -16,8 +16,8 @@ never sees — even a worker that never spawns anything can be advised.
 
 ## External clients and full context
 
-`ocx advisor mcp` accepts both legacy clients and clients that negotiate MCP `2026-07-28`.
-Codex can share one helper between chats when their launch settings, working directory and account match. Project-specific launch settings can produce separate helpers. A model request starts when a client calls the consultation tool.
+`ocx advisor mcp` supports `initialize` with MCP `2025-06-18` and `2025-11-25`, and `server/discover` with MCP `2026-07-28`. Discovery and tool listing do not start a consultation.
+The host decides whether to reuse a helper across chats. Protocol support alone guarantees neither reuse nor a separate process for each project or account.
 
 `autoMountMcp` defaults to `false`. Enable it with `ocx advisor set --auto-mount-mcp on` to follow compatible active routes, or choose explicit clients with `--mcp-clients <ids>`; `auto` clears the explicit list and `none` selects no clients. External clients can use the `consult_advisor` MCP tool served by `ocx advisor mcp`, or start a consultation with `ocx advisor consult --question "..."` and poll it with `ocx advisor consult --consultation-id <id>`. Current context-sharing consent is required.
 
