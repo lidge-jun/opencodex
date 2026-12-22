@@ -11,12 +11,22 @@ import { readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { UsageLogRevision } from "../../usage/log";
 import { ingestSourceTail, recordSourceMeta, resetAndCreateSchema, setMeta } from "./ingest";
-import { HISTORY_META_KEYS } from "./schema";
+import { HISTORY_INDEX_DDL, HISTORY_META_KEYS } from "./schema";
+
+/** Request ids arrive in random order, so their index stays in memory while it is built. */
+const BUILD_CACHE_KIB = 128 * 1024;
+/** SQLite sizes its sort buffers from the cache; the large one took 1 GB to index 3.4 million rows. */
+const INDEX_CACHE_KIB = 16 * 1024;
 
 const BUILD_SIDE_FILES = ["", "-journal", "-wal", "-shm"] as const;
 
 export function buildFilePath(indexPath: string, pid: number, sequence: number): string {
   return `${indexPath}.rebuild-${pid}-${sequence}`;
+}
+
+/** Name for a retired index on its way out; a crash leaves it to `removeAbandonedBuilds`. */
+export function retiredFilePath(indexPath: string, pid: number): string {
+  return `${indexPath}.rebuild-${pid}-0`;
 }
 
 export function removeBuildFiles(buildPath: string): void {
@@ -66,19 +76,29 @@ export function removeAbandonedBuilds(indexPath: string): number {
  * `buildPath`, leave it in WAL mode and close it. Returns the rows ingested.
  * A private build needs no crash durability: an interrupted one is discarded.
  */
-export function buildIndexFile(buildPath: string, reason: string, revision: UsageLogRevision): number {
+export function buildIndexFile(
+  buildPath: string,
+  reason: string,
+  revision: UsageLogRevision,
+  onProgress?: (position: number, end: number) => void,
+): number {
   removeBuildFiles(buildPath);
   const build = new Database(buildPath, { create: true, readwrite: true });
   try {
     build.exec("PRAGMA journal_mode = MEMORY");
     build.exec("PRAGMA synchronous = OFF");
-    resetAndCreateSchema(build);
+    build.exec(`PRAGMA cache_size = -${BUILD_CACHE_KIB}`);
+    resetAndCreateSchema(build, { deferIndexes: true });
     setMeta(build, HISTORY_META_KEYS.lastError, reason);
     recordSourceMeta(build, revision);
     const inserted = ingestSourceTail(build, revision.path, 0, {
       expected: revision,
       endOffset: Number(revision.size),
+      onProgress,
     });
+    build.exec(`PRAGMA cache_size = -${INDEX_CACHE_KIB}`);
+    build.exec("PRAGMA shrink_memory");
+    build.exec(HISTORY_INDEX_DDL);
     // Validate before publication while still off the serving thread. The
     // published handle can then be trusted until its periodic worker check.
     const check = build.query("PRAGMA quick_check").get() as { quick_check?: string } | undefined;
@@ -94,5 +114,30 @@ export function buildIndexFile(buildPath: string, reason: string, revision: Usag
     try { build.close(); } catch { /* already unusable */ }
     removeBuildFiles(buildPath);
     throw error;
+  }
+}
+
+/**
+ * Index the ledger from `fromOffset` up to the snapshot `revision` into the published file, from
+ * the worker. Readers keep using the file meanwhile. An interrupted append leaves the recorded
+ * offset where it was, and the repeated rows are ignored when it runs again.
+ */
+export function appendToIndexFile(
+  indexPath: string,
+  fromOffset: number,
+  revision: UsageLogRevision,
+  onProgress?: (position: number, end: number) => void,
+): number {
+  const index = new Database(indexPath, { readwrite: true, create: false });
+  try {
+    index.exec("PRAGMA busy_timeout = 5000");
+    index.exec("PRAGMA synchronous = NORMAL");
+    return ingestSourceTail(index, revision.path, fromOffset, {
+      expected: revision,
+      endOffset: Number(revision.size),
+      onProgress,
+    });
+  } finally {
+    index.close();
   }
 }
