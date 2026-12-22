@@ -70,6 +70,11 @@ export interface PayloadApplier {
   /** "restart": replace an old runtime through its owner; "report": leave it and say how. */
   runtimeHandoff: "restart" | "report";
   capability(): Promise<Capability>;
+  /**
+   * Why this process has no rights to replace the installation, or null when it may proceed. Asked
+   * once before an install downloads anything, never by `--check`; it may probe with a real write.
+   */
+  installDenied?(): string | null;
   /** Read only: what earlier interrupted runs left behind. */
   pendingRecovery(): PendingRecovery[] | null;
   /**

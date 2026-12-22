@@ -430,6 +430,28 @@ describe("Windows binary replacement, MSI elevation admission, and transactional
       exitCode: HEADLESS_EXIT.elevationRequired,
     });
     expect(userUnwritable.message).toContain("EACCES");
+    // The refusal comes before any artifact download, so a download failure cannot hide it.
+    expect(userUnwritable.message).toContain("Nothing was downloaded.");
+    expect(fetched).toEqual([DESKTOP_UPDATE_FEED_URL]);
+
+    // Rights lost after admission are still refused before the installer runs.
+    fetched.length = 0;
+    let probes = 0;
+    const lostRights = await runHeadlessDesktopUpdate({ check: false }, baseDeps("C:\\Program Files\\OpenCodex", {
+      writableDir: dir => probes++ === 0 ? { ok: true, dir }
+        : { ok: false, dir, code: "EPERM", systemDir: true, message: "This user cannot write the install folder (EPERM)" },
+      spawnInstaller: () => { throw new Error("the installer must not run"); },
+    }));
+    expect(lostRights).toMatchObject({ outcome: "elevation-required", exitCode: HEADLESS_EXIT.elevationRequired });
+    expect(probes).toBe(2);
+
+    // --check only reads: it never probes the folder with a write.
+    probes = 0;
+    const checked = await runHeadlessDesktopUpdate({ check: true }, baseDeps("C:\\Program Files\\OpenCodex", {
+      writableDir: dir => { probes++; return { ok: true, dir }; },
+    }));
+    expect(checked.outcome).toBe("available");
+    expect(probes).toBe(0);
 
     // A probe that fails for a reason other than denied access is not reported as an elevation problem.
     fetched.length = 0;

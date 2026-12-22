@@ -316,6 +316,6 @@ macOS, or no root or `sudo -n` on Linux).
 
 ## Windows permissions and PATH
 
-If the installation directory is not writable, the update refuses before replacing files. Use an account with the required access; for an MSI installation, run `ocx update --desktop` from an elevated terminal. Exit code 77 means elevation is required. If a PATH warning names another `ocx`, check the order of your PATH entries and use the intended installation.
+If the installation directory is not writable, the update refuses before replacing files. Use an account with the required access; for an MSI installation, run `"C:\Program Files\OpenCodex\ocx.exe" update --desktop` from an elevated terminal, adjusting the folder to your installation. A bare `ocx` can resolve to a package installation, which cannot update the desktop app. Exit code 77 means elevation is required. If a PATH warning names another `ocx`, check the order of your PATH entries and use the intended installation.
 
-Scheduler repair suppresses UAC when `OCX_UPDATE_NO_UAC=1`, `CI` has a non-empty value, or an SSH session is detected. If service refresh fails in one of these sessions, run `ocx service repair` from a terminal opened as administrator.
+When scheduler repair re-registers an existing task, it suppresses UAC when `OCX_UPDATE_NO_UAC=1`, `CI` has a non-empty value, or an SSH session is detected. Recovery is the exception: if a failed replacement left the task missing and Windows denies recreating it, repair can still show a UAC prompt to restore the previous task. If service refresh fails in one of these sessions, run `ocx service repair` from a terminal opened as administrator.

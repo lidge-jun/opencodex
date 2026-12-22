@@ -52,6 +52,10 @@ export interface MsiApplierDeps {
 
 export const INSTALLER_TIMEOUT_MS = 15 * 60_000;
 
+function isDeniedWrite(code: string | undefined): boolean {
+  return code === "EACCES" || code === "EPERM";
+}
+
 export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps): PayloadApplier {
   return {
     target: WINDOWS_MSI_TARGET,
@@ -60,6 +64,11 @@ export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps)
       let elevated: boolean | null = null;
       try { elevated = deps.elevated ? deps.elevated() : null; } catch { elevated = null; }
       return { supported: true, elevation: elevated === null ? null : elevated ? "elevated" : "not-elevated", reason: null };
+    },
+    // Only a denied write is an elevation question; apply() probes again and reports any other failure.
+    installDenied() {
+      const access = deps.writableDir?.(install.dir);
+      return access && !access.ok && isDeniedWrite(access.code) ? access.message : null;
     },
     pendingRecovery: () => null,
     recover: async () => null,
@@ -89,7 +98,7 @@ export function msiApplier(install: WindowsDesktopInstall, deps: MsiApplierDeps)
           const access = deps.writableDir(install.dir);
           // Only a denied write is an elevation question. Disk-full, missing-path or probe
           // cleanup failures keep their own error and take the ordinary failure path.
-          if (!access.ok && (access.code === "EACCES" || access.code === "EPERM")) {
+          if (!access.ok && isDeniedWrite(access.code)) {
             discard([]);
             return {
               kind: "stopped",
