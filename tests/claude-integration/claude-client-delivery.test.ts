@@ -14,7 +14,14 @@ import {
   recordClientStreamPreference,
   startClientTextDelivery,
 } from "../../src/server/client-delivery";
+import {
+  clearClientDeliveryLiveForTests,
+  endClientDeliveryLive,
+  listClientDeliveryLiveSnapshots,
+  registerClientDeliveryLive,
+} from "../../src/server/client-delivery-live";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
+import { handleManagementAPI } from "../../src/server/management-api";
 import {
   addFinalRequestLog,
   getRequestLogEntries,
@@ -24,8 +31,10 @@ import {
   type RequestLogEntry,
 } from "../../src/server/request-log";
 import { normalizeClientDelivery } from "../../src/usage/client-delivery";
+import { normalizeClientDeliveryLiveSnapshot } from "../../src/usage/client-delivery-live";
 import { readRecentUsageEntries, type PersistedUsageEntry } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
+import { ManagementRequest } from "../helpers/management-auth";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -59,10 +68,10 @@ const SINGLE_CHUNK_SSE = ": keep-alive\n\n"
   + chunk({}, "stop")
   + "data: [DONE]\n\n";
 
-function config(fetch: typeof globalThis.fetch): OcxConfig {
+function config(fetch: typeof globalThis.fetch, adapter = "openai-chat"): OcxConfig {
   const value = {
     port: 0, defaultProvider: "gpt",
-    providers: { gpt: { adapter: "openai-chat", baseUrl: "https://gpt.invalid/v1", authMode: "key", apiKey: "sk-fixture", models: ["g"], fetch } },
+    providers: { gpt: { adapter, baseUrl: "https://gpt.invalid/v1", authMode: "key", apiKey: "sk-fixture", models: ["g"], fetch } },
   } as unknown as OcxConfig;
   saveConfig(value);
   return value;
@@ -73,6 +82,21 @@ const jsonFetch = (async () => Response.json({
   id: "c1", object: "chat.completion", model: "g",
   choices: [{ index: 0, message: { role: "assistant", content: "Hello" }, finish_reason: "stop" }],
   usage: { prompt_tokens: 3, completion_tokens: 1, total_tokens: 4 },
+})) as unknown as typeof fetch;
+const completedResponsesJson = {
+  id: "resp_1", object: "response", status: "completed", model: "g",
+  output: [{ id: "msg_1", type: "message", status: "completed", role: "assistant", content: [{ type: "output_text", text: "Hello", annotations: [] }] }],
+  usage: { input_tokens: 3, output_tokens: 1, total_tokens: 4 },
+};
+const responsesJsonFetch = (async () => Response.json(completedResponsesJson)) as unknown as typeof fetch;
+const responsesPlainJsonFetch = (async () => new Response(JSON.stringify(completedResponsesJson), {
+  headers: { "content-type": "text/plain" },
+})) as unknown as typeof fetch;
+const responsesMalformedPlainFetch = (async () => new Response("not-json", {
+  headers: { "content-type": "text/plain" },
+})) as unknown as typeof fetch;
+const responsesFailedFetch = (async () => Response.json({
+  id: "resp_1", object: "response", status: "failed", model: "g", error: { message: "fixture refusal" }, output: [],
 })) as unknown as typeof fetch;
 
 async function send(cfg: OcxConfig, stream: unknown, read: (response: Response) => Promise<void> = async r => { await r.text(); }): Promise<RequestLogEntry> {
@@ -107,24 +131,226 @@ describe("Claude Messages client delivery (#9692)", () => {
     expect((await send(config(jsonFetch), undefined)).clientDelivery).toEqual({ stream: "omitted", mode: "json" });
   });
 
+  test("a streaming client answered from a collected JSON upstream records buffered_sse without text timing", async () => {
+    let body = "";
+    const row = await send(config(responsesJsonFetch, "openai-responses"), true, async response => {
+      expect(response.headers.get("content-type")).toContain("text/event-stream");
+      body = await response.text();
+    });
+    expect(row.status).toBe(200);
+    expect(row.clientDelivery).toEqual({ stream: "true", mode: "buffered_sse" });
+    expect(body).toContain("event: message_start");
+    expect(body).not.toContain("event: content_block_delta");
+  });
+
+  test("a buffered JSON body with a non-JSON content type still records buffered_sse", async () => {
+    const row = await send(config(responsesPlainJsonFetch, "openai-responses"), true);
+    expect(row.status).toBe(200);
+    expect(row.clientDelivery).toEqual({ stream: "true", mode: "buffered_sse" });
+  });
+
+  test("a malformed buffered body with a non-JSON content type leaves delivery mode absent", async () => {
+    for (const stream of [true, false] as const) {
+      let status = 0;
+      const row = await send(config(responsesMalformedPlainFetch, "openai-responses"), stream, async response => {
+        status = response.status;
+        await response.text();
+      });
+      expect(status).toBe(502);
+      expect(row.clientDelivery).toEqual({ stream: stream ? "true" : "false" });
+    }
+  });
+
+  test("a failed buffered JSON answer does not record a delivery mode the client never received", async () => {
+    let status = 0;
+    const row = await send(config(responsesFailedFetch, "openai-responses"), true, async response => {
+      status = response.status;
+      await response.text();
+    });
+    expect(status).toBe(502);
+    expect(row.clientDelivery).toEqual({ stream: "true" });
+  });
+
   test("a client that cancels before any text gets one row with an observed zero and no offsets", async () => {
     let release!: () => void;
     const held = new Promise<void>(resolve => { release = resolve; });
     const hanging = (async () => new Response(new ReadableStream<Uint8Array>({
       async start(controller) {
-        controller.enqueue(new TextEncoder().encode(": keep-alive\n\n" + chunk({ role: "assistant" })));
+        controller.enqueue(new TextEncoder().encode(
+          ": keep-alive\n\n"
+          + chunk({ role: "assistant", reasoning_content: "thinking" })
+          + chunk({ tool_calls: [{ index: 0, id: "call_1", type: "function", function: { name: "fixture", arguments: "{}" } }] }),
+        ));
         await held;
         controller.close();
       },
     }), { headers: { "content-type": "text/event-stream" } })) as unknown as typeof fetch;
+    let liveBeforeCancel: ReturnType<typeof listClientDeliveryLiveSnapshots> = [];
     const row = await send(config(hanging), true, async response => {
       const reader = response.body!.getReader();
       await reader.read();
+      liveBeforeCancel = listClientDeliveryLiveSnapshots();
       await reader.cancel("client went away");
       release();
     });
     expect(row.status).toBe(499);
     expect(row.clientDelivery).toEqual({ stream: "true", mode: "sse", textDeltas: 0 });
+    expect(liveBeforeCancel).toHaveLength(1);
+    expect(liveBeforeCancel[0]!.clientDelivery).toEqual({ stream: "true", mode: "sse", textDeltas: 0 });
+    expect(JSON.stringify(liveBeforeCancel)).not.toContain("thinking");
+    expect(JSON.stringify(liveBeforeCancel)).not.toContain("fixture");
+  });
+
+  test("a live snapshot advances downstream and upstream counters separately while the request is active", async () => {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const upstream = (async () => new Response(new ReadableStream<Uint8Array>({
+      start(value) { controller = value; },
+    }), { headers: { "content-type": "text/event-stream" } })) as unknown as typeof fetch;
+    const cfg = config(upstream);
+    const requestId = `client-delivery-live-${crypto.randomUUID()}`;
+    const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "gpt/g", max_tokens: 64, stream: true, messages: [{ role: "user", content: "PRIVATE_PROMPT_SHOULD_NOT_LEAK" }] }),
+    }), cfg, { model: "", provider: "" }, { requestId, start: Date.now() });
+    expect(response.status).toBe(200);
+    const bodyPromise = response.text();
+    const waitFor = async (check: (snapshot: ReturnType<typeof listClientDeliveryLiveSnapshots>[number]) => boolean) => {
+      for (let i = 0; i < 100; i++) {
+        const snapshot = listClientDeliveryLiveSnapshots({ requestId })[0];
+        if (snapshot && check(snapshot)) return snapshot;
+        await Bun.sleep(5);
+      }
+      throw new Error("live snapshot did not advance");
+    };
+    expect(listClientDeliveryLiveSnapshots({ requestId })[0]?.clientDelivery)
+      .toEqual({ stream: "true", mode: "sse", textDeltas: 0 });
+    // The bridge prelude has already relayed frames with zero semantic bytes: an observed zero.
+    expect(listClientDeliveryLiveSnapshots({ requestId })[0]?.upstreamGeneration?.semanticBytes).toBe(0);
+    const url = new URL(`http://localhost/api/logs?requestId=${encodeURIComponent(requestId)}`);
+    const managementResponse = await handleManagementAPI(new ManagementRequest(url), url, cfg);
+    expect(managementResponse?.status).toBe(200);
+    const activeBody = await managementResponse!.json() as { active?: unknown[]; logs?: unknown[] };
+    expect(activeBody.logs).toEqual([]);
+    expect(activeBody.active).toHaveLength(1);
+    expect(JSON.stringify(activeBody)).not.toContain("PRIVATE_PROMPT_SHOULD_NOT_LEAK");
+    for (const query of [
+      "provider=someone-else",
+      "model=other-model",
+      "account=other-account",
+      "conversation=other-conversation",
+      "status=5xx",
+      "protocolMode=none",
+    ]) {
+      const scopedUrl = new URL(`http://localhost/api/logs?${query}`);
+      const scopedResponse = await handleManagementAPI(new ManagementRequest(scopedUrl), scopedUrl, cfg);
+      expect(scopedResponse?.status).toBe(200);
+      const scopedBody = await scopedResponse!.json() as { active?: unknown[] };
+      expect(scopedBody.active).toEqual([]);
+    }
+    const unscopedUrl = new URL("http://localhost/api/logs?limit=10");
+    const unscopedResponse = await handleManagementAPI(new ManagementRequest(unscopedUrl), unscopedUrl, cfg);
+    expect(unscopedResponse?.status).toBe(200);
+    const unscopedBody = await unscopedResponse!.json() as { active?: unknown[] };
+    expect(unscopedBody.active).toHaveLength(1);
+    controller.enqueue(encoder.encode(": keep-alive\n\n" + chunk({ role: "assistant", reasoning_content: "PRIVATE_REASONING" })));
+    await Bun.sleep(20);
+    const prelude = listClientDeliveryLiveSnapshots({ requestId })[0]!;
+    expect(prelude.clientDelivery).toEqual({ stream: "true", mode: "sse", textDeltas: 0 });
+    expect(prelude.upstreamGeneration?.semanticBytes).toBe(0);
+    expect(JSON.stringify(prelude)).not.toContain("PRIVATE_REASONING");
+    controller.enqueue(encoder.encode(chunk({ content: "PRIVATE_TEXT_A" })));
+    const first = await waitFor(snapshot => snapshot.clientDelivery?.textDeltas === 1);
+    expect(first.clientDelivery?.firstTextMs).toBeGreaterThanOrEqual(0);
+    expect(first.clientDelivery?.lastTextMs).toBeGreaterThanOrEqual(first.clientDelivery!.firstTextMs!);
+    expect(first.upstreamGeneration!.semanticBytes).toBeGreaterThan(0);
+    controller.enqueue(encoder.encode(chunk({ content: "PRIVATE_TEXT_B" })));
+    const second = await waitFor(snapshot => snapshot.clientDelivery?.textDeltas === 2);
+    expect(second.clientDelivery!.lastTextMs).toBeGreaterThanOrEqual(first.clientDelivery!.lastTextMs!);
+    expect(second.upstreamGeneration!.semanticBytes).toBeGreaterThan(first.upstreamGeneration!.semanticBytes!);
+    expect(JSON.stringify(second)).not.toContain("PRIVATE_TEXT");
+    controller.enqueue(encoder.encode(chunk({}, "stop") + "data: [DONE]\n\n"));
+    controller.close();
+    await bodyPromise;
+    for (let i = 0; i < 100 && getRequestLogEntries().some(row => row.requestId === requestId) === false; i++) await Bun.sleep(5);
+    expect(getRequestLogEntries().filter(row => row.requestId === requestId)).toHaveLength(1);
+    expect(listClientDeliveryLiveSnapshots({ requestId })).toEqual([]);
+  });
+
+  test("a direct-wire Messages stream stays in the live registry until its final row", async () => {
+    const encoder = new TextEncoder();
+    let controller!: ReadableStreamDefaultController<Uint8Array>;
+    const upstream = (async () => new Response(new ReadableStream<Uint8Array>({
+      start(value) { controller = value; },
+    }), { headers: { "content-type": "text/event-stream" } })) as unknown as typeof fetch;
+    const cfg = {
+      port: 0, defaultProvider: "anth",
+      claudeCode: { nativePassthrough: false },
+      webSearchSidecar: { enabled: false },
+      protocols: { rollout: { directEncoders: true } },
+      providers: {
+        anth: {
+          adapter: "anthropic", baseUrl: "https://anth.invalid", authMode: "key", apiKey: "sk-ant-fixture",
+          models: ["claude-test"], fetch: upstream,
+        },
+      },
+    } as unknown as OcxConfig;
+    saveConfig(cfg);
+    const requestId = `client-delivery-direct-${crypto.randomUUID()}`;
+    const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "anth/claude-test", max_tokens: 64, stream: true, messages: [{ role: "user", content: "hi" }] }),
+    }), cfg, { model: "", provider: "" }, { requestId, start: Date.now() });
+    expect(response.status).toBe(200);
+    expect(listClientDeliveryLiveSnapshots({ requestId })).toHaveLength(1);
+    const bodyPromise = response.text();
+    const frames = [
+      { type: "message_start", message: { id: "msg_1", type: "message", role: "assistant", model: "claude-test", content: [], stop_reason: null, usage: { input_tokens: 1, output_tokens: 0 } } },
+      { type: "content_block_start", index: 0, content_block: { type: "text", text: "" } },
+      { type: "content_block_delta", index: 0, delta: { type: "text_delta", text: "ok" } },
+      { type: "content_block_stop", index: 0 },
+      { type: "message_delta", delta: { stop_reason: "end_turn", stop_sequence: null }, usage: { output_tokens: 1 } },
+      { type: "message_stop" },
+    ];
+    controller.enqueue(encoder.encode(frames.map(frame => `event: ${frame.type}\ndata: ${JSON.stringify(frame)}\n\n`).join("")));
+    controller.close();
+    await bodyPromise;
+    for (let i = 0; i < 50 && !getRequestLogEntries().some(row => row.requestId === requestId); i++) await Bun.sleep(5);
+    expect(getRequestLogEntries().filter(row => row.requestId === requestId)).toHaveLength(1);
+    expect(listClientDeliveryLiveSnapshots({ requestId })).toEqual([]);
+  });
+});
+
+describe("live client delivery snapshot validation", () => {
+  test("an unavailable live counter stays absent while an observed zero is kept", () => {
+    const base = {
+      requestId: "ocx-live", timestamp: 100, model: "m", provider: "p", sampledAt: 150, elapsedMs: 50,
+    };
+    expect(normalizeClientDeliveryLiveSnapshot(base)).toEqual({ ...base, timestamp: 100, sampledAt: 150, elapsedMs: 50 });
+    const zero = normalizeClientDeliveryLiveSnapshot({
+      ...base,
+      clientDelivery: { stream: "true", mode: "sse", textDeltas: 0 },
+      upstreamGeneration: { semanticBytes: 0 },
+    });
+    expect(zero?.clientDelivery).toEqual({ stream: "true", mode: "sse", textDeltas: 0 });
+    expect(zero?.upstreamGeneration).toEqual({ semanticBytes: 0 });
+    expect(normalizeClientDeliveryLiveSnapshot({ ...base, elapsedMs: -1 })).toBeUndefined();
+    expect(normalizeClientDeliveryLiveSnapshot({ ...base, clientDelivery: { stream: "maybe" } })?.clientDelivery)
+      .toBeUndefined();
+  });
+
+  test("a registered request before any upstream frame has no upstream generation facts", () => {
+    clearClientDeliveryLiveForTests();
+    const logCtx: RequestLogContext = { model: "m", provider: "p" };
+    recordClientStreamPreference(logCtx, { stream: true });
+    registerClientDeliveryLive("ocx-live-unavailable", Date.now(), logCtx);
+    try {
+      const [snapshot] = listClientDeliveryLiveSnapshots();
+      expect(snapshot?.clientDelivery).toEqual({ stream: "true" });
+      expect(snapshot?.upstreamGeneration).toBeUndefined();
+    } finally {
+      endClientDeliveryLive("ocx-live-unavailable");
+    }
   });
 });
 

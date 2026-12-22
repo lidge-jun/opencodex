@@ -31,6 +31,7 @@ import {
 } from "../lib/errors";
 import { redactSecretString } from "../lib/redact";
 import { normalizedClientExtraContent } from "../responses/provider-opaque-metadata";
+import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../responses/incomplete-reason";
 import { truncationReasonFor } from "../responses/truncated-stop-reason";
 import { createSseBlockBuffer, sseDataPayload } from "../server/sse-payload-rewrite";
 import { reasoningDetailEntriesForItem } from "./reasoning-details";
@@ -205,6 +206,10 @@ function legacyChatCompletionsStreamErrorPayload(
     // The guard's deterministic refusal keeps its wire identity past classifyError's
     // generic 5xx remap — same code the buffered Chat error and the SSE frame carry.
     classified.code = UNDECLARED_TOOL_CALL_ERROR_CODE;
+  } else if (details?.code === "structured_output_schema_invalid") {
+    classified.code = details.code;
+    classified.type = "invalid_request_error";
+    classified.message = CLIENT_ERROR_CONTRACTS.structured_output_schema_invalid;
   } else if (isTerminalRefusalCode(details?.code)) {
     // A terminal refusal (e.g. `invalid_prompt` for a plan refusal on a later sidecar iteration)
     // is a client error; its code survives so the client sees the refusal, not a server fault.
@@ -236,7 +241,15 @@ export function chatCompletionsStreamErrorPayload(message: string, details?: Cha
     if (streamed) payload.retryable = !!refusalCode && status !== REPLAY_REFUSED_STATUS;
     return { bounded: true, verdict, payload };
   }
-  const legacy = legacyChatCompletionsStreamErrorPayload(message, details);
+  const legacy = legacyChatCompletionsStreamErrorPayload(message, details?.code === STRUCTURED_OUTPUT_NOT_CONFORMING_REASON
+    ? { ...details, status: 502, type: "upstream_error" }
+    : details);
+  if (details?.code === STRUCTURED_OUTPUT_NOT_CONFORMING_REASON) {
+    const error = legacy.payload.error as { message: string; type: string; code: string | null };
+    error.code = STRUCTURED_OUTPUT_NOT_CONFORMING_REASON;
+    error.type = "upstream_error";
+    error.message = CLIENT_ERROR_CONTRACTS.structured_output_not_conforming;
+  }
   const verdict = legacyFailureVerdict(legacy.payload);
   if (details?.replayVeto === "preserve_error" && details.status !== undefined) verdict.status = details.status;
   const error = legacy.payload.error as { message: string; type: string; code: string | null };
@@ -272,6 +285,17 @@ export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown, s
   const message = typeof error.message === "string" ? error.message : "upstream request failed";
   const code = typeof error.code === "string" ? error.code : null;
   const type = typeof error.type === "string" ? error.type : undefined;
+  if (code === "structured_output_schema_invalid") {
+    return {
+      message: CLIENT_ERROR_CONTRACTS.structured_output_schema_invalid,
+      details: {
+        code,
+        type: "invalid_request_error",
+        status: 400,
+        contract: "structured_output_schema_invalid",
+      },
+    };
+  }
   if (isReplayRefusalCode(code)) {
     return { message, details: { code, replayVeto: retryable === false || error.retryable === false } };
   }
@@ -314,12 +338,29 @@ export function chatCompletionsFailedResponse(error: Rec, retryable?: unknown, s
 export function chatCompletionsIncompleteOutcome(
   reason: unknown,
   message: unknown,
-): { finishReason: "length" | "content_filter" } | { failMessage: string; originalFailMessage: string } {
+): { finishReason: "length" | "content_filter" } | {
+  failMessage: string;
+  originalFailMessage: string;
+  code?: string;
+  type?: string;
+  status?: number;
+  contract?: ClientErrorContract;
+} {
   // Upstream Responses endpoints do not all use OpenAI's `max_output_tokens`: Volcengine Ark
   // (Coding Plan `/responses`) sends `incomplete_details.reason: "length"` for a hit output cap.
   // Read the reason through the shared truncation vocabulary so such a turn ends with
   // finish_reason "length" instead of a 502. Proxy reasons (adapter_eof, upstream_stall_timeout,
   // missing_terminal_event) are not in that vocabulary and still fail.
+  if (reason === STRUCTURED_OUTPUT_NOT_CONFORMING_REASON) {
+    return {
+      failMessage: CLIENT_ERROR_CONTRACTS.structured_output_not_conforming,
+      originalFailMessage: CLIENT_ERROR_CONTRACTS.structured_output_not_conforming,
+      code: STRUCTURED_OUTPUT_NOT_CONFORMING_REASON,
+      type: "upstream_error",
+      status: 502,
+      contract: "structured_output_not_conforming",
+    };
+  }
   const truncation = typeof reason === "string" ? truncationReasonFor(reason) : undefined;
   if (truncation === "max_output_tokens") return { finishReason: "length" };
   if (truncation === "content_filter") return { finishReason: "content_filter" };
@@ -870,8 +911,15 @@ export function responsesSseToChatCompletionsSse(
               // upstream_stall_timeout / adapter_eof / proxy-synthesized incompletes are
               // failures, not early finishes: emit an error frame and close WITHOUT
               // [DONE] instead of a success-looking stop/tool_calls + [DONE].
-              fail(outcome.originalFailMessage, { contract: "stream_incomplete",
-                proxyAuthored: hasProxyIncomplete(opts.proxyErrorContext ?? upstream, details.reason, details.message) }, response.usage);
+              const explicitVeto = response.retryable === false || details.retryable === false;
+              fail(outcome.originalFailMessage, {
+                contract: outcome.contract ?? "stream_incomplete",
+                ...(outcome.code ? { code: outcome.code } : {}),
+                ...(outcome.type ? { type: outcome.type } : {}),
+                ...(outcome.status ? { status: outcome.status } : {}),
+                ...(explicitVeto ? { replayVeto: "preserve_error" as const } : {}),
+                proxyAuthored: hasProxyIncomplete(opts.proxyErrorContext ?? upstream, details.reason, details.message),
+              }, response.usage);
             }
             break;
           }
@@ -975,7 +1023,13 @@ export function responsesJsonToChatCompletion(json: unknown, model: string, tran
   if (body.status === "incomplete") {
     const outcome = chatCompletionsIncompleteOutcome(incomplete.reason, undefined);
     if ("finishReason" in outcome) incompleteFinish = outcome.finishReason;
-    else throw new ChatCompletionsStreamError("upstream response ended without a supported completion boundary", {
+    else if (outcome.code === STRUCTURED_OUTPUT_NOT_CONFORMING_REASON) {
+      throw new ChatCompletionsStreamError(outcome.failMessage, {
+        status: outcome.status ?? 502,
+        type: outcome.type ?? "upstream_error",
+        code: outcome.code,
+      });
+    } else throw new ChatCompletionsStreamError("upstream response ended without a supported completion boundary", {
       code: "upstream_incomplete", type: "upstream_error",
     });
   }
