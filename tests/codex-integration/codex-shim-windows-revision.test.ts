@@ -19,9 +19,11 @@ import { readBoundedRegularFile } from "../../src/codex/shim-state-file";
 import { tryAcquireShimRestoreLock } from "../../src/codex/shim-restore-lock";
 import { refreshObsoleteWindowsShim } from "../../src/codex/shim-windows-refresh";
 import { legacyShimBackupPath } from "../../src/codex/shim-legacy-record";
-import { buildWindowsCodexShim, buildWindowsPowerShellCodexShim, POWERSHELL_SHIM_QUOTES_MARKER, WINDOWS_SHIM_REVISION_MARKER } from "../../src/codex/shim-templates";
+import { buildWindowsCodexShim, buildWindowsPowerShellCodexShim, isCurrentWindowsShimText, WINDOWS_SHIM_REVISION_MARKER } from "../../src/codex/shim-templates";
+import { quotePowerShell } from "../../src/lib/powershell-quote.mjs";
 import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
 import { isolateCodexShimEnvironment } from "../helpers/codex-shim-install-fixture";
+import { fixturePath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 isolateCodexShimEnvironment();
@@ -222,7 +224,7 @@ describe("PowerShell wrappers that do not double typographic quotation marks are
     for (const { wrapperPath, backupPath } of wrappers) {
       fs.writeFileSync(backupPath, "native launcher of " + basename(wrapperPath));
       fs.writeFileSync(wrapperPath, oldCmd && wrapperPath === cmd ? previousTemplate("cmd", backupPath)
-        : windowsShimContent(wrapperPath, backupPath).replace("# " + POWERSHELL_SHIM_QUOTES_MARKER + "\n", "").replaceAll(MARK + MARK, MARK));
+        : windowsShimContent(wrapperPath, backupPath).replaceAll(MARK + MARK, MARK));
     }
     expect(fs.readFileSync(ps1, "utf8")).toContain("& '" + wrappers[1]!.backupPath.replaceAll("'", "''") + "' @args");
     expect(fs.readFileSync(ps1, "utf8")).toContain(WINDOWS_SHIM_REVISION_MARKER);
@@ -232,9 +234,8 @@ describe("PowerShell wrappers that do not double typographic quotation marks are
     const before = texts();
     const expectRewritten = () => {
       const [cmdText, ps1Text, shText] = texts();
-      expect(ps1Text).toContain(POWERSHELL_SHIM_QUOTES_MARKER);
       expect(ps1Text).toContain("& '" + wrappers[1]!.backupPath.replace(MARK, MARK + MARK) + "' @args");
-      // An older OpenCodex looks for this revision. It must not write its own text back.
+      // An older OpenCodex looks for this revision, so it does not write its own text back.
       expect(ps1Text).toContain(WINDOWS_SHIM_REVISION_MARKER);
       if (oldCmd) expectCurrent("cmd", cmd, wrappers[0]!.backupPath, "native launcher of codex.cmd");
       else expect(cmdText).toBe(before[0]!);
@@ -294,6 +295,37 @@ describe("PowerShell wrappers that do not double typographic quotation marks are
     expect(installCodexShim().installed).toBe(true);
     expect(run()).toEqual({ status: 23, output: "started resume|a b" });
   }, 120_000);
+
+  test("the wrappers that 2.100.32 and 2.100.33 wrote in such a folder are told apart", () => {
+    // Fixed samples with their byte order mark, so that a change of the template cannot hide a mistake here.
+    const written = JSON.parse(fs.readFileSync(fixturePath("codex-powershell-shims.json"), "utf8")) as Record<string, string>;
+    expect(Object.fromEntries(Object.entries(written).map(([version, text]) => [version, { mark: text.charCodeAt(0), current: isCurrentWindowsShimText(text) }])))
+      .toEqual({ "2.100.32": { mark: 0xfeff, current: false }, "2.100.33": { mark: 0xfeff, current: true } });
+    for (const text of Object.values(written)) expect(isCurrentWindowsShimText(text.slice(1))).toBe(isCurrentWindowsShimText(text));
+  });
+
+  test("the position of the marks and other marks beside them do not matter", () => {
+    const wrapper = (value: string) => "\uFEFF#!/usr/bin/env pwsh\n# " + WINDOWS_SHIM_REVISION_MARKER + "\n& " + value + " @args\n";
+    const old = (path: string) => "'" + path.replaceAll("'", "''") + "'";
+    const [low, high] = ["\u2018", MARK];
+    for (const path of [high, "a" + high + "b", high + "a", "a" + high, low + high, high + low + high, "a" + low + high + "b", "'" + high, high + "'", "a'" + high + "'b", high + "a" + high]) {
+      expect({ path, old: isCurrentWindowsShimText(wrapper(old(path))), now: isCurrentWindowsShimText(wrapper(quotePowerShell(path))) }).toEqual({ path, old: false, now: true });
+    }
+    for (const path of ["", "a b", "O'Brien", "'", "''"]) expect(isCurrentWindowsShimText(wrapper(old(path)))).toBe(true);
+    // The one case that cannot be told apart from a doubled mark.
+    expect(isCurrentWindowsShimText(wrapper(old(high + high)))).toBe(true);
+  });
+
+  test("not when the marks are doubled already, whichever of them it is", () => {
+    for (const mark of ["\u2018", "\u2019", "\u201a", "\u201b"]) {
+      const right = windowsShimContent(join(dir, "codex.ps1"), "C:\\O" + mark + "Brien\\codex.ps1");
+      expect(right).toContain(mark + mark);
+      expect(isCurrentWindowsShimText(right)).toBe(true);
+      expect(isCurrentWindowsShimText(right.replace(mark + mark, mark))).toBe(false);
+      // In CMD such a mark has no meaning.
+      expect(isCurrentWindowsShimText(windowsShimContent(join(dir, "codex.cmd"), "C:\\O" + mark + "Brien\\codex.cmd"))).toBe(true);
+    }
+  });
 
   for (const rewriteFirst of [false, true]) {
     test("uninstall puts all three launchers back " + (rewriteFirst ? "after" : "without") + " the rewrite", () => {
