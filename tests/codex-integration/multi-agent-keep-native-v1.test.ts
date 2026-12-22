@@ -367,6 +367,43 @@ describe("ocx v2 keep-native-v1", () => {
 });
 
 describe("/api/v2 keepNativeChatGptOnV1", () => {
+  test("an unrelated agent-settings route locks its body in the same turn as before the feature-route split", async () => {
+    const { handleAgentSettingsRoutes } = await import("../../src/server/management/agent-settings-routes");
+    const url = new URL("http://localhost/api/injection-model");
+    const req = new Request(url, { method: "PUT", body: "[]" });
+    const pending = handleAgentSettingsRoutes({ req, url, config: {}, deps: {} } as never);
+    // Before the split no await preceded this route's body read, so the stream is already locked here.
+    expect(req.body?.locked).toBe(true);
+    const response = await pending;
+    expect(response?.status).toBe(400);
+    expect(await response?.json()).toMatchObject({ error: "body must be a JSON object" });
+  });
+
+  test("the adjacent default-mode feature keeps its response and rejects v2-shaped writes", async () => {
+    isolateHomes();
+    const path = join(process.env.CODEX_HOME!, "config.toml");
+    const fixture = "[features]\nmulti_agent_v2 = false\ndefault_mode_request_user_input = true\n";
+    writeFileSync(path, fixture);
+    const config = { providers: {}, hostname: "127.0.0.1", port: 10100, defaultProvider: "openai" } as OcxConfig;
+    const url = new URL("http://localhost/api/codex-auth/features/default-mode-request-user-input");
+    let toggles = 0;
+    const deps = { toggleDefaultModeRequestUserInput: () => { toggles++; } };
+    const invalid = await handleManagementAPI(new Request(url, {
+      method: "PUT",
+      headers: { "content-type": "application/json", Host: "localhost" },
+      body: JSON.stringify({ keepNativeChatGptOnV1: true }),
+    }), url, config, deps);
+    expect(invalid?.status).toBe(400);
+    expect(await invalid?.json()).toMatchObject({ error: "body.enabled must be a boolean" });
+    const actual = await handleManagementAPI(new Request(url, { headers: { Host: "localhost" } }), url, config, deps);
+    expect(actual?.status).toBe(200);
+    expect(await actual?.json()).toEqual({ enabled: true, key: "default_mode_request_user_input" });
+    const v2 = await handleManagementAPI(getV2(), new URL("http://localhost/api/v2"), config, deps);
+    expect(await v2?.json()).toMatchObject({ enabled: false, keepNativeChatGptOnV1: false });
+    expect(toggles).toBe(0);
+    expect(readFileSync(path, "utf8")).toBe(fixture);
+  });
+
   test("GET/PUT persist the flag, warn by mode, and restamp via catalog convergence", async () => {
     isolateHomes();
     const codexConfig = join(process.env.CODEX_HOME!, "config.toml");
