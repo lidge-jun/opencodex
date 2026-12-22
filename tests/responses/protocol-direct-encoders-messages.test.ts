@@ -1,4 +1,5 @@
 import { describe, expect, test } from "bun:test";
+import { collectedMessagesErrorStatus } from "../../src/claude/failure-verdict";
 import { bridgeToResponsesSSE } from "../../src/bridge";
 import { kiroStructuredOutputFailure } from "../../src/adapters/kiro/structured-output";
 import {
@@ -111,7 +112,7 @@ async function legacyFold(events: AdapterEvent[], options: ToolOptions = {}): Pr
   }
   const isError = message.type === "error";
   const translatedError = isError && typeof message.error === "object"
-    ? (message as { error: { code?: unknown; message?: unknown } }).error
+    ? (message as { error: { type?: unknown; code?: unknown; message?: unknown } }).error
     : undefined;
   if (translatedError?.code === "translation_buffer_limit") {
     return anthropicErrorResponse(
@@ -122,7 +123,7 @@ async function legacyFold(events: AdapterEvent[], options: ToolOptions = {}): Pr
     );
   }
   return new Response(JSON.stringify(message), {
-    status: isError ? (translatedError?.code === "context_length_exceeded" ? 400 : 502) : 200,
+    status: isError ? collectedMessagesErrorStatus(translatedError) : 200,
     headers: { "Content-Type": "application/json" },
   });
 }

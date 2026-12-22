@@ -1,0 +1,121 @@
+/**
+ * A copy of a downloaded catalog without the reasoning levels this Codex cannot use (#10018).
+ *
+ * Codex older than 0.138.0 exits on a level name it does not know, so one new model used to hold back
+ * the whole catalog. #4207 permits a local copy that differs from the Hub's as long as the difference
+ * is disclosed, so the copy carries a record of it. The record goes away with the next full catalog,
+ * and comparing it with the previous one is what shows each change to the user once.
+ *
+ * Only the file written for this Codex changes. The Hub's catalog and OpenCodex's own list do not.
+ */
+import { readFileSync } from "node:fs";
+import { hasOrdinaryNativeOpenAiRow } from "../codex/catalog/control-plane";
+import { catalogEffortCompatibility, catalogEntryEfforts } from "../codex/catalog/effort";
+import type { RawEntry } from "../codex/catalog/parsing";
+import { isCodexControlPlaneModel } from "../codex/control-plane-models";
+import { DEFAULT_CATALOG_PATH } from "../codex/paths";
+import { terminalSafeText } from "../lib/terminal-safe-text";
+import { codexEffortRank } from "../reasoning-effort";
+
+/** Codex reads only `models` from this file and ignores other top-level fields. */
+const RECORD_FIELD = "opencodex_adjusted";
+const FALLBACK_CEILING = "medium";
+
+export interface CatalogAdjustment {
+  removedLevels: string[];
+  /** `defaultLevel` is present only when the Hub's default was one of the removed levels. */
+  changedModels: Array<{ model: string; defaultLevel?: string }>;
+  omittedModels: string[];
+  /** Models no Codex can read, because their level list is missing or malformed. Present only when there are any. */
+  unreadableModels?: string[];
+}
+
+/** False when the level list is missing or malformed. Codex then rejects the whole file, in every version. */
+export function readableCatalogRow(entry: RawEntry): boolean {
+  return !catalogEffortCompatibility([entry], new Set(), "0.138.0").unsupportedEfforts.includes("");
+}
+
+/**
+ * The default for a row that lost its own. It never exceeds the Hub's default when that has a known
+ * order and a lower level remains. It is never left out: Codex shows a missing default as "none", and
+ * its model picker then sends "none" to the provider.
+ */
+function replacementDefault(removed: string, remaining: readonly string[]): string {
+  const ranked = remaining.filter(level => codexEffortRank(level) >= 0)
+    .sort((a, b) => codexEffortRank(a) - codexEffortRank(b));
+  const known = codexEffortRank(removed);
+  const ceiling = known >= 0 ? known : codexEffortRank(FALLBACK_CEILING);
+  return ranked.filter(level => codexEffortRank(level) <= ceiling).at(-1) ?? ranked[0] ?? remaining[0]!;
+}
+
+/** Undefined when no usable catalog remains. Without an observed ladder only unreadable rows are left out. */
+export function adjustCatalogForCodex(
+  body: string,
+  supported: ReadonlySet<string> | null,
+  version: string | null,
+): { body: string; adjustment: CatalogAdjustment } | undefined {
+  const catalog = JSON.parse(body) as { models: RawEntry[] };
+  const unreadable: string[] = [];
+  const readable = catalog.models.filter(entry => readableCatalogRow(entry) || !unreadable.push(String(entry.slug)));
+  const { unsupportedEfforts } = catalogEffortCompatibility(readable, supported, version);
+  const removed = new Set(unsupportedEfforts);
+  const record: CatalogAdjustment = {
+    removedLevels: [...unsupportedEfforts], changedModels: [], omittedModels: [],
+    ...(unreadable.length ? { unreadableModels: unreadable } : {}),
+  };
+  let models = readable.flatMap(entry => {
+    const levels = catalogEntryEfforts(entry);
+    const originalDefault = typeof entry.default_reasoning_level === "string" ? entry.default_reasoning_level : undefined;
+    const defaultRemoved = originalDefault !== undefined && removed.has(originalDefault);
+    if (!defaultRemoved && !levels.some(level => removed.has(level))) return [entry];
+    const remaining = levels.filter(level => !removed.has(level));
+    const model = String(entry.slug);
+    if (remaining.length === 0) {
+      record.omittedModels.push(model);
+      return [];
+    }
+    const defaultLevel = defaultRemoved ? replacementDefault(originalDefault, remaining) : undefined;
+    record.changedModels.push({ model, ...(defaultLevel ? { defaultLevel } : {}) });
+    return [{
+      ...entry,
+      supported_reasoning_levels: (entry.supported_reasoning_levels as Array<{ effort?: string }>)
+        .filter(level => typeof level?.effort !== "string" || !removed.has(level.effort)),
+      ...(defaultLevel ? { default_reasoning_level: defaultLevel } : {}),
+    }];
+  });
+  // Codex's reviewer rows are only useful next to an ordinary native model.
+  if (hasOrdinaryNativeOpenAiRow(catalog.models) && !hasOrdinaryNativeOpenAiRow(models)) {
+    models = models.filter(entry => {
+      if (!isCodexControlPlaneModel(entry.slug)) return true;
+      record.omittedModels.push(String(entry.slug));
+      return false;
+    });
+  }
+  if (models.length === 0 || !catalogEffortCompatibility(models, supported, version).compatible) return undefined;
+  return { body: JSON.stringify({ ...catalog, models, [RECORD_FIELD]: record }), adjustment: record };
+}
+
+function names(items: readonly string[]): string {
+  return items.length > 3 ? `${items.slice(0, 3).join(", ")} and ${items.length - 3} more` : items.join(", ");
+}
+
+/** What to tell the user about the copy about to be written, or null when the installed one already says it. */
+export function catalogAdjustmentNotice(next: CatalogAdjustment | undefined, path = DEFAULT_CATALOG_PATH): string | null {
+  if (!next) return null;
+  try {
+    const installed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
+    if (JSON.stringify(installed?.[RECORD_FIELD]) === JSON.stringify(next)) return null;
+  } catch { /* No readable catalog, so nothing was shown yet. */ }
+  const { removedLevels, changedModels, omittedModels, unreadableModels = [] } = next;
+  const defaults = changedModels.flatMap(row => row.defaultLevel ? [`${row.model} (${row.defaultLevel})`] : []);
+  // Names come from another machine.
+  return terminalSafeText([
+    ...(removedLevels.length ? [`This Codex cannot use the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${names(removedLevels)}.`] : []),
+    ...(changedModels.length ? [`Removed from ${names(changedModels.map(row => row.model))}.`] : []),
+    ...(defaults.length ? [`New default level: ${names(defaults)}.`] : []),
+    ...(omittedModels.length ? [`Left out, because no usable level remains: ${names(omittedModels)}.`] : []),
+    ...(removedLevels.length ? ["Upgrade Codex and run `ocx sync` to restore the full list."] : []),
+    ...(unreadableModels.length ? [`Left out, because Codex cannot read ${unreadableModels.length === 1 ? "its" : "their"} reasoning levels: ${names(unreadableModels)}. `
+      + `Correct or remove ${unreadableModels.length === 1 ? "it" : "them"} on the Hub, then run \`ocx sync\`.`] : []),
+  ].join(" "));
+}

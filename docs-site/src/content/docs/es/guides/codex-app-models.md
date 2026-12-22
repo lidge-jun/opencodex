@@ -146,6 +146,8 @@ Las entradas GPT-5.6 fijadas preservan la escalera aguas arriba exacta. Sol y Te
 
 ## Conmutadores de modelo nativo y enrutado
 
+Cuando la detección oculta modelos nuevos o los añade a una selección personalizada, conserva esas decisiones automáticas mientras los modelos figuren en la lista activa o en el historial de bajas. Las actualizaciones posteriores pueden retirar las entradas automáticas que ya no figuran en ninguna de las dos listas. Se conservan las opciones anteriores sin marcar y las listas editadas.
+
 La página Modelos del panel de control expone `disabledModels` alterna para ids nativos desnudos y `provider/model` ids enrutados. Los identificadores `<selector>/<native-openai-model>` calificados para la cuenta también son compatibles con `disabledModels`, pero el panel de control no enumera ni cambia esas filas de selector exactas; agréguelas a la configuración manualmente:
 
 - Los identificadores de ruta son namespaced (`provider/model` ). Deshabilitar uno lo excluye del catálogo sincronizado y `/v1/models`.

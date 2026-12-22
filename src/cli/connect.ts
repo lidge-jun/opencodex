@@ -216,6 +216,7 @@ export function catalogObserver(deps: ClientCatalogProbeDeps | undefined, state 
       incumbentVersion = observation.version;
       return observation.supported;
     },
+    observedVersion: () => incumbentVersion,
     recoverRuntime(accepts, onConfirmed) {
       // Recovery excludes PATH and shims. Only the observation that rejected the catalog
       // can supply their version without another probe or a provisional selection write.

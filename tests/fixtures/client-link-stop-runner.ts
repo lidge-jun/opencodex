@@ -801,7 +801,7 @@ if (options.mode === "retry") {
     const { syncConnectedClient } = await import("../../src/client/connect");
     const { assertClientConnectionUnchanged } = await import("../../src/client/state");
     const synced = await syncConnectedClient({}, {
-      fetchImpl: (async () => Response.json({ models: [{ slug: "fixture/synced" }] })) as typeof fetch,
+      fetchImpl: (async () => Response.json({ models: [{ slug: "fixture/synced", supported_reasoning_levels: [] }] })) as typeof fetch,
       now: () => new Date("2026-10-31T00:00:00.000Z"),
       catalogCompatibility: { supportedEfforts: () => new Set(["low", "medium", "high"]) },
       linkHome: { fetchImpl: (async () => Response.json({}, { status: 404 })) as typeof fetch },

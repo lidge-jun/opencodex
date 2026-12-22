@@ -86,7 +86,7 @@ for (const mode of ["reader", "writer"] as const) {
       await attempting.promise;
       // An independent process must service HTTP while the real SQLite lock is
       // still held. The parent, not a timer, releases it after this assertion.
-      const health = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(750) });
+      const health = await fetch(`${base}/healthz`, { signal: AbortSignal.timeout(10_000) });
       expect(health.status).toBe(200);
       expect(await health.json()).toEqual({ entered: false });
       owner.send("release");

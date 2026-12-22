@@ -24,12 +24,13 @@ export async function handleHubUsage(req: Request, config: OcxConfig, policy: Re
     const current = resolveDataPlaneAdmissionSecret(token, config, "dedicated", options);
     return current?.kind === "configured" && current.keyId === keyId;
   };
-  return withCors(await serveKeyScopedHubUsage(new URL(req.url).searchParams, keyId, stillAdmitted, req.headers.get("accept")), req, policy);
+  return withCors(await serveKeyScopedHubUsage(new URL(req.url).searchParams, keyId, stillAdmitted, req.headers.get("accept"), req.signal), req, policy);
 }
 
 /** Shared projection for authorized Hub clients, with a post-read enrollment check. */
 export async function serveKeyScopedHubUsage(
   query: URLSearchParams, keyId: string, stillAdmitted: () => boolean, usageAccept: string | null = null,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const reply = (body: unknown, status = 200) => Response.json(body, {
     status, headers: { "cache-control": "no-store" },
@@ -57,7 +58,7 @@ export async function serveKeyScopedHubUsage(
     const aggregate = await getFilteredUsageAggregate({
       apiKeyId: keyId, provider: query.get("provider"), model: query.get("model"),
       ...(client !== null ? { sourceFilter: { client: client as UsageSourceClient, device: { kind: "key", id: keyId } } } : {}),
-    }, window);
+    }, window, signal);
     if (!stillAdmitted()) {
       return error("hub_usage_unauthorized", "The client key changed during the read", 401);
     }

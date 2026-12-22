@@ -812,6 +812,32 @@ describe("systemEnv lever keys (devlog 136 B6)", () => {
     }
   });
 
+  test("the shell file can lower only the automatic tiers for an older Claude Code (#10025)", async () => {
+    const rows = ["claude-opus-5-5", "claude-opus-5-6", "claude-sonnet-5-5", "claude-sonnet-5-6"].map(id => ({ id, provider: "anthropic", contextWindow: 1_000_000 }));
+    const gather = spyOn(catalog, "gatherRoutedModels").mockResolvedValue(rows);
+    const probe = spyOn(claudeVersion, "probeInstalledClaudeCodeVersion").mockResolvedValue("2.1.354");
+    const writes = capturedWrites();
+    const shellFile = async (tierModels?: { opus: string }) => {
+      const claudeCode = { systemEnv: true, authMode: "subscription" as const, ...(tierModels ? { tierModels } : {}) };
+      expect(await injectSystemEnv(4096, { ...baseConfig, claudeCode } satisfies OcxConfig)).toEqual({ injected: true });
+      return writes.filter(w => w.path.includes("claude-env.sh")).at(-1)!.data;
+    };
+    try {
+      const automatic = await shellFile();
+      expect(launchctlCommands()).toContain("launchctl setenv ANTHROPIC_DEFAULT_OPUS_MODEL claude-opus-5-6[1m]");
+      expect(automatic).toContain("export ANTHROPIC_DEFAULT_OPUS_MODEL='claude-opus-5-5[1m]'");
+      expect(automatic).toContain("export ANTHROPIC_DEFAULT_SONNET_MODEL='claude-sonnet-5-5[1m]'");
+      expect(automatic.indexOf("export ANTHROPIC_DEFAULT_OPUS_MODEL='claude-opus-5-6[1m]'")).toBeLessThan(automatic.indexOf("claude-opus-5-5"));
+      const chosen = await shellFile({ opus: "claude-opus-5-6" });
+      expect(chosen).toContain("export ANTHROPIC_DEFAULT_OPUS_MODEL='claude-opus-5-6[1m]'");
+      expect(chosen).not.toContain("claude-opus-5-5");
+      expect(chosen).toContain("export ANTHROPIC_DEFAULT_SONNET_MODEL='claude-sonnet-5-5[1m]'");
+    } finally {
+      probe.mockRestore();
+      gather.mockRestore();
+    }
+  });
+
   test("system-env exports an explicitly configured Fable 5.2 slot", async () => {
     const writes = capturedWrites();
     const config = {

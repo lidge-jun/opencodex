@@ -272,13 +272,15 @@ Identity-check живого прокси. Текстовый вывод сооб
 и project-config Codex, а также ожидающую миграцию истории. Раздел, касающийся app-home Codex,
 тоже обнаруживает узкий mismatch runtime-home Windows Orca и при необходимости объясняет миграцию
 службы. Пути в этом выводе маскируют имя пользователя ОС. Doctor печатает подсказки по ремонту,
-но ничего не меняет.
+но сам их не применяет, с одним исключением в Windows: раздел **Private files** восстанавливает права
+доступа к файлу, который записал OpenCodex, если Windows не даёт его открыть. Содержимое файла не
+меняется. Подробности на английском языке: [Windows File Permissions](/troubleshooting/windows-acl-timeouts/#a-private-file-cannot-be-opened).
 
 Раздел **OAuth reliability** показывает, можно ли записывать credential storage, удаётся ли
 создавать refresh single-flight/lock file'ы в `OPENCODEX_HOME`, есть ли нездоровые OAuth- или
 Codex-pool-аккаунты (с masked-id) с подсказкой `Action:`, а также статическое OK-подтверждение,
-что путь Codex forward не подделывает metadata официального клиента. Doctor никогда не мутирует
-credential'ы и не выполняет repair.
+что путь Codex forward не подделывает metadata официального клиента. Doctor никогда не меняет
+содержимое credential'ов. Кроме описанных выше прав доступа к файлам в Windows, он ничего не исправляет.
 
 ## Синхронизация каталога
 
