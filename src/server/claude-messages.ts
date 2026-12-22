@@ -557,6 +557,14 @@ async function handleClaudeMessagesWithBudget(
         if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
         return anthropicErrorResponse(400, forcedToolChoiceRefusalMessage(anthropicBody.model as string), "invalid_request_error");
       }
+      // A continuation may inherit tool declarations that are absent from this request.
+      // Ask for the full turn before narrowing the list, even when the delta includes tools.
+      if (forcedChoice?.action === "auto" && isRec(anthropicBody.tool_choice) && anthropicBody.tool_choice.type === "tool"
+        && isRec(anthropicBody.thread) && anthropicBody.thread.type !== "create") {
+        logCtx.errorCode = "claude_thread_unsupported";
+        if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+        return messageThreadUnsupportedResponse("named-tool");
+      }
       markProtocolEntry(logCtx, { inbound: "messages", lane: "native", features: messagesFeatures });
       const forwardBody: Rec = forcedChoice ? withAutoMessagesToolChoice(anthropicBody) : anthropicBody;
       if (forcedChoice) addProtocolReason(logCtx, forcedChoice.reason);

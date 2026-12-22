@@ -88,6 +88,11 @@ Claude Opus 5.5 y posteriores, Sonnet 5.5 y posteriores, y Fable 5.1 y posterior
 | `refuse` | Rechaza para todos los clientes, incluido OpenCode 1.x. |
 | `auto` | Envía `auto` en su lugar para todos los clientes. Si se nombró una herramienta, es la única que se ofrece, pero el modelo puede responder sin llamarla. |
 
+Al continuar un hilo de Messages, Anthropic puede conservar definiciones de herramientas de turnos anteriores.
+Si OpenCodex necesita sustituir una elección por nombre por `auto`, devuelve HTTP 400 con `thread_unsupported_request`
+antes de enviar la solicitud. Vuelve a enviar la conversación completa y las definiciones de las herramientas
+sin `thread` para que OpenCodex pueda ofrecer solo la herramienta elegida.
+
 OpenCode 1.x fuerza una herramienta para la salida estructurada y no reintenta tras un 400, por lo que las herramientas basadas en él conservan el comportamiento anterior. OpenCode 2.x reintenta por sí mismo. La excepción se reconoce por un User-Agent que empieza por `opencode/1`, y esa cabecera no decide nada más.
 
 Otros clientes que fuerzan una herramienta y no reintentan reciben ahora el 400. Envía `auto` y pide la herramienta en el prompt, o recupera el comportamiento anterior:

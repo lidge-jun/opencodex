@@ -184,7 +184,7 @@ describe("a forced tool_choice on a Claude model that rejects it", () => {
 });
 
 describe("Messages forwarded with the caller's own Anthropic credential", () => {
-  const forward = async (options: { setting?: Setting; userAgent?: string; model?: string; tool_choice?: unknown; tools?: unknown[]; messages?: unknown[] }) => {
+  const forward = async (options: { setting?: Setting; userAgent?: string; model?: string; tool_choice?: unknown; tools?: unknown[] | null; messages?: unknown[]; thread?: object }) => {
     const wires: Record<string, any>[] = [];
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
@@ -197,7 +197,8 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
         method: "POST",
         headers: { "content-type": "application/json", "x-api-key": "sk-ant-fixture", ...(options.userAgent ? { "user-agent": options.userAgent } : {}) },
         body: JSON.stringify({ model: options.model ?? OPUS, max_tokens: 64, messages: options.messages ?? [{ role: "user", content: "hi" }],
-          tools: options.tools ?? [{ name: "todo", input_schema: { type: "object" } }, { name: "other", input_schema: { type: "object" } }],
+          thread: options.thread,
+          tools: options.tools === null ? undefined : options.tools ?? [{ name: "todo", input_schema: { type: "object" } }, { name: "other", input_schema: { type: "object" } }],
           tool_choice: options.tool_choice ?? { type: "tool", name: "todo", disable_parallel_tool_use: true } }),
       }), { port: 0, defaultProvider: "anth", claudeCode: {}, providers: {}, ...(options.setting ? { protocols: { forcedToolChoice: options.setting } } : {}) } as unknown as OcxConfig, logCtx);
       return { response, text: await response.text(), wires, logCtx, trace: protocolTraceForRequest(logCtx, logCtx.attempts) } as never as Awaited<ReturnType<typeof send>> & { wires: any[] };
@@ -230,6 +231,40 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
     expect(wires[0].tools).toEqual([]);
     expect(wires[0].messages).toEqual(messages);
   });
+  test("a named downgrade on a continued thread asks for the full turn before sending", async () => {
+    const thread = { type: "continue", previous_message_id: "msg_previous" };
+    const messages = [{ role: "user", content: "hi" }, { role: "system", content: [
+      { type: "tool_removal", tool: { type: "tool_reference", name: "other" } },
+    ] }];
+    for (const tools of [null, [{ name: "todo", input_schema: { type: "object" } }]]) {
+      const result = await forward({ setting: "auto", thread, tools, messages });
+      expect(result.response.status).toBe(400);
+      expect(result.wires).toEqual([]);
+      expect(JSON.parse(result.text).error.details).toEqual({ error_code: "thread_unsupported_request" });
+      expect(result.logCtx.errorCode).toBe("claude_thread_unsupported");
+    }
+    // The stateless resend has a complete catalog to narrow.
+    const resend = await forward({ setting: "auto", messages });
+    expect(resend.response.status).toBe(200);
+    expect(resend.wires[0].tools.map((t: { name: string }) => t.name)).toEqual(["todo"]);
+    expect(resend.wires[0].thread).toBeUndefined();
+  });
+
+  test("first-party threads stay native when the choice needs no named downgrade", async () => {
+    const thread = { type: "continue", previous_message_id: "msg_previous" };
+    const choice = { type: "tool", name: "todo" };
+    for (const options of [
+      { model: "claude-opus-5", tool_choice: choice }, { tool_choice: { type: "auto" } },
+      { tool_choice: { type: "any" } },
+    ]) {
+      const { wires } = await forward({ setting: "auto", thread, ...options });
+      expect(wires[0].thread).toEqual(thread);
+    }
+    const first = await forward({ setting: "auto", thread: { type: "create" } });
+    expect(first.wires[0].thread).toEqual({ type: "create" });
+    expect(first.wires[0].tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });
+  });
+
   test("everything else is forwarded as sent", async () => {
     const choice = { type: "tool", name: "todo", disable_parallel_tool_use: true };
     expect((await forward({ model: "claude-opus-5" })).wires[0].tool_choice).toEqual(choice);
