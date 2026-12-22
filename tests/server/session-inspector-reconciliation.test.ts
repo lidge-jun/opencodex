@@ -142,6 +142,29 @@ test.each(["response-turn", "response-total", "completion-turn"])("saved raw inp
   expect(getCapturedSessionTurn("A", "full")?.rawBodyJson).toBe(original);
 });
 
+test("a delayed response sheds only duplicate raw input from a repaired completed child", () => {
+  capture("thread", "parent", "start");
+  const input = "continue".repeat(1_200);
+  captureSessionTurn({
+    conversationId: "thread", requestId: "child", provider: "provider", model: "model",
+    body: { previous_response_id: "response-parent", input }, payloadSource: "outbound",
+  });
+  finish("child");
+  const before = getCapturedSessionTurn("thread", "child")!;
+  expect(before.continuation?.incomplete).toBe(true);
+  const raw = before.rawBodyJson;
+  expect(raw).toBeDefined();
+  const maxTurnBytes = expandedRetainedBytes(before) + 80;
+  setSessionInspectorMemoryLimitsForTests({ maxTurnBytes });
+  output("parent");
+  const child = getCapturedSessionTurn("thread", "child");
+  expect(child?.blocks.map(b => b.text)).toEqual(["start", "answer", input]);
+  expect(child?.status).toBe(200);
+  expect(child?.rawBodyJson).toBeUndefined();
+  expect(expandedRetainedBytes(child!)).toBeLessThanOrEqual(maxTurnBytes);
+  expect(saved("thread").session.turns.find(t => t.id === "child")?.rawBodyJson).toBe(raw);
+});
+
 test("reload resolves a move interrupted after destination persistence without hiding siblings", () => {
   capture("A", "stay-A");
   finish("stay-A");
@@ -169,6 +192,23 @@ test("reload resolves a move interrupted after destination persistence without h
   resetSessionInspectorForTests();
   expect(getCapturedSessionTurn("A", "moving")).toBeNull();
   expect(getCapturedSessionTurn("A", "stay-A")?.status).toBe(200);
+});
+
+test("deleting one recovered destination leaves all unrelated saved turns above the live cap", () => {
+  const siblings = Array.from({ length: 11 }, (_, i) => "keep-" + i);
+  for (const id of siblings) {
+    capture("source", id);
+    finish(id);
+  }
+  capture("source", "moving", "initial", true);
+  const full = readFileSync(file("source"));
+  capture("destination", "moving", "wire");
+  updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
+  writeFileSync(file("source"), full);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("source", "moving")).toBeNull();
+  expect(deleteCapturedSession("destination")).toBe(true);
+  expect(saved("source").session.turns.map(t => t.id)).toEqual(siblings);
 });
 
 test.each([true, false])("a return to the source resumes durable writes, siblings %s", siblings => {
@@ -312,6 +352,24 @@ test("a legacy split sheds duplicate raw input before dropping a child at the tu
   expect(turn.rawBodyJson).toBeUndefined();
   expect(expandedRetainedBytes(turn)).toBeLessThanOrEqual(limit);
   expect(readFileSync(file("earlier"))).toEqual(data);
+
+  // A later capture can save the reduced child, including its move receipt.
+  const append = (id: string) => captureSessionTurn({
+    conversationId: "earlier", requestId: id, provider: "provider", model: "model",
+    headers: { "x-codex-parent-thread-id": "earlier", "thread-id": "child" },
+    body: { input: id }, payloadSource: "outbound",
+  });
+  append("next");
+  expect(saved(child.id).session.turns.map(t => t.id)).toEqual(["first", "next"]);
+  expect(saved(child.id).session.turns[0]?.rawBodyJson).toBeUndefined();
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn(child.id, "first")?.blocks[0]?.text).toBe(before.blocks[0]?.text);
+  append("after-restart");
+  expect(readFileSync(file("earlier"))).toEqual(data);
+  expect(deleteCapturedSession(child.id)).toBe(true);
+  expect(readFileSync(file("earlier"))).toEqual(data);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn(child.id, "first")?.rawBodyJson).toBe(before.rawBodyJson);
 });
 
 test("a mixed legacy source resumes saving after both child moves settle", () => {
@@ -363,6 +421,71 @@ test.skipIf(!removal.supportsSnapshotRemoval())("automatic trimming spares activ
   expect(existsSync(file("running"))).toBe(true);
   expect(existsSync(file("fresh"))).toBe(true);
   expect(completed.filter(existsSync)).toHaveLength(2);
+});
+
+for (const kind of ["gzip", "legacy", "paired", "incomplete", "unreadable", "over-budget"]) {
+  test.skipIf(!removal.supportsSnapshotRemoval())(`automatic trimming skips unfinished or unverified disk-only records (${kind})`, () => {
+    reduceCount();
+    const completed = populate(4);
+    const older = saved("session-0");
+    Object.assign(older.session, { id: "interrupted" });
+    const path = file("interrupted");
+    const legacy = path.slice(0, -3);
+    if (kind === "paired") writeFileSync(path, gzipSync(JSON.stringify(older)));
+    if (kind === "incomplete") Reflect.deleteProperty(older.session.turns[0]!, "completedAt");
+    if (["gzip", "legacy", "paired"].includes(kind)) older.session.turns[0]!.inFlight = true;
+    if (kind === "legacy" || kind === "paired") writeFileSync(legacy, JSON.stringify(older.session));
+    else writeFileSync(path, kind === "unreadable" ? "incomplete gzip" : gzipSync(JSON.stringify(older)));
+    const files = [path, legacy].filter(existsSync);
+    for (const f of files) utimesSync(f, 1_500_000_000, 1_500_000_000);
+    const bytes = files.map(f => readFileSync(f));
+    if (kind === "over-budget") setSessionInspectorLoadLimitsForTests({ maxTotalDecompressedBytes: 1 });
+    capture("fresh", "more");
+    expect(files.filter(existsSync)).toEqual(files);
+    expect(files.map(f => readFileSync(f))).toEqual(bytes);
+    expect(completed.filter(existsSync)).toEqual(completed.slice(1));
+    expect(existsSync(file("fresh"))).toBe(true);
+  });
+}
+
+test.skipIf(!removal.supportsSnapshotRemoval())("a loaded move receipt protects the completed source outside the load window", () => {
+  reduceCount();
+  capture("before", "moving", "fallback", true);
+  const old = saved("before");
+  capture("after", "moving", "wire");
+  finish("moving");
+  const completed = populate(3);
+  expect(getCapturedSessionDetail("before")).toBeNull();
+  const first = old.session.turns[0]!;
+  Object.assign(first, { inFlight: false, completedAt: first.timestamp + 20, status: 200 });
+  const image = gzipSync(JSON.stringify(old));
+  writeFileSync(file("before"), image);
+  utimesSync(file("before"), 1_500_000_000, 1_500_000_000);
+  capture("fresh", "more");
+  expect(readFileSync(file("before"))).toEqual(image);
+  expect(completed.filter(existsSync)).toEqual(completed.slice(1));
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("disk-only interrupted slots can keep a new capture memory-only", () => {
+  reduceCount();
+  capture("active", "running");
+  const interrupted = saved("active");
+  for (let i = 0; i < 5; i++) {
+    const id = "interrupted-" + i;
+    Object.assign(interrupted.session, { id });
+    writeFileSync(file(id), gzipSync(JSON.stringify(interrupted)));
+    utimesSync(file(id), 1_500_000_000 + i, 1_500_000_000 + i);
+  }
+  expect(deleteCapturedSession("active")).toBe(true);
+  capture("fresh", "more");
+  expect(getCapturedSessionTurn("fresh", "more")?.inFlight).toBe(true);
+  expect(existsSync(file("fresh"))).toBe(false);
+  for (let i = 0; i < 5; i++) expect(existsSync(file("interrupted-" + i))).toBe(true);
+  // An explicit settings change remains an independent request to trim in disk order.
+  Object.assign(interrupted.session, { id: "extra" });
+  writeFileSync(file("extra"), gzipSync(JSON.stringify(interrupted)));
+  reduceCount();
+  expect(existsSync(file("interrupted-0"))).toBe(false);
 });
 
 test.skipIf(!removal.supportsSnapshotRemoval())("tied activity times do not let a new file exceed the disk count", () => {

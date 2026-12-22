@@ -13,7 +13,6 @@
  *   `maxDiskMb`, and independent expanded-memory budgets. Legacy uncompressed `.json` files
  *   are migrated automatically on load.
  */
-import { createHash } from "node:crypto";
 import {
   chmodSync,
   existsSync,
@@ -37,8 +36,9 @@ import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, support
 import { parsePromptPayload } from "./parser";
 import { expandedRetainedBytes, memoryVictims, MEMORY_LIMIT_DEFAULTS } from "./retained-size";
 import {
-  deferSplit, fingerprint, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom, savedFilesPastLimit, splitLoadedTurns, reconcileLoadedCopies,
-  rememberLoadedMove, retireSavedTurn, savedTurnsCovered, type Move, type MovingTurn,
+  automaticCountPolicy, deferSplit, fingerprint, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom,
+  newestSessionFiles, reconcileLoadedCopies, rememberLoadedMove, retireSavedTurn, safeSessionStem, savedFilesPastLimit,
+  savedRecord, savedTurnsCovered, snapshotStem, splitCovered, splitLoadedTurns, type Move, type MovingTurn,
 } from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
@@ -62,7 +62,6 @@ const ACTIVE_WINDOW_MS = 5 * 60 * 1000;
 const MAX_RAW_BODY_JSON_CHARS = 512 * 1024;
 const MAX_RAW_BODY_TURNS_PER_SESSION = 3;
 const DISK_PRESSURE_MIN_TURNS_PER_SESSION = 20;
-const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
 let memoryLimits = { ...MEMORY_LIMIT_DEFAULTS };
 
 /** Test seam for exercising production memory-admission behavior with small fixtures. */
@@ -218,10 +217,6 @@ function settingsPath(): string {
 
 function sessionsDir(): string {
   return join(inspectorDir(), "sessions");
-}
-
-function safeSessionStem(id: string): string {
-  return SAFE_ID_RE.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 32);
 }
 
 function sessionGzPath(id: string): string {
@@ -565,10 +560,10 @@ function splitMixedSubagentSessionsOnLoad(): void {
     for (const [id, originals] of destinations) {
       const target = sessions.get(id);
       const written = target && !admission.memoryAdjusted.has(id) && persistSession(target);
-      const present = new Set(target?.turns.map(t => t.id));
-      if (written && originals.every(turn => present.has(turn.id))) continue;
+      if (written && splitCovered(source, originals, target.turns)) continue;
       saved = false;
-      const count = target ? deferSplit(source, originals, target.turns, guard.token) : 0;
+      const count = target && !memoryDivergedDiskSessions.has(source)
+        ? deferSplit(source, originals, target.turns, guard.token) : 0;
       guard.count += count;
       if (count !== originals.length) independent = true;
     }
@@ -618,26 +613,6 @@ let loadLimits = { ...LOAD_LIMIT_DEFAULTS };
 /** Test seam for the decompression ceilings. */
 export function setSessionInspectorLoadLimitsForTests(limits: Partial<typeof LOAD_LIMIT_DEFAULTS> | null): void {
   loadLimits = { ...LOAD_LIMIT_DEFAULTS, ...(limits ?? {}) };
-}
-
-/** Loading, disk budgets and Clear must agree on which filenames the store owns. */
-function snapshotStem(file: string, suffix = file.endsWith(".json.gz") ? ".json.gz" : ".json"): string | undefined {
-  if (!file.endsWith(suffix)) return undefined;
-  const stem = file.slice(0, -suffix.length);
-  return SAFE_ID_RE.test(stem) ? stem : undefined;
-}
-
-/** The newest session files with this suffix, at most `limit`, skipping ones over `maxBytes`. */
-function newestSessionFiles(dir: string, entries: readonly string[], suffix: string, limit: number, maxBytes: number): string[] {
-  const files: { file: string; mtimeMs: number }[] = [];
-  for (const file of entries) {
-    if (!snapshotStem(file, suffix)) continue;
-    try {
-      const metadata = regularSnapshot(join(dir, file));
-      if (metadata && metadata.size <= maxBytes) files.push({ file, mtimeMs: metadata.mtimeMs });
-    } catch { /* ignore vanished file */ }
-  }
-  return files.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, Math.max(0, limit)).map(entry => entry.file);
 }
 
 function loadFromDiskIfNeeded(): void {
@@ -715,7 +690,8 @@ function loadFromDiskIfNeeded(): void {
       reconcileLoadedCopies(sessions, session => {
         repairMemoryDraft(session);
         session.lastActivityAt = session.turns.reduce((last, t) => Math.max(last, t.completedAt ?? t.timestamp), 0);
-      }, rememberLoadedMove);
+      }, (id, old, target, tag) =>
+        !memoryDivergedDiskSessions.has(id) && rememberLoadedMove(id, old, target, tag));
       splitMixedSubagentSessionsOnLoad();
     }
   } catch {
@@ -823,14 +799,11 @@ function trimSavedSessionCount(onCreation = false): Set<string> | undefined {
     if (!storage) return removed;
     if (onCreation && readdirSync(storage.dir).length <= cachedSettings.maxSessions) return removed;
     storage.clear((names, remove) => {
-      const protect = new Set<string>();
-      const active = new Set<string>();
-      if (onCreation) {
-        for (const id of memoryDivergedDiskSessions.keys()) protect.add(safeSessionStem(id));
-        for (const live of sessions.values()) if (live.turns.some(t => t.inFlight)) active.add(safeSessionStem(live.id));
-      }
-      const oldest = savedFilesPastLimit(names, cachedSettings.maxSessions, protect, snapshotStem,
-        name => regularSnapshot(join(storage.dir, name))?.mtimeMs, active);
+      const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
+      const policy = onCreation ? automaticCountPolicy(sessions.values(), memoryDivergedDiskSessions.keys(),
+        name => readSnapshot(join(storage.dir, name), budget)) : undefined;
+      const oldest = savedFilesPastLimit(names, cachedSettings.maxSessions, policy?.protect ?? new Set(), snapshotStem,
+        name => regularSnapshot(join(storage.dir, name))?.mtimeMs, policy?.active, policy?.eligible);
       for (const name of oldest) {
         try {
           remove(name);
@@ -847,7 +820,7 @@ function trimSavedSessionCount(onCreation = false): Set<string> | undefined {
 }
 
 type ReadBudget = { remaining: number };
-function readSavedPayload(path: string, id: string, budget: ReadBudget): unknown {
+function readSnapshot(path: string, budget: ReadBudget): unknown {
   const file = regularSnapshot(path);
   const limit = Math.min(loadLimits.maxDecompressedBytes, budget.remaining);
   if (!file || limit <= 0 || file.size > Math.min(limit, cachedSettings.maxDiskMb * 1024 * 1024)) return;
@@ -855,10 +828,13 @@ function readSavedPayload(path: string, id: string, budget: ReadBudget): unknown
   const bytes = readFileSync(path);
   const json = path.endsWith(".gz") ? gunzipSync(bytes, { maxOutputLength: limit }) : bytes;
   budget.remaining += limit - json.byteLength;
+  return JSON.parse(json.toString("utf8"));
+}
+
+function readSavedPayload(path: string, id: string, budget: ReadBudget): unknown {
   // Identity checks for DELETE never need to expand deduplicated blocks.
-  const payload = JSON.parse(json.toString("utf8"));
-  const saved = payload?.format === 2 ? payload.session : payload;
-  return saved?.id === id && Array.isArray(saved.turns) ? payload : undefined;
+  const payload = readSnapshot(path, budget);
+  return savedRecord(payload)?.id === id ? payload : undefined;
 }
 
 function returningSourceCovered(id: string): boolean {
@@ -894,7 +870,7 @@ function editSavedTurns(id: string, budget: ReadBudget, move?: Move): boolean {
       const combined = move?.recovered
         ? saved.turns.filter(t => t.id !== move.id || fingerprint(id, t) !== move.recovered)
         : result ? result.turns : saved.turns;
-      const turns = combined.slice(-cachedSettings.maxTurnsPerSession);
+      const turns = move?.recovered ? combined : combined.slice(-cachedSettings.maxTurnsPerSession);
       if (((result && !result.complete) || (move?.recovered && move.token))
         && !savedTurnsCovered(turns, sessions.get(id)?.turns ?? [], id)) {
         reconciled = false;
@@ -1116,6 +1092,8 @@ function planMemoryAdmission(
       if (turn.inFlight || protectedIds.has(turn.id)) return false;
       session = mutableDraft(id)!;
       const draftTurn = session.turns.find(candidate => candidate.id === turn.id);
+      if (draftTurn && stripRaw(session, draftTurn)
+        && retainedTurnSize(draftTurn, memoryLimits.maxTurnBytes) <= memoryLimits.maxTurnBytes) continue;
       if (draftTurn) removeTurn(session, draftTurn);
       if (!virtual.has(id)) return true;
     }

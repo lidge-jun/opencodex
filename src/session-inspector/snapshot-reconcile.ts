@@ -1,4 +1,32 @@
+import { createHash } from "node:crypto";
+import { join } from "node:path";
+import { regularSnapshot } from "./snapshot-removal";
 import type { CapturedTurn } from "./types";
+
+const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
+export function safeSessionStem(id: string): string {
+  return SAFE_ID_RE.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 32);
+}
+
+/** Loading, disk budgets and Clear must agree on which filenames the store owns. */
+export function snapshotStem(file: string, suffix = file.endsWith(".json.gz") ? ".json.gz" : ".json"): string | undefined {
+  if (!file.endsWith(suffix)) return undefined;
+  const stem = file.slice(0, -suffix.length);
+  return SAFE_ID_RE.test(stem) ? stem : undefined;
+}
+
+/** The newest session files with this suffix, at most `limit`, skipping ones over `maxBytes`. */
+export function newestSessionFiles(dir: string, entries: readonly string[], suffix: string, limit: number, maxBytes: number): string[] {
+  const files: { file: string; mtimeMs: number }[] = [];
+  for (const file of entries) {
+    if (!snapshotStem(file, suffix)) continue;
+    try {
+      const metadata = regularSnapshot(join(dir, file));
+      if (metadata && metadata.size <= maxBytes) files.push({ file, mtimeMs: metadata.mtimeMs });
+    } catch { /* ignore vanished file */ }
+  }
+  return files.sort((a, b) => b.mtimeMs - a.mtimeMs).slice(0, Math.max(0, limit)).map(entry => entry.file);
+}
 
 type Origin = Pick<CapturedTurn, "id" | "timestamp" | "payloadSource">;
 
@@ -17,6 +45,7 @@ export type MovingTurn = CapturedTurn & { [movedFrom]?: Move[] };
 
 export function rememberLoadedMove(source: string, old: CapturedTurn, destination: MovingTurn, tag: string, token?: symbol): boolean {
   // Only two matching loaded sessions qualify. A receipt alone never authorizes a disk edit.
+  if (!canRetireCopy(old, destination)) return false;
   const moves = destination[movedFrom] ??= [];
   if (moves.length >= MAX_SNAPSHOT_SOURCES) return false;
   moves.push({ source, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource, recovered: tag, token });
@@ -53,6 +82,22 @@ export function splitLoadedTurns(source: string, originals: MovingTurn[], fit: (
   return { turns, adjusted };
 }
 
+function canRetireCopy(old: CapturedTurn, next: CapturedTurn): boolean {
+  // An outbound capture can supersede its fallback. A split copies the
+  // same payload, so it must retain the original input and completed data.
+  const upgraded = old.payloadSource === "inbound-fallback" && next.payloadSource === "outbound";
+  return !lostRawInput(old, next) && (upgraded || covers(old, next));
+}
+
+export function splitCovered(source: string, originals: CapturedTurn[], destination: CapturedTurn[]): boolean {
+  const byId = new Map(destination.map(t => [t.id, t]));
+  return originals.every(old => {
+    const next = byId.get(old.id);
+    return next && next.timestamp === old.timestamp && history(next).includes(fingerprint(source, old))
+      && canRetireCopy(old, next);
+  });
+}
+
 export function deferSplit(
   source: string, originals: CapturedTurn[], destination: MovingTurn[], token: symbol,
 ): number {
@@ -60,7 +105,7 @@ export function deferSplit(
   let pending = 0;
   for (const turn of destination) {
     const old = previous.get(turn.id);
-    if (!old || turn.timestamp !== old.timestamp || lostRawInput(old, turn)) continue;
+    if (!old || turn.timestamp !== old.timestamp) continue;
     const tag = fingerprint(source, old);
     if (history(turn).includes(tag) && rememberLoadedMove(source, old, turn, tag, token)) pending++;
   }
@@ -110,11 +155,54 @@ export function reconcileLoadedCopies<T extends { id: string; turns: CapturedTur
   }
 }
 
+/** Inspect the recorded state before hydration clears inFlight. */
+export function savedRecord(payload: unknown): { id: string; turns: CapturedTurn[] } | undefined {
+  const envelope = payload as { format?: number; session?: unknown } | null;
+  const record = (envelope?.format === 2 ? envelope.session : payload) as
+    { id?: unknown; turns?: unknown } | null;
+  if (typeof record?.id !== "string" || !Array.isArray(record.turns)) return;
+  return { id: record.id, turns: record.turns };
+}
+
+// A disk slot can contain two independent encodings. A live entry cannot
+// vouch for a second, unloaded copy. Keep one read budget for the whole trim.
+export function automaticCountPolicy(
+  sessions: Iterable<{ id: string; turns: MovingTurn[] }>, divergent: Iterable<string>,
+  read: (name: string) => unknown,
+) {
+  const protect = new Set(Array.from(divergent, safeSessionStem));
+  const active = new Set<string>();
+  const loaded = new Set<string>();
+  const receipts = new Set<string>();
+  for (const session of sessions) {
+    const stem = safeSessionStem(session.id);
+    loaded.add(stem);
+    for (const turn of session.turns) {
+      if (turn.inFlight) active.add(stem);
+      for (const move of turn[movedFrom] ?? []) protect.add(safeSessionStem(move.source));
+      for (const tag of history(turn)) receipts.add(tag);
+    }
+  }
+  const eligible = (stem: string, files: string[]): boolean => {
+    if (loaded.has(stem) && files.length === 1) return true;
+    try {
+      return files.every(name => {
+        const record = savedRecord(read(name));
+        if (!record || safeSessionStem(record.id) !== stem || !record.turns.length) return false;
+        return record.turns.every(t => !t.inFlight && Number.isFinite(t.completedAt)
+          && (!receipts.size || !receipts.has(fingerprint(record.id, t))));
+      });
+    } catch { return false; }
+  };
+  return { protect, active, eligible };
+}
+
 /** Group both formats under a single disk slot before selecting the oldest files. */
 export function savedFilesPastLimit(
   names: Iterable<string>, limit: number, protect: ReadonlySet<string>,
   stemOf: (name: string) => string | undefined, modified: (name: string) => number | undefined,
   active: ReadonlySet<string> = new Set(),
+  eligible?: (stem: string, files: string[]) => boolean,
 ): string[] {
   const files = new Map<string, { time: number; names: string[] }>();
   for (const name of names) {
@@ -127,9 +215,17 @@ export function savedFilesPastLimit(
     entry.names.push(name);
     files.set(stem, entry);
   }
-  return [...files].filter(([stem]) => !protect.has(stem)).sort(([a, x], [b, y]) =>
-    Number(active.has(a)) - Number(active.has(b)) || x.time - y.time || a.localeCompare(b))
-    .slice(0, Math.max(0, files.size - limit)).flatMap(([, entry]) => entry.names);
+  let excess = files.size - limit;
+  const result: string[] = [];
+  if (excess <= 0) return result;
+  const ordered = [...files].filter(([stem]) => !protect.has(stem)).sort(([a, x], [b, y]) =>
+    Number(active.has(a)) - Number(active.has(b)) || x.time - y.time || a.localeCompare(b));
+  for (const [stem, entry] of ordered) {
+    if (eligible && !eligible(stem, entry.names)) continue;
+    result.push(...entry.names);
+    if (--excess === 0) break;
+  }
+  return result;
 }
 
 export function lostRawInput(previous: CapturedTurn, next: CapturedTurn): boolean {
