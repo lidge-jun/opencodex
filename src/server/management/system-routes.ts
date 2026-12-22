@@ -1,3 +1,4 @@
+import { requestContainerBudget } from "../request-container-budget";
 import { currentUpstreamHistorySlim } from "../responses/history-slim";
 import { codexWsIncrementalStats } from "../responses/codex-ws-incremental";
 import { responseSpillCodecInfo } from "../../responses/state/spill-codec";
@@ -150,6 +151,7 @@ export async function handleSystemRoutes(ctx: ManagementContext): Promise<Respon
       eagerRelay,
       watchdog,
       activeTurnCount: getActiveTurnCount(),
+      requestContainers: requestContainerBudget.metrics(),
       isDraining: isDraining(),
       upstreamHistorySlim: currentUpstreamHistorySlim(),
       codexWsIncremental: codexWsIncrementalStats(),

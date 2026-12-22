@@ -1,3 +1,6 @@
+import { markLocalRequestLogRefusal } from "../request-log";
+import { requestContainerBudget, RequestContainerCapacityError, UNCHARGED_REQUEST_CONTAINERS } from "../request-container-budget";
+import { requestContainerCapacityResponse } from "../inbound-body-admission";
 import { nativeSteeringUnavailableReason, nativeResponseControlMode, type NativeResponseControl } from "../responses/native-response-control";
 import { proxyErrorCode } from "../../lib/client-error-body";
 import { NativeInjectionChannel } from "../responses/native-injection";
@@ -100,7 +103,7 @@ import {
 import type { ServeOptionsContext } from "./serve-options";
 import type { RequestMetricsRecorder } from "../request-metrics";
 import { attachParsedRequestBody, markInternalRequestBody, resolveInboundBodyLimitBytes } from "../request-decompress";
-import { exceedsJsonContainerLimit, jsonContainerLimitMessage } from "../../lib/json-container-count";
+import { countJsonContainers, jsonContainerLimitMessage } from "../../lib/json-container-count";
 import { responseToolOwnership } from "../responses/response-tool-ownership";
 import { runTurnStateCallerScope } from "../turn-state-handles";
 import { runWithRequestPeer } from "../../lib/request-peer-scope";
@@ -224,7 +227,8 @@ export function createWebsocketHandler(
           }));
           return;
         }
-        if (exceedsJsonContainerLimit(raw)) {
+        const containers = countJsonContainers(raw, UNCHARGED_REQUEST_CONTAINERS);
+        if (containers === null) {
           sendJsonFrame(ws, buildWsErrorFrame(413, {
             type: "invalid_request_error",
             code: "inbound_body_too_large",
@@ -344,7 +348,8 @@ export function createWebsocketHandler(
         const previousModel = ws.data.lastModel;
         ws.data.hasDispatchedTurn = true;
         if (typeof frame.model === "string") ws.data.lastModel = frame.model;
-        // A request that was never built is not a turn: the next one still gets what this one would have.
+        // A request that was never built, or that the budget refused, is not a turn: the next one still gets what
+        // this one would have.
         const restoreTurnState = () => {
           ws.data.hasDispatchedTurn = isSubsequentTurn;
           ws.data.lastModel = previousModel;
@@ -414,6 +419,18 @@ export function createWebsocketHandler(
             markInternalRequestBody(req);
             if (linkSocket) attachParsedRequestBody(req, turnBody);
             requestBuilt = true;
+            const charge = requestContainerBudget.tryCharge(containers);
+            if (!charge) {
+              // The client repeats a refused frame, and that one is still the turn this frame would have been.
+              restoreTurnState();
+              markLocalRequestLogRefusal(logCtx, "server_busy");
+              logCtx.errorCode = "server_busy";
+              const refusal = requestContainerCapacityResponse(new RequestContainerCapacityError(), req, config);
+              await sendResponseToWebSocket(ws, refusal, isCurrent);
+              finalizeLog(refusal.status);
+              return;
+            }
+            turnAdmissionLease.attach(charge);
             // A socket can be the first ingress for a root. Admit every inference frame,
             // then keep its workflow lease with the turn until terminal output or cancellation.
             const workflow = admitHttpWorkflowTurn(req.headers);

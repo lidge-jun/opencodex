@@ -1,3 +1,4 @@
+import { rethrowRequestContainerCapacity } from "./request-container-budget";
 import { withSseIdleKeepalive } from "../lib/sse-idle-keepalive";
 import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
 import { projectLocalModelRefusalLog } from "./request-log-failure-detail";
@@ -175,6 +176,7 @@ async function readChatBody(req: Request, budget: TranslatorBudget, maxBytes: nu
     return await readJsonRequestBody(req, budget, maxBytes);
   } catch (err) {
     if (isTranslatorBudgetExceededError(err)) throw err;
+    rethrowRequestContainerCapacity(err);
     throw new ChatCompletionsRequestError(err instanceof DecompressedBodyTooLargeError || err instanceof UnsupportedContentEncodingError ? err.message : "Invalid JSON body");
   }
 }
@@ -268,6 +270,7 @@ async function handleChatCompletionsWithBudget(
     // foreign image part is returned by reference and stays byte-identical.
     chatBody = normalizeChatImageParts(rawBody);
   } catch (err) {
+    rethrowRequestContainerCapacity(err);
     const overflow = isTranslatorBudgetExceededError(err);
     const status = overflow ? 413 : err instanceof ChatCompletionsRequestError ? 400 : 500;
     if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, status, { closeReason: "non_stream" });
