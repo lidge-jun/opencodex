@@ -85,7 +85,7 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
     }
     const result = await child.wait();
     explain(step, result.observerFailure);
-    if (result.failed || !result.terminal) explain(step, result.reason ?? "state_unknown");
+    if (result.failed || (!result.terminal && !result.observerFailure)) explain(step, result.reason ?? "state_unknown");
     uncertain = !result.terminal;
     cleanupPending = result.terminal && !result.cleanupComplete;
     if (result.terminal && result.cleanupComplete) owner.child = undefined;

@@ -166,7 +166,7 @@ native("normal guardian settlement isolates profile/cache writes and joins befor
     if (before === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = before;
   }
 }, 90000);
-native("a terminal version child with an unconfirmed guardian keeps the bounded reap result", async () => {
+native("a terminal version child with an unconfirmed guardian is unknown until the guardian has ended", async () => {
   const root = createCodexCliTestRoot("ocx-guardian-reap-");
   const child = startWindowsCliChild({ executable: process.execPath, args: ["-e", "process.exit(0)"],
     cwd: root, env: { SystemRoot: process.env.SystemRoot, TEMP: root, TMP: root }, policy: "version" });
@@ -175,9 +175,9 @@ native("a terminal version child with an unconfirmed guardian keeps the bounded 
   const event = child.native.keep(child.native.k.CreateEventW(null, 1, 0, null));
   child.recoveryGuardian = event;
   child.observerWaitMs = 0;
-  try { expect(await child.wait()).toMatchObject({ terminal: false, cleanupComplete: false, reason: "recovery_observer_timeout" }); }
+  try { expect(await child.wait()).toMatchObject({ terminal: false, cleanupComplete: false, observerFailure: "recovery_observer_timeout" }); }
   finally { child.recoveryGuardian = 0n; child.native.close(event); }
-  expect(await child.wait()).toMatchObject({ terminal: true, cleanupComplete: true });
+  expect(await child.wait()).toMatchObject({ terminal: true, cleanupComplete: true, observerFailure: null });
 }, 15000);
 native("Windows durable uncertainty fences a fresh gate before native creation", async () => {
   const root = createCodexCliTestRoot("ocx-pre-spawn-arm-"), config = join(root, "config");

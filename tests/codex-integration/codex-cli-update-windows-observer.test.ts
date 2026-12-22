@@ -37,29 +37,36 @@ function overWith(policy: WindowsCliChildPolicy, observer: { wait: () => number;
 
 describe("a finished child and its observer", () => {
   for (const policy of ["installer", "version"] as const) {
-    test(policy + ": an observer slower than the deadline of the child is still joined", async () => {
+    test(policy + ": the wait for the observer counts from the end of the child, however long the child ran", async () => {
       let asked = 0;
       const child = overWith(policy, { wait: () => ++asked < 5 ? RUNNING : 0, exit: 0 });
-      // The child itself has used up its time by now.
-      Object.assign(child.policy, policy === "version" ? { deadlineMs: 0, reapMs: 0 } : {});
+      Object.assign(child, { clockStartedAt: performance.now() - 10 * WINDOWS_CLI_OBSERVER_WAIT_MS });
       expect(await child.wait()).toMatchObject({ terminal: true, cleanupComplete: true, exitCode: 0, failed: false, reason: null, observerFailure: null });
       expect(asked).toBe(5);
     });
-    test(policy + ": an observer that never ends leaves the state unknown", async () => {
-      const child = overWith(policy, { wait: () => RUNNING });
+    test(policy + ": an observer that does not end in time leaves the state unknown until it has ended", async () => {
+      let running = true;
+      const child = overWith(policy, { wait: () => running ? RUNNING : 0, exit: 0 });
       expect(child.observerWaitMs).toBe(WINDOWS_CLI_OBSERVER_WAIT_MS);
       child.observerWaitMs = 30;
       const started = performance.now();
-      expect(await child.wait()).toMatchObject({ terminal: false, cleanupComplete: false, exitCode: null, reason: "recovery_observer_timeout" });
+      expect(await child.wait()).toMatchObject({ terminal: false, cleanupComplete: false, exitCode: null, reason: null, observerFailure: "recovery_observer_timeout" });
       expect(performance.now() - started).toBeGreaterThanOrEqual(30);
+      running = false;
+      expect(await child.wait()).toMatchObject({ terminal: true, cleanupComplete: true, failed: false, reason: null, observerFailure: null });
     });
-    test(policy + ": an observer that fails is noted at once and does not change the result", async () => {
+    test(policy + ": the reason of the child and that of the observer are both kept", async () => {
+      const child = overWith(policy, { wait: () => RUNNING });
+      child.observerWaitMs = 0; Object.assign(child, { failed: true, reason: "deadline" });
+      expect(await child.wait()).toMatchObject({ terminal: false, failed: true, reason: "deadline", observerFailure: "recovery_observer_timeout" });
+    });
+    test(policy + ": an observer that fails is noted and does not change the result", async () => {
       expect(await overWith(policy, { wait: () => 0, exit: 4 }).wait()).toMatchObject({ terminal: true, cleanupComplete: true, exitCode: 0,
         failed: false, reason: null, observerFailure: "recovery_observer_exit_4" });
       expect(await overWith(policy, { wait: () => 0, exit: null }).wait()).toMatchObject({ terminal: true, failed: false, observerFailure: "recovery_observer_exit_unknown" });
     });
-    test(policy + ": an observer whose state cannot be read, or an unconfirmed child, is unknown at once", async () => {
-      expect(await overWith(policy, { wait: () => WAIT_FAILED }).wait()).toMatchObject({ terminal: false, reason: "recovery_observer_wait_failed" });
+    test(policy + ": an observer whose state cannot be read, or an unconfirmed child, is unknown", async () => {
+      expect(await overWith(policy, { wait: () => WAIT_FAILED }).wait()).toMatchObject({ terminal: false, reason: null, observerFailure: "recovery_observer_wait_failed" });
       expect(await overWith(policy, { wait: () => 0, exit: 4 }, WAIT_FAILED).wait()).toMatchObject({ terminal: false, reason: "process_wait_failed" });
     });
   }
@@ -147,7 +154,7 @@ native("an observer that fails keeps a finished update applied and is logged", a
 }, WINDOWS_APPLY_BUDGET_MS);
 
 for (const [step, reason] of [["installer", "installer_state_unknown"], ["version", "version_process_state_unknown"]] as const) {
-  native("a failed observer does not vouch for an unconfirmed " + step + " process", async () => {
+  native("an unconfirmed " + step + " process stays unclear, whatever its observer answers", async () => {
     const f = await fixture(); let back = () => {};
     const { result, log } = await update(f, f.deps, (child, at) => {
       if (at === step) back = answer(child, child.process, () => WAIT_FAILED, 4);

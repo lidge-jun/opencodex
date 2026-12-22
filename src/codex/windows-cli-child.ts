@@ -36,7 +36,7 @@ export interface WindowsCliChildResult {
   readonly overflow: boolean;
   readonly failed: boolean;
   readonly reason: string | null;
-  /** The observer ended without its proof. Says nothing about the child, whose end this object saw itself. */
+  /** Why the observer gave no proof, or why its end is unknown. Never the reason of the child itself. */
   readonly observerFailure: string | null;
 }
 /** CRT argv quoting, with explicit lpApplicationName; never cmd.exe or PATH lookup. */
@@ -156,11 +156,12 @@ export class WindowsCliChild {
             const wait = Number(this.native.k.WaitForSingleObject!(this.recoveryGuardian, 0));
             if (wait === 258) {
               if (performance.now() - this.observerWaitStartedAt >= this.observerWaitMs) {
-                this.fail("recovery_observer_timeout"); return this.result(false, null);
+                this.observerFailure = "recovery_observer_timeout"; return this.result(false, null);
               }
               await Bun.sleep(5); continue;
             }
-            if (wait !== 0) { this.fail("recovery_observer_wait_failed"); return this.result(false, null); }
+            if (wait !== 0) { this.observerFailure = "recovery_observer_wait_failed"; return this.result(false, null); }
+            this.observerFailure = null; // A later wait can see the end that an earlier one missed.
             const code = Buffer.alloc(4);
             if (!this.native.k.GetExitCodeProcess!(this.recoveryGuardian, ptr(code))) this.observerFailure = "recovery_observer_exit_unknown";
             else if (code.readUInt32LE() !== 0) this.observerFailure = "recovery_observer_exit_" + code.readUInt32LE();

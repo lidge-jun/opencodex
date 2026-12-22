@@ -479,7 +479,8 @@ An observer that dies or fails leaves its armed evidence fenced for a restart. N
 joins the observer before staging cleanup, for at most 60 seconds counted from the end of the child, whose
 own deadline does not include that wait. An observer that ended with an error does not change the result,
 because the updater has seen the end of the child itself; one that does not end in time, or whose state
-cannot be read, makes the result ambiguous. The log names the step and a fixed code for each of these.
+cannot be read, makes the result ambiguous and keeps the lock, also when the observer ends later: nothing
+releases such a lock by itself. The log names the step and a fixed code for each of these.
 The observer loads the module of `Add-Type` by its path below `$PSHOME`, since finding it by name with the
 empty analysis cache took over 20 seconds, and falls back to the name. Its HOME/profile/AppData, compiler temp and PowerShell analysis-cache paths all
 resolve inside that private staging root. Access/query failure, missing identity and
