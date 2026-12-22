@@ -155,6 +155,8 @@ export class PreparedUpstreamBody {
   take(body: string): CompressedUpstreamBody | null | undefined {
     if (this.source === undefined || this.source !== body) return undefined;
     const coded = this.coded;
+    // A send can pass this step twice. Without bytes there is nothing to use up, so the answer stays "uncompressed".
+    if (!coded) return null;
     this.source = undefined;
     this.coded = null;
     return coded;

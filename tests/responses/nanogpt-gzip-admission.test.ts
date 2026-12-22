@@ -49,7 +49,7 @@ beforeEach(() => {
 });
 afterEach(async () => {
   globalThis.fetch = realFetch;
-  setUpstreamRequestCompressionForTests({ backgroundGzip: null, gzipTimeoutMs: null });
+  setUpstreamRequestCompressionForTests({ compressor: null, backgroundGzip: null, gzipTimeoutMs: null });
   releaseOwner();
   clearKeyCooldowns(); forgetApiKeyRotationCursor();
   await removeCompactionFixture(home);
@@ -112,6 +112,19 @@ describe.each(ROUTES)("a change while a large NanoGPT body is compressed (%s)", 
     expect(seen).toHaveLength(1);
     expect(seen[0]).toMatchObject({ key: "Bearer " + KEYS[0], encoding: "gzip", url: HOST + path });
     expect(seen[0]!.body).toContain(LARGE);
+  });
+
+  test("a failed compression sends the body uncompressed and does not compress it again", async () => {
+    const { config } = fixture(route);
+    const gzips = holdGzip();
+    let synchronousRuns = 0;
+    setUpstreamRequestCompressionForTests({ compressor: () => { synchronousRuns++; throw new Error("unexpected"); } });
+    const pending = start(route, config, AbortSignal.timeout(20_000));
+    await gzips.started(1);
+    gzips.jobs[0]!.fail();
+    expect((await pending).status).toBe(200);
+    expect(seen.map(send => [send.encoding, send.body.includes(LARGE)])).toEqual([[null, true]]);
+    expect(synchronousRuns).toBe(0);
   });
 
   test("a rotated key is sent instead of the old one", async () => {
