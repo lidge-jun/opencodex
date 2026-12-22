@@ -14,6 +14,8 @@ import { resolveAdapter } from "../../src/server/adapter-resolve";
 import { effectiveModelReasoningEfforts } from "../../src/server/management/model-rows";
 import { newReasoningLevelVerdict } from "../../src/server/new-reasoning-level";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
+import shippedReasoningLists from "../../src/providers/data/shipped-reasoning-lists.json";
+import { addCurrentLists } from "../../scripts/shipped-reasoning-lists";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 /** An invented level. A provider can add one at any time. */
@@ -291,6 +293,29 @@ describe("a new level in the live list of a model that already has a list", () =
 
   test("a copy of that list saved in the config is still OpenCodex's own", async () => {
     expect(await listed(["low", NEW], { modelReasoningEfforts: { [model]: [...builtIn] } })).toEqual([...builtIn, NEW]);
+  });
+
+  test("a copy saved by an older release is not the user's either, unless the user says so", async () => {
+    // An earlier built-in list of commandcode for this model.
+    const old = ["low", "medium", "high", "max"];
+    const entry = PROVIDER_REGISTRY.find(row => row.id === "commandcode")!;
+    const levelsOf = async (extra: Partial<OcxProviderConfig>) => {
+      const row = { adapter: entry.adapter, baseUrl: entry.baseUrl, authMode: "key", apiKey: "fixture-key", ...extra,
+        fetch: (async () => Response.json({ data: [{ id: "Qwen/Qwen3.8-Flash", reasoning_efforts: ["low", NEW] }] })) as unknown as typeof fetch } as OcxProviderConfig;
+      clearModelCache("commandcode");
+      const models = await fetchAllModels({ port: 0, defaultProvider: "commandcode", providers: { "commandcode": row } } as OcxConfig);
+      clearModelCache("commandcode");
+      return models.find(item => item.id === "Qwen/Qwen3.8-Flash")?.reasoningEfforts;
+    };
+    expect(entry.modelReasoningEfforts!["Qwen/Qwen3.8-Flash"]).not.toEqual(old);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old } })).toEqual([...old, NEW]);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, modelReasoningEffortsAuthoritative: true })).toEqual(old);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": ["low"] } })).toEqual(["low"]);
+  });
+
+  test("every built-in list is on record, so that a saved copy is recognized later", () => {
+    // After changing a built-in list, run: bun run reasoning:lists
+    expect(addCurrentLists(structuredClone(shippedReasoningLists))).toEqual([]);
   });
 
   test("a list the user wrote stays exactly as it is, for one model or for the provider", async () => {

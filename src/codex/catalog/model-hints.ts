@@ -38,6 +38,7 @@ import {
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
 import { declaredModelCapabilities, REASONING_CAPABILITY_FIELDS } from "../../providers/reasoning-capabilities";
+import shippedReasoningLists from "../../providers/data/shipped-reasoning-lists.json";
 import { isReasoningEffortLearnedUnsupported } from "../../providers/reasoning-metadata";
 import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue } from "../../reasoning-effort";
 import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
@@ -307,20 +308,21 @@ const userReasoningLists = new WeakMap<OcxProviderConfig, (modelId: string) => b
 
 /**
  * Remember, for a captured provider, which models have a list of levels that the user wrote. The
- * captured provider mixes them with OpenCodex's own lists. A copy of the built-in list, as saved when
- * a provider is added from a preset, is not the user's.
+ * captured provider mixes them with OpenCodex's own lists, and adding a provider from a preset saves
+ * a copy of those. So a list counts as the user's only when no release had it built in for the model,
+ * or when the user declared the lists of this provider authoritative.
  */
-export function captureUserReasoningLists(
-  provider: OcxProviderConfig,
-  configured: OcxProviderConfig,
-  builtIn: Pick<OcxProviderConfig, "reasoningEfforts" | "modelReasoningEfforts"> | undefined,
-): void {
-  const listOf = (source: typeof builtIn, modelId: string) => modelRecordValue(source?.modelReasoningEfforts, modelId) ?? source?.reasoningEfforts;
+export function captureUserReasoningLists(provider: OcxProviderConfig, configured: OcxProviderConfig, registryId: string): void {
+  const shipped = Object.hasOwn(shippedReasoningLists, registryId)
+    ? (shippedReasoningLists as Record<string, Record<string, string[]>>)[registryId]! : {};
+  const key = (efforts: readonly string[]) => [...new Set(efforts)].toSorted().join(",");
   userReasoningLists.set(provider, modelId => {
-    const own = listOf(configured, modelId);
+    const forModel = modelRecordValue(configured.modelReasoningEfforts, modelId);
+    const own = forModel ?? configured.reasoningEfforts;
     if (own === undefined) return false;
-    const shipped = listOf(builtIn, modelId);
-    return own.length !== shipped?.length || own.some(effort => !shipped.includes(effort));
+    if (configured.modelReasoningEffortsAuthoritative === true) return true;
+    const builtIn = forModel ? modelRecordValue(shipped, modelId) : shipped["*"];
+    return !builtIn?.some(list => key(list.split(",")) === key(own));
   });
 }
 

@@ -13,8 +13,11 @@ A level name without a known rank (`isNewReasoningLevel` in `src/reasoning-effor
 live lists, configured lists and catalog rows, after the known levels. It never takes part in ranking.
 A list that came from OpenCodex or a public catalog gains the new levels the live list reports and loses
 none. A list the user wrote, an empty one and a level the provider refused stay as they are. A known
-level is not added, because a shipped list can leave it out on purpose. A saved copy of the built-in
-list counts as OpenCodex's own (`captureUserReasoningLists` in `src/codex/catalog/model-hints.ts`).
+level is not added, because a shipped list can leave it out on purpose. Adding a
+provider from a preset saves a copy of its lists, so `src/providers/data/shipped-reasoning-lists.json`
+records every list a release had built in. A saved list on that record counts as OpenCodex's own, unless
+`modelReasoningEffortsAuthoritative` is set (`captureUserReasoningLists` in
+`src/codex/catalog/model-hints.ts`). After changing a built-in list, run `bun run reasoning:lists`.
 The settings API and the command line save a new level and return a notice when no list confirms it.
 Before a request is built, `src/server/new-reasoning-level.ts` checks it against the target model:
 - A level the user configured for the model, or that the provider's live list has in the provider's
