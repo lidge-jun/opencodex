@@ -281,7 +281,9 @@ function settleCooldownRecoveryLease(claim: CooldownRecoveryLease, recovered: bo
       quotaAvoidUntil: _avoid,
       ...rest
     } = health;
-    const healthAfterRecovery = source === "search"
+    // Retire the failure fields only while they still describe the recovered quota refusal; a
+    // transient status that replaced it keeps its own timestamp.
+    const healthAfterRecovery = source === "search" && (rest.lastFailureStatus === 429 || rest.lastFailureStatus === 402)
       ? (() => {
         const { lastFailureStatus: _status, lastFailureAt: _at, ...withoutRefusal } = rest;
         return withoutRefusal;

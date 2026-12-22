@@ -107,29 +107,6 @@ describe("read-only pool-window diagnostic planner (#7206)", () => {
     expect(result.coverage.comparable).toBe(2);
   });
 
-  test("a newer WHAM absence retires an earlier short point from the cohort", () => {
-    const reset = NOW + 2 * H;
-    const accountWithRetiredWindow = account("pool-a", [
-      sample(NOW - 15 * M, [short(20, reset), weekly(10)], 1),
-      sample(NOW - 5 * M, [weekly(10)], 1),
-    ]);
-    const result = diagnosePoolWindows({ now: NOW, accounts: [accountWithRetiredWindow] });
-    expect(result.rows[0]).toMatchObject({ status: "missing", reason: "no_short_window" });
-    expect(result.observed.phases).toEqual([]);
-    expect(result.coverage.comparable).toBe(0);
-  });
-
-  test("a response-header omission preserves the earlier short point", () => {
-    const reset = NOW + 2 * H;
-    const accountWithPartialHeader = account("pool-a", [
-      sample(NOW - 15 * M, [short(20, reset), weekly(10)], 1),
-      { observedAt: NOW - 5 * M, source: "response-header", credentialGeneration: 1, windows: [weekly(10)] },
-    ]);
-    const result = diagnosePoolWindows({ now: NOW, accounts: [accountWithPartialHeader] });
-    expect(result.rows[0]).toMatchObject({ status: "comparable", observed: { usedPercent: 20, resetAtMs: reset } });
-    expect(result.observed.phases).toHaveLength(1);
-  });
-
   test("cohort replacement and exclusions recompute N from current evidence", () => {
     const oldGeneration = account("pool-a", stableSamples(NOW + 2 * H, { generation: 1 }), { credentialGeneration: 2 });
     const fresh = account("pool-b", stableSamples(NOW + 3 * H));

@@ -232,13 +232,14 @@ test("a crash between recovery publication and URL publication preserves both re
     if (!saved.managedUrls.includes("http://127.0.0.1:18279/v1") || !saved.managedUrls.includes("http://127.0.0.1:18280/v1")) throw new Error("crash recovery candidates lost");
     // A fresh crashed lock must refuse without writing, either as a thrown retryable error or as
     // the retryable failed envelope the external-provider restore path returns.
+    const beforeRefusal = readFileSync(path, "utf8");
     let busy = false;
     try {
       const refused = restoreNativeCodex();
       busy = refused.success === false && refused.artifacts.config.retryable === true;
     } catch (error) { busy = error.retryable === true; }
     if (!busy) throw new Error("fresh crashed lock was not respected");
-    if (!readFileSync(path, "utf8").includes("http://127.0.0.1:18279/v1")) throw new Error("refused restore wrote config");
+    if (readFileSync(path, "utf8") !== beforeRefusal) throw new Error("refused restore wrote config");
     const { STALE_AFTER_MS } = await import("./src/codex/prompt-lock");
     await Bun.sleep(STALE_AFTER_MS + 100);
     const result = restoreNativeCodex();
