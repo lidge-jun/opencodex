@@ -68,6 +68,7 @@ ocx route combo set reliable --targets ark/model-a:2,openai/gpt-5.5
 API key，且绝不会回退到 native alias。启用这组兼容选项前，请先阅读 Combos 指南中的安全和可见性契约。
 
 有关路由行为和配置指导，请参见 [Combos](/guides/combos/)。
+`ocx combo set <id> --decision-trust-model-profiles on|off|-`（仅适用于 JEV）控制在没有内置档案时是否将 `modelProfile` 备注用作 TypeSafe 和 System One 的受信任 `instructions.model_profiles` 条目；内置档案保持权威。启用时 Decisions 会在选择描述中使用解析后的档案，模型后端会将其追加到选项描述。`--targets-file` 也接受 `costTier`（`"low"`、`"medium"`、`"high"`，或用于清除的 `null`）。参见 [JEV 的运营方模型档案与成本层级](/zh-cn/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev)。
 
 ## Observability and debug
 
