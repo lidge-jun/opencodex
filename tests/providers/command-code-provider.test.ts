@@ -311,6 +311,59 @@ describe("Command Code provider", () => {
     }
   });
 
+  test("the login callback reads a small body and parses only one that holds its state", async () => {
+    let opened!: (url: string) => void;
+    const auth = new Promise<string>(resolve => { opened = resolve; });
+    const login = loginCommandCode({ onAuth: info => opened(info.url), onProgress: () => {} }, { importLocal: "off" });
+    const query = new URL(await auth).searchParams;
+    const callback = query.get("callback")!;
+    const state = query.get("state")!;
+    const parse = spyOn(JSON, "parse");
+    const parsedTexts = () => parse.mock.calls.map(([text]) => String(text));
+    const post = (body: BodyInit) => fetch(callback, {
+      // Each login listens on the same port, so no connection may outlive its login.
+      keepalive: false,
+      method: "POST", headers: { "content-type": "application/json" }, body,
+    });
+    try {
+      const wrong = '{"marker":1,"state":"another-login"}';
+      const refused = await post(wrong);
+      expect(refused.status).toBe(400);
+      expect(await refused.text()).toContain("state mismatch");
+      expect(parsedTexts()).not.toContain(wrong);
+
+      const large = await post('{"state":"' + state + '","pad":"' + "x".repeat(16 * 1024) + '"}');
+      expect(large.status).toBe(413);
+      expect(await large.text()).toContain("too large");
+      expect(parsedTexts().some(text => text.includes(state))).toBe(false);
+
+      // The five fields the official CLI (command-code 1.100.1) requires of this callback.
+      const accepted = await post(JSON.stringify({ apiKey: "sk-callback", state, userId: "u-1", userName: "tester", keyName: "cli" }));
+      expect({ status: accepted.status, body: await accepted.text() }).toEqual({ status: 200, body: '{"success":true}' });
+      expect(await login).toMatchObject({ access: "sk-callback", accountId: "u-1", source: "oauth" });
+    } finally {
+      parse.mockRestore();
+    }
+  });
+
+  test("the login callback accepts a state written with JSON escapes", async () => {
+    let opened!: (url: string) => void;
+    const auth = new Promise<string>(resolve => { opened = resolve; });
+    const login = loginCommandCode({ onAuth: info => opened(info.url), onProgress: () => {} }, { importLocal: "off" });
+    const query = new URL(await auth).searchParams;
+    const escape = (text: string) => [...text].map(char => "\\u" + char.charCodeAt(0).toString(16).padStart(4, "0")).join("");
+    const post = (state: string) => fetch(query.get("callback")!, {
+      keepalive: false, method: "POST", headers: { "content-type": "application/json" },
+      body: '{"apiKey":"sk-escaped","state":"' + escape(state) + '","userId":"u-2","userName":"tester","keyName":"cli"}',
+    });
+    const wrong = await post("another-login");
+    expect(wrong.status).toBe(400);
+    expect(await wrong.text()).toContain("state mismatch");
+    const accepted = await post(query.get("state")!);
+    expect({ status: accepted.status, body: await accepted.text() }).toEqual({ status: 200, body: '{"success":true}' });
+    expect(await login).toMatchObject({ access: "sk-escaped", accountId: "u-2" });
+  });
+
   test("callback JSON pasted through the shared submit path: wrong state re-prompts, hashes survive", async () => {
     const controller = new AbortController();
     const originalFetch = globalThis.fetch;
