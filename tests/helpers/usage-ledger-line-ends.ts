@@ -3,7 +3,8 @@
  *
  * Goes through what each file can hold (whole rows, a row that was cut off, a started row, blank lines, nothing)
  * together with what its neighbour holds. Another program appends one row at every step in turn, and more
- * afterwards. `usage-ledger-faults*.test.ts` stops and fails the single file operations.
+ * afterwards. `usage-ledger-faults-*.test.ts` stops and fails the single file operations. Each
+ * `usage-ledger-line-ends-*.test.ts` does one kind of work, so that none comes near the time limit of CI.
  */
 import { afterAll, beforeAll, expect, mock, spyOn, test } from "bun:test";
 import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, renameSync, statSync, writeFileSync, writeSync } from "node:fs";
@@ -13,7 +14,7 @@ import type { CompactionOptions, CompactionStep } from "../../src/usage/ledger-c
 import * as durableSync from "../../src/lib/durable-sync";
 import { openUsageLedger, readUsageLedgerToEnd } from "../../src/usage/ledger-file";
 import { usageSegmentsDir } from "../../src/usage/ledger-layout";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { removeTreeWithRetry } from "./remove-tree";
 
 /** Flushing takes most of the time and shows nothing here. The other tests of the ledger do it. */
 const real = { ...durableSync };
@@ -147,13 +148,15 @@ async function run(old: readonly OldFile[], current: Current, work: Work, at: nu
   return steps;
 }
 
-const CASES = (Object.keys(WORK) as Work[]).flatMap(work => (Object.keys(CURRENT) as Current[]).map(current => [work, current] as const));
-test.each(CASES)("%s, while usage.jsonl holds %s, keeps every row on its own line", async (work, current) => {
-  const problems: string[] = [];
-  for (const old of OLD) {
-    const steps = await run(old, current, work, -1, problems);
-    for (let at = 0; at < steps; at += 1) await run(old, current, work, at, problems);
-  }
-  expect(problems.slice(0, 8)).toEqual([]);
-  if (work === "compressing with a size limit" && current === "whole rows") expect(droppedRows).toBeGreaterThan(0);
-}, 300_000);
+/** Every pair of neighbours for one kind of work. */
+export function testLineEnds(work: Work): void {
+  test.each(Object.keys(CURRENT) as Current[])(work + ", while usage.jsonl holds %s, keeps every row on its own line", async current => {
+    const problems: string[] = [];
+    for (const old of OLD) {
+      const steps = await run(old, current, work, -1, problems);
+      for (let at = 0; at < steps; at += 1) await run(old, current, work, at, problems);
+    }
+    expect(problems.slice(0, 8)).toEqual([]);
+    if (work === "compressing with a size limit" && current === "whole rows") expect(droppedRows).toBeGreaterThan(0);
+  }, 300_000);
+}

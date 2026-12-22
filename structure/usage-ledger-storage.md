@@ -33,7 +33,7 @@ Any file can end in a cut-off row, and nothing that comes from elsewhere may joi
 - Late rows: `appendRows` in `src/usage/ledger-outgoing.ts` writes the line feed and the rows in one call, needed or not, because another program can be cut off right before it. If the disk takes only a part, it starts the row again on a new line. Readers skip the empty line.
 - Reading: `fillLedgerGap` puts a line feed behind every renamed file.
 
-Parts copy the bytes of one file, and the size limit only removes whole parts. `tests/usage/usage-ledger-line-ends.test.ts` goes through what each file can end with, for every pair of neighbours.
+Parts copy the bytes of one file, and the size limit only removes whole parts. `tests/helpers/usage-ledger-line-ends.ts` goes through what each file can end with, for every pair of neighbours.
 
 ## How a plain file is deleted
 
