@@ -68,11 +68,45 @@ mod tests {
         port_refuses: true,
     };
 
-    fn stop(outcome: &str, exit: i32, down: bool, proxy: &str) -> crate::runtime_stop::StopResult {
+    fn stop_owing(
+        outcome: &str,
+        exit: i32,
+        down: bool,
+        proxy: &str,
+        owed: &str,
+    ) -> crate::runtime_stop::StopResult {
         let document = format!(
-            r#"{{"schema":"ocx-stop/1","ok":false,"outcome":"{outcome}","exitCode":{exit},"runtimeDown":{down},"service":"absent","proxy":"{proxy}","sharedTeardown":"skipped","message":"m"}}"#
+            r#"{{"schema":"ocx-stop/1","ok":false,"outcome":"{outcome}","exitCode":{exit},"runtimeDown":{down},"service":"absent","proxy":"{proxy}","sharedTeardown":"skipped","message":"m"{owed}}}"#
         );
         read(Some(exit), document.as_bytes(), b"")
+    }
+
+    fn stop(outcome: &str, exit: i32, down: bool, proxy: &str) -> crate::runtime_stop::StopResult {
+        stop_owing(
+            outcome,
+            exit,
+            down,
+            proxy,
+            r#","teardownOutstanding":false"#,
+        )
+    }
+
+    #[test]
+    fn unfinished_history_beside_another_owed_teardown_blocks_the_install() {
+        for owed in [
+            r#","teardownOutstanding":true"#,
+            r#","teardownOutstanding":null"#,
+            "",
+        ] {
+            let result = stop_owing("history-incomplete", 79, true, "stopped", owed);
+            assert!(!may_install(&result, GONE), "{owed:?}");
+            assert!(result.may_check_silence(), "{owed:?}");
+        }
+        // Exit 80 is itself the proof that the kept receipts are the only ones.
+        assert!(may_install(
+            &stop_owing("history-deferred", 80, true, "stopped", ""),
+            GONE
+        ));
     }
 
     #[test]
