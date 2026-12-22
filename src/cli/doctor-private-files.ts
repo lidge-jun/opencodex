@@ -4,7 +4,7 @@ import { nativeMainClaimPath } from "../codex/native-main-claim";
 import { NATIVE_MAIN_OWNER_DB } from "../codex/native-main-owner";
 import type { NativeProfileContext } from "../codex/native-profile-store";
 import { listOwnedConfigPaths } from "../lib/config-ownership";
-import { isCurrentWindowsProcessElevated } from "../lib/windows-elevation";
+import { isAlwaysElevatedWindowsUser, isCurrentWindowsProcessElevated } from "../lib/windows-elevation";
 import { windowsFileLostItsUserEntry, windowsListRefusesUser } from "../lib/windows-file-permissions";
 import { readWindowsSecretPermissions, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { repairOwnedSecretPathSync, type SecretRepairOutcome } from "../lib/windows-secret-repair";
@@ -131,7 +131,7 @@ function refusedAccess(path: string, open: OpenPrivateFile): PrivateFileAccess {
     const user = resolveCurrentWindowsPrincipal(READ_TIMEOUT_MS);
     const permissions = readWindowsSecretPermissions(path, user, READ_TIMEOUT_MS);
     if (typeof permissions !== "string") {
-      list = windowsListRefusesUser(permissions, user);
+      list = windowsListRefusesUser(permissions, user, isAlwaysElevatedWindowsUser());
       lost = windowsFileLostItsUserEntry(permissions, user);
       listed = true;
     }
@@ -168,8 +168,9 @@ export function checkPrivateFiles(configDir: string, codexHome: string, open: Op
       const outcome = repairOwnedSecretPathSync(path, { accessRefused: before.process, allowAdministratorsOwner: true });
       const seen = refusedAccess(path, open);
       if (isGone(path)) continue;
-      // A repair has checked its result. Otherwise a list that cannot be read any more changes nothing about the first look.
-      const after = seen.listed || !before.listed || outcome === "repaired" ? seen
+      // A repair has checked its result, and without administrator rights opening the file is proof enough.
+      // Otherwise a list that cannot be read any more changes nothing about the first look.
+      const after = seen.listed || !before.listed || outcome === "repaired" || isCurrentWindowsProcessElevated() === false ? seen
         : { ...seen, read: seen.read || before.read, write: seen.write || before.write, lost: before.lost };
       if (outcome !== "repaired" && !after.lost && isUndecided(after)) { undecided(name, folder); continue; }
       if (!after.read && !after.write && !after.lost) {

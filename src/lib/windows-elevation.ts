@@ -158,7 +158,8 @@ type WindowsTokenDwordQuery = (
   returnedBytes: Uint32Array,
 ) => number;
 
-function isOrdinaryUnelevatedWindowsToken(query: WindowsTokenDwordQuery): boolean {
+/** Whether the token has no linked one with other rights, and whether it is elevated. */
+function isUnlinkedWindowsToken(query: WindowsTokenDwordQuery, elevated: boolean): boolean {
   function readDword(informationClass: number): number | undefined {
     const value = new Uint32Array([0xffffffff]);
     const returnedBytes = new Uint32Array(1);
@@ -168,14 +169,35 @@ function isOrdinaryUnelevatedWindowsToken(query: WindowsTokenDwordQuery): boolea
   }
 
   return readDword(TOKEN_ELEVATION_TYPE) === TOKEN_ELEVATION_TYPE_DEFAULT
-    && readDword(TOKEN_ELEVATION) === 0;
+    && readDword(TOKEN_ELEVATION) === (elevated ? 1 : 0);
 }
 
+const isOrdinaryUnelevatedWindowsToken = (query: WindowsTokenDwordQuery) => isUnlinkedWindowsToken(query, false);
+const isAlwaysElevatedWindowsToken = (query: WindowsTokenDwordQuery) => isUnlinkedWindowsToken(query, true);
+
 /** Test-only access to the production token information checks. */
-export { isOrdinaryUnelevatedWindowsToken as isOrdinaryUnelevatedWindowsTokenForTests };
+export {
+  isAlwaysElevatedWindowsToken as isAlwaysElevatedWindowsTokenForTests,
+  isOrdinaryUnelevatedWindowsToken as isOrdinaryUnelevatedWindowsTokenForTests,
+};
+
+let alwaysElevatedForTests: boolean | null = null;
+export function setAlwaysElevatedWindowsUserForTests(next: boolean | null): void { alwaysElevatedForTests = next; }
 
 /** Confirm an unelevated primary process token with no linked token. */
 export function isOrdinaryUnelevatedWindowsUser(): boolean {
+  return currentProcessTokenMatches(isOrdinaryUnelevatedWindowsToken);
+}
+
+/**
+ * Whether this account has administrator rights in every process: the built-in Administrator, unless
+ * a policy filters its token, and administrators while UAC is off. False when it cannot be confirmed.
+ */
+export function isAlwaysElevatedWindowsUser(): boolean {
+  return alwaysElevatedForTests ?? currentProcessTokenMatches(isAlwaysElevatedWindowsToken);
+}
+
+function currentProcessTokenMatches(matches: (query: WindowsTokenDwordQuery) => boolean): boolean {
   if (process.platform !== "win32" || (process.arch !== "x64" && process.arch !== "arm64")) return false;
 
   try {
@@ -196,7 +218,7 @@ export function isOrdinaryUnelevatedWindowsUser(): boolean {
         const handle = token[0];
         if (opened === 0 || !handle) return false;
         try {
-          return isOrdinaryUnelevatedWindowsToken((informationClass, value, returnedBytes) =>
+          return matches((informationClass, value, returnedBytes) =>
             advapi.symbols.GetTokenInformation(handle, informationClass, ptr(value), value.byteLength, ptr(returnedBytes)),
           );
         } finally {

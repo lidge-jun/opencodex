@@ -22,7 +22,7 @@ import { writeServiceApiTokenFile } from "../../src/service/guards";
 import { checkPrivateFiles } from "../../src/cli/doctor-private-files";
 import { doctorFailed, runDoctor } from "../../src/cli/doctor-command";
 import { listOwnedConfigPaths, recordOwnedConfigPath } from "../../src/lib/config-ownership";
-import { setWindowsElevationProbeForTests } from "../../src/lib/windows-elevation";
+import { setAlwaysElevatedWindowsUserForTests, setWindowsElevationProbeForTests } from "../../src/lib/windows-elevation";
 import { windowsListRefusesUser, type WindowsPermissionRead } from "../../src/lib/windows-file-permissions";
 import {
   resetWindowsPrincipalForTests,
@@ -76,6 +76,9 @@ beforeEach(() => {
   leftover = [];
   onGrant = path => chmodSync(path, 0o600);
   setPlatformForTests("win32");
+  // The answers must not come from the account that runs the tests.
+  setWindowsElevationProbeForTests(() => null);
+  setAlwaysElevatedWindowsUserForTests(false);
   resetHardenedStateForTests();
   setWindowsPrincipalRunnerForTests(() => principal);
   setAsyncWindowsPrincipalRunnerForTests(async () => principal);
@@ -86,6 +89,7 @@ beforeEach(() => {
 
 afterEach(() => {
   setWindowsElevationProbeForTests(null);
+  setAlwaysElevatedWindowsUserForTests(null);
   setIcaclsRunnerForTests(null);
   setAsyncIcaclsRunnerForTests(null);
   setWindowsPermissionReaderForTests(null);
@@ -402,14 +406,39 @@ describe("ocx doctor in a process that can open everything", () => {
 
   test("a list that cannot be read after a failed repair is no proof that the file is fine", () => {
     writeFileSync(join(root, "auth.json"), "made-up");
-    for (const entries of [[], [entry(USER, 0x1f01ff, { type: 1 })]]) {
+    for (const elevated of [true, null]) for (const entries of [[], [entry(USER, 0x1f01ff, { type: 1 })]]) {
       let looks = 0;
       setWindowsPermissionReaderForTests(() => looks++ === 0 ? { ownerSid: USER, protected: true, list: "present", entries } : "unknown");
       setIcaclsRunnerForTests(() => ({ ...OK, success: false, exitCode: 5 }));
+      setWindowsElevationProbeForTests(() => elevated);
       const report = checkPrivateFiles(root, join(root, "codex"), () => {})!;
       expect(report.failed).toBe(true);
       expect(report.lines[0]).toContain("auth.json (OpenCodex home) cannot be opened without administrator rights and was not repaired.");
     }
+  });
+
+  test("without administrator rights an open that works again is proof, even if the list cannot be read then", () => {
+    writeFileSync(join(root, "auth.json"), "made-up");
+    for (const entries of [[], [entry(USER, 0x1f01ff, { type: 1 })]]) {
+      let looks = 0, opens = 0;
+      setWindowsPermissionReaderForTests(() => looks++ === 0 ? { ownerSid: USER, protected: true, list: "present", entries } : "unknown");
+      setIcaclsRunnerForTests(() => ({ ...OK, success: false, exitCode: 5 }));
+      setWindowsElevationProbeForTests(() => false);
+      const report = checkPrivateFiles(root, join(root, "codex"), () => {
+        if (opens++ < 2) throw Object.assign(new Error("refused"), { code: "EPERM" });
+      })!;
+      expect(report).toEqual({ lines: ["  ok  auth.json (OpenCodex home) can be opened again."], failed: false });
+    }
+  });
+
+  test("an Administrators entry counts only for an account that always has those rights", () => {
+    // Not protected, so it is no damage that a repair would fix.
+    const list = { entries: [ADMIN_ENTRY], protected: false };
+    setAlwaysElevatedWindowsUserForTests(true);
+    expect(doctor(list)).toEqual({ lines: [HEALTHY], failed: false });
+    setAlwaysElevatedWindowsUserForTests(false);
+    expect(doctor(list).lines[0]).toBe("  !!  auth.json (OpenCodex home) cannot be opened without administrator rights and was not repaired.");
+    expect(commands).toEqual([]);
   });
 
   test("a list that cannot be read leaves the file unchecked unless the process has no administrator rights", () => {
@@ -453,21 +482,21 @@ describe("ocx doctor in a process that can open everything", () => {
     expect(report).toEqual({ lines: [HEALTHY], failed: false });
   });
 
-  test("the order of the entries counts, and the built-in Administrator is always elevated", () => {
+  test("the order of the entries counts, and Administrators only for an account that is always elevated", () => {
     const list = (entries: Entry[]) => ({ ownerSid: USER, protected: true, list: "present" as const, entries });
     const deny = entry(USER, 0x1f01ff, { type: 1 });
-    expect(windowsListRefusesUser(list([entry(USER), deny]), USER)).toEqual({ read: false, write: false });
-    expect(windowsListRefusesUser(list([deny, entry(USER)]), "*" + USER)).toEqual({ read: true, write: true });
+    expect(windowsListRefusesUser(list([entry(USER), deny]), USER, false)).toEqual({ read: false, write: false });
+    expect(windowsListRefusesUser(list([deny, entry(USER)]), "*" + USER, false)).toEqual({ read: true, write: true });
     // Whether the user belongs to the other account is unknown. The entries after its deny decide.
     const unknownDeny = entry("S-1-5-21-9-9-9-3003", 0x1f01ff, { type: 1 });
-    expect(windowsListRefusesUser(list([unknownDeny, deny, entry(USER)]), USER)).toEqual({ read: true, write: true });
-    expect(windowsListRefusesUser(list([unknownDeny]), USER)).toEqual({ read: true, write: true });
-    expect(windowsListRefusesUser(list([unknownDeny, entry(USER)]), USER)).toEqual({ read: false, write: false });
-    expect(windowsListRefusesUser(list([entry("S-1-5-21-9-9-9-3003"), deny]), USER)).toEqual({ read: false, write: false });
-    expect(windowsListRefusesUser(list([entry(USER, 0x1f01ff, { flags: 8 })]), USER)).toEqual({ read: true, write: true });
-    expect(windowsListRefusesUser(list([entry(USER, 0x80000000)]), USER)).toEqual({ read: false, write: true });
-    expect(windowsListRefusesUser(list([ADMIN_ENTRY]), USER)).toEqual({ read: true, write: true });
-    expect(windowsListRefusesUser(list([ADMIN_ENTRY]), "S-1-5-21-9-9-9-500")).toEqual({ read: false, write: false });
+    expect(windowsListRefusesUser(list([unknownDeny, deny, entry(USER)]), USER, false)).toEqual({ read: true, write: true });
+    expect(windowsListRefusesUser(list([unknownDeny]), USER, false)).toEqual({ read: true, write: true });
+    expect(windowsListRefusesUser(list([unknownDeny, entry(USER)]), USER, false)).toEqual({ read: false, write: false });
+    expect(windowsListRefusesUser(list([entry("S-1-5-21-9-9-9-3003"), deny]), USER, false)).toEqual({ read: false, write: false });
+    expect(windowsListRefusesUser(list([entry(USER, 0x1f01ff, { flags: 8 })]), USER, false)).toEqual({ read: true, write: true });
+    expect(windowsListRefusesUser(list([entry(USER, 0x80000000)]), USER, false)).toEqual({ read: false, write: true });
+    expect(windowsListRefusesUser(list([ADMIN_ENTRY]), USER, false)).toEqual({ read: true, write: true });
+    expect(windowsListRefusesUser(list([ADMIN_ENTRY]), USER, true)).toEqual({ read: false, write: false });
   });
 });
 
