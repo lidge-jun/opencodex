@@ -61,8 +61,8 @@ type Setting = "refuse" | "auto" | undefined;
 interface Wire { provider: string; body: Record<string, any> }
 
 async function send(protocol: Protocol, {
-  setting, userAgent, named = true, stream = false, model = `anth/${OPUS}`, combo, native = false, direct = false,
-}: { setting?: Setting; userAgent?: string; named?: boolean; stream?: boolean; model?: string; combo?: { provider: string; model: string }[]; native?: boolean; direct?: boolean } = {}) {
+  setting, userAgent, named = true, stream = false, model = `anth/${OPUS}`, combo, native = false, direct = false, compaction = false,
+}: { setting?: Setting; userAgent?: string; named?: boolean; stream?: boolean; model?: string; combo?: { provider: string; model: string }[]; native?: boolean; direct?: boolean; compaction?: boolean } = {}) {
   const wires: Wire[] = [];
   const upstream = (provider: string, streamed: () => Response, buffered: () => Response) => (async (_input: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body));
@@ -87,7 +87,7 @@ async function send(protocol: Protocol, {
     chat: { model: selected, stream, messages: [{ role: "user", content: "hi" }],
       tools: [{ type: "function", function: { name: "todo", parameters: schema } }, { type: "function", function: { name: "other", parameters: schema } }],
       tool_choice: named ? { type: "function", function: { name: "todo" } } : "required" },
-    responses: { model: selected, stream, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }],
+    responses: { model: selected, stream, input: [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }, ...(compaction ? [{ type: "compaction_trigger" }] : [])],
       tools: [{ type: "function", name: "todo", parameters: schema }, { type: "function", name: "other", parameters: schema }],
       tool_choice: named ? { type: "function", name: "todo" } : "required" },
   };
@@ -176,6 +176,51 @@ describe("a forced tool_choice on a Claude model that rejects it", () => {
   });
 });
 
+describe("Messages forwarded with the caller's own Anthropic credential", () => {
+  const forward = async (options: { setting?: Setting; userAgent?: string; model?: string; tool_choice?: unknown; tools?: unknown[] }) => {
+    const wires: Record<string, any>[] = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
+      wires.push(JSON.parse(String(init?.body)));
+      return claudeToolMessage();
+    }) as typeof globalThis.fetch;
+    try {
+      const logCtx = { model: "", provider: "", inboundProtocol: "messages" } as RequestLogContext;
+      const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
+        method: "POST",
+        headers: { "content-type": "application/json", "x-api-key": "sk-ant-fixture", ...(options.userAgent ? { "user-agent": options.userAgent } : {}) },
+        body: JSON.stringify({ model: options.model ?? OPUS, max_tokens: 64, messages: [{ role: "user", content: "hi" }],
+          tools: options.tools ?? [{ name: "todo", input_schema: { type: "object" } }, { name: "other", input_schema: { type: "object" } }],
+          tool_choice: options.tool_choice ?? { type: "tool", name: "todo", disable_parallel_tool_use: true } }),
+      }), { port: 0, defaultProvider: "anth", claudeCode: {}, providers: {}, ...(options.setting ? { protocols: { forcedToolChoice: options.setting } } : {}) } as unknown as OcxConfig, logCtx);
+      return { response, text: await response.text(), wires, logCtx, trace: protocolTraceForRequest(logCtx, logCtx.attempts) } as never as Awaited<ReturnType<typeof send>> & { wires: any[] };
+    } finally {
+      globalThis.fetch = realFetch;
+    }
+  };
+
+  test("refused by default and with refuse", async () => {
+    expectRefusal("messages", await forward({}));
+    expectRefusal("messages", await forward({ setting: "refuse", userAgent: OPENCODE_1 }));
+  });
+  test("auto and OpenCode 1.x replace the choice and record why", async () => {
+    for (const [options, reason] of [[{ setting: "auto" }, "by-setting"], [{ userAgent: OPENCODE_1 }, "for-opencode-1"]] as const) {
+      const { response, wires, trace } = await forward(options);
+      expect(response.status).toBe(200);
+      expect(wires[0].tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });
+      expect(wires[0].tools.map((tool: { name: string }) => tool.name)).toEqual(["todo"]);
+      expect(trace?.reasonCodes).toContain(`forced-tool-choice-auto-${reason}`);
+    }
+  });
+  test("everything else is forwarded as sent", async () => {
+    const choice = { type: "tool", name: "todo", disable_parallel_tool_use: true };
+    expect((await forward({ model: "claude-opus-5" })).wires[0].tool_choice).toEqual(choice);
+    const search = { type: "tool", name: "web_search" };
+    expect((await forward({ tools: [{ type: "web_search_20250305", name: "web_search" }], tool_choice: search })).wires[0].tool_choice).toEqual(search);
+    expect((await forward({ tool_choice: { type: "auto" } })).wires[0].tool_choice).toEqual({ type: "auto" });
+  });
+});
+
 describe("a combo with a forced tool_choice", () => {
   const claude = { provider: "anth", model: OPUS };
   for (const protocol of ["messages", "chat", "responses"] as const) {
@@ -215,6 +260,13 @@ describe("requests OpenCodex shapes itself", () => {
     expect(wires[0]!.tool_choice).not.toMatchObject({ type: "any" });
   });
 
+  test("a compaction turn on a combo keeps working too", async () => {
+    const { response, wires } = await send("responses", { combo: [{ provider: "anth", model: OPUS }], stream: true, named: false, compaction: true });
+    expect(response.status).toBe(200);
+    expect(wires.length).toBeGreaterThan(0);
+    expect(wires[0]!.body.tool_choice).not.toMatchObject({ type: "any" });
+  });
+
   test("a forced hosted web search is not a client tool", async () => {
     const { wires } = await post({ model: `anth/${OPUS}`, max_tokens: 64, stream: true, messages: [{ role: "user", content: "hi" }],
       tools: [{ type: "web_search_20250305", name: "web_search" }], tool_choice: { type: "tool", name: "web_search" } }, "/v1/messages", handleClaudeMessages);
@@ -242,6 +294,8 @@ describe("which choices count as forcing a client tool", () => {
     [{ tools: [search, tool], tool_choice: { type: "function", name: "web_search" } }, false],
     [{ tools: [search, { type: "function", name: "web_search" }], tool_choice: { type: "function", name: "web_search" } }, true],
     [{ tools: [tool], tool_choice: { type: "function", name: "web_search" } }, true],
+    [{ tools: [tool], tool_choice: { type: "function", name: "advisor" } }, false],
+    [{ tools: [{ type: "function", name: "advisor" }], tool_choice: { type: "function", name: "advisor" } }, true],
     [{ tools: [{ type: "image_generation" }], tool_choice: { type: "image_generation" } }, false],
   ])("Responses body %j -> %p", (body, expected) => expect(forcesClientTool(body)).toBe(expected));
 

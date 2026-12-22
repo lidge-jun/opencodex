@@ -9,6 +9,7 @@
  * The User-Agent decides only this. It never reaches authentication, routing or limits.
  */
 import { rejectsForcedToolChoice } from "../adapters/anthropic-model-contract";
+import { ADVISOR_SERVER_TOOL_NAME } from "../adapters/anthropic/advisor-tool";
 import type { OcxConfig } from "../types";
 import type { ProtocolReasonCode } from "./contract";
 import { resolveProtocolSettings } from "./settings";
@@ -67,11 +68,12 @@ export function forcesClientTool(rawBody: unknown): boolean {
     return choice.mode === "required" && Array.isArray(choice.tools) && choice.tools.some(isClientTool);
   }
   if ((choice.type !== "function" && choice.type !== "custom") || typeof choice.name !== "string" || choice.name.trim() === "") return false;
-  // A function choice may name a declared hosted tool ("web_search"), unless the client owns that name.
   const declared = declaredToolEntries(rawBody);
-  const namesHostedTool = HOSTED_TOOL_TYPES.has(choice.name) && declared.some(entry => isRec(entry) && !isClientTool(entry))
-    && !declared.some(entry => isClientTool(entry) && (entry as Rec).name === choice.name);
-  return !namesHostedTool;
+  if (declared.some(entry => isClientTool(entry) && (entry as Rec).name === choice.name)) return true;
+  // A function choice may name a declared hosted tool ("web_search"), or Anthropic's hosted advisor,
+  // whose declaration is carried outside the body and may have been withheld by the spend policy.
+  return choice.name !== ADVISOR_SERVER_TOOL_NAME
+    && !(HOSTED_TOOL_TYPES.has(choice.name) && declared.some(entry => isRec(entry) && !isClientTool(entry)));
 }
 
 /** The same question for an Anthropic Messages body, where a typed tool runs at the provider. */
@@ -81,6 +83,25 @@ export function forcesClientMessagesTool(body: Readonly<Rec>): boolean {
   const tools = Array.isArray(body.tools) ? body.tools : [];
   return tools.some(tool => isRec(tool) && (tool.type === undefined || tool.type === "custom")
     && (choice.type === "any" || tool.name === choice.name));
+}
+
+/**
+ * The Messages body with its forced choice replaced by `auto`, for a request forwarded without the
+ * bridge. A named tool becomes the only tool offered, as the Anthropic adapter does.
+ */
+export function withAutoMessagesToolChoice(body: Readonly<Rec>): Rec {
+  const choice = body.tool_choice as Rec;
+  return {
+    ...body,
+    ...(choice.type === "tool" && Array.isArray(body.tools)
+      ? { tools: body.tools.filter(tool => isRec(tool) && tool.name === choice.name) } : {}),
+    tool_choice: { type: "auto", ...(choice.disable_parallel_tool_use === true ? { disable_parallel_tool_use: true } : {}) },
+  };
+}
+
+/** A compaction turn: its summary never runs tools, whatever the caller chose. */
+export function carriesCompactionTrigger(rawBody: unknown): boolean {
+  return isRec(rawBody) && Array.isArray(rawBody.input) && rawBody.input.some(item => isRec(item) && item.type === "compaction_trigger");
 }
 
 // Adapters whose Claude requests are built by the Anthropic adapter, which would send "auto".

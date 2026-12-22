@@ -147,7 +147,9 @@ import { messagesSelectorTargetsSecondaryInstance, messagesSecondaryInstanceUnav
 import { checkRepresentable, unrepresentableMessage } from "../protocols/guard";
 import { requestPathForLane } from "../protocols/path";
 import { resolveApiSurfaceSettings, resolveProtocolSettings } from "../protocols/settings";
-import { markProtocolBlocked, markProtocolEntry } from "../protocols/trace";
+import { addProtocolReason, markProtocolBlocked, markProtocolEntry } from "../protocols/trace";
+import { forcedToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
+import { rejectsForcedToolChoice } from "../adapters/anthropic-model-contract";
 import { recordProtocolShadowPlan } from "../protocols/shadow-plan";
 import { captureAnthropicClientIdentity } from "../adapters/anthropic/client-identity";
 import { nativeMessagesDeclineReason, type NativeMessagesSelector } from "./messages-native-eligibility";
@@ -542,12 +544,22 @@ async function handleClaudeMessagesWithBudget(
       ? () => sourceEnvelope.features()
       : () => (scannedFeatures ??= featuresFromMessagesBody(messagesBody));
     if (!reserveDowngraded && !effortRow && !fastRow && isRec(anthropicBody) && wantsNativePassthrough(req, config, requestPolicy, anthropicBody.model, cc, classifierNativePassthrough)) {
+      // This lane never reaches the bridge, so the forced tool_choice rule is applied here (#10009).
+      const forcedChoice = rejectsForcedToolChoice(anthropicBody.model as string) && forcesClientMessagesTool(anthropicBody)
+        ? forcedToolChoiceHandling(config, req.headers.get("user-agent")) : undefined;
+      if (forcedChoice?.action === "refuse") {
+        markProtocolBlocked(logCtx, { inbound: "messages", reasonCodes: ["forced-tool-choice"], features: messagesFeatures });
+        if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+        return anthropicErrorResponse(400, forcedToolChoiceRefusalMessage(anthropicBody.model as string), "invalid_request_error");
+      }
       markProtocolEntry(logCtx, { inbound: "messages", lane: "native", features: messagesFeatures });
+      const forwardBody: Rec = forcedChoice ? withAutoMessagesToolChoice(anthropicBody) : anthropicBody;
+      if (forcedChoice) addProtocolReason(logCtx, forcedChoice.reason);
       recordProtocolShadowPlan(logCtx, config, { inbound: "messages", model: requestedModel });
-      if (classifierEffortOverride) applyClassifierEffortOverride(anthropicBody, classifierEffortOverride);
+      if (classifierEffortOverride) applyClassifierEffortOverride(forwardBody, classifierEffortOverride);
       let projectedBody: Rec;
       try {
-        projectedBody = nativeAnthropicProjection(anthropicBody, translatorBudget);
+        projectedBody = nativeAnthropicProjection(forwardBody, translatorBudget);
       } catch (err) {
         if (!isTranslatorBudgetExceededError(err)) throw err;
         if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 413, { closeReason: "non_stream" });

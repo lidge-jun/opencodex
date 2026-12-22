@@ -14,7 +14,7 @@ import { resolveOutputCeiling } from "./input-admission";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
 import { isMetaAiResponsesDestination } from "../../responses/muse-tool-name-alias";
 import { chatCanPreserveMandatoryToolChoice, hasMandatoryToolChoice } from "./combo-required-tool-contract";
-import { claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
+import { carriesCompactionTrigger, claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
 import { refuseMandatoryToolChoice, requestUserAgent } from "./mandatory-tool-choice";
 import { isComboVisionDescriptionRefusal, isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal, forcedToolChoiceRefusalModel } from "./policy-request-scope";
 import { isCodexAccountCooldownResponse } from "../../codex/account-cooldown-response";
@@ -371,7 +371,8 @@ export async function executeComboResponses(
       const provider = resolveWireProtocolOverride(route.providerName, modelId, route.provider, inboundWire, policy);
       // Copilot's Auto account may settle on a different wire; the child checks that result.
       if (route.providerName === "github-copilot" && provider.authMode !== "forward") return true;
-      if (claudeRejectsForcedChoice(body, provider.adapter, modelId)
+      // A compaction turn passes here; the member itself decides once the turn is parsed.
+      if (claudeRejectsForcedChoice(body, provider.adapter, modelId) && !carriesCompactionTrigger(body)
         && forcedToolChoiceHandling(config, requestUserAgent(req, options)).action === "refuse") {
         forcedChoiceModel ??= modelId;
         return false;
