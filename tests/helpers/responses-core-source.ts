@@ -125,6 +125,7 @@ export const RESPONSES_CORE_MODULES = [
   "attempt-wire-marks.ts",
   "reset-replay.ts",
   "passthrough-delivery.ts",
+  "passthrough-plaintext-sse.ts",
   // Reached from passthrough-delivery.ts: buffered combo children must honor a required tool_choice (#7456).
   "combo-required-tool-contract.ts",
   // Reached from passthrough-delivery.ts: streaming combo children enforce the caller's required tool (#7456).
