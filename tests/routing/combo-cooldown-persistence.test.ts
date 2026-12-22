@@ -1,4 +1,4 @@
-import { afterEach, beforeEach, expect, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, expect, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -19,6 +19,9 @@ const stored = () => JSON.parse(readFileSync(file(), "utf8")) as Record<string, 
 /** A second proxy process on the same home is a second map reading the same file. */
 const peer = () => new PersistedCooldownMap<Row>(nextRevision);
 
+// Without --isolate the module's cooldown map is shared with earlier test files. A write they left
+// pending keeps their directory, and the first cooldown here would join it. Let it finish first.
+beforeAll(() => wait(500));
 beforeEach(() => {
   previous = process.env.OPENCODEX_HOME;
   home = mkdtempSync(join(tmpdir(), "ocx-cooldown-"));

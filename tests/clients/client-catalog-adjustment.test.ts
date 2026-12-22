@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { adjustCatalogForCodex, catalogAdjustmentNotice } from "../../src/client/catalog-adjustment";
-import { assertClientCatalogCompatible, ClientCatalogIncompatibleError } from "../../src/client/catalog-compatibility";
+import { assertClientCatalogCompatible, ClientCatalogIncompatibleError, inspectClientCatalogReadiness } from "../../src/client/catalog-compatibility";
 import { COLD_SPAWN_WARMUP_HOOK_BUDGET_MS, warmModuleGraph } from "../helpers/cold-spawn-warmup";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot } from "../helpers/repo-root";
@@ -110,6 +110,26 @@ describe("the catalog gate", () => {
     expect(JSON.parse(written(partly, { ...old, recoverRuntime: () => false })).models).toHaveLength(2);
   });
 
+  test("a Codex whose version is unknown gets no level that is new to OpenCodex, and keeps the known ones", () => {
+    const search = { recoverRuntime: () => { throw new Error("nothing is known to be wrong, so no other Codex is searched"); } };
+    const unknown = { supportedEfforts: () => null, observedVersion: () => null, ...search };
+    const known = row("vendor/a", ["none", "low", "max", "ultra", "persistent"], "max");
+    const body = catalog(known, row("vendor/new", ["low", "high", "future"], "future"), row("vendor/only", ["future"]));
+    const result = JSON.parse(written(body, unknown));
+    expect(result.models).toEqual([known, row("vendor/new", ["low", "high"], "low")]);
+    expect(result.opencodex_adjusted).toEqual({ removedLevels: ["future"], changedModels: [{ model: "vendor/new", defaultLevel: "low" }], omittedModels: ["vendor/only"], unknownCodex: true });
+    expect(catalogAdjustmentNotice(result.opencodex_adjusted, "/nonexistent")).toBe("OpenCodex could not find out whether this Codex can use the reasoning level future. "
+      + "Removed from vendor/new. New default level: vendor/new (low). Left out, because no usable level remains: vendor/only. "
+      + "Run `ocx doctor` to see which Codex was found, then `ocx sync` to restore the full list.");
+    expect(written(catalog(known), unknown)).toBe(catalog(known));
+    expect(written(body, { ...unknown, observedVersion: () => "0.138.0" })).toBe(body);
+    expect(() => written(catalog(row("vendor/only", ["future"])), unknown)).toThrow(ClientCatalogIncompatibleError);
+    // The same with a model that no Codex can read beside it.
+    const damaged = JSON.parse(written(catalog(row("vendor/new", ["low", "future"]), { slug: "vendor/b" }), unknown));
+    expect(damaged.models).toEqual([row("vendor/new", ["low"])]);
+    expect(damaged.opencodex_adjusted).toMatchObject({ removedLevels: ["future"], unreadableModels: ["vendor/b"], unknownCodex: true });
+  });
+
   test("a caller that cannot write an adjusted copy, and a catalog without a usable model, are refused", () => {
     expect(() => assertClientCatalogCompatible(partly, old)).toThrow(ClientCatalogIncompatibleError);
     expect(() => written(catalog(row("vendor/new", ["future"])), old)).toThrow(ClientCatalogIncompatibleError);
@@ -145,6 +165,32 @@ describe("the catalog gate", () => {
     const both = JSON.parse(written(body, { ...old, recoverRuntime: () => false }));
     expect(both.models).toEqual([row("vendor/new", ["low"])]);
     expect(both.opencodex_adjusted).toMatchObject({ removedLevels: ["future"], changedModels: [{ model: "vendor/new" }], unreadableModels: ["vendor/b"] });
+  });
+
+  test("a refused catalog says what helps", () => {
+    const message = (body: string) => { try { written(body, { ...old, recoverRuntime: () => false }); return ""; } catch (error) { return String(error); } };
+    const unreadable = message(catalog({ slug: "vendor/b" }));
+    expect(unreadable).toContain("Correct or remove these models on the Hub, then run `ocx sync`, or `ocx connect` if this machine is not connected yet.");
+    expect(unreadable).not.toContain("Upgrade the Codex CLI");
+    expect(message(catalog(row("vendor/new", ["future"])))).toContain("Upgrade the Codex CLI");
+  });
+
+  test("with both causes, the refusal and the readiness check name both remedies", () => {
+    const refusal = (body: string) => { try { assertClientCatalogCompatible(body, { ...old, recoverRuntime: () => false }); return ""; } catch (error) { return String(error); } };
+    const installed = (body: string) => { const state = inspectClientCatalogReadiness("present", body, old); return state.kind === "incompatible" ? state.reason : state.kind; };
+    const damaged = { slug: "vendor/b" };
+    const unknown = row("vendor/new", ["future"]);
+    for (const reason of [refusal, installed]) {
+      const both = reason(catalog(damaged, unknown));
+      expect(both).toContain("(missing or malformed)");
+      expect(both).toContain("future");
+      expect(both).toContain("vendor/b, vendor/new");
+      expect(both).toMatch(/on the Hub/);
+      expect(both).toMatch(/upgrade/i);
+      expect(reason(catalog(damaged))).toMatch(/on the Hub/);
+      expect(reason(catalog(damaged))).not.toMatch(/upgrade/i);
+      expect(reason(catalog(unknown))).not.toMatch(/on the Hub/);
+    }
   });
 
   test("a model without reasoning levels or without a default is accepted", () => {
@@ -187,7 +233,7 @@ test("a connected client is told once per change and gets the full catalog after
   writeFileSync(file, installed);
   writeFileSync(join(codexHome, "config.toml"), 'model_provider = "openai"\n');
   /** Each run is a new process, as it is for the command line. */
-  const run = (operation: "sync" | "disconnect", body = "", version = "0.137.0") => {
+  const run = (operation: "sync" | "disconnect", body = "", version: string | null = "0.137.0") => {
     const child = spawnSync(process.execPath, ["--eval", `
       ${CHILD_IMPORT}
       const lifecycleLockDeps = { lockPath: process.env.OPENCODEX_HOME + "/lifecycle.sqlite" };
@@ -196,7 +242,7 @@ test("a connected client is told once per change and gets the full catalog after
         const result = ${JSON.stringify(operation)} === "disconnect" ? await disconnectClient({}, { lifecycleLockDeps })
           : await syncConnectedClient({}, { lifecycleLockDeps,
             fetchImpl: async () => new Response(body, { headers: { "content-type": "application/json" } }),
-            catalogCompatibility: { supportedEfforts: () => new Set(${JSON.stringify([...OLD])}),
+            catalogCompatibility: { supportedEfforts: () => ${version === null ? "null" : `new Set(${JSON.stringify([...OLD])})`},
               observedVersion: () => ${JSON.stringify(version)}, recoverRuntime: () => false } });
         console.log(JSON.stringify(result));
       })().catch(error => { console.log(JSON.stringify({ error: String(error) })); });
@@ -230,6 +276,11 @@ test("a connected client is told once per change and gets the full catalog after
     expect(upgraded.told).toEqual([]);
     expect(upgraded.result.catalogAdjustment).toBeUndefined();
     expect(readFileSync(file, "utf8")).toBe(two);
+    expect(run("sync", two).told).toHaveLength(1);
+    // Codex can no longer be asked: the new level goes, and the ones OpenCodex knows stay.
+    expect(run("sync", two, null).result.error).toBeUndefined();
+    const unknown = JSON.parse(readFileSync(file, "utf8")).models as Row[];
+    expect(unknown.map(model => [model.slug, levels(model)])).toEqual([["vendor/a", ["low"]], ["vendor/new", ["low", "max"]]]);
     expect(run("sync", two).told).toHaveLength(1);
     // A field with the name of the record means nothing when the Hub sent it.
     for (const field of [{ removedLevels: ["future"], changedModels: [null], omittedModels: [] }, { removedLevels: ["future"], changedModels: [{ model: "vendor/a" }], omittedModels: [] }]) {

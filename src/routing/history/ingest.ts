@@ -7,13 +7,13 @@
  */
 
 import type { Database } from "bun:sqlite";
-import { closeSync, fstatSync, openSync, readSync, type BigIntStats } from "node:fs";
+import type { BigIntStats } from "node:fs";
 import {
   encodePersistedRequestedModel,
-  exactFileIdentity,
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "../../usage/log";
+import { openUsageLedger, type UsageLedgerFile } from "../../usage/ledger-file";
 import { usageLedgerLineHash } from "../../usage/ledger-lines";
 import { historyNameWriter } from "./names";
 import { HISTORY_INDEX_DDL, HISTORY_META_KEYS, HISTORY_SCHEMA_VERSION, HISTORY_TABLE_DDL } from "./schema";
@@ -207,11 +207,14 @@ export function ingestSourceTail(
         numberOrNull(record.status), numberOrNull(record.durationMs), sent ? 1 : 0, finalSend ? 1 : 0);
     }
   };
-  let fd: number | undefined;
+  let ledger: UsageLedgerFile | undefined;
   try {
     const commitBatch = () => {
       dbHandle.transaction((rows: PendingRow[]) => {
+        const before = inserted;
         for (const row of rows) insertRow(row);
+        // With the rows, because an append that is cut off repeats them and then inserts nothing.
+        setMeta(dbHandle, HISTORY_META_KEYS.indexedRows, metaNumber(dbHandle, HISTORY_META_KEYS.indexedRows) + inserted - before);
       })(pending);
       pending = [];
     };
@@ -222,12 +225,11 @@ export function ingestSourceTail(
       if (pending.length >= REQUEST_HISTORY_INSERT_BATCH) commitBatch();
     };
 
-    fd = openSync(path, "r");
-    const stat = fstatSync(fd, { bigint: true });
+    ledger = openUsageLedger(path);
+    const stat = ledger.stat();
     const expected = options.expected;
     if (expected) {
-      const opened = exactFileIdentity(fd);
-      if (opened.dev !== expected.dev || opened.ino !== expected.ino) {
+      if (stat.dev.toString() !== expected.dev || stat.ino.toString() !== expected.ino) {
         throw new RequestHistoryIndexStaleError("usage log changed before indexing");
       }
     }
@@ -248,7 +250,7 @@ export function ingestSourceTail(
     let oversized = false;
     while (position < size) {
       const requested = Math.min(readBuffer.length, size - position);
-      const bytesRead = readSync(fd, readBuffer, 0, requested, position);
+      const bytesRead = ledger.read(readBuffer, 0, requested, position);
       if (bytesRead === 0) throw new RequestHistoryIndexStaleError("usage log changed while indexing");
       let lineStart = 0;
       for (let index = 0; index < bytesRead; index++) {
@@ -281,18 +283,16 @@ export function ingestSourceTail(
       options.onProgress?.(position, size);
     }
     if (pending.length > 0) commitBatch();
-    const indexedRows = metaNumber(dbHandle, HISTORY_META_KEYS.indexedRows);
     setMeta(dbHandle, HISTORY_META_KEYS.indexedOffset, nextOffset);
-    setMeta(dbHandle, HISTORY_META_KEYS.indexedRows, indexedRows + inserted);
     setMeta(dbHandle, HISTORY_META_KEYS.sourceSize, size);
     setMeta(dbHandle, HISTORY_META_KEYS.sourceMtimeMs, Number(stat.mtimeNs) / 1_000_000);
     setMeta(dbHandle, HISTORY_META_KEYS.builtAtMs, Date.now());
-    if (nextOffset < size && tailRevision(fstatSync(fd, { bigint: true })) === revision) {
+    if (nextOffset < size && tailRevision(ledger.stat()) === revision) {
       tailObservations.set(dbHandle, { path, revision, nextOffset, endOffset: options.endOffset });
     }
     return inserted;
   } finally {
-    if (fd !== undefined) closeSync(fd);
+    ledger?.close();
     // Windows file locks: an unterminated prepared statement keeps the DB
     // file busy after close (verified on Bun 1.3.14). Finalize always.
     insert.finalize();

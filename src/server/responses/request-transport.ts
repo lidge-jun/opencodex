@@ -82,8 +82,8 @@ import { captureRouteStaticPolicy } from "../../router";
 import { CopilotAutoHttpError, resolveCopilotAuto } from "../../providers/github-copilot-auto";
 import { assertModelNotDenied, ModelDeniedError, modelDeniedResponse, projectModelDeniedLog } from "../../lib/denied-models";
 import { clientFacingModelText } from "../../lib/error-destination";
-import { HostedAdvisorSpendRefusal, PolicyCandidateUnavailableError, MandatoryToolChoiceUnavailableError, mandatoryToolChoiceUnavailableResponse, policyCandidateRefusalResponse } from "./policy-request-scope";
-import { chatCanPreserveMandatoryToolChoice } from "./combo-required-tool-contract";
+import { HostedAdvisorSpendRefusal, PolicyCandidateUnavailableError, MandatoryToolChoiceUnavailableError, policyCandidateRefusalResponse } from "./policy-request-scope";
+import { assertMandatoryToolChoice, refuseMandatoryToolChoice } from "./mandatory-tool-choice";
 import {
   AdmissionModelDeniedError,
   admissionModelDeniedResponse, projectAdmissionModelDeniedLog,
@@ -425,7 +425,7 @@ export async function prepareResponsesTransport(
     if (error instanceof AdmissionModelDeniedError) return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(error, logCtx));
     if (error instanceof PolicyCandidateUnavailableError) {
       if (options.comboAttempt || options.policyRequestScope?.eligibility) return policyCandidateRefusalResponse(error);
-      return mandatoryToolChoiceUnavailableResponse();
+      return refuseMandatoryToolChoice(logCtx, options, error instanceof MandatoryToolChoiceUnavailableError ? error.claudeModel : undefined);
     }
     if (!(error instanceof CopilotAutoHttpError) || ![401, 403, 429].includes(error.status)) return;
     const response = markProxyError(formatErrorResponse(error.status, error.status === 429 ? "rate_limit_error" : "authentication_error",
@@ -501,10 +501,7 @@ export async function prepareResponsesTransport(
     const negotiatedWire = autoAdapter === undefined
       ? resolveWireProtocolOverride(route.providerName, selected.modelId, selected.provider, inboundWire, staticPolicy)
       : { ...selected.provider, adapter: autoAdapter };
-    if (negotiatedWire.adapter === "openai-chat"
-      && !chatCanPreserveMandatoryToolChoice(requestParsed._rawBody, negotiatedWire, selected.modelId, requestParsed.context.tools ?? [])) {
-      throw new MandatoryToolChoiceUnavailableError();
-    }
+    assertMandatoryToolChoice({ parsed: requestParsed, provider: negotiatedWire, modelId: selected.modelId, config, req, options, logCtx });
     // Credential admission may persist a refresh or newer manual selection. Publish request-local
     // routing and accepted attribution only after this candidate's wire and scope both pass.
     copilotSessionExpiresAt = selected.expiresAt ?? Infinity;

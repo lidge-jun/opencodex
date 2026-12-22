@@ -24,6 +24,7 @@ import { fetchKiroWithRetry, KIRO_FETCH_SEND_LIMIT } from "../kiro-retry";
 import { fingerprint, invocationId, osTag } from "../kiro-wire";
 import { hasTrailingDeliveredFinalAnswer } from "./conversation";
 import { buildKiroPayload } from "./payload";
+import { configuredReasoningEfforts } from "../../reasoning-effort";
 import type { KiroStructuredOutputSpec } from "./structured-output";
 import {
   jsonStringSerializedUtf8Bytes,
@@ -173,7 +174,8 @@ export function createKiroAdapter(provider: OcxProviderConfig): ProviderAdapter 
       "amz-sdk-invocation-id": invocationId(),
     };
     if (profileArn) headers["x-amzn-kiro-profile-arn"] = profileArn;
-    const built = buildKiroPayload(parsed, profileArn, forcedCompletionMode, wireClient);
+    const built = buildKiroPayload(parsed, profileArn, forcedCompletionMode, wireClient,
+      configuredReasoningEfforts(provider, parsed.modelId));
     await normalizeKiroImages(built.payload);
     // Apply what earlier turns of THIS conversation measured. An unseen conversation is
     // unchanged, so a first turn behaves exactly as it would without calibration.

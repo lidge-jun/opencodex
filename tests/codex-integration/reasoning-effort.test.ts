@@ -606,9 +606,9 @@ describe("provider-specific reasoning effort mapping", () => {
     expect(body.tool_choice).toEqual({ type: "any" });
   });
 
-  test("sanitizeCodexReasoningEfforts keeps max and strips unknown catalog labels", () => {
+  test("a routed row keeps max and a new level, which comes last and only once", () => {
     const entries = buildCatalogEntries(nativeTemplate(), [], [
-      { provider: "test", id: "model-with-max", reasoningEfforts: ["low", "max", "turbo", "high"] },
+      { provider: "test", id: "model-with-max", reasoningEfforts: ["low", "turbo", "max", "turbo", "high", "auto"] },
       { provider: "test", id: "model-clean", reasoningEfforts: ["low", "medium", "high", "xhigh"] },
       { provider: "test", id: "model-empty", reasoningEfforts: [] },
     ]);
@@ -618,7 +618,7 @@ describe("provider-specific reasoning effort mapping", () => {
     const empty = entries.find(e => e.slug === "test/model-empty");
 
     const withMaxEfforts = (withMax?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort);
-    expect(withMaxEfforts).toEqual(["low", "high", "max", "ultra"]);
+    expect(withMaxEfforts).toEqual(["low", "high", "max", "ultra", "turbo"]);
 
     expect((clean?.supported_reasoning_levels as { effort: string }[]).map(l => l.effort)).toEqual(["low", "medium", "high", "xhigh", "max", "ultra"]);
 
