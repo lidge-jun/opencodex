@@ -188,7 +188,8 @@ function holdsPieces(ledgerPath: string, pieces: readonly LedgerPiece[]): boolea
   try {
     fd = openSync(ledgerPath, "r");
     part = piece.kind === "part" ? openLedgerPart(piece.path) : undefined;
-    const bytes = part ? part.end - part.start : statSync(piece.path).size;
+    // Of a plain file only what it held when it was renamed: late rows may have come after the restore.
+    const bytes = part ? part.end - part.start : piece.nextStart - piece.start - USAGE_LEDGER_GAP_BYTES;
     if (bytes === 0 || fstatSync(fd).size < Math.max(bytes, least)) return false;
     const head = Buffer.alloc(Math.min(bytes, RESTORED_HEAD_BYTES));
     if (part) {

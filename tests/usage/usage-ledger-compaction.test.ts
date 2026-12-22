@@ -460,6 +460,28 @@ test.each([
   expect(readFileSync(ledger, "utf8")).toBe(rows(0, 805));
 });
 
+test.each([1, 50, 2000])("a lost manifest after a cut-off restore is noticed when %d late rows reached the old plain file", async late => {
+  writeFileSync(ledger, rows(0, 800));
+  await compact();
+  appendFileSync(ledger, rows(800, 805));
+  crash("restore", "restore-committed");
+  const waiting = pendingFiles();
+  expect(waiting).toHaveLength(1);
+  appendFileSync(join(usageSegmentsDir(ledger), waiting[0]!), rows(805, 805 + late));
+  // With its manifest the restored file counts, and the late rows are moved by the next run.
+  expect(ids()).toEqual(range(805));
+  const path = join(usageSegmentsDir(ledger), LEDGER_MANIFEST_NAME);
+  const manifest = readFileSync(path);
+  rmSync(path);
+  expect(() => ids()).toThrow("usage.jsonl was restored");
+  await expect(compact({ now: later })).rejects.toThrow("usage.jsonl was restored");
+  await expect(restore()).rejects.toThrow("usage.jsonl was restored");
+  expect(pendingFiles()).toEqual(waiting);
+  writeFileSync(path, manifest);
+  await compact({ now: later });
+  expect(ids()).toEqual(range(805 + late));
+});
+
 test("a lost manifest does not make a normal ledger look restored, even if old rows were appended again", async () => {
   writeFileSync(ledger, rows(0, 800));
   await compact({ now: later });
