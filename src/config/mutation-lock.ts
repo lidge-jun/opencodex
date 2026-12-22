@@ -174,6 +174,27 @@ export function bumpGenerationForCooperatingConfigWrite(): void {
   bumpCurrentConfigGeneration(configMutationDatabase);
 }
 
+/**
+ * A pre-upgrade server can retain the next reset when it saves an unrelated
+ * preference but drop a newer config section it never loaded. Preserve a
+ * second veto on an early start inside the existing config transaction.
+ * This never marks a request as successful or authorizes one.
+ */
+export function reserveIdleQuotaStart(
+  historyIdentity: string, window: "weekly" | "fiveHour", until: number, now: number,
+): boolean {
+  const db = configMutationDatabase;
+  if (!db || !historyIdentity || !Number.isSafeInteger(until) || until <= now) return false;
+  db.exec(`CREATE TABLE IF NOT EXISTS codex_idle_quota_claims (
+    scope TEXT NOT NULL, window_kind TEXT NOT NULL, expires_at INTEGER NOT NULL,
+    PRIMARY KEY (scope, window_kind)
+  ) WITHOUT ROWID`);
+  db.query("DELETE FROM codex_idle_quota_claims WHERE expires_at <= ?").run(now);
+  return db.query(`INSERT INTO codex_idle_quota_claims (scope, window_kind, expires_at)
+    VALUES (?, ?, ?) ON CONFLICT(scope, window_kind) DO NOTHING`)
+    .run(historyIdentity, window, until).changes === 1;
+}
+
 export const readConfigGeneration: ReadConfigGeneration = () => {
   try {
     return readConfigGenerationAtPath(configMutationDatabasePath());

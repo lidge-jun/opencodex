@@ -1,7 +1,9 @@
 import { mutatePersistedConfig } from "../config";
 import { adoptQuotaActivationBaseline } from "../config/live-reconcile";
+import { reserveIdleQuotaStart } from "../config/mutation-lock";
 import { normalizeResetAt } from "../providers/quota-wire";
 import type { OcxConfig } from "../types";
+import { poolQuotaHistoryIdentity } from "./account-store";
 import { scheduledByAccount, type CodexQuotaAutoRefreshWindows } from "./quota-auto-refresh-state";
 import type { ReadonlyQuotaHistorySample } from "./quota-history";
 import type { StoredAccountQuota } from "./quota-types";
@@ -122,6 +124,10 @@ export function preparePoolStart(
         }
         const boundary = start[key];
         if (!boundary) continue;
+        // A stale writer may know the schedule but not the hold. The history identity
+        // survives token refreshes without carrying a reservation to another owner.
+        const scope = poolQuotaHistoryIdentity(id);
+        if (!scope || !reserveIdleQuotaStart(scope, key, boundary, now)) continue;
         // Advance the old deadline in the same durable claim. A crash may leave delivery
         // unknown, never completed. An older binary also sees the safe next deadline.
         prior[key] = normalizeResetAt(current[saved]);

@@ -449,6 +449,34 @@ describe("Codex quota window auto refresh", () => {
     expect(calls.warm).toBe(2);
   });
 
+  test("a stale pre-upgrade writer losing the holds cannot repeat either early request", async () => {
+    const { cfg, first, now, week, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    const path = join(testHome, "config.json");
+    const at = now - 25 * 60_000;
+    const sliding = (t: number) => ({ ...zero(t), shortPercent: 0, shortWindowSeconds: 18_000, shortResetAt: t + 18_000_000 });
+    publish(at - 360_000, sliding(at - 360_000));
+    publish(at, sliding(at));
+    await runCodexQuotaAutoRefresh(cfg, at, { ...deps, warmAccount: async () => {
+      calls.warm++;
+      throw new Error("no receipt");
+    } });
+    const persisted = loadConfig();
+    expect(persisted.codexQuotaActivationHolds?.["pool-a"]).toEqual({ weekly: at + week, fiveHour: at + 18_000_000 });
+    // A running older server picks up the six known policy fields, but drops a
+    // disk-only top-level section when it saves an unrelated live preference.
+    delete persisted.codexQuotaActivationHolds;
+    writeFileSync(path, JSON.stringify({ ...persisted, showCodexCredits: true }));
+    resetCodexQuotaAutoRefreshForTests();
+    publish(first, sliding(first));
+    publish(now, sliding(now));
+    const upgraded = loadConfig();
+    expect(upgraded.showCodexCredits).toBe(true);
+    await runCodexQuotaAutoRefresh(upgraded, now, deps);
+    expect(calls.warm).toBe(1);
+    await runCodexQuotaAutoRefresh(upgraded, at + 18_000_000, deps);
+    expect(calls.warm).toBe(2);
+  });
+
   test("a legacy config round trip preserves both holds already on disk at dispatch", async () => {
     const { cfg, now, first, week, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
     const path = join(testHome, "config.json");
