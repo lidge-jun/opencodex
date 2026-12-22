@@ -176,6 +176,8 @@ La publicidad del catálogo de los dos niveles superiores es incondicional: `ocx
 
 <a id="auto-speed"></a>
 
+Un modelo GPT recién publicado puede funcionar antes de que OpenCodex incluya sus datos. Cuando la lista de modelos de su cuenta ya lo contiene, OpenCodex usa los niveles de razonamiento de esa lista. Hasta entonces envía `max` sin cambios en GPT-5.6 y posteriores, y lo reduce a `xhigh` en modelos anteriores. OpenAI puede rechazar `max` si el modelo nuevo no lo admite. OpenCodex también lee el formato de `models_cache.json` que escriben las versiones actuales de Codex.
+
 ## Velocidad automática
 
 Activa **Velocidad automática** en **Modelos → Configuración del modelo** y actualiza la lista de modelos

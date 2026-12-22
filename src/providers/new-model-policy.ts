@@ -77,6 +77,15 @@ function frozenByCombinedLimit(prior: KnownModelBaseline, discovered: readonly s
   return new Set([...prior.ids, ...discovered]).size + new Set(prior.removed).size > MAX_KNOWN_MODELS_PER_PROVIDER;
 }
 
+/** Drop the oldest ids first, and ids the user disabled only when nothing else is left to drop. */
+function boundedHistory(removed: string[], provider: string, disabledModels: readonly string[] = []): string[] {
+  let excess = removed.length - MAX_REMOVED_MODELS_PER_PROVIDER;
+  if (excess <= 0) return removed;
+  const disabled = new Set(disabledModels);
+  const kept = removed.filter(id => hasRoutedSlug(disabled, provider, id) || excess-- <= 0);
+  return kept.slice(-MAX_REMOVED_MODELS_PER_PROVIDER);
+}
+
 /** Pure successful-discovery transition. An absent baseline bootstraps without hiding anything. */
 export function applyNewModelPolicy(options: {
   provider: string;
@@ -140,7 +149,15 @@ export function applyNewModelPolicy(options: {
     } else missing[id] = count;
   }
   for (const id of discovered) { active.add(id); removed.delete(id); }
-  const retainedRemoved = [...removed].slice(-MAX_REMOVED_MODELS_PER_PROVIDER);
+  // Reads never retire an absent id, so changing rosters could grow the saved list without end.
+  // Past the limit, absent ids move to history, longest-missing first. They return without an arrival.
+  if (active.size > MAX_KNOWN_MODELS_PER_PROVIDER) {
+    const absent = [...active].filter(id => !seen.has(id)).sort((a, b) => (missing[b] ?? 0) - (missing[a] ?? 0));
+    for (const id of absent.slice(0, active.size - MAX_KNOWN_MODELS_PER_PROVIDER)) {
+      active.delete(id); removed.add(id); delete missing[id];
+    }
+  }
+  const retainedRemoved = boundedHistory([...removed], options.provider, options.disabledModels);
   const arrivals = newIds.map(id => ({ id, at: options.now }));
   return {
     newIds,

@@ -41,15 +41,48 @@ describe("removed model history", () => {
     expect(reconcile(config, ["a"])).toBe(false);
   });
   test.each(["off", "admit"] as const)("return of evicted user-disabled id is absorbed under %s", policy => {
-    const old = ["team/old", ...list("old", 2000)]; const config = makeConfig(["a"], old, policy);
+    const config = makeConfig(["a"], list("old", 2000), policy);
     config.disabledModels = ["vendor/team-old"];
-    reconcile(config, ["a"]);
     expect(config.modelDiscovery!.knownModels!.vendor!.removed).not.toContain("team/old");
     reconcile(config, ["a", "team/old"]);
     expect(config.modelDiscovery!.knownModels!.vendor!.ids).toContain("team/old");
     expect(config.disabledModels).toEqual(["vendor/team-old"]);
     expect(config.modelDiscovery!.recentArrivals?.vendor ?? []).toEqual([]);
     if (policy === "admit") expect(config.providers.vendor!.selectedModels).toEqual(["keep"]);
+  });
+  test("history keeps ids the user disabled while others can be dropped", () => {
+    const tiers = ["family-low", "family-medium", "family-high"];
+    const config = makeConfig(["a"], [...tiers, ...list("old", 2000)]);
+    config.disabledModels = tiers.map(tier => `vendor/${tier}`);
+    reconcile(config, ["a"]);
+    const removed = config.modelDiscovery!.knownModels!.vendor!.removed;
+    expect(removed).toEqual([...tiers, ...list("old", 2000).slice(3)]);
+    // The family returns as one model, and the user's three disables still hide it.
+    const row = { provider: "vendor", id: "family", antigravityEffortWireModelIds: { low: tiers[0]!, medium: tiers[1]!, high: tiers[2]! } };
+    reconcileSuccessfulModelDiscoveries({ config, models: [row, { provider: "vendor", id: "a" }], authoritativeProviders: ["vendor"], now });
+    expect(config.disabledModels).toContain("vendor/family");
+    expect(config.modelDiscovery!.recentArrivals).toBeUndefined();
+  });
+  test("history stays bounded even when every id in it is disabled", () => {
+    const old = list("old", 2005); const config = makeConfig(["a"], old);
+    config.disabledModels = old.map(id => `vendor/${id}`);
+    reconcile(config, ["a"]);
+    expect(config.modelDiscovery!.knownModels!.vendor!.removed).toEqual(old.slice(5));
+  });
+  test("reads with changing rosters cannot grow the saved list past the limit", () => {
+    const first = list("first", 1500); const second = list("second", 1500);
+    const config = makeConfig(first, [], "on");
+    reconcile(config, second, "discovery");
+    const baseline = config.modelDiscovery!.knownModels!.vendor!;
+    expect(baseline.ids).toHaveLength(2000);
+    expect(baseline.ids).toEqual(expect.arrayContaining(second));
+    expect(baseline.removed).toHaveLength(1000);
+    expect(reconcile(config, second, "discovery")).toBe(false);
+    // A pushed-out id comes back as known.
+    config.modelDiscovery!.recentArrivals = {};
+    reconcile(config, first, "discovery");
+    expect(config.modelDiscovery!.recentArrivals).toEqual({});
+    expect(config.modelDiscovery!.knownModels!.vendor!.ids).toHaveLength(2000);
   });
   test("a live roster over 2000 skips reconciliation without reading the user's disables", () => {
     const config = makeConfig(["a"], []); const before = structuredClone(config);
