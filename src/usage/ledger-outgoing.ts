@@ -121,8 +121,7 @@ function endCutOffRow(fd: number, ledgerPath: string, before: number, written: B
   const end = Number(size);
   if (end <= before || readExactly(fd, end - 1, 1)[0] === LF) return;
   try {
-    writeSync(fd, "\n");
-    return;
+    if (writeSync(fd, "\n") === 1) return;
   } catch { /* not even one byte */ }
   // Only if the file ends exactly where this append ended, and only the row it started. Whole rows stay: an
   // index may know them.
@@ -174,17 +173,18 @@ export function moveRows(fd: number, from: number, to: number, ledgerPath: strin
     if (row.length > 0) rows.push(row);
     start += row.length + 1;
   }
-  const missing = rows.slice(countArrivedRows(ledgerPath, movingTo, resumed ? rows : []));
+  const arrived = countArrivedRows(ledgerPath, movingTo, resumed ? rows : []);
   const target = openSync(ledgerPath, "a+", 0o600);
   try {
     const before = fstatSync(target).size;
-    let last: Buffer = Buffer.alloc(0);
+    // An earlier try may have ended inside a row, or have stored a whole one and ended right before its line feed.
+    const open = resumed && before > movingTo && readExactly(target, before - 1, 1)[0] !== LF;
+    let last: Buffer = open && arrived > 0 ? rows[arrived - 1]! : Buffer.alloc(0);
     try {
-      // An earlier try may have stored every row and ended right before the last line feed.
       // A write that stored nothing says nothing about how the file ends.
-      appendRows(target, missing, resumed && before > 0 && readExactly(target, before - 1, 1)[0] !== LF, bytes => { if (bytes.length > 0) last = bytes; });
+      appendRows(target, rows.slice(arrived), open, bytes => { if (bytes.length > 0) last = bytes; });
     } catch (error) {
-      try { endCutOffRow(target, ledgerPath, before, last); } catch { /* the first error says why */ }
+      try { endCutOffRow(target, ledgerPath, open ? movingTo : before, last); } catch { /* the first error says why */ }
       throw error;
     }
     // Also when nothing was missing: an earlier try may have ended before its flush.

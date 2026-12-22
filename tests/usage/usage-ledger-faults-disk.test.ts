@@ -94,8 +94,8 @@ describe("a disk that fills up while late rows are moved", () => {
 /** The write that puts late rows behind whatever usage.jsonl ends with. */
 describe("late rows start on a line of their own", () => {
   const scenario = scenarios["compressing it and deleting the plain file, with rows after the last rename"]!;
-  /** Runs to the end and calls `at` right before late rows are written, and `again` before the write after it. */
-  async function move(world: World, at: () => void, again = (): void => {}): Promise<void> {
+  /** Runs to the end and calls one function before each write that moves late rows or repairs that, in turn. */
+  async function move(world: World, ...before: Array<() => void>): Promise<void> {
     await scenario.prepare(world);
     let late = 0;
     hook.after = () => {
@@ -104,7 +104,7 @@ describe("late rows start on a line of their own", () => {
     };
     let writes = 0;
     hook.before = operation => {
-      if (operation === "writeSync" && new Error().stack!.includes("moveRows")) [at, again][writes++]?.();
+      if (operation === "writeSync" && new Error().stack!.includes("moveRows")) before[writes++]?.();
       return false;
     };
     try { await scenario.run(world); } finally { hook.before = null; hook.after = null; hook.cutAt = null; hook.room = null; }
@@ -124,6 +124,101 @@ describe("late rows start on a line of their own", () => {
       expect(world.seen().toSorted()).toEqual(world.written.toSorted());
     } finally { world.remove(); }
   });
+
+  const nothing = (): void => { hook.cutAt = 0; };
+  test.each([
+    ["a part of the first row, then nothing", 6, [nothing]],
+    ["one row and a part, then nothing", 120, [nothing, nothing]],
+    ["one row and a part, then an error, then nothing", 120, [() => { hook.room = 0; }, nothing]],
+  ] as const)("a repair whose line feed is not stored takes the started row back (%s)", async (_, cut, then) => {
+    const world = new World();
+    try {
+      await expect(move(world, () => { hook.cutAt = cut; }, ...then)).rejects.toThrow();
+      world.letGo();
+      expect(real.readFileSync(world.ledger, "utf8")).toMatch(/^$|\n$/);
+      world.append();
+      await world.compact();
+      expect(world.seen().toSorted()).toEqual(world.written.toSorted());
+    } finally { world.remove(); }
+  });
+
+  test.each(["an error", "nothing stored"] as const)("a row that an earlier try stored without its line feed is taken back if that cannot be added (%s)", async how => {
+    const { moveRows } = await import("../../src/usage/ledger-outgoing");
+    const world = new World();
+    const [first, last, foreign] = [world.row(), world.row(), world.row()];
+    const old = join(world.home, "old.jsonl");
+    real.writeFileSync(old, first + last);
+    real.writeFileSync(world.ledger, "\n" + first + last.trim());
+    const fd = real.openSync(old, "r");
+    try {
+      hook.room = how === "an error" ? 0 : null;
+      hook.before = operation => {
+        if (how !== "an error" && operation === "writeSync") hook.cutAt = 0;
+        return false;
+      };
+      try { expect(() => moveRows(fd, 0, (first + last).length, world.ledger, 0, true)).toThrow(); } finally { hook.before = null; hook.cutAt = null; hook.room = null; }
+      expect(real.readFileSync(world.ledger, "utf8")).toBe("\n" + first);
+      real.appendFileSync(world.ledger, foreign);
+      moveRows(fd, 0, (first + last).length, world.ledger, 0, true);
+      expect(world.seen()).toEqual([first, foreign, last].map(row => row.trim()));
+    } finally { real.closeSync(fd); world.remove(); }
+  });
+
+  test("no order of partial, empty and failed writes costs a row or adds one", async () => {
+    const { moveRows } = await import("../../src/usage/ledger-outgoing");
+    const world = new World();
+    const rows = ['{"a":1}', '{"b":2}'];
+    const text = rows.join("\n") + "\n";
+    const other = ['{"other":1}', '{"other":2}'];
+    const old = join(world.home, "old.jsonl");
+    real.writeFileSync(old, text);
+    const fd = real.openSync(old, "r");
+    type Outcome = number | "error";
+    /** One try whose writes end as given. All writes after them work. Returns whether it ran to the end. */
+    const attempt = (from: number, resumed: boolean, outcomes: readonly Outcome[]): boolean => {
+      let writes = 0;
+      hook.before = operation => {
+        hook.room = null;
+        if (operation !== "writeSync") return false;
+        const outcome = outcomes[writes++];
+        if (outcome === "error") hook.room = 0;
+        else if (outcome !== undefined) hook.cutAt = outcome;
+        return false;
+      };
+      try { moveRows(fd, 0, text.length, world.ledger, from, resumed); return true; } catch { return false; } finally { hook.before = null; hook.cutAt = null; hook.room = null; }
+    };
+    const problems: string[] = [];
+    const every: Outcome[] = ["error", ...Array.from({ length: text.length + 2 }, (_, count) => count)];
+    const agains: Outcome[][] = [[], ["error", "error"], [0, 0], [5, 0], [rows[0]!.length + 1, "error"]];
+    let cases = 0;
+    try {
+      for (const start of ["", '{"before":1}\n', CUT_OFF]) for (const first of every) for (const second of every) for (const third of ["error", 0, 1] as const) for (const again of agains) {
+        cases += 1;
+        real.writeFileSync(world.ledger, start);
+        const expected = [...rows];
+        const name = JSON.stringify({ start, writes: [first, second, third], again });
+        /** Another program goes on. Its row is only lost behind a row that was cut off before all this. */
+        const goOn = (row: string): void => {
+          const now = real.readFileSync(world.ledger, "utf8");
+          if (now === start && start === CUT_OFF) return;
+          if (now !== "" && !now.endsWith("\n")) problems.push(name + " ends with " + now.slice(-12));
+          real.appendFileSync(world.ledger, row + "\n");
+          expected.push(row);
+        };
+        let done = attempt(start.length, false, [first, second, third]);
+        goOn(other[0]!);
+        if (!done) {
+          done = attempt(start.length, true, again);
+          goOn(other[1]!);
+        }
+        if (!done) attempt(start.length, true, []);
+        const lines = real.readFileSync(world.ledger, "utf8").split("\n");
+        for (const row of expected) if (lines.filter(line => line === row).length !== 1) problems.push(name + " has " + row + " " + lines.filter(line => line === row).length + " times");
+      }
+    } finally { real.closeSync(fd); world.remove(); }
+    expect(problems.slice(0, 10)).toEqual([]);
+    expect(cases).toBe(3 * every.length ** 2 * 3 * agains.length);
+  }, 120_000);
 
   test("also if another program is cut off right before they are written", async () => {
     const world = new World();

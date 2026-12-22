@@ -69,7 +69,8 @@ function guarded<T extends unknown[], R>(operation: string, work: (...args: T) =
     if (hook.cutAt !== null && operation === "writeSync" && new Error().stack!.includes("moveRows")) {
       const count = hook.cutAt;
       hook.cutAt = null;
-      return real.writeSync(args[0] as number, args[1] as Uint8Array, 0, count) as R;
+      const bytes = typeof args[1] === "string" ? Buffer.from(args[1]) : args[1] as Uint8Array;
+      return real.writeSync(args[0] as number, bytes, 0, Math.min(count, bytes.length)) as R;
     }
     const result = operation === "writeSync" && hook.room !== null ? writeToFullDisk(...(args as unknown as Parameters<typeof writeToFullDisk>)) as R : work(...args);
     hook.after?.();
