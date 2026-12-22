@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 105.
+Declared capabilities: 101.
 
 ### `ocx update`
 
@@ -203,6 +203,25 @@ State-changing: yes. JSON mode: `payload`.
 - `policy set` never enables implicitly: omitting `--enabled` keeps the stored value.
 - `policy run` forces a run regardless of schedule, so it needs `--yes`.
 - Mixed family: show/default reads; set persists submitted fields; run requires --yes and starts immediate cleanup. At least one setting is required by set.
+
+### `ocx storage ledger`
+
+Usage: `ocx storage ledger [status] [--json] | ocx storage ledger print | ocx storage ledger restore [--yes] [--json]`
+
+Show, print or restore the compressed request history.
+
+State-changing: yes. JSON mode: `payload`.
+
+Drives no management route.
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--yes` | boolean | Required for restore, which rewrites usage.jsonl. |
+| `--json` | boolean | Emit the status or restore result as JSON. |
+
+- Works on the files in the OpenCodex home; no management HTTP. Status and print also work while the proxy runs.
+- Restore puts all rows back into one plain usage.jsonl. It refuses while the proxy runs, and without --yes it only says what it would do. Run it before going back to a version that cannot read compressed history.
+- Print writes the whole history to standard output, one JSON row per line, whether or not it is compressed.
 
 ### `ocx inspect config`
 
@@ -1751,92 +1770,6 @@ State-changing: yes. JSON mode: `payload`.
 | `--json` | boolean | Emit the result as JSON. |
 
 - Settings only; no usage timeline request.
-
-### `ocx tray install`
-
-Usage: `ocx tray install [--no-start] [--json]`
-
-Windows tray install.
-
-State-changing: yes. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--no-start` | boolean | Install without starting the tray. |
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- Lifecycle writes require Windows.
-
-### `ocx tray start`
-
-Usage: `ocx tray start [--json]`
-
-Windows tray start.
-
-State-changing: yes. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- Lifecycle writes require Windows.
-
-### `ocx tray stop`
-
-Usage: `ocx tray stop [--json]`
-
-Windows tray stop.
-
-State-changing: yes. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- Lifecycle writes require Windows.
-
-### `ocx tray status`
-
-Usage: `ocx tray status [--json]`
-
-Windows tray status.
-
-State-changing: no. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- Lifecycle writes require Windows.
-
-### `ocx tray uninstall`
-
-Usage: `ocx tray uninstall [--json]`
-
-Windows tray uninstall.
-
-State-changing: yes. JSON mode: `envelope`.
-
-Drives no management route.
-
-| Flag | Value | Meaning |
-|---|---|---|
-| `--json` | boolean | Emit the result as JSON. |
-
-- Local Windows-only tray lifecycle; no management API. Status on other platforms reports unsupported.
-- remove aliases uninstall.
 
 ### `ocx system health`
 

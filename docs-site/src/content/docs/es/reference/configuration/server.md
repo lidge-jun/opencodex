@@ -38,6 +38,7 @@ La configuración del servidor controla la forma en que el proxy local escucha, 
 | `apiKeys?` | `OcxApiKey[]` | `[]` | Credenciales generadas `ocx_…` para admitir tráfico de datos fuera de loopback. Se administran desde el panel y no autorizan las API de administración; estas utilizan la credencial independiente indicada en la [referencia de administración](/es/reference/management-api/). |
 | `storageCleanupPolicy?` | `StorageCleanupPolicy` | desactivada | Política de limpieza de sesiones archivadas que requiere activación explícita. Nunca se habilita implícitamente. |
 | `usageLedgerMaxBytes?` | `number` | Sin configurar | Techo opt-in en bytes para `usage.jsonl`. Ausente significa que el historial de solicitudes crece sin límite, lo que se mantiene como predeterminado. Véase [tamaño del historial de uso](#usage-history-size). |
+| `usageLedgerCompression?` | `boolean` | `false` | Comprime en segundo plano la parte antigua del historial de solicitudes. Requiere reiniciar. Véase [comprimir el historial de uso](#compress-the-usage-history). |
 | `appOwnedMemoryBudgetMb?` | `number` | `256` | Límite en MiB para registros, cachés, blobs y cargas de continuación propios de la aplicación que se pueden desalojar. Rango 64–4096; no limita el RSS del proceso. |
 | `metricsExport.enabled?` | `boolean` | `false` | Habilite las métricas de solicitud agregada local de proceso en `GET /api/metrics` autenticado. Se requiere reiniciar; el modo desactivado devuelve 404 y no inicia ninguna actividad de exportador. |
 | `serviceHealthRecovery.enabled?` | `boolean` | `false` | Recuperación opt-in para el servicio en segundo plano: un pequeño proceso centinela sondea `/healthz` y, cuando el proxy permanece vivo pero no responde nada durante aproximadamente un minuto de sondas consecutivas, lo termina para que el administrador del servicio (Task Scheduler, launchd, systemd, WinSW) lo reinicie. Solo el hijo de servicio administrado inicia uno; las solicitudes del proceso bloqueado no se reproducen. Como máximo tres recuperaciones por hora. Reiniciar requerido. La recuperación automática requiere una dirección de enlace numérica (o la asignación localhost/wildcard predeterminada); Los nombres de enlace DNS no se supervisan. Una dirección grabada o puerto modificados detiene la supervisión. |
@@ -438,6 +439,31 @@ Configurar a un techo de bytes y el proxy recorta el archivo después de un apé
 Las filas se copian byte por byte y nunca se reescriben, por lo que cada campo sobrevive a un ajuste, incluidos los campos de una compilación más reciente que escribió que uno más antiguo no entiende. El reemplazo se rechaza directamente si algo se agrega al libro mayor mientras se ejecuta, por lo que una solicitud registrada durante un ajuste nunca se pierde; el siguiente agregado se vuelve a intentar. Recortar también actualiza lo que muestra el panel de control, por lo que `/api/logs` deja de servir filas que el libro mayor ya no tiene.
 
 No hay control de tablero para esto todavía; configúrelo en `config.json` o con `ocx config set usageLedgerMaxBytes <bytes>`.
+
+<a id="compress-the-usage-history"></a>
+
+## Comprimir el historial de uso
+
+```bash
+ocx config set usageLedgerCompression true
+ocx restart
+```
+
+Está desactivado por defecto. Cuando se activa, OpenCodex mueve la parte antigua de `usage.jsonl` a archivos comprimidos en `~/.opencodex/usage-segments/`. Las filas más recientes, hasta unos 256 MB, permanecen en `usage.jsonl`. Los registros, los totales de uso y el historial de solicitudes muestran las mismas filas que antes.
+
+El trabajo se hace en segundo plano y a baja velocidad. Un archivo sin comprimir solo se borra después de escribir su copia comprimida en el disco, volver a leerla y compararla, y nunca antes de que pase una hora. Hasta entonces ambas copias ocupan espacio. Si una comprobación falla, el archivo sin comprimir se conserva.
+
+```bash
+ocx storage ledger status    # tamaño, espacio ahorrado y el motivo si no se ahorra nada
+ocx storage ledger print     # todas las filas como líneas JSON, para scripts
+ocx storage ledger restore   # vuelve a un único usage.jsonl sin comprimir
+```
+
+- **Antes de volver a una versión anterior**, desactive la opción, ejecute `ocx stop` y después `ocx storage ledger restore --yes`. Una versión anterior solo lee `usage.jsonl`, así que mostraría solo las filas más recientes. No se borra nada, y una versión más nueva vuelve a mostrarlo todo.
+- **Dos instalaciones en la misma carpeta**: la compresión espera mientras una instalación que no puede leer los archivos comprimidos haya usado esta carpeta en los últimos 30 días. El comando de estado la nombra.
+- **Las copias de seguridad** necesitan tanto `usage.jsonl` como `usage-segments/`.
+- **Los scripts** que leen `usage.jsonl` directamente solo ven las filas más recientes. Use `ocx storage ledger print`, o `zstd -dc` para un solo archivo.
+- **Con `usageLedgerMaxBytes`**, el límite sigue contando el tamaño sin comprimir. Se eliminan archivos antiguos completos, por lo que puede quedar algo más de historial del que pide el límite. Esto continúa si desactiva la compresión, hasta que ejecute el comando de restauración.
 
 <a id="catalog-auto-refresh-catalogautorefresh"></a>
 

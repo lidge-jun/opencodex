@@ -156,6 +156,7 @@ The dashboard, the management API, and third-party client config ownership.
 | [`provider-completion-diagnostic.md`](provider-completion-diagnostic.md) | Explicit single-model completion test: consent, applicability gate, send-time authority fingerprint, bounded streaming and metadata comparison. |
 | [`session-inspector.md`](session-inspector.md) | Opt-in local session prompt/context capture, wire-order parsing, cache breakpoint and prefix divergence analysis, and the Sessions dashboard tab. |
 | [`dashboard-and-usage.md`](dashboard-and-usage.md) | Dashboard page contracts, usage accounting and request metrics, and per-surface management settings. |
+| [`usage-ledger-storage.md`](usage-ledger-storage.md) | How usage.jsonl is stored: the single reader, compressed parts, crash safety, the size limit and the way back to one plain file. |
 | [`request-history-index.md`](request-history-index.md) | The derived routing-history.sqlite projection: row storage, rebuilds, integrity checks and file removal. |
 | [`usage-client-attribution.md`](usage-client-attribution.md) | Privacy-bounded client labels carried from request ingress into usage records. |
 | [`quota-pool.md`](quota-pool.md) | The passive GET /api/quota-pool read GOAT consumes (ocx.quota-pool/1): sources, window mapping, absent-not-zero, and the install identity behind homeId and accountRef. |
@@ -320,6 +321,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/cli/status-codex-settings.ts` | [`remote-link.md`](remote-link.md) |
 | `src/cli/status-link.ts` | [`remote-link.md`](remote-link.md) |
 | `src/cli/stop-windows-checked.ts` | [`ops/windows-checked-stop.md`](ops/windows-checked-stop.md) |
+| `src/cli/storage-ledger.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/cli/telemetry.ts` | [`telemetry.md`](telemetry.md) |
 | `src/cli/update-restart.ts` | [`ops/desktop-supervision.md`](ops/desktop-supervision.md) |
 | `src/client/` | [`runtime.md`](runtime.md)<br>[`fallback-policy.md`](fallback-policy.md)<br>[`clients/claude-desktop.md`](clients/claude-desktop.md)<br>[`clients/claude-remote-1p.md`](clients/claude-remote-1p.md) |
@@ -443,6 +445,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/lib/config-ownership.ts` | [`config-ownership.md`](config-ownership.md)<br>[`providers/codex-pool-affinity.md`](providers/codex-pool-affinity.md) |
 | `src/lib/decision-quota-sink.ts` | [`providers/jev-decision.md`](providers/jev-decision.md) |
 | `src/lib/destination-policy.ts` | [`data-planes/embeddings.md`](data-planes/embeddings.md) |
+| `src/lib/durable-sync.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/lib/error-destination.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/lib/failure-detail.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/lib/gui-pair-intent.ts` | [`remote-link.md`](remote-link.md) |
@@ -664,6 +667,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/search.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/server/sse-payload-rewrite.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/server/stop-service-route.ts` | [`ops/windows-checked-stop.md`](ops/windows-checked-stop.md) |
+| `src/server/usage-ledger-compaction.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/server/ws-bridge.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/service-manager-probe.ts` | [`ops/service-and-sidecars.md`](ops/service-and-sidecars.md) |
 | `src/service.ts` | [`runtime.md`](runtime.md)<br>[`ops/docs-and-release.md`](ops/docs-and-release.md) |
@@ -727,7 +731,14 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/usage/cost.ts` | [`pricing.md`](pricing.md) |
 | `src/usage/credit-billing.ts` | [`pricing.md`](pricing.md) |
 | `src/usage/error-detail.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
+| `src/usage/ledger-compaction-worker.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
+| `src/usage/ledger-compaction.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
+| `src/usage/ledger-file.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
+| `src/usage/ledger-layout.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/ledger-lines.ts` | [`request-history-index.md`](request-history-index.md) |
+| `src/usage/ledger-part.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
+| `src/usage/ledger-retention.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
+| `src/usage/ledger-row.ts` | [`usage-ledger-storage.md`](usage-ledger-storage.md) |
 | `src/usage/link-log-fields.ts` | [`remote-link.md`](remote-link.md) |
 | `src/usage/price-catalog-version.ts` | [`pricing.md`](pricing.md) |
 | `src/usage/price-catalog.ts` | [`pricing.md`](pricing.md) |
