@@ -113,7 +113,11 @@ async fn a_missing_history_file_still_reloads_as_empty_and_picks_up_new_rows() {
     state.release_home_lock();
     let fresh = HostState::new(HostConfig::default(), home.dir.clone(), "tok".to_owned(), 0);
     fresh.acquire_home_lock().unwrap();
-    assert_eq!(ids(&fresh), ["first"], "the reload reads the flushed row back");
+    assert_eq!(
+        ids(&fresh),
+        ["first"],
+        "the reload reads the flushed row back"
+    );
     fresh.release_home_lock();
 }
 

@@ -469,7 +469,11 @@ async fn usage_survives_restart_and_filters_by_utc_day_range() {
     let all = get_admin_json(server.port(), "/api/usage?range=all&surface=all").await;
     assert_eq!(all["usagePersistenceWarning"], true);
     for snapshot in [&logs, &all] {
-        assert!(snapshot["generatedAt"].as_i64().is_some_and(|ms| ms > 1_700_000_000_000));
+        assert!(
+            snapshot["generatedAt"]
+                .as_i64()
+                .is_some_and(|ms| ms > 1_700_000_000_000)
+        );
     }
     assert_eq!(
         (all["range"].clone(), tokens(&all), all["since"].clone()),
