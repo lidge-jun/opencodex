@@ -20,7 +20,8 @@ function supported(value: unknown): boolean | undefined {
 
 export interface AnthropicModelCapabilities {
   maxOutputTokens?: unknown;
-  efforts?: string[];
+  /** The supported levels, or false when the model takes no effort at all. */
+  efforts?: string[] | false;
   inputModalities?: string[];
 }
 
@@ -34,7 +35,7 @@ export function anthropicModelCapabilities(item: Record<string, unknown>): Anthr
   return {
     maxOutputTokens: item.max_tokens,
     ...(effortSupported === undefined ? {} : {
-      efforts: effortSupported ? EFFORT_LEVELS.filter(level => supported(effort?.[level]) === true) : [],
+      efforts: effortSupported ? EFFORT_LEVELS.filter(level => supported(effort?.[level]) === true) : false,
     }),
     ...(image === undefined ? {} : { inputModalities: image ? ["text", "image"] : ["text"] }),
   };
