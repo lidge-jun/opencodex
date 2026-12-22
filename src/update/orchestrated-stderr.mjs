@@ -17,6 +17,7 @@ const REASONS = {
   "deadline-passed": "the --not-after deadline has passed.",
   "update-in-flight": "another update is in progress.",
   "sync-in-progress": "a sync is in progress; retry when it finishes.",
+  "install-dir-not-writable": "this user cannot write the OpenCodex install folder; update it as that folder's owner (or from an elevated terminal), or reinstall it in a folder this user owns.",
 };
 
 const OUTCOMES = {

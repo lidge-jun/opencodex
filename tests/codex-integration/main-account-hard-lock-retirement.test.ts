@@ -6,7 +6,7 @@ import { MAIN_CODEX_ACCOUNT_ID as MAIN } from "../../src/codex/account-id";
 import { getMainAccountHardLockStatus } from "../../src/codex/main-account-hard-lock";
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaIdentity } from "../../src/codex/main-account-cache";
 import {
-  applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, getAccountQuota, getMainPolicyQuota,
+  applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, getAccountQuota, getMainPolicyQuota, hasCurrentMainShortWindowAbsence,
   parseMainPolicyUsageQuota, parseUsageQuota, setAccountQuotaFromParsed, type WhamUsageResponse,
 } from "../../src/codex/quota";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -67,8 +67,12 @@ describe("authoritative main 5h window retirement (#6244)", () => {
         for (const field of ["shortPercent", "shortObservedAt", "shortResetAt", "shortWindowSeconds"] as const) {
           expect(quota?.[field]).toBeUndefined();
         }
-        expect(quota).not.toHaveProperty("shortWindowAbsent");
       }
+      // The display snapshot may carry the parsed flag, but this direct test publication
+      // did not provide WHAM provenance and therefore cannot establish an exemption.
+      expect(getAccountQuota(MAIN)?.shortWindowAbsent).toBe(true);
+      expect(getMainPolicyQuota()).not.toHaveProperty("shortWindowAbsent");
+      expect(hasCurrentMainShortWindowAbsence()).toBe(false);
       expect(getMainAccountHardLockStatus({}).state).toBe(percent < 98 ? "ready" : "blocked");
     });
   }

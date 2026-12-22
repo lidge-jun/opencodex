@@ -323,6 +323,8 @@ Catalog visibility is not entitlement: advertising `max`/`ultra` does not guaran
 account or provider accepts the tier, and for older native models whose real ladder stops at
 `xhigh` the wire clamp above still maps the selection down at request time.
 
+A newly released GPT model can work before OpenCodex has built-in details for it. Once your account's live model list includes the model, OpenCodex uses the reasoning levels from that list. Until then it passes `max` through unchanged for GPT-5.6 and later, and lowers it to `xhigh` for older models. OpenAI can still refuse `max` if the new model does not support it. OpenCodex also reads the `models_cache.json` format written by current Codex versions.
+
 ## Auto speed
 
 Open **Models → Model settings → Auto speed** to add **Auto** to rows that already offer

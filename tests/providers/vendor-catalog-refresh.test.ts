@@ -204,10 +204,13 @@ describe("Cursor fallback seed (cursor.com/docs/models/gemini-4-neon, 2026-11-26
 describe("saved static rosters follow the refreshed seeds without losing an id the operator could have selected", () => {
   type Row = Record<string, unknown>;
   const refresh = (provider: string, row: Row) => {
+    const before = structuredClone(row);
     const config = { providers: { [provider]: row } } as unknown as OcxConfig;
     const first = projectStartupConfigRepairs(config);
     const again = projectStartupConfigRepairs(structuredClone(first.config));
-    return { changed: first.changed, row: first.config.providers![provider]! as Row, idempotent: !again.changed };
+    const after = first.config.providers![provider]! as Row;
+    // Compare the row itself: the projection also reports a change when it only records its one-time marker.
+    return { changed: !Bun.deepEquals(after, before, true), row: after, idempotent: !again.changed };
   };
 
   test.each(["deepseek-chat", "deepseek-reasoner", "deepseek-flash"])("DeepSeek's historical seed keeps %s as default and in the list", defaultModel => {

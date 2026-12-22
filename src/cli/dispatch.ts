@@ -363,7 +363,8 @@ const commandRunners: Record<string, CommandRunner> = {
       console.error("ocx doctor does not support --json yet. Run `ocx doctor` for the human report, or use `ocx status --json` and `ocx ready --json` for machine-readable health.");
       return 2;
     }
-    const { RECOVER_ZERO_BYTE_COORDINATOR_FLAG, runDoctor, doctorFailed } = await import("./doctor");
+    const { RECOVER_ZERO_BYTE_COORDINATOR_FLAG } = await import("./doctor");
+    const { runDoctor, doctorFailed } = await import("./doctor-command");
     await runDoctor(doctorArgs);
     if (!doctorArgs.includes("--fix-codex-runtime") && !doctorArgs.includes(RECOVER_ZERO_BYTE_COORDINATOR_FLAG)) {
       console.log("");

@@ -37,6 +37,7 @@ export const LINK_MANAGEMENT_READ_PATHS: readonly string[] = [
   "/api/fallback",
   "/api/codex-auth/active",
   "/api/codex-auth/accounts",
+  "/api/codex-auth/quota/pool-windows",
   "/api/oauth/accounts",
   "/api/providers/keys",
   "/api/oauth/providers",

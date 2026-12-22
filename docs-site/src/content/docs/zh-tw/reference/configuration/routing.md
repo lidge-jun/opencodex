@@ -53,7 +53,7 @@ Codex Auth 頁面將此 picker 行為作為選擇加入功能暴露。停用它�
 
 | Key | 型別 | 預設值 | 意義 |
 | --- | --- | --- | --- |
-| `targets` | `{ provider: string; model: string; weight?: number }[]` | 必填 | 有序的具體路由。`weight` 為 1–10000，預設 `1`。 |
+| `targets` | `{ provider: string; model: string; weight?: number; modelProfile?: string; costTier?: "low" \| "medium" \| "high" }[]` | 必填 | 有序的具體路由。`provider` 可以填寫 `codexAccountNamespaces` 中設定的選擇器，將目標綁定到已儲存的 Codex 帳號；請參閱 [Codex 帳號命名空間目標](/guides/combos/#codex-account-namespace-targets)。 `weight` 為 1–10000，預設 `1`。選用的 JEV 中繼資料：`modelProfile` 是最多 512 個字元的驗證備註，在 `decisionTrustModelProfiles: true` 且不存在內建設定檔時成為 TypeSafe 與 System One 的受信任 `instructions.model_profiles` 項目；啟用後 Decisions 會在選擇描述中使用解析後的設定檔，模型後端則將其附加至選項描述；`costTier` 是營運者指定的相對資源成本層級（API `null` 清除）。`costTier` 僅作為決策證據。請見 [JEV 的營運者模型設定檔與成本層級](/zh-tw/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev)。 |
 | `strategy?` | `"failover" \| "round-robin" \| "random" \| "least-used" \| "reset-window" \| "jev"` | `"failover"` | 選擇策略。目標順序為 `failover` 優先序；`weight` 塑造 `round-robin` 與 `random` 抽選；`least-used` 依循已記錄的成功次數；`reset-window` 依循最早的配額重設；`jev` 對第一個符合條件的目標與 effort 執行一次有界決策，之後使用一般的順序 fallback。 |
 | `stickyLimit?` | `number` | `1` | 在一個 round-robin 批次中保留的成功請求數。範圍 1–100。 |
 | `defaultEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "ultra" \| null` | 未設定 | 當 combo 設定非 null 預設值且目標支援清單已知且非空時，`defaultEffort` 會補入省略的 `reasoning.effort`。目標支援設定值時保留該值，否則選擇不高於設定值的最高支援層級；若沒有更低層級，則使用最低支援層級。未知或空清單不會注入預設值。 |
@@ -61,6 +61,7 @@ Codex Auth 頁面將此 picker 行為作為選擇加入功能暴露。停用它�
 | `alias?` | `string` | — | 可選的公開模型 id，取代標準 picker slug。 |
 | `nativeAlias?` | `boolean` | `false` | 讓目前支援的裸原生 id 僅對該未限定 id 取得優先。裸 `gpt-5.6-*` id 使用 Codex 池／Direct 憑證。帳號限定路由保持獨立。供應商限定路由（如 `openai-apikey/gpt-5.6-*`）使用其設定的 API-key 路由，且永不會落到原生別名。 |
 | `displayName?` | `string` | — | 僅顯示的目錄標籤，對原生別名為必填且非空。 |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | 僅適用於 JEV。設為 `true` 時，若沒有內建設定檔，會將每個目標的 `modelProfile` 備註用作 TypeSafe 與 System One 的受信任 `instructions.model_profiles` 項目；內建設定檔仍具權威。僅在啟用時，Decisions 以解析後的設定檔取代原始備註產生選擇描述，模型後端則將其附加至選項描述。絕不改變資格或 effort 允許清單；未設定或設為 `false` 時不會加入受信任設定檔擴充，但設定的成本層級仍會影響酬載。 |
 
 ```json
 {
