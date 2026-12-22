@@ -26,12 +26,12 @@ export interface PrivateFileReport {
 type OpenPrivateFile = (path: string, mode: "r" | "r+") => void;
 const openAndClose: OpenPrivateFile = (path, mode) => { closeSync(openSync(path, mode)); };
 
-/** Only an actual refusal counts; a missing or busy file is not this check's business. */
-function openIsRefused(open: OpenPrivateFile, path: string, mode: "r" | "r+"): boolean {
-  try { open(path, mode); return false; }
+/** A missing or busy file is neither: that is not this check's business, and it proves nothing. */
+function tryOpen(open: OpenPrivateFile, path: string, mode: "r" | "r+"): "opened" | "refused" | "neither" {
+  try { open(path, mode); return "opened"; }
   catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
-    return code === "EPERM" || code === "EACCES";
+    return code === "EPERM" || code === "EACCES" ? "refused" : "neither";
   }
 }
 
@@ -126,8 +126,8 @@ interface PrivateFileAccess {
  * so opening only adds what the list does not show.
  */
 function refusedAccess(path: string, open: OpenPrivateFile): PrivateFileAccess {
-  const read = openIsRefused(open, path, "r");
-  const writeRefused = openIsRefused(open, path, "r+"), write = writeRefused && !isReadOnly(path);
+  const reading = tryOpen(open, path, "r"), writing = tryOpen(open, path, "r+");
+  const read = reading === "refused", write = writing === "refused" && !isReadOnly(path);
   let list = { read: false, write: false }, lost = false, listed = false;
   try {
     const user = resolveCurrentWindowsPrincipal(READ_TIMEOUT_MS);
@@ -138,7 +138,7 @@ function refusedAccess(path: string, open: OpenPrivateFile): PrivateFileAccess {
       listed = true;
     }
   } catch { /* the open attempts still count */ }
-  return { read: read || list.read, write: write || list.write, process: read || write, opened: !read && !writeRefused, lost, listed };
+  return { read: read || list.read, write: write || list.write, process: read || write, opened: reading === "opened" && writing === "opened", lost, listed };
 }
 
 /** Without a readable list, opening a file only proves something for a process known to have no administrator rights. */
