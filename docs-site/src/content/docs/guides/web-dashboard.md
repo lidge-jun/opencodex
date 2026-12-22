@@ -274,8 +274,14 @@ not establish that a provider missed its cache.
 Captured material may include private messages and tool output. Redaction covers known
 patterns only. Disk persistence stores compressed, unencrypted files under
 `OPENCODEX_HOME/session-inspector/sessions`. Turning off capture stops new recordings.
-If the newest request and its response exceed the disk limit even after compression, they stay
-in memory only.
+If the newest capture exceeds the disk limit after compression, it can stay in memory
+while it fits the memory budget.
+
+The inspector estimates the expanded size of saved diagnostics. It allows up to 16 MiB
+per turn, 64 MiB per session and 128 MiB across sessions. It can discard raw copies and
+older completed turns, omit a response or skip a new capture when active turns fill the
+budget. These limits apply only to the inspector. The client still receives its response.
+If a saved session is too large to load, **Clear all** can still remove it from disk.
 
 Delete a single session to remove its capture. **Clear all** also removes saved captures
 that the dashboard could not load. It keeps your settings and leaves files outside the
