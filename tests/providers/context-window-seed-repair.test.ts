@@ -100,6 +100,16 @@ describe("stale reasoning metadata", () => {
     });
   }
 
+  test("leaves a list with a repeated level untouched, because no release shipped it", () => {
+    const [id, model, levels, map] = old[1];
+    const entry = getProviderRegistryEntry(id)!;
+    const config = { providers: { [id]: { adapter: entry.adapter, baseUrl: entry.baseUrl, apiKey: "fixture",
+      modelReasoningEfforts: { [model]: [...levels, "max"] }, modelReasoningEffortMap: { [model]: { ...map } } } } } as unknown as OcxConfig;
+    const original = JSON.stringify(config);
+    expect(projectStaleReasoningLists(config).changed).toBe(false);
+    expect(JSON.stringify(config)).toBe(original);
+  });
+
   test("leaves the v2.0.0 zai alias destination untouched", () => {
     const [id, model, levels, map] = old[0];
     const provider = { adapter: "openai-chat", baseUrl: "https://api.z.ai/api/coding/paas/v4", apiKey: "fixture", modelReasoningEfforts: { [model]: [...levels] }, modelReasoningEffortMap: { [model]: { ...map } } };

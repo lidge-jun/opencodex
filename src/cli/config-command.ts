@@ -1,5 +1,7 @@
 import { readFileSync, writeFileSync } from "node:fs";
 import { clearCodexAccountPin } from "../codex/account-priority";
+import { providerConfigSeed } from "../providers/derive";
+import { getProviderRegistryEntry } from "../providers/registry";
 import { markReasoningConfigWrite } from "../providers/user-reasoning-ladders";
 import { getConfigPath, mutatePersistedConfig, readConfigDiagnostics, sanitizeModelCostsForDisplay, saveConfig, validateConfigCandidate, withConfigMutationLockSync } from "../config";
 import { MALFORMED_CODEX_AUTH_METHOD_WARNING } from "../config/load-degrade";
@@ -316,7 +318,10 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         const before = JSON.stringify(fresh);
         const candidate = structuredClone(fresh) as unknown as Record<string, unknown>;
         setPath(candidate, path, raw === undefined ? undefined : parseValue(raw), action === "unset");
-        markReasoningConfigWrite(candidate, pathSegments(path), action === "unset", fresh.providers);
+        markReasoningConfigWrite(candidate, pathSegments(path), action === "unset", fresh.providers, name => {
+          const preset = getProviderRegistryEntry(name);
+          return preset && providerConfigSeed(preset).modelReasoningEfforts;
+        });
         const config = validate(candidate);
         requireDedicatedPlaintextTransition(fresh, config);
         savedValue = action === "unset" ? null : getPath(config, path);

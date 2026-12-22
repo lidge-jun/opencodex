@@ -1,4 +1,6 @@
 import { afterAll, describe, expect, setDefaultTimeout, test } from "bun:test";
+import { providerConfigSeed } from "../../src/providers/derive";
+import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { spawnSync } from "node:child_process";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -244,6 +246,15 @@ test("config set marks an explicit reasoning ladder and unset clears its mark", 
     expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other"]);
     expect(runCli(["config", "set", "providers.blsc", JSON.stringify({ ...unmarked.providers.blsc, modelReasoningEfforts: edited })], { OPENCODEX_HOME: dir }).status).toBe(0);
     expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other"]);
+    // A new row with the preset's own lists holds no user choice, and only the edited list is one.
+    const preset = providerConfigSeed(getProviderRegistryEntry("deepseek")!);
+    const addPreset = (lists: unknown) => runCli(["config", "set", "providers.deepseek",
+      JSON.stringify({ ...preset, apiKey: "fixture", modelReasoningEfforts: lists })], { OPENCODEX_HOME: dir }).status;
+    expect(addPreset(preset.modelReasoningEfforts)).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.deepseek.userReasoningEffortModels).toBeUndefined();
+    expect(runCli(["config", "unset", "providers.deepseek"], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(addPreset({ ...preset.modelReasoningEfforts, "deepseek-v4-pro": ["low"] })).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.deepseek.userReasoningEffortModels).toEqual(["deepseek-v4-pro"]);
     expect(runCli(["config", "unset", "providers.blsc.modelReasoningEfforts"], { OPENCODEX_HOME: dir }).status).toBe(0);
     expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toBeUndefined();
   } finally { removeTreeWithRetry(dir); }

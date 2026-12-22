@@ -29,7 +29,7 @@ export function projectStaleReasoningLists(config: OcxConfig, history: Shipped =
     if (!entry) continue;
     const seed = providerConfigSeed(entry);
     for (const [model, savedList] of Object.entries(provider.modelReasoningEfforts ?? {})) {
-      if (!Array.isArray(savedList) || savedList.length === 0 || savedList.some(level => typeof level !== "string" || level.includes(","))) continue;
+      if (!Array.isArray(savedList) || savedList.length === 0 || new Set(savedList).size !== savedList.length || savedList.some(level => typeof level !== "string" || level.includes(","))) continue;
       if (provider.userReasoningEffortModels?.some(id => id.toLowerCase() === model.toLowerCase())) continue;
       if (Object.entries(provider.modelCapabilityProbes ?? {}).some(([id, probe]) => id.toLowerCase() === model.toLowerCase() && probe.reasoningEfforts === true)) continue;
       const current = seed.modelReasoningEfforts?.[model];

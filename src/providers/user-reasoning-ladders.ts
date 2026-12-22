@@ -76,13 +76,14 @@ export function markChangedEditorReasoningLadders(
 
 /**
  * Setting one model's list is an explicit choice, including an unchanged list. A whole field, row
- * or provider map marks only the lists that differ from `before`.
+ * or provider map marks only the lists that differ from `before`, or from the preset for a new row.
  */
 export function markReasoningConfigWrite(
   value: unknown,
   path: readonly string[],
   removing: boolean,
   before: Readonly<Record<string, OcxProviderConfig>>,
+  builtIn: (provider: string) => Ladders,
 ): void {
   if (path[0] !== "providers" || !value || typeof value !== "object" || Array.isArray(value)) return;
   const providers = (value as Record<string, unknown>).providers;
@@ -95,14 +96,15 @@ export function markReasoningConfigWrite(
     const provider = raw as OcxProviderConfig;
     const lists = provider.modelReasoningEfforts;
     const old = Object.hasOwn(before, name) ? before[name] : undefined;
+    const replaced = old?.modelReasoningEfforts ?? builtIn(name);
     if (path.length <= 2) {
       if (removing || Object.hasOwn(provider, "userReasoningEffortModels")) continue;
-      setMarks(provider, userLadderModels(lists, old?.modelReasoningEfforts, old?.userReasoningEffortModels));
+      setMarks(provider, userLadderModels(lists, replaced, old?.userReasoningEffortModels));
       continue;
     }
     if (path[2] !== "modelReasoningEfforts") continue;
     if (path.length === 3) {
-      setMarks(provider, userLadderModels(lists, old?.modelReasoningEfforts, old?.userReasoningEffortModels));
+      setMarks(provider, userLadderModels(lists, replaced, old?.userReasoningEffortModels));
       continue;
     }
     const marks = new Set(Array.isArray(provider.userReasoningEffortModels) ? provider.userReasoningEffortModels : []);
