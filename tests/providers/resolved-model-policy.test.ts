@@ -1,5 +1,6 @@
 import { describe, expect, spyOn, test } from "bun:test";
-import type { OcxProviderConfig } from "../../src/types";
+import type { OcxConfig, OcxProviderConfig } from "../../src/types";
+import { gatherRoutedModels } from "../../src/codex/catalog";
 import { captureWireAdapterHardPins } from "../../src/types";
 import type { ProviderRegistryEntry } from "../../src/providers/registry/types";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
@@ -1460,6 +1461,28 @@ describe("NanoGPT discovery headroom regression", () => {
           .toEqual({ cache, windows: { "alias-test-20261201": 792_576, "alias-test": 792_576 } });
       }
     } finally { globalThis.fetch = originalFetch; clearModelCache(name); }
+  });
+
+  test("a custom row and a vision combo reserve the headroom once", async () => {
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = (async () => Response.json({ data: [
+      { id: "m", context_window: 1_048_576, max_output_tokens: 256_000, reasoning_efforts: ["high"] },
+    ] })) as unknown as typeof fetch;
+    const provider: OcxProviderConfig = {
+      adapter: "openai-chat", baseUrl: "https://nano-gpt.com/api/v1", apiKey: "test", liveModels: true, noVisionModels: ["m"],
+      fetch: globalThis.fetch,
+    };
+    try {
+      for (const customModels of [undefined, [{ provider: "headroom-combo", modelId: "m" }]]) {
+        clearModelCache("headroom-combo");
+        const rows = await gatherRoutedModels({
+          port: 10100, defaultProvider: "headroom-combo", providers: { "headroom-combo": provider },
+          combos: { one: { targets: [{ provider: "headroom-combo", model: "m" }] } },
+          ...(customModels ? { customModels } : {}),
+        } as OcxConfig);
+        expect(rows.map(row => [row.id, row.contextWindow]).sort()).toEqual([["m", 792_576], ["one", 792_576]]);
+      }
+    } finally { globalThis.fetch = originalFetch; clearModelCache("headroom-combo"); }
   });
 
   test("a clone with a replaced window reserves headroom from the new window", () => {

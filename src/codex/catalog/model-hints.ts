@@ -306,18 +306,23 @@ export function captureCatalogModelPolicy(name: string, provider: OcxProviderCon
 }
 
 const reasoningHintSources = new WeakMap<CatalogModel, Partial<CatalogModel>>();
-const rawHeadroomLimits = new WeakMap<CatalogModel, Pick<CatalogModel, "contextWindow" | "maxInputTokens">>();
+
+type ModelLimits = Pick<CatalogModel, "contextWindow" | "maxInputTokens">;
+/** Limits before output headroom was reserved. A symbol key: object spreads copy it, JSON omits it. */
+const HEADROOM_SOURCE = Symbol("headroomSource");
+type HeadroomSourced = CatalogModel & { [HEADROOM_SOURCE]?: { raw: ModelLimits; projected: ModelLimits } };
+
+/** The limits to project from. A row whose limits changed after its projection is new evidence. */
+function observedModelLimits(model: CatalogModel): ModelLimits {
+  const source = (model as HeadroomSourced)[HEADROOM_SOURCE];
+  return source && source.projected.contextWindow === model.contextWindow
+    && source.projected.maxInputTokens === model.maxInputTokens ? source.raw : model;
+}
 
 /** Forward discovery provenance only across transparent clones, never custom reasoning overrides. */
 export function copyReasoningHintSource(source: CatalogModel, clone: CatalogModel): CatalogModel {
   const reasoningSource = reasoningHintSources.get(source);
   if (reasoningSource) reasoningHintSources.set(clone, reasoningSource);
-  // A clone that keeps the projected limits keeps their raw source too, so a later projection
-  // does not reserve output headroom twice. Replaced limits are new evidence.
-  const rawLimits = rawHeadroomLimits.get(source);
-  if (rawLimits && clone.contextWindow === source.contextWindow && clone.maxInputTokens === source.maxInputTokens) {
-    rawHeadroomLimits.set(clone, rawLimits);
-  }
   return clone;
 }
 
@@ -420,9 +425,9 @@ export function applyProviderConfigHints(
     webSearchToolType: _staleWebSearchToolType,
     ...modelWithoutServiceTier
   } = model;
-  // Retain observed limits when this object is projected again in the same gather.
-  // The discovery cache separately stores raw rows, so this also survives cache reloads.
-  const observedLimits = rawHeadroomLimits.get(model) ?? model;
+  // A row can be projected more than once in one gather, also after it was copied. Start from the
+  // raw limits each time, so output headroom is reserved once. The discovery cache stores raw rows.
+  const observedLimits = observedModelLimits(model);
   // 已发现窗口只允许被配置值压低；缺窗口时，已开的 Context cap 就是实际窗口。
   const discoveredWindow = githubCopilotCatalogContextWindow(name, prov, model.id,
     !model.contextWindowInference && typeof observedLimits.contextWindow === "number" && observedLimits.contextWindow > 0 ? observedLimits.contextWindow : undefined);
@@ -514,9 +519,12 @@ export function applyProviderConfigHints(
       Math.min(...softCandidates),
     ),
   };
-  if (reserveReasoningOutputHeadroom || rawHeadroomLimits.has(model)) {
-    rawHeadroomLimits.set(result, { contextWindow: observedLimits.contextWindow, maxInputTokens: observedLimits.maxInputTokens });
-  }
+  if (reserveReasoningOutputHeadroom) {
+    (result as HeadroomSourced)[HEADROOM_SOURCE] = {
+      raw: { contextWindow: observedLimits.contextWindow, maxInputTokens: observedLimits.maxInputTokens },
+      projected: { contextWindow: result.contextWindow, maxInputTokens: result.maxInputTokens },
+    };
+  } else delete (result as HeadroomSourced)[HEADROOM_SOURCE];
   reasoningHintSources.set(result, Object.fromEntries([
     ...REASONING_CAPABILITY_FIELDS, "reasoningEfforts", "defaultReasoningEffort",
   ].map(field => [field, reasoningSource[field as keyof CatalogModel]])));
