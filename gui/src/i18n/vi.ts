@@ -4744,6 +4744,8 @@ export const vi: Record<TKey, string> = {
   "quotaSummary.perDay": "mỗi ngày",
   "quotaSummary.perMonth": "mỗi tháng",
   "quotaSummary.remainingLimit": "Còn lại / giới hạn",
+  "quotaSummary.remainingOnly": "Còn lại: {count}",
+  "quotaSummary.limitOnly": "Giới hạn: {count}",
   "quotaSummary.openAccounts": "Mở quản lý tài khoản",
   "quotaLive.title": "Cập nhật hạn mức trực tiếp",
   "quotaLive.hint": "Định kỳ đọc lại hạn mức mà proxy đã lưu đệm. Nhà cung cấp chỉ được truy vấn lại sau khi bộ đệm đó hết hạn, không phải ở mỗi lần cập nhật.",

@@ -4738,6 +4738,8 @@ export const zhTW: Record<TKey, string> = {
   "quotaSummary.perDay": "每日",
   "quotaSummary.perMonth": "每月",
   "quotaSummary.remainingLimit": "剩餘 / 限額",
+  "quotaSummary.remainingOnly": "剩餘 {count}",
+  "quotaSummary.limitOnly": "限額 {count}",
   "quotaSummary.openAccounts": "開啟帳號管理",
   "quotaLive.title": "額度即時更新",
   "quotaLive.hint": "定時重新讀取代理快取的額度。僅在快取過期後才會再次查詢供應商，而不是每次更新都查詢。",

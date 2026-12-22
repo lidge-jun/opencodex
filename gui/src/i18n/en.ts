@@ -4786,6 +4786,8 @@ export const en = {
   "quotaSummary.perDay": "per day",
   "quotaSummary.perMonth": "per month",
   "quotaSummary.remainingLimit": "Remaining / limit",
+  "quotaSummary.remainingOnly": "{count} left",
+  "quotaSummary.limitOnly": "Limit {count}",
   "quotaSummary.openAccounts": "Open account management",
   "quotaLive.title": "Live quota updates",
   "quotaLive.hint": "Re-reads the proxy's cached quota on a timer. A provider is asked again only after that cache expires, not on every update.",

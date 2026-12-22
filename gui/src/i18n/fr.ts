@@ -4741,6 +4741,8 @@ export const fr: Record<TKey, string> = {
   "quotaSummary.perDay": "par jour",
   "quotaSummary.perMonth": "par mois",
   "quotaSummary.remainingLimit": "Restant / limite",
+  "quotaSummary.remainingOnly": "Reste : {count}",
+  "quotaSummary.limitOnly": "Limite : {count}",
   "quotaSummary.openAccounts": "Ouvrir la gestion des comptes",
   "quotaLive.title": "Mises à jour des quotas en direct",
   "quotaLive.hint": "Relit à intervalle régulier les quotas mis en cache par le proxy. Un fournisseur n'est réinterrogé qu'après l'expiration de ce cache, pas à chaque mise à jour.",

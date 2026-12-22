@@ -4775,6 +4775,8 @@ export const ru: Record<TKey, string> = {
   "quotaSummary.perDay": "в день",
   "quotaSummary.perMonth": "в месяц",
   "quotaSummary.remainingLimit": "Осталось / лимит",
+  "quotaSummary.remainingOnly": "Осталось: {count}",
+  "quotaSummary.limitOnly": "Лимит: {count}",
   "quotaSummary.openAccounts": "Открыть управление аккаунтами",
   "quotaLive.title": "Обновление квот в реальном времени",
   "quotaLive.hint": "Периодически перечитывает квоты из кэша прокси. Провайдер опрашивается снова только после истечения этого кэша, а не при каждом обновлении.",

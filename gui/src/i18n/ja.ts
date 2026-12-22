@@ -4774,6 +4774,8 @@ export const ja: Record<TKey, string> = {
   "quotaSummary.perDay": "毎日",
   "quotaSummary.perMonth": "毎月",
   "quotaSummary.remainingLimit": "残り / 上限",
+  "quotaSummary.remainingOnly": "残り {count}",
+  "quotaSummary.limitOnly": "上限 {count}",
   "quotaSummary.openAccounts": "アカウント管理を開く",
   "quotaLive.title": "クォータのライブ更新",
   "quotaLive.hint": "プロキシにキャッシュされたクォータを定期的に読み直します。プロバイダーへの再問い合わせはキャッシュの期限切れ後のみで、更新のたびには行いません。",

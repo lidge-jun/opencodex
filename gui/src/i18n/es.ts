@@ -4747,6 +4747,8 @@ export const es = {
   "quotaSummary.perDay": "por día",
   "quotaSummary.perMonth": "por mes",
   "quotaSummary.remainingLimit": "Restante / límite",
+  "quotaSummary.remainingOnly": "Restante: {count}",
+  "quotaSummary.limitOnly": "Límite {count}",
   "quotaSummary.openAccounts": "Gestión de cuentas abiertas",
   "quotaLive.title": "Actualizaciones de cuota en vivo",
   "quotaLive.hint": "Vuelve a leer periódicamente la cuota en caché del proxy. Solo se consulta de nuevo a un proveedor cuando vence esa caché, no en cada actualización.",
