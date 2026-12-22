@@ -204,6 +204,7 @@ export function settleMoves(
  * A receipt read from a file on its own never grants authority to edit a different file. */
 export class EvictedMoveReceipts {
   private readonly pending = new Map<string, Set<Move> | null>();
+  private readonly rejected = new Map<string, Move>();
   private count = 0;
   private overflow = false;
 
@@ -211,8 +212,41 @@ export class EvictedMoveReceipts {
 
   reset(): void {
     this.pending.clear();
+    this.rejected.clear();
     this.count = 0;
     this.overflow = false;
+  }
+
+  // A file can fit the bounded disk read but exceed the expanded memory budget.
+  // Keep only source identities until both load passes have chosen the live destinations.
+  noteRejected(file: string, session: MovingSession): void {
+    if (snapshotStem(file) !== safeSessionStem(session.id)) return;
+    for (const turn of session.turns) {
+      if (this.rejected.size >= 1024 || typeof turn.id !== "string" || session.id.length + turn.id.length > 1024) {
+        this.overflow = true;
+        return;
+      }
+      const tag = fingerprint(session.id, turn);
+      this.rejected.set(tag, { source: session.id, id: turn.id, timestamp: turn.timestamp,
+        payloadSource: turn.payloadSource, tag, exact: true, saved: true });
+    }
+  }
+
+  matchRejected(sessions: ReadonlyMap<string, MovingSession>): void {
+    if (!this.rejected.size) return;
+    for (const { id, turns } of sessions.values()) for (const turn of turns) {
+      for (const tag of history(turn)) {
+        const move = this.rejected.get(tag);
+        if (!move || move.source === id || sessions.has(move.source)
+          || move.id !== turn.id || move.timestamp !== turn.timestamp) continue;
+        // Keep the source protected. Only a fresh read that proves coverage may retire it.
+        const pending = turn[movedFrom] ??= [];
+        if (pending.some(m => m.tag === tag)) continue;
+        if (pending.length < MAX_SNAPSHOT_SOURCES) pending.push(move);
+        else this.overflow = true;
+      }
+    }
+    this.rejected.clear();
   }
 
   hold(id: string, turn: MovingTurn): void {
@@ -266,19 +300,39 @@ export class EvictedMoveReceipts {
     };
   }
 
-  settle(id: string, read: () => MovingSession | null, retire: (move: Move, turn: CapturedTurn) => boolean): boolean {
+  settle(
+    id: string, read: () => (MovingSession | null)[] | null,
+    retire: (move: Move, turn: CapturedTurn) => boolean,
+  ): boolean {
     const stem = safeSessionStem(id);
     const moves = this.pending.get(stem);
     if (moves === undefined && !this.overflow) return true;
     if (moves === null) return false;
     try {
-      const destination = read();
-      if (!destination || destination.id !== id) return false;
-      if (!moves) return !destination.turns.some(t => history(t).length > 0);
-      const turns = new Map(destination.turns.map(t => [t.id, t]));
+      const copies = read();
+      if (!copies?.length) return false;
+      // A rewrite can retire the receipt in gzip while a failed unlink leaves it in legacy JSON.
+      const expected = new Set(Array.from(moves ?? [], move => move.tag));
+      const byTag = new Map<string, CapturedTurn>();
+      for (const copy of copies) {
+        if (!copy || copy.id !== id) return false;
+        for (const turn of copy.turns) for (const tag of history(turn)) {
+          if (!expected.has(tag)) {
+            if (this.overflow) return false;
+            continue;
+          }
+          if (!byTag.has(tag)) byTag.set(tag, turn);
+        }
+      }
+      if (!moves) return true;
       for (const move of moves) {
-        const next = turns.get(move.id);
-        if (!next || next.timestamp !== move.timestamp || !history(next).includes(move.tag) || !retire(move, next)) return false;
+        const next = byTag.get(move.tag);
+        if (next) {
+          if (next.id !== move.id || next.timestamp !== move.timestamp || !retire(move, next)) return false;
+        } else {
+          // Both encodings are verified and neither owns this move after a durable trim.
+          this.release(move);
+        }
         moves.delete(move);
         this.count--;
       }

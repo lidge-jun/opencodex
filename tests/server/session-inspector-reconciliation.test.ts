@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, spyOn, test } from "bun:test";
-import { existsSync, mkdtempSync, readFileSync, rmSync, utimesSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, rmSync, utimesSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
@@ -1240,3 +1240,76 @@ test("a startup split keeps an independently reduced parent intact across a chil
   expect(getCapturedSessionDetail(first.id)).toBeNull();
   expect(getCapturedSessionTurn("earlier", "parent")?.rawBodyJson).toBe(raw);
 });
+
+for (const recovered of [true, false]) {
+  for (const keepLegacy of [true, false]) {
+    test.skipIf(!removal.supportsSnapshotRemoval())(`paired cleanup after a failed legacy unlink (recovered ${recovered}, legacy ${keepLegacy})`, () => {
+      capture("A", "moving", "fallback", true);
+      const parent = saved("A");
+      Reflect.deleteProperty(parent.session.turns[0]!, "rawBodyJson");
+      const original = gzipSync(JSON.stringify(parent));
+      if (!recovered) persist(false);
+      capture("B", "moving", "replacement");
+      if (!recovered) {
+        persist(true);
+        setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1 });
+      }
+      finish("moving");
+      for (let i = 0; i < 10; i++) capture("B", "later-" + i);
+      writeFileSync(file("A"), original);
+      if (recovered) resetSessionInspectorForTests();
+      expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+      const moved = getCapturedSessionTurn("B", "moving")!;
+      expect(moved.status).toBe(200);
+      const legacy = join(home, "session-inspector", "sessions", "B.json");
+      // A directory at the old file name makes the first unlink fail on Windows and POSIX.
+      mkdirSync(legacy);
+      updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
+      setSessionInspectorLoadLimitsForTests(null);
+      expect(saved("B").session.turns.map(t => t.id)).not.toContain("moving");
+      rmdirSync(legacy);
+      const survivor = getCapturedSessionTurn("B", "later-0");
+      writeFileSync(legacy, JSON.stringify({ ...saved("B").session, turns: keepLegacy ? [moved] : [survivor] }));
+      if (keepLegacy) {
+        parent.session.turns[0]!.upstreamResponseId = "uncovered";
+        const changed = gzipSync(JSON.stringify(parent));
+        writeFileSync(file("A"), changed);
+        expect(deleteCapturedSession("B")).toBe(false);
+        expect(readFileSync(file("A"))).toEqual(changed);
+        expect(existsSync(legacy)).toBe(true);
+        writeFileSync(file("A"), original);
+      }
+      expect(deleteCapturedSession("B")).toBe(true);
+      expect(existsSync(file("B")) || existsSync(legacy)).toBe(false);
+      expect(existsSync(file("A"))).toBe(!keepLegacy);
+      if (!keepLegacy) expect(readFileSync(file("A"))).toEqual(original);
+    });
+  }
+}
+
+for (const encoding of ["gzip", "legacy"]) {
+  test(`a loaded destination checks the source rejected by expanded memory admission (${encoding})`, () => {
+    capture("A", "sibling", "intact".repeat(5_000));
+    finish("sibling");
+    capture("A", "moving", "fallback", true);
+    const source = { ...saved("A").session, turns: ["sibling", "moving"].map(id => getCapturedSessionTurn("A", id)!) };
+    const original = readFileSync(file("A"));
+    capture("B", "moving", "replacement");
+    finish("moving");
+    const path = encoding === "gzip" ? file("A") : join(home, "session-inspector", "sessions", "A.json");
+    if (encoding === "legacy") rmSync(file("A"));
+    writeFileSync(path, encoding === "gzip" ? original : JSON.stringify(source));
+    resetSessionInspectorForTests();
+    setSessionInspectorMemoryLimitsForTests({ maxSessionBytes: 12_000 });
+    expect(getCapturedSessionDetail("A")).toBeNull();
+    expect(getCapturedSessionTurn("B", "moving")?.status).toBe(200);
+    setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1 });
+    expect(deleteCapturedSession("B")).toBe(false);
+    expect(existsSync(file("B"))).toBe(true);
+    setSessionInspectorLoadLimitsForTests(null);
+    expect(deleteCapturedSession("B")).toBe(true);
+    resetSessionInspectorForTests();
+    expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+    expect(getCapturedSessionTurn("A", "sibling")?.blocks[0]?.text).toBe("intact".repeat(5_000));
+  });
+}

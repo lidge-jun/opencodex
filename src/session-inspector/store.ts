@@ -77,12 +77,9 @@ export function getSessionInspectorMemoryUsageForTests(): {
   totalBytes: number;
   sessionBytes: Record<string, number>;
 } {
-  const sessionBytes = Object.fromEntries([...sessions.entries()].map(([id, session]) => [
-    id, retainedSessionSize(session),
-  ]));
   return {
     totalBytes: retainedStoreBytes(),
-    sessionBytes,
+    sessionBytes: Object.fromEntries([...sessions].map(([id, session]) => [id, retainedSessionSize(session)])),
   };
 }
 
@@ -643,6 +640,7 @@ function loadFromDiskIfNeeded(): void {
             const repairedNumbers = repairTurnNumbersAndTree(session.turns);
             if (!canAdmitLoadedSession(session)) {
               memoryDivergedDiskSessions.set(session.id, null);
+              evictedReceipts.noteRejected(file, session);
               continue;
             }
             sessions.set(session.id, session);
@@ -673,6 +671,7 @@ function loadFromDiskIfNeeded(): void {
           repairTurnNumbersAndTree(session.turns);
           if (!canAdmitLoadedSession(session)) {
             memoryDivergedDiskSessions.set(session.id, null);
+            evictedReceipts.noteRejected(file, session);
             continue;
           }
           sessions.set(session.id, session);
@@ -691,6 +690,7 @@ function loadFromDiskIfNeeded(): void {
         session.lastActivityAt = session.turns.reduce((last, t) => Math.max(last, t.completedAt ?? t.timestamp), 0);
       }, (id, old, target, tag) =>
         !memoryDivergedDiskSessions.has(id) && rememberLoadedMove(id, old, target, tag));
+      evictedReceipts.matchRejected(sessions);
       splitMixedSubagentSessionsOnLoad();
     }
   } catch {
@@ -1929,8 +1929,8 @@ export function deleteCapturedSession(sessionId: string): boolean {
   const retire = (move: Move, destination: CapturedTurn) => editSavedTurns(move.source, budget, { move, destination, deleting: true });
   if (hasSavedFiles(sessionId) && !evictedReceipts.settle(sessionId, () => {
     if (!supportsSnapshotRemoval() || !snapshotDirectory(sessionsDir())) return null;
-    const gz = sessionGzPath(sessionId);
-    return deserializeSession(readSavedPayload(existsSync(gz) ? gz : legacySessionJsonPath(sessionId), sessionId, budget));
+    return [sessionGzPath(sessionId), legacySessionJsonPath(sessionId)].filter(existsSync)
+      .map(path => deserializeSession(readSavedPayload(path, sessionId, budget), false));
   }, retire)) return false;
   if (!session) return deleteSavedSession(sessionId);
   if (!settleMoves(session.turns, "delete", retire) || !removeSessionDiskFile(sessionId)) return false;
