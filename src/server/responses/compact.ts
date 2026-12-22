@@ -972,9 +972,12 @@ async function handleResponsesCompactInTurn(
             receipt?.onDispatch?.();
             beginDaybreakObservation(logCtx, requestedBlue);
           },
-          onWireSend: config.autoSpeed?.enabled || jevPacingHistoryActive() ? event => recordJevPacingDispatch(config,
-            { provider: sendProvider, modelId: route.modelId, sentModel: "serviceTier" in event ? event.model : serializedCompactModel }, sendAuthCtx,
-            "serviceTier" in event ? event.serviceTier : compactTier(event.body)) : undefined,
+          onWireSend: event => {
+            if (!config.autoSpeed?.enabled && !jevPacingHistoryActive()) return;
+            recordJevPacingDispatch(config,
+              { provider: sendProvider, modelId: route.modelId, sentModel: "serviceTier" in event ? event.model : serializedCompactModel }, sendAuthCtx,
+              "serviceTier" in event ? event.serviceTier : compactTier(event.body));
+          },
         }),
         // Every credential-bearing forward send gets manual redirects, not only
         // pool sends: direct mode carries the caller's credential too (#914).

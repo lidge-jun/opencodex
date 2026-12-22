@@ -25,7 +25,7 @@ import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/c
 import { deactivateJevQuotaActivation, reconcileJevQuotaActivation } from "../../src/combos/jev-quota-activation";
 import { jevQuotaCandidates } from "../../src/combos/jev-quota-route";
 import { chooseJevPacedTier } from "../../src/combos/jev-quota-pacing";
-import { jevPacingModelKey, noteJevPacingSend, readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
+import { jevPacingHistoryActive, jevPacingModelKey, noteJevPacingSend, readJevPacingSeries, recordJevPacingWindows, resetJevPacingHistoryForTests, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
 import { notifyCodexStoreLoaded, publishDecisionAccountQuota } from "../../src/lib/decision-quota-sink";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { CodexDaybreakSelectionError, DAYBREAK_BLUE_ALIAS } from "../../src/codex/daybreak-model-choice";
@@ -449,6 +449,65 @@ describe("JEV quota pacing: the tier a Codex subscription request is sent at", (
     expect(sent.map(body => body.service_tier)).toEqual(["priority", service_tier === "auto" ? undefined : "priority"]);
     expect(finish()).toBe(service_tier === "auto" ? 0 : 1);
     expect(readJevPacingSeries("codex", "work")?.weekly?.at(-1)?.modelKey).toBe(jevPacingModelKey(MODEL));
+  });
+
+  test("a paced compact send records its tier when pacing history activates during the wait", async () => {
+    const id = "work";
+    const config = pacingConfig(BOTH, {
+      autoSpeed: undefined, activeCodexAccountId: id, autoSwitchThreshold: 0,
+      codexAccounts: [{ id, email: "work@example.test", isMain: false }],
+    });
+    Object.assign(config.providers.openai!, { codexAccountMode: "pool", upstreamWebsocket: false });
+    config.combos = {
+      "jev-auto": {
+        strategy: "jev", jevEffortMode: "decide", jevQuotaPacing: true,
+        targets: [{ provider: "openai", model: MODEL, speedTiers: BOTH }],
+      },
+    };
+    const credential = { accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
+      expiresAt: Date.now() + HOUR };
+    const generation = saveCodexAccountCredential(id, credential);
+    bindStoredCodexPoolRoutingForTests();
+    deactivateJevQuotaActivation();
+    resetJevPacingHistoryForTests();
+    const provider = config.providers.openai!;
+    provider.requestPacing = { enabled: true, maxConcurrentRequests: 1 };
+    const held = await waitForProviderRequestSlot("openai", provider, MODEL);
+    const pending = handleResponsesCompact(new Request("http://localhost/v1/responses/compact", {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: MODEL, input: [], service_tier: "priority" }),
+    }), config, { model: "", provider: "" });
+    let clock = Date.now();
+    const clockSpy = spyOn(Date, "now").mockImplementation(() => clock);
+    try {
+      const until = clock + 3000;
+      while (!providerRequestPacingStatus("openai", provider).queued && clock < until) {
+        await new Promise<void>(resolve => setImmediate(resolve));
+      }
+      expect(providerRequestPacingStatus("openai", provider).queued).toBe(1);
+      expect(jevPacingHistoryActive()).toBe(false);
+      const activatedAt = clock;
+      reconcileJevQuotaActivation(config);
+      expect(jevPacingHistoryActive()).toBe(true);
+      noteJevPacingSend("codex", id, 0, activatedAt - 30 * 60_000, undefined, MODEL);
+      // Anchor after activation's restart fence so the next interval can carry the send tier.
+      clock = activatedAt + 16 * 60_000;
+      const resetAt = clock + 72 * HOUR;
+      const windowsAt = (observedAt: number) => [{ window: "weekly", percent: 10, observedAt, resetAt }];
+      recordJevPacingWindows("codex", id, generation, windowsAt(clock), clock);
+      held.release();
+      const response = await pending;
+      expect(response.status, await response.text()).toBe(200);
+      clock += 60_000;
+      recordJevPacingWindows("codex", id, generation, windowsAt(clock), clock);
+      expect(readJevPacingSeries("codex", id)?.weekly).toHaveLength(2);
+      expect(readJevPacingSeries("codex", id)?.weekly?.at(-1)?.tier).toBe(1);
+    } finally {
+      held.release();
+      await pending.catch(() => {});
+      clockSpy.mockRestore();
+      resetProviderRequestPacingForTest();
+    }
   });
 
   async function grantUltra(config: OcxConfig, id: string, generation: number, credential: ReturnType<typeof storedPool>["credential"]) {
