@@ -142,6 +142,9 @@ list back. If OpenCodex cannot find out which levels the installed Codex support
 A model whose list of levels is missing or damaged is also left out, because no Codex can read it.
 Correct or remove that model on the hub, then run `ocx sync`. OpenCodex tells you once what changed.
 
+If no model would be left, the hub's catalog is refused, the previous one stays, and the error says what
+to do.
+
 A client stores no provider credentials and no catalog of its own, so its local config and
 credential store are empty by design — and reading them as the truth produces a confident, wrong
 answer about what the hub can serve. On a connected client `ocx status` therefore leads with

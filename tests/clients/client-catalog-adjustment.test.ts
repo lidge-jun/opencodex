@@ -5,7 +5,7 @@ import { spawnSync } from "node:child_process";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { adjustCatalogForCodex, catalogAdjustmentNotice } from "../../src/client/catalog-adjustment";
-import { assertClientCatalogCompatible, ClientCatalogIncompatibleError } from "../../src/client/catalog-compatibility";
+import { assertClientCatalogCompatible, ClientCatalogIncompatibleError, inspectClientCatalogReadiness } from "../../src/client/catalog-compatibility";
 import { COLD_SPAWN_WARMUP_HOOK_BUDGET_MS, warmModuleGraph } from "../helpers/cold-spawn-warmup";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot } from "../helpers/repo-root";
@@ -153,6 +153,24 @@ describe("the catalog gate", () => {
     expect(unreadable).toContain("Correct or remove these models on the Hub, then run `ocx sync`.");
     expect(unreadable).not.toContain("Upgrade the Codex CLI");
     expect(message(catalog(row("vendor/new", ["future"])))).toContain("Upgrade the Codex CLI");
+  });
+
+  test("with both causes, the refusal and the readiness check name both remedies", () => {
+    const refusal = (body: string) => { try { assertClientCatalogCompatible(body, { ...old, recoverRuntime: () => false }); return ""; } catch (error) { return String(error); } };
+    const installed = (body: string) => { const state = inspectClientCatalogReadiness("present", body, old); return state.kind === "incompatible" ? state.reason : state.kind; };
+    const damaged = { slug: "vendor/b" };
+    const unknown = row("vendor/new", ["future"]);
+    for (const reason of [refusal, installed]) {
+      const both = reason(catalog(damaged, unknown));
+      expect(both).toContain("(missing or malformed)");
+      expect(both).toContain("future");
+      expect(both).toContain("vendor/b, vendor/new");
+      expect(both).toMatch(/on the Hub/);
+      expect(both).toMatch(/upgrade/i);
+      expect(reason(catalog(damaged))).toMatch(/on the Hub/);
+      expect(reason(catalog(damaged))).not.toMatch(/upgrade/i);
+      expect(reason(catalog(unknown))).not.toMatch(/on the Hub/);
+    }
   });
 
   test("a model without reasoning levels or without a default is accepted", () => {

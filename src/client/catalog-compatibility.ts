@@ -96,7 +96,11 @@ export function assessClientCatalogCompatibility(
   const supported = deps.supportedEfforts ? deps.supportedEfforts() : codexSupportedReasoningEfforts(observation);
   const version = observation ? observation.observedVersion : deps.observedVersion?.() ?? null;
   const emptyCheck = catalogEffortCompatibility(models, new Set(), "0.138.0");
-  if (emptyCheck.unsupportedEfforts.includes("")) return { kind: "incompatible", ...emptyCheck };
+  if (emptyCheck.unsupportedEfforts.includes("")) {
+    // Name the levels this Codex cannot use as well, so that one message holds both remedies.
+    const { unsupportedEfforts, affectedModels } = supported ? catalogEffortCompatibility(models, supported, version) : emptyCheck;
+    return { kind: "incompatible", unsupportedEfforts, affectedModels };
+  }
   if (!supported) {
     return {
       kind: "unverified",
@@ -112,23 +116,24 @@ export function assessClientCatalogCompatibility(
   };
 }
 
+const namedEfforts = (efforts: readonly string[]): string => efforts.map(effort => effort || "(missing or malformed)").join(", ");
+
 /**
- * Raised instead of writing an incompatible catalog. It names both remedies the issue asks
- * for, because the operator cannot act on "incompatible" alone, and it never suggests editing
- * the hub.
+ * Raised instead of writing an incompatible catalog. It names what the operator can do, because
+ * "incompatible" alone cannot be acted on: a level this Codex does not know needs another Codex, and
+ * a missing or malformed level list, which no Codex can read, needs a correction on the hub.
  */
 export class ClientCatalogIncompatibleError extends Error {
   readonly unsupportedEfforts: readonly string[];
   readonly affectedModels: readonly string[];
 
   constructor(unsupportedEfforts: readonly string[], affectedModels: readonly string[]) {
-    const efforts = unsupportedEfforts.map(effort => effort || "(missing or malformed)").join(", ");
     const models = affectedModels.length > 3
       ? `${affectedModels.slice(0, 3).join(", ")} and ${affectedModels.length - 3} more`
       : affectedModels.join(", ");
     super(
       `catalog_incompatible: the hub catalog uses reasoning ${unsupportedEfforts.length === 1 ? "level" : "levels"} `
-      + `${efforts}, which the selected local Codex CLI rejects${models ? ` (${models})` : ""}. `
+      + `${namedEfforts(unsupportedEfforts)}, which the selected local Codex CLI rejects${models ? ` (${models})` : ""}. `
       + "The previous catalog was kept and nothing was changed."
       // No Codex version reads a missing or malformed level list, so an upgrade does not help there.
       + (unsupportedEfforts.includes("") ? " Correct or remove these models on the Hub, then run `ocx sync`." : "")
@@ -200,7 +205,7 @@ export function assertClientCatalogCompatible(
 /**
  * Why an already-installed incompatible catalog does not reuse the refusal message above:
  * nothing was kept back. The unusable bytes are the ones Codex will read on its next launch,
- * so "the previous catalog was kept" would be false. The two remedies are the same, because
+ * so "the previous catalog was kept" would be false. The remedies are the same, because
  * the operator's options do not depend on when the file arrived.
  */
 function installedCatalogRejectionReason(
@@ -211,10 +216,14 @@ function installedCatalogRejectionReason(
     ? `${affectedModels.slice(0, 3).join(", ")} and ${affectedModels.length - 3} more`
     : affectedModels.join(", ");
   return `the installed catalog uses reasoning ${unsupportedEfforts.length === 1 ? "level" : "levels"} `
-    + `${unsupportedEfforts.join(", ")}, which the selected local Codex CLI rejects`
-    + `${models ? ` (${models})` : ""}. Codex exits before its first request until the CLI is `
-    + "upgraded to a version that supports those levels, or CODEX_CLI_PATH points at one that "
-    + "does and `ocx sync` is run. `ocx doctor` reports which runtime is selected.";
+    + `${namedEfforts(unsupportedEfforts)}, which the selected local Codex CLI rejects`
+    + `${models ? ` (${models})` : ""}. Codex exits before its first request until `
+    + [
+      unsupportedEfforts.includes("") && "these models are corrected or removed on the Hub and `ocx sync` is run",
+      unsupportedEfforts.some(Boolean) && "the CLI is upgraded to a version that supports those levels, or CODEX_CLI_PATH "
+        + "points at one that does and `ocx sync` is run",
+    ].filter(Boolean).join(", and until ")
+    + ". `ocx doctor` reports which runtime is selected.";
 }
 
 /**
