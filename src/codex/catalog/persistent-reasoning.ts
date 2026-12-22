@@ -82,6 +82,37 @@ export function nativeModelSupportsPersistent(slug: string): boolean {
   return persistentNativePin(slug) !== undefined;
 }
 
+function formatDeadline(epochSeconds: number): string {
+  return `${new Date(epochSeconds * 1000).toISOString().slice(0, 19).replace("T", " ")} UTC`;
+}
+
+/**
+ * The developer texts Codex adds to a Persistent turn on native `slug`: the `<persistent_mode>`
+ * instructions and the turn budget with its rendered deadline, or null when the pin has none.
+ * The deadline starts at the current refresh window rather than the request time, so every request
+ * inside one window renders the same text and keeps the prompt cache; Codex likewise renews the
+ * deadline once per refresh interval.
+ */
+export function persistentModeTexts(slug: string, nowMs: number): string[] | null {
+  const pin = persistentNativePin(slug);
+  const messages = pin ? validPersistentModelMessages(pin.model_messages) : undefined;
+  if (!messages) return null;
+  const budget = messages.persistent_turn_budget as {
+    instructions: string;
+    deadline_template: string;
+    budget_seconds: number;
+    refresh_interval_seconds?: number;
+  };
+  const refresh = budget.refresh_interval_seconds ?? budget.budget_seconds;
+  const nowSeconds = Math.floor(nowMs / 1000);
+  const windowStart = nowSeconds - (nowSeconds % refresh);
+  const deadline = budget.deadline_template.replace("{{ deadline }}", formatDeadline(windowStart + budget.budget_seconds));
+  return [
+    `<persistent_mode>\n${messages.persistent_instructions.trim()}\n</persistent_mode>`,
+    `<developer_instructions>${budget.instructions}</developer_instructions>\n\n${deadline}`,
+  ];
+}
+
 export function repairPersistentLevel(entry: RawEntry, supported: ReadonlySet<string>, kept: Array<{ effort?: string }>): void {
   if (!supported.has(PERSISTENT_REASONING_EFFORT) || entry.owned_by === COMBO_NAMESPACE) return;
   const slug = trustedAccountBoundNativeCatalogSlug(entry)

@@ -1,4 +1,5 @@
 import { applyTerminalRefusalClientHeaders, isReplayRefusalCode, replayRefusedStatus, terminalReplayVetoStatus, withheldReplayDiagnostic, type ReplayRefusalCode } from "../lib/upstream-retry";
+import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../responses/incomplete-reason";
 import { httpStatusFromTerminalError, isTerminalRefusalCode, terminalRefusalFallbackMessage, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../lib/errors";
 import { clientErrorCodeMessage, markProxyError } from "../lib/client-error-body";
 import { upstreamConditionMessage } from "../lib/upstream-condition";
@@ -45,6 +46,7 @@ export function messagesTerminalReplay(
   const refusalCode = isReplayRefusalCode(code) ? code : undefined;
   const identityStatus = httpStatusFromTerminalError({ code, type: typeof error.type === "string" ? error.type : undefined });
   const classified = ownedPresentation || code === "context_length_exceeded" || code === UNDECLARED_TOOL_CALL_ERROR_CODE
+    || code === "structured_output_schema_invalid" || code === STRUCTURED_OUTPUT_NOT_CONFORMING_REASON
     || isTerminalRefusalCode(code) || identityStatus === 401 || identityStatus === 403;
   const withhold = explicitVeto && !refusalCode && !classified;
   const status = refusalCode ? replayRefusedStatus(refusalCode, explicitVeto)
