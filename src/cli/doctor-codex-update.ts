@@ -1,12 +1,14 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
+import { readFullCodexCliUpdateJobList } from "../codex/cli-update-job";
+import { codexCliUpdateCommand } from "../codex/cli-update-plan";
 import { codexCliUpdateRecoveryBlocksAdmission } from "../codex/cli-update-recovery";
 import { windowsCodexCliChildGone } from "../codex/windows-cli-recovery";
 import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 
 const LOCK = ".ocx-codex-cli-apply.lock", RECORDS = "codex-cli-update-recovery";
-const MAX_FILES = 1024;
+const MAX_FILES = 16_384, MAX_RECORDS = 256;
 
 export interface CodexUpdateLeftovers {
   readonly lines: string[];
@@ -47,9 +49,9 @@ const defaults: Probes = {
 const isFolder = (path: string): boolean => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
 
 /** Reads only, and only describes: whether a record is open is decided by the check that an update and a setting use. */
-function describeRecords(folder: string, probes: Probes): { records: OpenRecord[]; unclear: boolean } {
+function describeRecords(folder: string, probes: Probes): { records: OpenRecord[]; unclear: boolean; total: number } {
   let names: string[];
-  try { names = readdirSync(folder).slice(0, MAX_FILES); } catch { return { records: [], unclear: true }; }
+  try { names = readdirSync(folder).slice(0, MAX_FILES); } catch { return { records: [], unclear: true, total: 0 }; }
   const records: OpenRecord[] = [], closed = new Set(names.filter(name => name.endsWith(".terminal")).map(name => name.slice(0, -9)));
   let unclear = names.length === MAX_FILES;
   for (const name of names.filter(name => name.endsWith(".json"))) {
@@ -68,7 +70,7 @@ function describeRecords(folder: string, probes: Probes): { records: OpenRecord[
   }
   // A write that was interrupted, or a file that no update writes.
   if (names.some(name => !/\.(?:json|terminal|proof)$/.test(name) && !closed.has(name.slice(0, 36)))) unclear = true;
-  return { records, unclear };
+  return { records, unclear, total: new Set(names.map(name => name.slice(0, 36))).size };
 }
 
 /** Leftover locks with the command they were found for: next to it on Windows, one level up elsewhere. */
@@ -104,9 +106,15 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
   const known = [...commands, storedCommand(configDir)].filter((command): command is string => !!command && isAbsolute(command));
   const locks = findLocks(known, probes.platform);
   const blocks = probes.blocks(configDir);
-  const { records, unclear } = blocks === false ? { records: [], unclear: false } : describeRecords(folder, probes);
-  const open = blocks ?? (records.length > 0 || unclear);
+  const { records, unclear, total } = blocks === false ? { records: [], unclear: false, total: 0 } : describeRecords(folder, probes);
+  // Too many records are refused before one of them is read. If all of them are finished, no update is open.
+  const onlyFinished = blocks === true && records.length === 0 && !unclear && total > MAX_RECORDS;
+  const open = !onlyFinished && (blocks ?? (records.length > 0 || unclear));
   const lines: string[] = [];
+  if (onlyFinished) {
+    lines.push("  !!  There are " + total + " records of finished Codex updates. Codex settings and updates are refused above " + MAX_RECORDS + ". No update is open.",
+      "      OpenCodex removes the old ones shortly after it starts. Restart it with 'ocx stop' and 'ocx start', wait a minute and run 'ocx doctor' again.");
+  }
   if (blocks === null && !open) {
     lines.push("  !!  Windows took too long to check the permissions of the Codex update records, so it is not known whether one is open.",
       "      Codex settings and updates can be refused for the same reason. Run 'ocx doctor' again when the PC is less busy.");
@@ -134,4 +142,26 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
   }
   lines.push("      5. Start OpenCodex again with 'ocx start'.");
   return { lines, failed: true };
+}
+
+/**
+ * Says why a full list of update jobs refuses the next update, and what helps. Null while there is room.
+ * With `leftovers`, an update may still be open, so its steps come first and no command is shown.
+ */
+export async function checkCodexUpdateJobList(configDir: string, leftovers: boolean, read = readFullCodexCliUpdateJobList): Promise<CodexUpdateLeftovers | null> {
+  let full: Awaited<ReturnType<typeof read>>;
+  // A list that cannot be read is no full list. The update itself names that reason.
+  try { full = await read(configDir); } catch { return null; }
+  if (!full) return null;
+  const { finished, unclear, freeAt } = full;
+  const lines = [
+    "  !!  The list of Codex CLI updates is full (" + (finished + unclear) + "), so the next update is refused with store_full.",
+    "      " + finished + " finished, " + unclear + " still running or without a clear result.",
+    freeAt ? "      Finished ones make room a day after they ended. The next update can start after " + new Date(freeAt).toLocaleString() + "."
+      : "      None of them makes room by itself, because OpenCodex does not know for sure how they ended.",
+  ];
+  if (leftovers) lines.push("      Follow the steps above first, because an update may still be open. Then run 'ocx doctor' again.");
+  else lines.push("      Codex settings still work. " + (freeAt ? "To update before that" : "To update") + ", make sure that no update is running, close Codex, then run this command:",
+    "         " + codexCliUpdateCommand("latest").join(" "));
+  return { failed: true, lines };
 }

@@ -369,6 +369,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/codex/cli-update-job.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
 | `src/codex/cli-update-lease.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
 | `src/codex/cli-update-plan.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
+| `src/codex/cli-update-recovery-cleanup.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
 | `src/codex/cli-update-recovery.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
 | `src/codex/cli-update-selection-gate.ts` | [`codex-cli-update.md`](codex-cli-update.md) |
 | `src/codex/cli-update-windows-apply.ts` | [`codex-cli-update.md`](codex-cli-update.md) |

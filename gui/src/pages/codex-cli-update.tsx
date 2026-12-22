@@ -231,6 +231,7 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
           <p className="m-0">{
             applyFailure.code === "local_dashboard_confirmation_required" ? t("codexCliUpdate.errLocalOnly")
               : applyFailure.code === "idempotency_conflict" ? t("codexCliUpdate.errIdempotencyConflict")
+                : applyFailure.code === "store_full" ? t("codexCliUpdate.errStoreFull")
                 : PERMANENT_STORE.has(applyFailure.code) ? t("codexCliUpdate.errStore")
                   : applyFailure.retryable ? t("codexCliUpdate.errRetry") : t("codexCliUpdate.errApplyFailed")
           }</p>

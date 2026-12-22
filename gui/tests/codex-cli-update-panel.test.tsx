@@ -230,6 +230,16 @@ test("an update that ends with one of these reasons says the same, and shows the
   }
 });
 
+test("a full list of updates says what to do", async () => {
+  serve((url) => url.endsWith("/plan") ? Response.json(plan()) : Response.json({ error: "store_full" }, { status: 503 }));
+  const host = await mount();
+  await click(button(host, "Check for update"));
+  await click(checkbox(host));
+  await click(button(host, "Update Codex CLI"));
+  for (const text of ["a day after they ended", "ocx doctor", "store_full"]) expect(host.textContent).toContain(text);
+  expect(host.textContent).not.toContain("can't be used");
+});
+
 test("an old Node.js is named with the way to update by hand, and no update is offered", async () => {
   const path = "C:\\Program Files\\nodejs\\node.exe";
   serve(() => Response.json(plan({ applicable: false, refusal: "node_unsupported", planId: null, targetVersion: null,

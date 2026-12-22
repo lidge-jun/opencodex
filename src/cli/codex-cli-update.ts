@@ -341,7 +341,12 @@ export async function handleCodexCliUpdateCommand(
       return;
     }
     if (parsed.action === "apply") {
-      const admitted = await admitCodexCliUpdateJob({ requestId: parsed.requestId, planId: parsed.planId, confirmed: true });
+      const admitted = await admitCodexCliUpdateJob({ requestId: parsed.requestId, planId: parsed.planId, confirmed: true })
+        .catch((error: unknown) => {
+          if ((error as Error).message !== "store_full") throw error;
+          throw new Error("store_full: The list of Codex CLI updates is full, so this update was not started. Finished ones make room a day after they ended. "
+            + "Run 'ocx doctor': it shows the details and how to update by hand.");
+        });
       const apply = deps.applyUpdate
         ?? ((planId: string) => runCodexCliUpdateApplyInWorker(planId, { jobId: admitted.job.jobId }));
       let job: Awaited<ReturnType<typeof runCodexCliUpdateJob>>;
