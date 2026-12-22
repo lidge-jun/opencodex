@@ -244,12 +244,13 @@ class Run {
 
   /**
    * Deletes the pieces after their rows are back in usage.jsonl. `plain` says how much of each plain file
-   * was copied. The manifest goes last, because it is what says so. False when a file has to wait.
+   * was copied. The manifest goes last, because it is what says so, and the oldest piece before it, because
+   * readers recognize a restored file by it if the manifest is lost. False when a file has to wait.
    */
   async deletePieces(plain: Record<string, number>): Promise<boolean> {
     await Bun.sleep(this.options.settleMs ?? RESTORE_SETTLE_MS);
     let clear = true;
-    for (const name of readdirSync(this.dir)) {
+    for (const name of readdirSync(this.dir).sort().reverse()) {
       let path = join(this.dir, name);
       if (plain[name] !== undefined) {
         const target = join(this.dir, outgoingName(name, plain[name]));

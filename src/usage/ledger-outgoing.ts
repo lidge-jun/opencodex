@@ -175,11 +175,25 @@ function moveAndDelete(path: string, { ledgerPath, now, step }: OutgoingOptions)
     const fd = openSync(path, "r");
     try { return work(fd); } finally { closeSync(fd); }
   };
+  const unlinkIfCovered = (): boolean => withFile(fd => {
+    step("before-unlink");
+    if (fstatSync(fd).size > covered) return false;
+    unlinkSync(path);
+    step("unlinked");
+    // The file has no name any more, so this cannot be repeated after a crash. Only a program that
+    // was stopped in the middle of an append since the file was renamed can still get here.
+    moveRows(fd, covered, fstatSync(fd).size, ledgerPath, ledgerSize(ledgerPath));
+    return true;
+  });
   for (let round = 0; ; round += 1) {
     if (movingTo === undefined) {
       const { size, end } = withFile(fd => ({ size: fstatSync(fd).size, end: completeRowsEnd(fd, covered, now()) }));
-      if (size <= covered) break;
-      if (end === covered || round === MAX_ROUNDS) return false;
+      if (size <= covered) {
+        if (unlinkIfCovered()) return true;
+        // A row arrived since. It gets a round of its own.
+        continue;
+      }
+      if (end === covered || round >= MAX_ROUNDS) return false;
       movingTo = ledgerSize(ledgerPath);
       rename(`${name}.${covered}@${movingTo}.retired`);
       step("late-rows-recorded");
@@ -195,13 +209,4 @@ function moveAndDelete(path: string, { ledgerPath, now, step }: OutgoingOptions)
     movingTo = undefined;
     step("late-rows-covered");
   }
-  withFile(fd => {
-    step("before-unlink");
-    unlinkSync(path);
-    step("unlinked");
-    // The file has no name any more, so this cannot be repeated after a crash. Only a program that
-    // was stopped in the middle of an append since the file was renamed can still get here.
-    moveRows(fd, covered, fstatSync(fd).size, ledgerPath, ledgerSize(ledgerPath));
-  });
-  return true;
 }

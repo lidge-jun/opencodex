@@ -1,6 +1,6 @@
 /** Compressing old rows and putting them back never loses or doubles a row, wherever it is cut off. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmdirSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -427,6 +427,39 @@ test("a second name of the file in use is never taken for an old file, even with
   expect(ids()).toEqual(range(806));
 });
 
+test("a manifest with a wrong number neither hides rows nor deletes them", async () => {
+  writeFileSync(ledger, rows(0, 800));
+  await compact({ now: later });
+  const path = join(usageSegmentsDir(ledger), LEDGER_MANIFEST_NAME);
+  const start = Number(partFiles()[1]!.slice(0, 16));
+  writeFileSync(path, readFileSync(path, "utf8").replace('"start":0', '"start":' + start));
+  expect(ids()).toEqual(range(800));
+  const parts = partFiles();
+  await compact({ now: later });
+  expect(partFiles()).toEqual(parts);
+  expect(ids()).toEqual(range(800));
+});
+
+test.each([
+  ["restore-committed", 1, null], ["restore-committed", 1, "{"], ["restore-piece-deleted", 1, null], ["restore-piece-deleted", 2, null],
+] as const)("a restore cut off at %s %d whose manifest is lost never counts rows twice", async (step, count, text) => {
+  writeFileSync(ledger, rows(0, 800));
+  await compact({ now: later });
+  appendFileSync(ledger, rows(800, 805));
+  crash("restore", step, count);
+  const path = join(usageSegmentsDir(ledger), LEDGER_MANIFEST_NAME);
+  if (text === null) rmSync(path); else writeFileSync(path, text);
+  const parts = partFiles();
+  expect(parts.length).toBeGreaterThan(0);
+  expect(() => ids()).toThrow("usage.jsonl was restored");
+  await expect(compact({ now: later })).rejects.toThrow("usage.jsonl was restored");
+  await expect(restore()).rejects.toThrow("usage.jsonl was restored");
+  expect(partFiles()).toEqual(parts);
+  // What the message says.
+  renameSync(usageSegmentsDir(ledger), join(home, "aside"));
+  expect(readFileSync(ledger, "utf8")).toBe(rows(0, 805));
+});
+
 test("the size limit does not bring back old parts after a restore that was cut off", async () => {
   process.env.OPENCODEX_HOME = home;
   try {
@@ -493,7 +526,7 @@ describe("a crash at any step", () => {
     expect(files().filter(name => name.endsWith(".retired"))).toEqual([]);
   });
 
-  const deletion: CompactionStep[] = ["before-delete", "retired", "late-rows-recorded", "late-rows-moved", "late-rows-covered", "before-unlink"];
+  const deletion: CompactionStep[] = ["before-delete", "retired", "late-rows-recorded", "late-rows-moved", "late-rows-covered", "before-unlink", "unlinked"];
   const switching: CompactionStep[] = ["restore-written", "restore-marked", "restore-linked", "restore-committed", ...deletion.slice(1), "restore-piece-deleted"];
   test.each([
     ...deletion.flatMap(step => [["compact", step, 1], ["compact", step, 2]] as const),

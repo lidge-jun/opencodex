@@ -5,8 +5,9 @@
  * plain file that waits for compression (`.pending.jsonl`) or as compressed parts (`.jsonl.zst`).
  * File names alone say which range of the ledger each file covers and which ledger it belongs to, so
  * no list has to be trusted. The manifest adds the one thing the names cannot show: that the first or the
- * last piece is gone. A lost or damaged manifest only loses that check. While a pending file exists it is the original for its whole range, and
- * parts inside that range are ignored.
+ * last piece is gone. It carries a checksum, because parts before its start count as dropped and are
+ * deleted. A lost or damaged manifest only loses that check. While a pending file exists it is the
+ * original for its whole range, and parts inside that range are ignored.
  *
  * A renamed file is followed by `USAGE_LEDGER_GAP_BYTES` that belong to it. An append that had already
  * opened the file when it was renamed still lands there. Such late rows sit before rows an index may
@@ -14,8 +15,9 @@
  * rebuilt once instead of missing them.
  */
 import { createHash } from "node:crypto";
-import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
+import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
+import { LedgerPartError, openLedgerPart } from "./ledger-part";
 
 export const USAGE_SEGMENTS_DIRNAME = "usage-segments";
 /** The largest row the ledger accepts, without its LF. Every reader skips a longer one. */
@@ -146,15 +148,18 @@ export function readRestoreMark(ledgerPath: string): { state: "none" | "open" } 
 }
 
 export function ledgerManifestText(identity: LedgerIdentity, { start, currentStart, restored }: LedgerManifest): string {
-  return `${JSON.stringify({ format: 1, ledger: ledgerIdentityText(identity), start, currentStart, ...(restored ? { restored } : {}) })}\n`;
+  const content = { format: 1, ledger: ledgerIdentityText(identity), start, currentStart, ...(restored ? { restored } : {}) };
+  return `${JSON.stringify({ ...content, sha256: contentSha256(content) })}\n`;
 }
+
+const contentSha256 = (content: object): string => createHash("sha256").update(JSON.stringify(content)).digest("hex");
 
 interface StoredManifest extends LedgerManifest { ledger: string }
 
 function readManifest(dir: string): StoredManifest | null {
   try {
-    const value = JSON.parse(readFileSync(join(dir, LEDGER_MANIFEST_NAME), "utf8")) as Partial<StoredManifest> & { format?: unknown };
-    const valid = value.format === 1 && typeof value.ledger === "string" && IDENTITY.test(value.ledger)
+    const { sha256, ...value } = JSON.parse(readFileSync(join(dir, LEDGER_MANIFEST_NAME), "utf8")) as Partial<StoredManifest> & { format?: unknown; sha256?: unknown };
+    const valid = sha256 === contentSha256(value) && value.format === 1 && typeof value.ledger === "string" && IDENTITY.test(value.ledger)
       && [value.start, value.currentStart].every(offset => Number.isSafeInteger(offset) && offset! >= 0)
       && value.start! <= value.currentStart!;
     if (!valid) return null;
@@ -164,6 +169,37 @@ function readManifest(dir: string): StoredManifest | null {
     return { ledger: value.ledger!, start: value.start!, currentStart: value.currentStart!, ...(restored ? { restored } : {}) };
   } catch {
     return null;
+  }
+}
+
+/** Whether usage.jsonl starts with the rows of the oldest piece, as only a restored file does. */
+function startsWithPiece(ledgerPath: string, piece: LedgerPiece): boolean {
+  let fd: number | undefined;
+  let part: ReturnType<typeof openLedgerPart> | undefined;
+  try {
+    fd = openSync(ledgerPath, "r");
+    part = piece.kind === "part" ? openLedgerPart(piece.path) : undefined;
+    const bytes = part ? part.end - part.start : statSync(piece.path).size;
+    if (bytes === 0 || fstatSync(fd).size < bytes) return false;
+    const head = Buffer.alloc(Math.min(bytes, RESTORED_HEAD_BYTES));
+    if (part) {
+      for (let filled = 0; filled < head.length;) {
+        const count = part.read(head, filled, head.length - filled, part.start + filled);
+        if (count <= 0) return false;
+        filled += count;
+      }
+    } else {
+      const plain = openSync(piece.path, "r");
+      try { if (readSync(plain, head, 0, head.length, 0) !== head.length) return false; } finally { closeSync(plain); }
+    }
+    return restoredHead(fd, head.length).headSha256 === createHash("sha256").update(head).digest("hex");
+  } catch (error) {
+    // Reading the damaged part reports it.
+    if ((error as NodeJS.ErrnoException).code === "ENOENT" || error instanceof LedgerPartError) return false;
+    throw error;
+  } finally {
+    part?.close();
+    if (fd !== undefined) closeSync(fd);
   }
 }
 
@@ -236,6 +272,10 @@ export function readLedgerLayout(ledgerPath: string, { allowOverflow = false }: 
         : `${previous.path} and ${piece.path} overlap`);
     }
   });
+  // Without its record a finished restore looks like a split ledger, and every row would count twice.
+  if (!manifest && pieces[0] && startsWithPiece(ledgerPath, pieces[0])) {
+    throw new UsageLedgerIncompleteError(`usage.jsonl was restored, but ${join(dir, LEDGER_MANIFEST_NAME)}, which records that, is missing or damaged. Stop OpenCodex and move ${dir} to another place. Keep it: rows that arrived during the restore can be in it`);
+  }
   const missing = (from: number, to: number) => new UsageLedgerIncompleteError(`the part between offsets ${from} and ${to} is missing in ${dir}`);
   const first = pieces[0]?.start ?? manifest!.currentStart;
   const currentStart = pieces.at(-1)?.nextStart ?? manifest!.start;
