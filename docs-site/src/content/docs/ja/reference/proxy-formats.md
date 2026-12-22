@@ -210,7 +210,7 @@ admission secret も削除され、別の実際の Anthropic 認証情報は維�
 Codex カタログの行ではありません。
 
 この形式に `ids=cli` または `client_version` を併用すると HTTP 400 になります。形式指定が
-なければ上記の通常の契約を維持します。Claude が無効なら `{ "version": 1, "models": [] }`
+なければ上記の通常の契約を維持します。Messages API が無効なら `{ "version": 1, "models": [] }`
 を返し、接続中の Desktop apply は利用不可として設定を書き換えません。バージョン 1 ではなく
 通常のカタログを返す古いハブは未対応で、ローカル生成 ID に切り替えることはありません。
 

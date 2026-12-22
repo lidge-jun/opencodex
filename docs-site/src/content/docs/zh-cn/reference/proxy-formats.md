@@ -228,7 +228,7 @@ user-agent。响应为 `{ "version": 1, "models": [...] }`，带有 `Cache-Contr
 不需要管理员令牌，也不上传配置。条目是 hub 发放的 Desktop 配置模型，不是 Codex 目录行。
 
 此格式与 `ids=cli` 或任意 `client_version` 一起使用时返回 HTTP 400。不指定格式时，上述普通
-契约保持不变。Claude 关闭时返回 `{ "version": 1, "models": [] }`；已连接的 Desktop apply
+契约保持不变。Messages API 关闭时返回 `{ "version": 1, "models": [] }`；已连接的 Desktop apply
 会视为不可用，不写入替代配置。返回普通目录而非版本 1 的旧 hub 不受支持，客户端不会回退到
 本地生成的 ID。
 
