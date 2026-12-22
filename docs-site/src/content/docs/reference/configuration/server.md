@@ -668,8 +668,9 @@ Automatic refresh never restarts them.
 
 Only a background refresh that updates the local Codex catalog also updates client integrations. With
 the Codex integration turned off, the default refresh of a standalone instance or a hub leaves client
-settings as they are. Run `ocx sync` to update them, which also refreshes the local Codex catalog, or
-set `"enabled": true`.
+settings as they are. To update them, run `ocx system sync` while the proxy is running. It updates
+every client whose integration is turned on and leaves Codex files unchanged. You can also set
+`"enabled": true`.
 
 When such a refresh changes the served set, OpenCodex also updates client integrations
 it has already written: an existing Grok Build block, the Claude Desktop gateway profile it
