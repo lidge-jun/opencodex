@@ -169,6 +169,17 @@ describe("final translated-adapter boundary", () => {
     expect(String(opus.body)).toContain("[audio");
     expect(String(opus.body)).not.toContain("YWJj");
 
+    // A result without its tool call takes the orphan path, which must not serialize the bytes.
+    const orphan = await createRegisteredAdapter(provider).buildRequest(parseRequest({
+      model: "claude-test",
+      input: [
+        { type: "function_call_output", call_id: "lost", output: [{ type: "input_text", text: "clip" }, AUDIO] },
+        { type: "message", role: "user", content: [{ type: "input_text", text: "continue" }] },
+      ],
+    }), incoming);
+    expect(String(orphan.body)).toContain("not delivered: this model cannot receive audio");
+    expect(String(orphan.body)).not.toContain("YWJj");
+
     // Audio the user attaches directly, and files in tool output, are still refused.
     for (const refused of [request([AUDIO]), replay([FILE])]) {
       expect(() => createRegisteredAdapter(provider).buildRequest(refused, incoming)).toThrow("OpenCodex cannot translate");

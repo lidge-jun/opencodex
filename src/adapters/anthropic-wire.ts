@@ -802,7 +802,7 @@ function orphanToolResultText(msg: OcxToolResultMessage): string {
 }
 
 function orphanToolResultContent(msg: OcxToolResultMessage): string | unknown[] {
-  if (typeof msg.content === "string" || !msg.content.some(p => p.type === "image")) {
+  if (typeof msg.content === "string" || !msg.content.some(p => p.type === "image" || p.type === "audio")) {
     return orphanToolResultText(msg);
   }
   const label = msg.toolName ? `${msg.toolName} (${msg.toolCallId})` : msg.toolCallId;
