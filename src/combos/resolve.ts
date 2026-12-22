@@ -264,11 +264,18 @@ export function comboTargetSkipTrigger(
  * classified by the HTTP status its entry kept: 429/402 is quota, 401/403 is permission, and any
  * other or missing status is transient.
  */
-function exclusionCause(reason: ComboExclusionReason, comboId: string, target: OcxComboTarget, now: number,
+/** Only a 429 or 402 starts a Codex account cooldown; later transient failures merely keep one running. */
+function boundCodexAccountIsCooling(config: OcxConfig, target: OcxComboTarget, now: number): boolean {
+  const accountId = resolveComboTargetProvider(config, target).codexAccountId;
+  return accountId !== undefined && getCodexQuotaHealthSnapshot(accountId, codexQuotaScopeForModel(target.model), now) !== null;
+}
+
+function exclusionCause(config: OcxConfig, reason: ComboExclusionReason, comboId: string, target: OcxComboTarget, now: number,
   quotaOnly = false): ComboTargetUnavailableCause {
   if (reason === "quota exhausted") return "quota";
   if (reason === "ineligible for this request") return "unsupported";
   if (reason !== "cooldown") return "unavailable";
+  if (!quotaOnly && boundCodexAccountIsCooling(config, target, now)) return "quota";
   const status = comboTargetCooldownStatus(comboId, target, now);
   if (quotaOnly) return status === 401 || status === 403 ? "permission" : "transient";
   return status === 429 || status === 402 ? "quota" : status === 401 || status === 403 ? "permission" : "transient";
@@ -323,7 +330,7 @@ export function comboTargetUnavailableCause(
 ): ComboTargetUnavailableCause | undefined {
   const quotaOnly = getCombo(config, comboId)?.quotaOnlyFallback;
   const reason = targetExclusionReason(config, comboId, target, eligible, now, quotaOnly, quotaExhausted);
-  return reason ? exclusionCause(reason, comboId, target, now, quotaOnly) : undefined;
+  return reason ? exclusionCause(config, reason, comboId, target, now, quotaOnly) : undefined;
 }
 
 export function comboExclusion(
@@ -339,7 +346,7 @@ export function comboExclusion(
   const reasons = targets.flatMap((target, index) => {
     const reason = targetExclusionReason(config, comboId, target, eligible, now, combo?.quotaOnlyFallback, quotaExhausted);
     if (!reason) return [];
-    classes.push(exclusionCause(reason, comboId, target, now, combo?.quotaOnlyFallback));
+    classes.push(exclusionCause(config, reason, comboId, target, now, combo?.quotaOnlyFallback));
     return [`target ${index + 1} (${errorDestinationText(providerErrorDestinationLabel(target.provider))}): ${reason}`];
   }).join("; ");
   return {

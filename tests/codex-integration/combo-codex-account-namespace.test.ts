@@ -5,6 +5,7 @@ import {
   clearComboSelectionState,
   clearComboTargetCooldowns,
   comboConfigIssues,
+  comboExclusion,
   comboExclusionReasons,
   getCombo,
   normalizeComboConfig,
@@ -274,6 +275,19 @@ describe("combo target Codex account namespace routing", () => {
     });
     expect(quotaInactiveReason(spent, [{ provider: NS_A, model: MODEL }])).toBe("no_credit");
     expect(comboExclusionReasons(spent, "single", undefined, now)).toContain("quota exhausted");
+  });
+
+  test("an account cooldown is classed as quota, also after a later transient failure", () => {
+    const now = Date.now();
+    const config = baseConfig({ combos: { single: { targets: [{ provider: NS_A, model: MODEL }] } } });
+    const outcome = { now, modelId: MODEL, fixedAccount: true };
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 503, outcome);
+    expect(comboExclusion(config, "single", undefined, now).diagnostics.causes).toEqual({});
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 429, { ...outcome, retryAfter: "30" });
+    recordCodexUpstreamOutcome(config, ACCOUNT_A, 503, outcome);
+    const exclusion = comboExclusion(config, "single", undefined, now);
+    expect(exclusion.reasons).toContain(": cooldown");
+    expect(exclusion.diagnostics).toMatchObject({ cause: "quota", causes: { quota: 1 } });
   });
 
   test("waitForCooldownMs waits out a bound account cooldown", async () => {
