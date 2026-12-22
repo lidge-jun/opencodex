@@ -58,6 +58,11 @@ const POLICY_PRESENTATIONS = new Map([
   ["sweep-code-bio_policy-phrase", "The provider refused this request under its policy."],
 ]);
 
+/** #10028: the direct collector answered a declared client refusal 502; it now keeps the translated path's 4xx. */
+const DIRECT_REFUSAL_STATUS: Readonly<Record<string, number>> = {
+  invalid_request_error: 400, authentication_error: 401, permission_error: 403, not_found_error: 404,
+};
+
 function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
   const outcome = golden.outcomes[key(base)]!;
   expect(outcome).toBeDefined();
@@ -189,7 +194,9 @@ function assertRow(base: Pick<Row, "lane" | "input">, current: Row) {
     expect(before.status).toBe(200);
     expect(base.input.eventLanes).toContain(base.lane);
   }
-  expect(after.status).toBe(fold502 ? 502 : expected.status);
+  const directRefusal = (base.lane === "direct-fold" || base.lane === "direct-collector")
+    && expected.status === 502 ? DIRECT_REFUSAL_STATUS[expected.code ?? expected.type ?? ""] : undefined;
+  expect(after.status).toBe(fold502 ? 502 : directRefusal ?? expected.status);
   const classification = base.input.classification[base.lane];
   expect(["error", "success"]).toContain(classification);
   expect(classification).toBe(before.classification);

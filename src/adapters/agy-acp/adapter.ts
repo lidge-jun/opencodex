@@ -30,7 +30,7 @@ import { createHash } from "node:crypto";
 import { didRunOptionalShutdownHooks, registerAsyncOptionalShutdownHook } from "../../lib/optional-shutdown-hooks";
 import { mkdtemp } from "node:fs/promises";
 import { join } from "node:path";
-import type { AdapterEvent, OcxParsedRequest, OcxProviderConfig, OcxUsage } from "../../types";
+import { requiresToolCall, type AdapterEvent, type OcxParsedRequest, type OcxProviderConfig, type OcxUsage } from "../../types";
 import type { IncomingMeta, ProviderAdapter } from "../base";
 import { getConfigDir } from "../../config/paths";
 import { SendBudgetExhaustedError } from "../../lib/upstream-retry";
@@ -51,7 +51,7 @@ import { selectedLaunch } from "./profiles";
 import { AcpTurnOutput } from "./output-redaction";
 import { AcpInvalidArgumentGate } from "./error-envelope";
 import { AGY_ACP_QUOTA_EXHAUSTED_CODE, AGY_ACP_QUOTA_EXHAUSTED_MESSAGE, AcpQuotaBannerGate } from "./quota-banner";
-import { AgyToolCatalogError, stageClientTools } from "./client-tools";
+import { AGY_FORCED_TOOL_CHOICE_MESSAGE, AgyToolCatalogError, stageClientTools } from "./client-tools";
 import { createAcpImageWorkBudget, fitAcpImages, type AcpImageWorkBudget } from "./images";
 import { agyAcpPolicyRefusal } from "./policy";
 import { clientTranscriptTokens, floorTranscriptUsage } from "./transcript-usage";
@@ -546,6 +546,11 @@ export function createAgyAcpAdapter(provider: OcxProviderConfig, deps: AgyAcpDep
       const thoughtWanted = effort && effort !== "none" ? effortLabels(effort) : undefined;
       if (effort && effort !== "none" && !thoughtWanted) {
         emit(invalidRequest("agy_acp_effort_not_offered", "This reasoning effort has no Antigravity CLI thinking level."));
+        return;
+      }
+      // Before a kept session is claimed: the client's retry with "auto" must still find it (#10028).
+      if (requiresToolCall(parsed.options.toolChoice)) {
+        emit(invalidRequest("agy_acp_tool_catalog", AGY_FORCED_TOOL_CHOICE_MESSAGE));
         return;
       }
 
