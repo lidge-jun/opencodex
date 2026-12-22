@@ -132,6 +132,15 @@ describe("Codex quota snapshot persistence", () => {
     expect(account.observedAt()).toBe(0);
   });
 
+  test("one account's owed topology read does not reach another account", () => {
+    const now = Date.now();
+    const quotas = { toString: { weeklyPercent: 30, updatedAt: now }, other: { weeklyPercent: 30, updatedAt: now } };
+    clearAccountQuota();
+    writeFileSync(join(home, FILE), JSON.stringify({ version: 1, quotas, poolTopologyUnknownAt: { other: now - 60_000 } }));
+    const observedAt = (id: string) => poolQuotaRefreshObservedAt(getAccountQuota(id)!, null);
+    expect([observedAt("toString"), observedAt("other")]).toEqual([now, now - 60_000]);
+  });
+
   test("a weekly-only WHAM observation retains absence through the existing disk format", async () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
