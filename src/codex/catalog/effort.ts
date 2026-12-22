@@ -11,7 +11,7 @@ import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { exportDefaultReasoningEffort, exportReasoningEfforts } from "../../clients/config-export/reasoning-metadata";
 import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts, type CodexReasoningLevel } from "../../reasoning-effort";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue, type CodexReasoningLevel } from "../../reasoning-effort";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import { getProviderRegistryEntry } from "../../providers/registry";
@@ -316,7 +316,7 @@ export function applyReasoningLevels(
   preserveExact = false,
   suppressSyntheticMax = false,
 ): void {
-  let efforts = sanitizeCodexReasoningEfforts(effortsOverride) ?? ROUTED_REASONING_LEVELS.map(l => l.effort);
+  let efforts = keepReasoningLevels(effortsOverride) ?? ROUTED_REASONING_LEVELS.map(l => l.effort);
   // Mock top tiers (user decision 260709): reasoning-capable routed models advertise `max`
   // even when the provider ladder stops lower, unless the model opts out of that synthesis.
   // Subagent spawns pass `max` DIRECTLY
@@ -329,7 +329,7 @@ export function applyReasoningLevels(
     const additions: string[] = [];
     if (!suppressSyntheticMax && !efforts.includes("max")) additions.push("max");
     if (!efforts.includes("ultra")) additions.push("ultra");
-    if (additions.length > 0) efforts = sanitizeCodexReasoningEfforts([...efforts, ...additions]) ?? efforts;
+    if (additions.length > 0) efforts = keepReasoningLevels([...efforts, ...additions]) ?? efforts;
   }
   const byEffort = new Map(
     (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
@@ -476,8 +476,12 @@ function requiresExactReserveEfforts(entry: RawEntry): boolean {
 export function clampEntryToCodexSupportedEfforts(
   entry: RawEntry,
   supported: ReadonlySet<string> | null,
+  version: string | null = null,
 ): void {
   if (!supported || isCodexControlPlaneModel(entry.slug)) return;
+  // Codex 0.138.0 and newer read level names they do not know (#10031).
+  const usable = (effort: string): boolean => supported.has(effort)
+    || (isNewReasoningLevel(effort) && codexVersionSupportsCustomEfforts(version));
   const levels = Array.isArray(entry.supported_reasoning_levels)
     ? entry.supported_reasoning_levels as Array<{ effort?: string }>
     : null;
@@ -488,7 +492,7 @@ export function clampEntryToCodexSupportedEfforts(
     // more than it buys. Hub admission is a different question and stays fail-closed in
     // `catalogEffortCompatibility` below.
     const kept = levels.filter(level => typeof level?.effort === "string"
-      && (supported.has(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
+      && (usable(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
     repairPersistentLevel(entry, supported, kept);
     if (requiresExactReserveEfforts(entry) || entry.opencodex_acp_thought_levels === true) {
       entry.supported_reasoning_levels = kept;
@@ -518,7 +522,7 @@ export function clampEntryToCodexSupportedEfforts(
   // An exempt default survives only when the surviving ladder actually advertises it;
   // otherwise the row would name a default the client cannot select (review: PR #4257).
   if (typeof currentDefault === "string"
-    && !supported.has(currentDefault)) {
+    && !usable(currentDefault)) {
     const exemptAndAdvertised = UNCLAMPABLE_REASONING_EFFORTS.has(currentDefault)
       && surviving.includes(currentDefault);
     if (!exemptAndAdvertised) {
@@ -589,6 +593,7 @@ export function catalogEffortCompatibility(
 export function clampCatalogModelsToObservedCodexSupport(
   models: RawEntry[],
   supported: ReadonlySet<string> | null,
+  version: string | null = null,
 ): ObservedCatalogEffortClamp {
   if (!supported) return { removedEfforts: [], affectedModels: [] };
 
@@ -606,7 +611,7 @@ export function clampCatalogModelsToObservedCodexSupport(
     const beforeDefault = typeof entry.default_reasoning_level === "string"
       ? entry.default_reasoning_level
       : null;
-    clampEntryToCodexSupportedEfforts(entry, supported);
+    clampEntryToCodexSupportedEfforts(entry, supported, version);
     const after = new Set(
       (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
         .flatMap(level => typeof (level as { effort?: string })?.effort === "string"
@@ -647,12 +652,13 @@ export function clampCatalogModelsToObservedCodexSupport(
 }
 
 export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: BundledCatalogDeps = {}): RawEntry[] {
-  const supported = codexSupportedReasoningEfforts(deps);
+  const observation = deps.observedCatalog !== undefined ? deps : loadBundledCatalogObservation(deps);
+  const supported = codexSupportedReasoningEfforts(observation);
   if (!supported) {
     if (!deps.commandCandidates) persistEffortClamp(null, { configDir: deps.configDir });
     return models;
   }
-  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported);
+  const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, observation.observedVersion ?? null);
 
   let runtimePath = "codex";
   let runtimeVersion: string | null = null;

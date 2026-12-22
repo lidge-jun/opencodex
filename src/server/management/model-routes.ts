@@ -41,9 +41,9 @@ function readInputModalities(raw: unknown): { values?: DeclaredInputModality[]; 
 }
 
 /**
- * Custom-row reasoning ladder. Labels are validated against the Codex ladder (low..ultra)
- * exactly like provider `modelReasoningEfforts` values; unknown labels would otherwise
- * surface in a catalog the upstream never accepts. An empty array is meaningful (explicit
+ * Custom-row reasoning ladder. A provider can add a level at any time, so a
+ * well-formed name this version does not know is accepted (#10031). Malformed names and words that
+ * switch reasoning instead of grading it, such as `auto`, are refused. An empty array is meaningful (explicit
  * "no reasoning" hides the effort control) and must be preserved, not cleared.
  */
 function readReasoningEfforts(raw: unknown, allowPersistent = false): { values?: string[]; error?: string } {
@@ -53,23 +53,23 @@ function readReasoningEfforts(raw: unknown, allowPersistent = false): { values?:
   const values: string[] = [];
   for (const value of raw) {
     if (typeof value !== "string") return { error: "reasoningEfforts must contain only strings" };
-    if (!isDeclaredReasoningEffort(value) && !(allowPersistent && value === "persistent")) { rejected.push(value); continue; }
+    if (!isListableReasoningLevel(value) && !(allowPersistent && value === "persistent")) { rejected.push(value); continue; }
     if (!values.includes(value)) values.push(value);
   }
   if (rejected.length > 0) {
-    return { error: `unsupported reasoning effort: ${rejected.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra${allowPersistent ? ", persistent" : ""})` };
+    return { error: `unsupported reasoning effort: ${rejected.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra, or another level name the provider uses${allowPersistent ? ", persistent" : ""})` };
   }
   // Canonical order: the catalog writes supported_reasoning_levels in input order and the
   // fallback default picks the first entry, so a caller-chosen order must not leak through.
-  return { values: [...canonicalizeReasoningEfforts(values), ...(values.includes("persistent") ? ["persistent"] : [])] };
+  return { values: [...keepReasoningLevels(values)!, ...(values.includes("persistent") ? ["persistent"] : [])] };
 }
 
 /** Default effort must be a ladder member that the declared ladder actually includes. */
 function readDefaultReasoningEffort(raw: unknown, efforts: string[] | undefined): { value?: string; error?: string } {
   if (raw === undefined) return {};
   if (raw === null) return { value: undefined };
-  if (typeof raw !== "string" || !isDeclaredReasoningEffort(raw)) {
-    return { error: "defaultReasoningEffort must be one of: none, minimal, low, medium, high, xhigh, max, ultra" };
+  if (typeof raw !== "string" || !isListableReasoningLevel(raw)) {
+    return { error: "defaultReasoningEffort must be a level name such as none, minimal, low, medium, high, xhigh, max or ultra" };
   }
   if (efforts === undefined || efforts.length === 0) {
     return { error: "defaultReasoningEffort requires a non-empty reasoningEfforts ladder" };
@@ -142,7 +142,7 @@ import { parseRange, parseUsageSurface, summarizeUsage } from "../../usage/summa
 import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
 import { getProviderRegistryEntry } from "../../providers/registry";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
-import { canonicalizeReasoningEfforts, isDeclaredReasoningEffort } from "../../reasoning-effort";
+import { isListableReasoningLevel, keepReasoningLevels } from "../../reasoning-effort";
 import { getInjectionDebugLogEntries } from "../../lib/injection-debug-log";
 import {
   clearDebugSettings,

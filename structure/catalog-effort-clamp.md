@@ -7,7 +7,20 @@ The CLI probe, retained sync and convergence pair each bundled catalog with its 
 For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort names; earlier
 versions and unknown versions use the observed closed ladder. Empty names are never accepted.
 A prerelease of 0.138.0 is older than the release. Each recovery candidate uses its own version.
-This check does not change the clamp used for catalogs written locally.
+The clamp for catalogs written locally follows the same version rule for new level names.
+
+A level name without a known rank (`isNewReasoningLevel` in `src/reasoning-effort.ts`, #10031) stays in
+live lists, configured lists and catalog rows, after the known levels. It never takes part in ranking.
+Before a request is built, `src/server/new-reasoning-level.ts` checks it against the target model:
+- A level the user configured for the model, or that the provider's live list has in the provider's
+  own words, is sent.
+- With a loaded live list, or a provider without one, a level in neither list is left out. The request
+  log shows it as `<level>->none`.
+- An effort cap replaces a new level, because nothing shows that it is within the ceiling.
+- Without such evidence, and for ChatGPT passthrough, the request stays as it was. Before discovery
+  has run, the built-in list alone proves nothing.
+Requests translated from Claude or Chat Completions to another protocol still drop unknown names.
+See `tests/responses/responses-new-reasoning-level.test.ts`.
 
 When no installed Codex can read a downloaded catalog, connect and sync write a copy without the
 levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime recovery always comes first.

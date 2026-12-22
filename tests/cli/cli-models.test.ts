@@ -832,7 +832,8 @@ describe("ocx models richer metadata", () => {
   test("the effort ladder is the one the runtime resolves, as with the modality", () => {
     // `configuredReasoningEfforts` is what the catalog and the effort cap resolve
     // through. Restating part of it here reported a ladder for a model the proxy
-    // strips reasoning from, and echoed a level Codex does not declare.
+    // strips reasoning from, and echoed a word that is not a level. A level this version does not
+    // know yet stays, after the known ones (#10031).
     const dir = mkdtempSync(join(tmpdir(), "ocx-models-efforts-"));
     const provider = {
       adapter: "openai-chat",
@@ -842,7 +843,7 @@ describe("ocx models richer metadata", () => {
       models: ["model-a", "model-b", "model-c"],
       reasoningEfforts: ["low", "medium", "high"],
       noReasoningModels: ["model-b"],
-      modelReasoningEfforts: { "model-c": ["high", "bogus", "low"] },
+      modelReasoningEfforts: { "model-c": ["high", "future", "auto", "low"] },
     };
     writeFileSync(
       join(dir, "config.json"),
@@ -856,7 +857,7 @@ describe("ocx models richer metadata", () => {
       // An empty ladder is not the same claim as "no override": it says this model
       // intentionally exposes no effort control, which is why it must survive to the row.
       expect(configuredReasoningEfforts(config, "model-b")).toEqual([]);
-      expect(configuredReasoningEfforts(config, "model-c")).toEqual(["low", "high"]);
+      expect(configuredReasoningEfforts(config, "model-c")).toEqual(["low", "high", "future"]);
 
       const result = runCli(["models", "--json"], { OPENCODEX_HOME: dir });
       expect(result.status).toBe(0);
@@ -865,7 +866,7 @@ describe("ocx models richer metadata", () => {
 
       expect(ladderOf("model-a")).toEqual(["low", "medium", "high"]);
       expect(ladderOf("model-b")).toEqual([]);
-      expect(ladderOf("model-c")).toEqual(["low", "high"]);
+      expect(ladderOf("model-c")).toEqual(["low", "high", "future"]);
     } finally {
       removeTreeWithRetry(dir);
     }

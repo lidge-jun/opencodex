@@ -38,7 +38,7 @@ import {
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
 import { declaredModelCapabilities, REASONING_CAPABILITY_FIELDS } from "../../providers/reasoning-capabilities";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, modelRecordValue, sanitizeCodexReasoningEfforts } from "../../reasoning-effort";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, keepReasoningLevels, modelRecordValue } from "../../reasoning-effort";
 import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { azureVendorModelMetadata, enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
@@ -303,6 +303,11 @@ export function captureCatalogModelPolicy(name: string, provider: OcxProviderCon
 }
 
 const reasoningHintSources = new WeakMap<CatalogModel, Partial<CatalogModel>>();
+
+/** The levels the provider itself reported for a discovered row, before configured lists replaced them. */
+export function reportedReasoningEfforts(model: CatalogModel): readonly string[] | undefined {
+  return (reasoningHintSources.get(model) ?? model).reasoningEfforts;
+}
 
 /** Forward discovery provenance only across transparent clones, never custom reasoning overrides. */
 export function copyReasoningHintSource(source: CatalogModel, clone: CatalogModel): CatalogModel {
@@ -930,10 +935,10 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     ?? item.reasoning_efforts
     ?? reasoningParameters?.efforts
     ?? anthropic?.efforts;
-  const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 8, 24);
+  const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 16, 32);
   const reasoningEfforts = reasoningCapabilities.supportsReasoning === false || reasoningCapabilities.supportsReasoningEffort === false ? []
     : listedReasoningEfforts
-    ? sanitizeCodexReasoningEfforts(listedReasoningEfforts)
+    ? keepReasoningLevels(listedReasoningEfforts)
     : typeof rawReasoningEfforts === "boolean"
       ? (rawReasoningEfforts
         ? ((providerName === "neuralwatt" || providerName === "zai") && isGlm53ModelId(item.id)

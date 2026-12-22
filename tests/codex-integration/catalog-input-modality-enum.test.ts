@@ -261,15 +261,15 @@ describe("custom-model API validates reasoning-effort ladders", () => {
     });
   }
 
-  test("POST refuses an effort outside the Codex ladder, naming the offending value", async () => {
+  test("POST refuses a word that is not a level, naming the offending value", async () => {
     persistCalls = 0;
     const res = await callCustomModels("POST", {
       provider: "deepseek",
       modelId: "deepseek-v5",
-      reasoningEfforts: ["low", "deep"],
+      reasoningEfforts: ["low", "future", "auto"],
     });
     expect(res?.status).toBe(400);
-    expect((await res!.json() as { error?: string }).error).toContain("deep");
+    expect((await res!.json() as { error?: string }).error).toContain("unsupported reasoning effort: auto ");
     expect(persistCalls).toBe(0);
   });
 

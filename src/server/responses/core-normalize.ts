@@ -395,6 +395,17 @@ export async function applyFinalRouteRequestNormalization(args: {
   }
 
   {
+    // Before anything reads the model's levels: a new one is settled against this target.
+    const { settleNewReasoningLevel } = await import("../new-reasoning-level");
+    const raw = parsed._rawBody as { reasoning?: unknown } | undefined;
+    const leftOut = settleNewReasoningLevel(route, config, finalSelectedModelId, parsed.options, raw?.reasoning);
+    if (leftOut) {
+      if (raw && Object.keys(raw.reasoning as object).length === 0) delete raw.reasoning;
+      logCtx.requestedEffort = `${leftOut}->none`;
+    }
+  }
+
+  {
     // Native passthrough keeps its snapshot-owned effort contract, including saved exclusions.
     if (!shouldApplyNativeEffortClamp(route.providerName, route.provider, finalSelectedModelId)) {
       const previousEffort = parsed.options.reasoning;

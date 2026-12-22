@@ -1,5 +1,5 @@
 import { isValidProviderName } from "../config/provider-name";
-import { isDeclaredReasoningEffort } from "../reasoning-effort";
+import { isListableReasoningLevel } from "../reasoning-effort";
 import { resolveSlugSelection } from "../providers/slug-codec";
 import { printCatalogResult, runCatalogAction } from "./catalog-command-result";
 import { serializeManagementJson } from "./json-input";
@@ -47,7 +47,7 @@ function addedModel(value: unknown, provider: string, modelId: string): Record<s
     const values = value[key];
     if (values === undefined) continue;
     if (!Array.isArray(values) || !values.every(item => typeof item === "string"
-      && (key === "inputModalities" ? ["text", "image", "audio"].includes(item) : isDeclaredReasoningEffort(item)))
+      && (key === "inputModalities" ? ["text", "image", "audio"].includes(item) : isListableReasoningLevel(item)))
       || new Set(values).size !== values.length || (key === "inputModalities" && values.length === 0)) {
       throw new Error("Invalid model metadata response");
     }
