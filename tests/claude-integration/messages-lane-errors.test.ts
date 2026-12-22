@@ -3,7 +3,7 @@ import { expect, test } from "bun:test";
 import { saveConfig } from "../../src/config";
 import { getRequestLogEntries, nextRequestLogId } from "../../src/server/request-log";
 import { readRecentUsageEntries } from "../../src/usage/log";
-import { handleClaudeMessages } from "../../src/server/claude-messages";
+import { anthropicJsonFallbackErrorResponse, handleClaudeMessages } from "../../src/server/claude-messages";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { clearKeyCooldowns } from "../../src/providers/key-failover";
 import { openRouterFreeEndpointUnavailable } from "../../src/server/responses/adapter-failure-message";
@@ -109,6 +109,36 @@ test.each([
     expect(response.status).toBe(expectedStatus);
     expect(result.error.type).toBe(expectedType);
   } finally { release(); clearKeyCooldowns(); }
+});
+
+test("Messages defensive JSON error fallback preserves structured_output_not_conforming as a non-retryable 502", async () => {
+  const structured = anthropicJsonFallbackErrorResponse({
+    type: "error",
+    error: {
+      type: "api_error",
+      code: "structured_output_not_conforming",
+      message: "The provider's final output did not conform to the requested structured output format.",
+    },
+  });
+  expect(structured.status).toBe(502);
+  expect(structured.headers.get("retry-after")).toBeNull();
+  expect(structured.headers.get("x-should-retry")).toBe("false");
+  expect(await structured.json()).toMatchObject({
+    type: "error",
+    error: {
+      type: "api_error",
+      code: "structured_output_not_conforming",
+      message: "The provider's final output did not conform to the requested structured output format.",
+    },
+  });
+
+  const other = anthropicJsonFallbackErrorResponse({
+    type: "error",
+    error: { type: "overloaded_error", message: "The provider stream ended before the request completed." },
+  });
+  expect(other.status).toBe(529);
+  expect(other.headers.get("retry-after")).toBe("2");
+  expect(other.headers.get("x-should-retry")).toBeNull();
 });
 
 test("OpenRouter endpoint classification requires the configured free model and canonical destination", () => {

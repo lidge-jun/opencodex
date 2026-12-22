@@ -123,6 +123,7 @@ import type { RequestMetricsRecorder } from "./request-metrics";
 import { requestBodyField, requestBodyLogField, type RequestBodyEntryField, type RequestBodyLogContext } from "./request-body-facts";
 import { clientDeliveryField } from "../usage/client-delivery";
 import type { ClientDeliveryEntryField, ClientDeliveryLogContext } from "./client-delivery";
+import { clearClientDeliveryLiveForTests, endClientDeliveryLive } from "./client-delivery-live";
 import type {
   CacheDiagnosticDraft,
   CacheDiagnosticFinalFacts,
@@ -1376,6 +1377,7 @@ function writeFinalRequestLog(
   addLog: (entry: RequestLogEntry) => void = addRequestLog,
   attemptStatus?: number,
 ): void {
+  endClientDeliveryLive(requestId);
   // Mid-stream web-search aborts used to emit response.failed and land as 502/upstream_server_error.
   // Prefer the client-close classification whenever the captured reason says so.
   // A coordinated (attemptStatus) write carries an authoritative outer outcome; skip the heuristic.
@@ -1866,4 +1868,5 @@ export function clearRequestLogsForTests(): void {
   requestLogBytes = 0;
   requestLogsHydratedFromDisk = false;
   requestLogObserversForTests.clear();
+  clearClientDeliveryLiveForTests();
 }

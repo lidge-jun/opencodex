@@ -51,7 +51,7 @@ charged to the request translator budget when supplied by delivery or empty-comp
 These charges do not borrow the bridge's WeakMap event leases or the parser's call leases.
 
 ACP host-tool capture uses the iterative JSON byte counter with depth and value-count limits
-before serializing arguments for the host. The [adapter contract](../adapters/registry.md) defines the limits.
+before serializing arguments for the host. The [adapter contract](../adapters/registry.md) defines the limits. Claude Messages translation charges same-model native reasoning incrementally during decoding. Once the full translated body is charged as `request_copies`, the corresponding reasoning charge is released because the body owns those same replay strings. The Antigravity direct plan retains its separately decoded conversation until the plan is released. Serialization still reserves three times the translated body bytes, and a replay-related translation-buffer refusal recommends `/compact`. `tests/claude-integration/claude-native-replay-budget.test.ts` covers admission and refusal.
 
 Native Ollama late-output attribution uses `src/lib/json-byte-size.ts` to count the
 parts as one JSON string before constructing its caption. The exact count includes

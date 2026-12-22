@@ -194,6 +194,8 @@ En los proxies antiguos, **Borrar todo** solo elimina las sesiones cargadas y re
 
 ### Filtrar registros de solicitudes
 
+En las solicitudes de Codex, la columna de razonamiento etiqueta el esfuerzo inicial `disabled` del cliente como **Persistente**. Pasa el cursor sobre la etiqueta para ver el valor registrado. Un cambio posterior aparece como un paso aparte, por ejemplo **Persistente → high**. Esto identifica el modo solicitado y no confirma cómo ejecutó la solicitud el proveedor. Un valor de salida `disabled` por sí solo también puede proceder de un mapeo del proveedor.
+
 En **Registros**, abre una solicitud de inicio de sesión de Codex y comprueba **Información básica → Solicitud de Daybreak Blue** y el modelo que respondió. La preferencia guardada en el chat no demuestra que el cliente haya solicitado Blue en este turno. La fila distingue si faltó la selección de Blue, se solicitó el programa estándar, no hubo una cuenta con permiso confirmado, el envío se detuvo o se perdió la selección antes del envío. Tras enviar Blue, la respuesta puede confirmarlo, indicar el programa estándar, omitir la confirmación o incluir valores contradictorios. Un estado HTTP 200 o un registro anterior sin este campo no permiten confirmar el uso de Blue.
 
 Usa el alias de Daybreak o indica `access_programs.cyber=daybreak_blue` con un modelo compatible. Para un modelo concreto, el grupo aplica sus preferencias entre las cuentas con permiso confirmado para ese modelo, también en los reintentos. Las rutas directas y las cuentas fijadas conservan sus restricciones.
