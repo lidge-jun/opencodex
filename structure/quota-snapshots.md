@@ -4,6 +4,36 @@
 quotas for restart recovery. The Codex snapshot also carries bounded observation history
 and separately identity-bound main-policy evidence; provider snapshots include Kiro's
 identity-bound exhaustion verdicts. Their existing hydration and expiry rules govern readers.
+The [opt-in activation worker](providers/openai-tiers.md#public-provider-contract) peeks at the newest
+two added-account observations without pruning history. It requires the current identity and generation
+and does not change displayed usage, credit policy or the main account's evidence.
+The worker reserves an early start by quota-history identity and window in the config
+mutation transaction before sending. A stale writer that drops the JSON hold cannot
+repeat an early start. The lock verifies the observer's history identity before advancing
+the deadline. If SQLite refuses the claim, recovery reacquires the lock and reverts
+only unchanged, unclaimed windows for the same owner. A committed claim survives a
+lost acknowledgement. Ordinary due windows remain independent of this extra check.
+After a confirmed refusal, the worker can restore a deadline even when an older
+writer removed the JSON hold. The owner, window, active SQLite expiry, saved
+deadline and prior completion must still match. The SQLite claim still prevents
+another early start. An uncertain response never releases the reservation.
+A successful response can recover an unchanged reservation after a legacy save
+using the same owner, original marker, exact deadline and live claim. Failed
+account reads preserve pending receipts and future boundaries. The final
+admission checks unexpired reservations again even when a previous disk
+update was busy. A confirmed refusal with a failed settings write can
+retry that edit during a later sweep in the same process. No additional
+model call is made for the edit. A new generation's running-window
+header replaces the stale deadline across sweeps. Older schedulers do not
+check claims and may still prefer an earlier cached reset.
+Pool completion markers, their cached copies and pending writes follow the
+quota-history identity through token refresh. A replacement login cannot inherit
+those writes. A token change during preparation invalidates idle evidence. A
+separately due window may still run on the new token after checking current
+activity, account eligibility and spending consent again.
+Fresh evidence that the current credential has no short window suspends its saved
+five-hour deadline without erasing it or blocking weekly activation. A copied pool
+display flag, expired evidence or an observation from another owner cannot do this.
 Codex reset timestamps retain their seconds-or-milliseconds representation only when normalization
 lands inside JavaScript Date's supported range. Ingestion and hydration discard an unrepresentable
 reset as unknown while preserving the associated percentage and policy decision.
@@ -26,6 +56,19 @@ Meta Muse rows carry a private account and credential incarnation digest and hyd
 
 Muse key-mint quota probes serialize by account: a caller with a replacement credential cannot join the old owner's result or start a parallel mint. A later attempt remains subject to the account's success spacing and failure backoff.
 
+## Codex short-window coverage
+
+An accepted WHAM observation can retain positive short-window absence alongside its quota.
+Main evidence is process-local and bound to the observed Main credential generation; a replacement
+or disk hydration without a new WHAM observation makes coverage unknown. Pool evidence travels with the credential publication identity and original WHAM timestamp. A live
+pool response header without a short-window reading can update usage without replacing or renewing
+that evidence. A declared short window or a new WHAM observation with unknown topology drops the
+proof. Old snapshots without proof or a matching identity do not reduce expected coverage.
+Ordinary pool reads and background priming use the older of the usage and current topology
+observations for the existing five-minute probe interval. Headers cannot postpone WHAM renewal.
+An applicable window without a readable percentage still counts toward expected coverage. The proof
+affects the report cache key, and the provider report keeps its existing JSON shape.
+
 ## Bounded write deferral
 
 Both writers coalesce updates with a 250 ms idle debounce and a one-second maximum
@@ -44,3 +87,5 @@ Atomic replacement and account identity checks stay with the existing writer and
 `tests/providers/provider-account-quota-persistence.test.ts` check real disk contents under
 controlled timers: idle debounce, consecutive sustained-update windows, cancellation and
 home reset, removed rows, latest provider callbacks, and recovery after a failed write.
+
+A successful current-credential Main or pool WHAM observation with no usable quota or credits retracts prior short-window absence evidence while retaining last-known usage. Prefetched provider reports revalidate that evidence against the current observation before aggregation.

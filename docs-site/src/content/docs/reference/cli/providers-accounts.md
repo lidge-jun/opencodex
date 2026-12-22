@@ -128,6 +128,10 @@ ocx models --provider anthropic --json
 ocx models live --provider ark --json
 ```
 
+In Codex Pool mode, `ocx provider quota --json` excludes a fresh contributing seat from five-hour coverage when
+its current quota observation confirms it has no short limit. Paused seats still count as missing coverage. Unknown or unreadable five-hour
+quota still counts as missing coverage when the pool reports a five-hour window.
+
 `--jsonl` writes only configured providers, one JSON object per line, and omits the
 `registryCount` summary from `--json`. Each object has the same fields as an item in the `configured` array.
 Use it for scripts that process one configured provider object per line.
@@ -1554,6 +1558,9 @@ and rejects an entire catalog containing any other value, so `add`, `edit`, and 
 all refuse the bad value rather than storing something the catalog writer would have to strip later
 (#759).
 
+For `models add`, `--reasoning-efforts=` explicitly declares an empty reasoning-effort list,
+both locally and with `--live`.
+
 ### Live custom models and local save outcomes
 
 Use configured provider names and raw upstream model IDs. For an authorized
@@ -1650,6 +1657,8 @@ renew its clock. `pause-exhausted` uses this rule. Reset tickets alone never gra
 headroom, and a credits-only response cannot clear a request cooldown. For the main account, enabled spendable credits after limit bypass the local hard lock.
 
 `ocx account history openai <pool-account-id> [--limit 1-200] [--json]` reads stored observations without contacting the provider. The output separates actual observation time, WHAM or response-header source, window family and usage percentage. At most 200 observations per account are retained for 30 days, with global storage bounds.
+
+`ocx account history openai --pool-windows [--json]` reads a read-only pool-wide diagnostic backed by `GET /api/codex-auth/quota/pool-windows`. It includes only selectable accounts with a fresh (at most 30 minutes old) current-credential shared five-hour window whose duration is exactly 18,000 seconds and whose weekly headroom is known. Stale, missing, weekly-blocked, weekly-unverified, unsupported or ambiguous, and excluded rows are reported separately. For comparable accounts it shows the implied window start (reset minus five hours) and cyclic phase gaps, then a separately labelled hypothetical target gap of `300 / N` minutes for at least two accounts. The diagnostic treats provider activation semantics as unverified, does not propose an activation time, and never refreshes, warms up, schedules, starts or spends quota. A change to account membership or credential generation during the read fails safely so evidence from different generations is never combined.
 
 When the same pool account keeps reporting two different seven-day windows (for example 100% used
 with a reset in a few hours, then 24% used with a reset next week), the account row carries

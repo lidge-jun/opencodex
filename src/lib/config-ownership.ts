@@ -23,9 +23,11 @@ import {
   uninstallRunsElevated,
   type RootIdentity,
 } from "./config-ownership-removal";
+import { CONFIG_OWNER_FILE, CONFIG_UNINSTALL_MANIFEST, INITIAL_OWNED_PATHS, createOwnership } from "./config-ownership-create.mjs";
+import { unownedConfigRefusal } from "./config-ownership-refusal";
 
-export const CONFIG_OWNER_FILE = ".opencodex-owner.json";
-export const CONFIG_UNINSTALL_MANIFEST = ".opencodex-uninstall.json";
+export { CONFIG_OWNER_FILE, CONFIG_UNINSTALL_MANIFEST };
+
 /**
  * Cross-process lock for every manifest read-modify-write (#8093). It is the OS-held SQLite write
  * lock that `src/config/mutation-lock.ts` uses: `BEGIN IMMEDIATE` on this file, released when the
@@ -74,62 +76,6 @@ type ConfigUninstallManifest = ConfigOwner & {
 
 const METADATA_MAX_BYTES = 64 * 1024;
 const MANIFEST_MAX_PATHS = 1024;
-const INITIAL_OWNED_PATHS = [
-  ".star-prompted",
-  "artifacts",
-  "auth.json",
-  "auth.store.lock",
-  "admin-api-token",
-  "catalog-backup.json",
-  "claude-env.sh",
-  "codex-accounts.json",
-  "codex-runtime-clamp.json",
-  "codex-runtime.json",
-  "codex-shim.autorestore.lock",
-  "codex-shim.json",
-  "config.json",
-  "config-mutation.sqlite",
-  "config-mutation.sqlite-journal",
-  "config-mutation.sqlite-shm",
-  "config-mutation.sqlite-wal",
-  "codex-affinity.sqlite",
-  "codex-affinity.sqlite-journal",
-  "codex-affinity.sqlite-shm",
-  "codex-affinity.sqlite-wal",
-  "local-credentials.json",
-  "local-credential-observers",
-  "local-credential-publication.sqlite",
-  "local-credential-publication.sqlite-journal",
-  "crash.log",
-  "kimi-device-id",
-  "mimo-client-id",
-  "ocx.pid",
-  "opencodex-service-launcher.js",
-  "opencodex-service-launcher.vbs",
-  "opencodex-service-task.xml",
-  "opencodex-service.cmd",
-  "opencodex-tray-offline.ico",
-  "opencodex-tray-offline-update.ico",
-  "opencodex-tray-online.ico",
-  "opencodex-tray-online-update.ico",
-  "opencodex-tray-warning.ico",
-  "opencodex-tray-warning-update.ico",
-  "opencodex-tray.ps1",
-  "responses-state.json",
-  "runtime-port.json",
-  "service-api-token",
-  "service-state.json",
-  "service.log",
-  "system-env-port",
-  "thought-signature-replay.json",
-  "tray-heartbeat.json",
-  "tray-state.json",
-  "update-job.json",
-  "usage-debug.jsonl",
-  "usage.jsonl",
-  "version.json",
-  "winsw",
-] as const;
 /**
  * Room an uninstall rerun may use past the usual caps, under its tombstone, to record the opencodex
  * files its own cleanup recreates (the config mutation database, for one). Only initially owned
@@ -341,37 +287,6 @@ function loadOwnership(configDir: string): { owner: ConfigOwner; manifest: Confi
   } catch {
     return null;
   }
-}
-
-function createOwnership(configDir: string): { owner: ConfigOwner; manifest: ConfigUninstallManifest } | null {
-  const rootStat = lstatSync(configDir);
-  if (!rootStat.isDirectory() || rootStat.isSymbolicLink() || readdirSync(configDir).length !== 0) return null;
-  const owner: ConfigOwner = {
-    version: 1,
-    ownerId: randomUUID(),
-    root: canonicalRoot(configDir),
-  };
-  const manifest: ConfigUninstallManifest = { ...owner, paths: [...INITIAL_OWNED_PATHS] };
-  // Manifest first, owner marker second; uninstall deletes them in the reverse order (owner marker,
-  // then manifest). Both leave a manifest without an owner marker in between, told apart by the
-  // tombstone: creation's manifest never carries one, so a home still being created is never
-  // mistaken for a stopped uninstall.
-  writeFileSync(join(configDir, CONFIG_UNINSTALL_MANIFEST), `${JSON.stringify(manifest, null, 2)}\n`, {
-    encoding: "utf8",
-    flag: "wx",
-    mode: 0o600,
-  });
-  try {
-    writeFileSync(join(configDir, CONFIG_OWNER_FILE), `${JSON.stringify(owner, null, 2)}\n`, {
-      encoding: "utf8",
-      flag: "wx",
-      mode: 0o600,
-    });
-  } catch (error) {
-    try { unlinkSync(join(configDir, CONFIG_UNINSTALL_MANIFEST)); } catch { /* incomplete metadata fails closed */ }
-    throw error;
-  }
-  return { owner, manifest };
 }
 
 /** Temporary names `writeManifest` uses; one left behind means a write stopped before its rename. */
@@ -812,6 +727,11 @@ function removeIdleLockFiles(configDir: string): "removed" | "busy" {
   return "removed";
 }
 
+/** Whether an unusable ownership pair is absent altogether or present but not valid for this root. */
+function ownershipMetadataPresence(configDir: string): "missing" | "invalid" {
+  return entryExists(join(configDir, CONFIG_OWNER_FILE)) || entryExists(join(configDir, CONFIG_UNINSTALL_MANIFEST)) ? "invalid" : "missing";
+}
+
 /** The elevated-run check; null when the run is not elevated. */
 function privilegeCheck(configDir: string): { refusal: string | null } | null {
   if (!uninstallRunsElevated()) return null;
@@ -899,7 +819,7 @@ function removeCanonicalOwnedConfigState(configDir: string, identity: RootIdenti
     }
     return {
       status: "refused",
-      reason: "config ownership metadata is missing or invalid",
+      reason: unownedConfigRefusal(configDir, ownershipMetadataPresence(configDir)),
       residualPaths: [configDir],
     };
   }

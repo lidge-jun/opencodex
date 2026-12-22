@@ -14,7 +14,7 @@ const originalFetch = globalThis.fetch;
 const baseUrl = "https://modapi.ai/v1";
 // Each seeded model answered a Chat Completions request on 2026-12-15.
 const MODELS = [
-  "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "claude-sonnet-5-5", "claude-opus-5-5",
+  "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "claude-sonnet-5-5", "claude-opus-5-5", "claude-sonnet-5-6", "claude-opus-5-6",
   "claude-haiku-5-5", "gemini-4-hydrogen", "deepseek-v4.1-flash", "glm-5.3", "kimi-k3", "grok-4.7",
 ] as const;
 

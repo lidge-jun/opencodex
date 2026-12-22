@@ -399,6 +399,14 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
       updatedAt: string;
       /** Consecutive successful discoveries in which an active id was absent. */
       missing?: Record<string, number>;
+      /** Saved under separate active and removed limits; absent on baselines older builds wrote. */
+      separateLimits?: true;
+      /** Evidence for the automatic suffix of each provider-local list. No duplicate model ids. */
+      automaticChoices?: Partial<Record<"disabled" | "selected", {
+        count: number; digest: string;
+        /** Positions in the verified suffix that were observed as tiers of a complete effort family. */
+        familyTiers?: number[];
+      }>>;
     }>;
     recentArrivals?: Record<string, Array<{
       id: string;
@@ -488,6 +496,10 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   openaiProviderTierVersion?: 1 | 2;
   /** One-time migration marker for Antigravity's static-catalog defaults. */
   googleAntigravityStaticCatalogVersion?: 1 | 2;
+  /** One-time marker for moving saved rows off a released preset's older default (stale-model-roster-migration). */
+  providerDefaultModelsVersion?: number;
+  /** One-time marker for moving stored Codex-login helper models to the current Luna (retired-model-migration). */
+  helperModelDefaultsVersion?: number;
   /** Claude Code inbound + launcher settings. */
   claudeCode?: OcxClaudeCodeConfig;
   /** Opt-in weekly reserve for explicitly marked caller-forward Claude subscription turns. */
@@ -1073,6 +1085,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
     nextFiveHourResetAt?: number;
     nextWeeklyResetAt?: number;
   }>;
+  /** Internal, per-account no-replay deadlines in ms. Older readers require strict policy entries. */
+  codexQuotaActivationHolds?: Record<string, { fiveHour?: number; weekly?: number }>;
   /**
    * Selection order per account id, higher used earlier; absent = 0. Keyed by id
    * rather than stored on `codexAccounts` rows so the Desktop login (`__main__`),
@@ -1334,6 +1348,10 @@ export type OcxComboReasoningEffortMode = "strict" | "adaptive";
 export type OcxComboCooldownWaitPolicy = "before-last-resort";
 
 export interface OcxComboTarget {
+  /**
+   * Configured provider key, or a configured `codexAccountNamespaces` selector. A namespace
+   * target uses the canonical `openai` provider with that selector's fixed stored account.
+   */
   provider: string;
   model: string;
   /** Relative target weight for round-robin batches and random selection. Default 1; valid range 1..10000. */
@@ -1350,6 +1368,12 @@ export interface OcxComboTarget {
    * service for this target. The built-in model profile always applies.
    */
   modelProfile?: string;
+  /**
+   * Optional JEV-only relative resource-cost tier. Added to decision criteria
+   * so "prefer lower resource use" has a value to compare; never changes
+   * target eligibility or effort allowlists. null clears management input.
+   */
+  costTier?: import("../combos/jev-decision-contract").JevCostTier | null;
   /**
    * Marks an emergency-only target. Inert unless the combo sets
    * `cooldownWaitPolicy`, and never makes a target permanently ineligible —
@@ -1456,6 +1480,14 @@ export interface OcxComboConfig {
   /** Partial 0..100 tier overrides; defaults limited 70/nearlyExhausted 90. null clears. */
   decisionQuotaTiers?: import("../combos/jev-quota-config").JevQuotaTiers | null;
   /**
+   * JEV-only opt-in: on TypeSafe and System One, use each target's operator
+   * `modelProfile` as the trusted `instructions.model_profiles` entry when no built-in
+   * profile exists. Decisions and model backends use the resolved profile in descriptions
+   * instead. Built-in profiles remain authoritative. Off/unset adds no trusted-profile
+   * expansion; configured cost tiers still affect the payload.
+   */
+  decisionTrustModelProfiles?: boolean | null;
+  /**
    * `strategy: "jev"` only, default off: keep an explicit client session on the target JEV chose
    * for it while the session stays active, so the provider prompt cache stays warm (#7525).
    * `ttlMs` is the idle window after the last successful turn (60000..86400000). null clears.
@@ -1482,7 +1514,7 @@ export interface OcxTokenGuardianConfig {
   codexWarmupEnabled?: boolean;
   /** Max age before a Codex pool account is revalidated via `/codex/responses`. Default 691200 (8d). */
   codexWarmupMaxAgeSeconds?: number;
-  /** Model used for optional Codex pool warmup. Default gpt-5.6-luna. */
+  /** Model used for optional Codex pool warmup. Default gpt-6-luna. */
   codexWarmupModel?: string;
 }
 

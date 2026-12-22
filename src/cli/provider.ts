@@ -24,9 +24,9 @@ import { providerCredentialInputError } from "../providers/api-keys";
 import type { OcxProviderConfig } from "../types";
 import { findLiveProxy } from "../server/proxy-liveness";
 import { syncModelsToCodex } from "../codex/sync";
-import { codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
+import { codexAccountNamespaceAccountId, codexAccountNamespaceProviderCollisionError } from "../codex/account-namespace-match";
 import { modelSelectionGuidance, modelSelectionNextSteps } from "./model-selection-guidance";
-import { isCanonicalOpenAiForwardProvider } from "../providers/openai-tiers-destination";
+import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers-destination";
 import { providerRelativeSendPathConfigError } from "../config/provider-relative-send-path";
 import type { RuntimeApiDeps } from "./runtime-api";
 import { redactSecretArgs } from "./secret-args";
@@ -520,7 +520,9 @@ function handleRemove(args: string[]): void {
   }
 
   const dependentCombos = Object.entries(config.combos ?? {})
-    .filter(([, combo]) => combo.targets.some(target => target.provider === name))
+    .filter(([, combo]) => combo.targets.some(target => target.provider === name
+      || (name === OPENAI_CODEX_PROVIDER_ID
+        && codexAccountNamespaceAccountId(config.codexAccountNamespaces, target.provider) !== undefined)))
     .map(([id]) => id)
     .sort();
   if (dependentCombos.length > 0) {

@@ -1,4 +1,5 @@
 import { projectThoughtLevels } from "../../adapters/agy-acp/options";
+import { anthropicModelCapabilities } from "./anthropic-model-capabilities";
 import { configuredPersistentReasoning } from "../../reasoning-effort";
 import { canInferVendorContext, vendorContextInference } from "./vendor-context";
 import { effectiveProviderAlias, effectiveProviderAliasDecision } from "../../providers/default-aliases";
@@ -864,6 +865,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
   ] as const) {
     if (typeof capabilityRecord?.[wire] === "boolean") reasoningCapabilities[field] = capabilityRecord[wire];
   }
+  const anthropic = anthropicModelCapabilities(item);
   const limits = plainRecord(metadata?.limits);
   const capabilityLimits = plainRecord(plainRecord(item.capabilities)?.limits);
   // Go publishes its live limits under a singular limit object.
@@ -915,6 +917,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     metadata?.max_output_tokens,
     item.max_output_tokens,
     goLimits?.output,
+    anthropic?.maxOutputTokens,
   );
   // Some OpenAI-compatible catalogs expose the selectable ladder under
   // `reasoning_parameters.efforts` instead of the older `reasoning_efforts` key.
@@ -925,7 +928,8 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     ?? plainRecord(capabilityRecord?.reasoning_parameters);
   const rawReasoningEfforts = capabilityRecord?.reasoning_effort
     ?? item.reasoning_efforts
-    ?? reasoningParameters?.efforts;
+    ?? reasoningParameters?.efforts
+    ?? anthropic?.efforts;
   const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 8, 24);
   const reasoningEfforts = reasoningCapabilities.supportsReasoning === false || reasoningCapabilities.supportsReasoningEffort === false ? []
     : listedReasoningEfforts
@@ -940,7 +944,7 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
         : [])
       : undefined;
   const capabilities = modelCapabilities(item);
-  const inputModalities = modelInputModalities(item, capabilities);
+  const inputModalities = modelInputModalities(item, capabilities) ?? anthropic?.inputModalities;
   const pricingStatus = discoveredPricingStatus(item, providerName);
   return {
     ...(contextWindow && contextWindow > 0 ? { contextWindow } : {}),

@@ -224,7 +224,7 @@ your API key's own delivery policy decides how TokenLab serves each request.
 
 The [model catalog](https://tokenlab.sh/docs/en/api-reference/models/list-models) is public without
 a key, but a supplied key is validated and scopes results to its model permissions and delivery
-policy. Use a valid key with a funded workspace for inference. `gpt-5.6-terra` is the seeded
+policy. Use a valid key with a funded workspace for inference. `gpt-6.2-sol` is the seeded
 default; choose another discovered model if your key does not allow it. The provider and model
 prefixes remain separate: `tokenlab/gpt-5.6-terra` sends `gpt-5.6-terra` upstream.
 TokenLab's [terms](https://tokenlab.sh/tos) and [privacy policy](https://tokenlab.sh/privacy-policy)
@@ -237,7 +237,8 @@ give it your key directly or as the reference `${MODELFLARE_API_KEY}` so the key
 environment. The preset uses Chat Completions. The following existing models
 were verified with chat, streaming and tool calls: `glm-5.3-flash` (the default),
 `claude-sonnet-5-5`, `gpt-6.1-sol` and `deepseek-v4-flash`.
-`gpt-6.1-terra` is a preemptive seed mirroring Sol; it has not been inference-verified here.
+`gpt-6.1-terra` is a preemptive seed mirroring Sol, and `claude-sonnet-5-6` one mirroring Sonnet 5.5;
+neither has been inference-verified here.
 You can add other Chat-compatible
 Modelflare models as custom models. Image and video models use separate Modelflare endpoints and
 do not work through this Chat preset. An ordinary Modelflare key is bound to one routing group and
@@ -270,7 +271,7 @@ is an OpenAI-compatible gateway at `https://api.aimlapi.com/v1`. Create an [API 
 then select **AI/ML API** in `ocx init` or the dashboard's **Add provider** picker, or run
 `ocx provider add aimlapi`. Provide the key directly or as `${AIMLAPI_API_KEY}`.
 The preset uses Chat Completions and preserves vendor-prefixed model IDs, such as
-`openai/gpt-5.6-terra` (the default). Live discovery filters the public `GET /v1/models` catalog
+`openai/gpt-6.2-sol` (the default). Live discovery filters the public `GET /v1/models` catalog
 to Chat Completions entries. The public catalog cannot validate API keys.
 Requests to the preset destination carry the `X-AIMLAPI-Source` attribution header. It is removed
 when the preset is configured with another origin.
@@ -345,7 +346,8 @@ picker, or run `ocx provider add modapi`, and give it the key directly or as the
 `${MODAPI_API_KEY}`. The preset sends every client through Chat Completions at `https://modapi.ai/v1`.
 Live discovery reads the key-gated `GET /v1/models`, which answers 401 without a valid key, so it also
 validates the key. Discovery keeps the rows whose `supported_endpoint_types` include `openai` and leaves
-out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default. The preset
+out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default.
+The seeded `claude-opus-5-6` and `claude-sonnet-5-6` are preemptive: ModAPI did not list them on 2026-12-22. The preset
 declares no context windows, input modalities or reasoning levels; set them in the provider editor
 if you need them. See the [ModAPI docs](https://modapi.ai/docs/) and [pricing](https://modapi.ai/pricing).
 
@@ -378,6 +380,8 @@ rejects missing or invalid keys with `401` for login validation, and live discov
 models while filtering out image, video, speech, embedding and rerank entries. Verified GPT models
 default to OpenAI Responses for Codex and tool-calling compatibility; other models route through
 OpenAI Chat Completions, and explicit per-model `modelAdapters` entries still override the default.
+
+On upgrade, a saved OpenAI API row on the canonical destination with the previous `gpt-5.5` default moves to `gpt-6.2-sol` when its saved model list includes the new default, and the old `gpt-5.6-terra` TokenLab default moves the same way. This happens once: if you later choose the old model again, it stays. OrcaRouter (API and OAuth), AI/ML API and BizRouter similarly upgrade their old defaults to `openai/gpt-6.2-sol` when that model is in the saved list; an untouched previous seed gains it automatically. BizRouter uses Responses for this model on its canonical destination and now preserves a custom destination instead of retargeting it to BizRouter. Other defaults and custom destinations are not migrated.
 
 **[NodeHelix](https://nodehelix.io)** is a pay-as-you-go AI inference gateway operated by PT
 Trifidia Cipta Korpora with prepaid IDR billing via QRIS and Virtual Account. Create an

@@ -214,6 +214,25 @@ export const CURSOR_CAPABILITIES: Record<string, CursorCapability> = {
       fast: { levels: FULL },
     },
   },
+  // Cursor's docs list both Claude 5.6 models, but the live GetUsableModels roster was not observed.
+  // Shape them like the 5.5 flat regular ladder; only Opus has the documented Fast sibling.
+  "claude-opus-5-6": {
+    displayName: "Claude Opus 5.6",
+    window: CONTEXT_1M,
+    defaultVariant: "regular",
+    variants: {
+      regular: { levels: FULL },
+      fast: { levels: FULL },
+    },
+  },
+  "claude-sonnet-5-6": {
+    displayName: "Claude Sonnet 5.6",
+    window: CONTEXT_1M,
+    defaultVariant: "regular",
+    variants: {
+      regular: { levels: FULL },
+    },
+  },
   "glm-5.2": {
     displayName: "GLM 5.2",
     window: CONTEXT_1M,

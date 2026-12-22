@@ -85,7 +85,7 @@ describe("vision reasoning capability contracts", () => {
       const response = await getVision(config);
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
-        vision: { model: "gpt-5.6-luna", reasoning: "max" },
+        vision: { model: "gpt-6-luna", reasoning: "max" },
       });
       // Reads report effective execution state without mutating a hand-edited config in memory.
       expect(config.visionSidecar?.reasoning).toBe("max");
@@ -125,7 +125,7 @@ describe("vision reasoning capability contracts", () => {
       response = await putVision(unsetModel, { reasoning: "max" });
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
-        vision: { model: "gpt-5.6-luna", reasoning: "max" },
+        vision: { model: "gpt-6-luna", reasoning: "max" },
       });
       expect(unsetModel.visionSidecar?.model).toBeUndefined();
       expect(unsetModel.visionSidecar?.reasoning).toBe("max");
@@ -149,7 +149,7 @@ describe("vision reasoning capability contracts", () => {
       response = await putVision(reset, { model: "" });
       expect(response.status).toBe(200);
       expect(await response.json()).toMatchObject({
-        vision: { model: "gpt-5.6-luna", reasoning: "max" },
+        vision: { model: "gpt-6-luna", reasoning: "max" },
       });
       expect(reset.visionSidecar?.model).toBeUndefined();
       expect(reset.visionSidecar?.reasoning).toBe("max");
@@ -182,7 +182,7 @@ describe("vision reasoning capability contracts", () => {
       expect(await handleConfigCommand(["import", importPath, "--yes", "--json"])).toBe(0);
       persisted = JSON.parse(readFileSync(join(isolatedHome, "config.json"), "utf8"));
       expect(persisted.visionSidecar).toMatchObject({ model: "", reasoning: "max" });
-      expect(resolveOpenAiVisionModel({ visionSidecar: persisted.visionSidecar })).toBe("gpt-5.6-luna");
+      expect(resolveOpenAiVisionModel({ visionSidecar: persisted.visionSidecar })).toBe("gpt-6-luna");
     } finally {
       if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
       else process.env.OPENCODEX_HOME = previousHome;

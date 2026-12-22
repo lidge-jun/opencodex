@@ -52,7 +52,7 @@ Las configuraciones v1 enviadas migran automáticamente al marcador 2 y a una fi
 
 ## Actualizaciones de progreso de Claude Opus 5.5
 
-Cuando el adaptador `anthropic` envía Claude Opus 5.5 a `api.anthropic.com`, mediante OAuth o clave API, OpenCodex usa de forma predeterminada el [modo de actualizaciones de progreso](https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates) de Anthropic. Las actualizaciones y los avisos intermedios aparecen como comentarios visibles del asistente en Codex, incluso si los resúmenes de pensamiento están ocultos. En este modo se omiten los resúmenes de razonamiento porque Anthropic no puede distinguir las actualizaciones del razonamiento con `display: "summarized"`. Los bloques de pensamiento firmados originales se conservan para continuar con las herramientas; no se decodifican ni reescriben sus firmas. Las actualizaciones aparecen cuando termina su bloque firmado. Los demás modelos y los endpoints compatibles de terceros conservan su comportamiento actual.
+Cuando el adaptador `anthropic` envía Claude Opus 5.5 o 5.6 a `api.anthropic.com`, mediante OAuth o clave API, OpenCodex usa de forma predeterminada el [modo de actualizaciones de progreso](https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates) de Anthropic. Las actualizaciones y los avisos intermedios aparecen como comentarios visibles del asistente en Codex, incluso si los resúmenes de pensamiento están ocultos. En este modo se omiten los resúmenes de razonamiento porque Anthropic no puede distinguir las actualizaciones del razonamiento con `display: "summarized"`. Los bloques de pensamiento firmados originales se conservan para continuar con las herramientas; no se decodifican ni reescriben sus firmas. Las actualizaciones aparecen cuando termina su bloque firmado. Los demás modelos y los endpoints compatibles de terceros conservan su comportamiento actual.
 
 Para pedir pensamiento resumido, envía explícitamente `reasoning.summary: "concise"` o `"detailed"`. OpenCodex envía entonces `thinking: {type: "adaptive", display: "summarized"}` sin la beta de actualizaciones y devuelve el pensamiento como razonamiento, en lugar de comentarios de progreso. En ese modo, las actualizaciones de Anthropic pueden quedar integradas en el resumen de razonamiento. También funciona si se omite el esfuerzo de razonamiento o vale `"none"`; no cambia el esfuerzo solicitado. Omitir `reasoning.summary` o enviar `"auto"` (predeterminado de Codex) o `"none"` conserva el modo de actualizaciones. La ocultación local del resumen sigue controlando la visibilidad del razonamiento y no oculta los comentarios de progreso en ese modo.
 
@@ -110,6 +110,8 @@ Las configuraciones de proveedor aceptan tres valores `authMode` (`key` es el va
 La repetición de un error 429 con la misma clave mediante [`retryOn429`](/es/reference/configuration/) solo se aplica a proveedores con clave API (`authMode: "key"`). OAuth, el reenvío de credenciales y los preajustes locales quedan excluidos: sus credenciales no deben repetirse en el mismo token y los entornos locales no tienen una clave remota que conservar. La opción debe habilitarse expresamente, salvo los valores predeterminados documentados para destinos concretos. Mistral Chat oficial usa una política de espera con seis repeticiones e intervalo alternativo de diez segundos, dentro del límite de envíos de la solicitud. Las opciones explícitas de `retryOn429`, incluido `enabled: false`, tienen prioridad. El preajuste de Mistral también reenvía por defecto las claves de caché de instrucciones que recibe; `promptCacheKey: false` lo desactiva. La afinidad de caché mejora la posibilidad de reutilizarla, pero no garantiza un acierto ni elimina los límites de tokens por unidad de tiempo.
 
 Una instrucción de no reintentar o un código reconocido de rechazo detiene la recuperación automática. Los sidecars de búsqueda e imágenes también se detienen cuando la inspección acotada del cuerpo del error no puede descartar ese rechazo; por ello, un error ordinario grande o lento puede terminar el intento sin repetir con la misma clave ni cambiar de cuenta.
+
+Cuando se rechaza una repetición tras observar un corte de conexión o un tiempo de espera agotado para los encabezados de respuesta, Logs muestra la causa observada y, en el segundo caso, el tiempo de espera. Compact y Messages nativo gestionado registran estos casos como fallos de transporte. La causa permanece desconocida en filas antiguas y rechazos sin causa observada. Este detalle no cambia los reintentos.
 
 En Chat Completions nativo y Messages nativo gestionado, si la inspección del cuerpo de una respuesta 429 del proveedor no es concluyente, se detienen tanto los reintentos con la misma clave como la rotación de credenciales. El proxy devuelve HTTP 429 con `x-should-retry: false` y omite `Retry-After`.
 
@@ -560,6 +562,14 @@ Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una 
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (API Responses, el preajuste activa la inferencia de fase de mensajes) |
 | Rapid-MLX | `http://localhost:8000/v1` |
+
+El proveedor integrado `vllm` usa Chat Completions de forma predeterminada incluso si guardas `adapter: "openai-responses"`.
+El panel pide confirmación al configurar esta combinación y la explica en los ajustes del proveedor.
+Para un modelo, añade `"modelAdapters": { "org/model": "openai-responses" }` en `providers.vllm`.
+Sustituye `org/model` por el ID exacto de la lista de modelos del servidor de origen (normalmente `/v1/models`).
+Para usar Responses de forma predeterminada, crea un proveedor personalizado con otro ID como `vllm-res` y
+selecciona `openai-responses`. El ID personalizado no hereda los permisos de red del proveedor local.
+Configura `"allowPrivateNetwork": true` en ese proveedor solo si el servidor es local o privado y de confianza.
 
 <a id="any-openai-compatible-endpoint"></a>
 

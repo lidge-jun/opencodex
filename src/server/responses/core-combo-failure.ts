@@ -282,7 +282,8 @@ export function isAnthropicPoolLocalRefusal(
  * that resolve its model, so it still describes a route that stayed with that provider.
  */
 export function dispatchedComboQuotaBinding(pick: ComboPick, route: RouteResult): string | undefined {
-  return pick.target.provider === route.providerName ? comboPickQuotaBinding(pick) : undefined;
+  return pick.target.provider === route.providerName || pick.target.provider === route.codexAccountNamespace
+    ? comboPickQuotaBinding(pick) : undefined;
 }
 
 export function rememberPinnedComboExhaustion(pick: ComboPick, route: RouteResult, failure: ConsumedComboFailure): void {
@@ -359,7 +360,13 @@ export function comboAccountExhaustionCanAdvance(
   // hold the combo on this target waiting for every key to be marked spent.
   if (requestLocalBudgetRefusal) return true;
   if (route.codexAccountMode === "pool" && isCanonicalOpenAiForwardProvider(route.provider)) {
-    if (route.codexAccountId || codexQuotaScopeForModel(route.modelId) !== "shared") return false;
+    if (route.codexAccountId) {
+      // An explicit account binding cannot rotate to a sibling inside the target. Once this
+      // account is confirmed spent, a quota-only Combo may advance to its next declared target.
+      return isProxyQuotaExhaustion(response)
+        || getCodexQuotaHealthSnapshot(route.codexAccountId, codexQuotaScopeForModel(route.modelId), now) !== null;
+    }
+    if (codexQuotaScopeForModel(route.modelId) !== "shared") return false;
     const refusedId = !isProxyError(response) && auth?.kind === "pool" && !auth.fixedAccount
       && isCodexAccountGenerationLive(auth.accountId, auth.generation) ? auth.accountId : undefined;
     return codexPoolHasConfirmedUsageLimit(config, now, refusedId);

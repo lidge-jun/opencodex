@@ -103,6 +103,7 @@ test("token-guardian warmup of a pool account leaves by the account route", asyn
 
 test("quota auto-refresh warmup of a pool account leaves by the account route", async () => {
   const cfg = config({ codexQuotaAutoRefresh: { routed: { fiveHour: true, weekly: true } } });
+  saveConfig(cfg);
   bindCodexAccountEgressConfig(cfg);
   const now = Date.now();
   await runCodexQuotaAutoRefresh(cfg, now, {

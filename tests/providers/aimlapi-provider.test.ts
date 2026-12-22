@@ -25,7 +25,8 @@ const RELAY = "https://relay.example.test/v1";
 // Chat Completions rows of the public GET /v1/models, each answering chat, streaming and a tool
 // call on 2026-10-27.
 const SEEDS = [
-  "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
+  "openai/gpt-6.2-sol",
+  "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-6", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
   "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3",
 ] as const;
 // Row shapes of the public GET /v1/models: only `type` tells a chat row from the rest, and one id
@@ -70,12 +71,12 @@ describe("AI/ML API provider", () => {
     const preset = deriveProviderPresets().find(row => row.id === "aimlapi");
     expect(preset).toMatchObject({ auth: "key", dashboardUrl: "https://aimlapi.com/app/keys" });
     expect(preset?.sponsor).toBeUndefined();
-    expect(KEY_LOGIN_PROVIDERS.aimlapi?.defaultModel).toBe("openai/gpt-5.6-terra");
+    expect(KEY_LOGIN_PROVIDERS.aimlapi?.defaultModel).toBe("openai/gpt-6.2-sol");
   });
 
   test("seeds the verified chat models with their catalog limits and live discovery on", () => {
     const seeded = config().providers.aimlapi!;
-    expect(seeded).toMatchObject({ adapter: "openai-chat", baseUrl, defaultModel: "openai/gpt-5.6-terra", liveModels: true });
+    expect(seeded).toMatchObject({ adapter: "openai-chat", baseUrl, defaultModel: "openai/gpt-6.2-sol", liveModels: true });
     expect(entry().models).toEqual([...SEEDS]);
     for (const model of SEEDS) expect(seeded.modelContextWindows?.[model]).toBeGreaterThanOrEqual(1_000_000);
     // DeepSeek V4 Flash is the one text-only seed: an image goes to the vision sidecar first.
