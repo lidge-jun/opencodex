@@ -5,6 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { currentUsageLogRevision, openUsageLedger, readUsageLedgerExactly } from "../../src/usage/ledger-file";
 import { readUsageEntries, usageLogPath } from "../../src/usage/log";
+import { isWindowsSensitive } from "../../scripts/ci/windows-test-set";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoPath } from "../helpers/repo-root";
 
@@ -101,4 +102,10 @@ test("a read past the end is reported, and a missing ledger is not an empty one"
   expect(readUsageLedgerExactly(ledger, 4, 1)).toBeNull();
   ledger.close();
   ledger.close();
+});
+
+test("the tests that stop a run at every file operation belong to the Windows release set of CI", () => {
+  const names = readdirSync(repoPath("tests/usage")).filter(name => /^usage-ledger-(faults|line-ends)-/.test(name));
+  expect(names.length).toBeGreaterThan(10);
+  expect(names.filter(name => !isWindowsSensitive("tests/usage/" + name, readFileSync(repoPath("tests/usage/" + name), "utf8")))).toEqual([]);
 });

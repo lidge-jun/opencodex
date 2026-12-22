@@ -18,6 +18,7 @@ import { removeTreeWithRetry } from "./remove-tree";
 
 /** Flushing takes most of the time and shows nothing here. The other tests of the ledger do it. */
 const real = { ...durableSync };
+let onWindows = false;
 let compactUsageLedger: typeof import("../../src/usage/ledger-compaction").compactUsageLedger;
 let restoreUsageLedger: typeof import("../../src/usage/ledger-compaction").restoreUsageLedger;
 beforeAll(async () => {
@@ -25,7 +26,7 @@ beforeAll(async () => {
   // A restore asks once a second whether a started row is finished.
   const sleep = Bun.sleep;
   spyOn(Bun, "sleep").mockImplementation(ms => sleep(Math.min(Number(ms), 5)));
-  mock.module("../../src/lib/durable-sync", () => ({ ...real, flushFileToDisk: none, flushPathToDisk: none, flushDirectoryToDisk: none, renameDurably: process.platform === "win32" ? real.renameDurably : renameSync }));
+  mock.module("../../src/lib/durable-sync", () => ({ ...real, flushFileToDisk: none, flushPathToDisk: none, flushDirectoryToDisk: none, renameDurably: onWindows ? real.renameDurably : renameSync }));
   ({ compactUsageLedger, restoreUsageLedger } = await import("../../src/usage/ledger-compaction"));
 });
 afterAll(() => { mock.restore(); mock.module("../../src/lib/durable-sync", () => real); });
@@ -148,8 +149,12 @@ async function run(old: readonly OldFile[], current: Current, work: Work, at: nu
   return steps;
 }
 
-/** Every pair of neighbours for one kind of work. */
-export function testLineEnds(work: Work): void {
+/**
+ * Every pair of neighbours for one kind of work. `windows` is the platform check.
+ * CI picks the tests for Windows by what a test file says itself, so each of them passes this.
+ */
+export function testLineEnds(windows: boolean, work: Work): void {
+  onWindows = windows;
   test.each(Object.keys(CURRENT) as Current[])(work + ", while usage.jsonl holds %s, keeps every row on its own line", async current => {
     const problems: string[] = [];
     for (const old of OLD) {

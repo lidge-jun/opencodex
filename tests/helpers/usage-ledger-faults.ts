@@ -202,7 +202,7 @@ export class World {
 }
 
 /** Windows does not replace a file that a program has open, so there the program ends right before that. */
-export const WINDOWS = process.platform === "win32";
+let onWindows = false;
 interface Scenario {
   restores: boolean;
   /** Three more rows arrive right after the file got its outgoing name, when only the last step still sees them. */
@@ -287,7 +287,7 @@ export async function attempt({ prepare, run, restores, burst }: Scenario, posit
     hook.before = (operation, target) => {
       if (dead) throw new Stopped();
       const index = operations.push(operation + " " + basename(target)) - 1;
-      if (WINDOWS && restores && operation === "linkSync" && world.holds(world.ledger)) world.letGo();
+      if (onWindows && restores && operation === "linkSync" && world.holds(world.ledger)) world.letGo();
       // Right after a write was cut off nobody else writes: a row that comes before the code can look at the
       // file continues the cut-off one, as in any file that several programs append to.
       const cutNow = index === position + 1 && hitMove && mode === "short";
@@ -353,8 +353,12 @@ export async function attempt({ prepare, run, restores, burst }: Scenario, posit
   return { operations, problems, hitMove };
 }
 
-/** Goes through every mode and every file operation of these scenarios. */
-export function testEveryOperation(...names: string[]): void {
+/**
+ * Goes through every mode and every file operation of these scenarios. `windows` is the platform check.
+ * CI picks the tests for Windows by what a test file says itself, so each of them passes this.
+ */
+export function testEveryOperation(windows: boolean, names: string[]): void {
+  onWindows = windows;
   describe.each(names)("%s", name => {
     test.each(MODES)("%s at every file operation keeps every row exactly once", async mode => {
       const problems: string[] = [];

@@ -1,7 +1,9 @@
 /** A restore that was stopped at any file operation and then lost its manifest. */
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { compaction, hook, layouts, real, scenarios, Stopped, WINDOWS, World } from "../helpers/usage-ledger-faults";
+import { compaction, hook, layouts, real, scenarios, Stopped, World } from "../helpers/usage-ledger-faults";
+
+const WINDOWS = process.platform === "win32";
 
 /** The manifest says whether a restore has switched files. Without it, readers must refuse or be right. */
 describe.each(Object.keys(scenarios).filter(name => name.startsWith("restoring")))("%s, cut off at every operation", name => {

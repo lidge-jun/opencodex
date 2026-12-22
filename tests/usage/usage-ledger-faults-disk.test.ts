@@ -1,7 +1,9 @@
 /** Disks that are full or have no second names, and other programs that write while late rows are moved. */
 import { describe, expect, test } from "bun:test";
 import { join } from "node:path";
-import { CUT_OFF, ERROR, hook, layouts, real, scenarios, Stopped, WINDOWS, World } from "../helpers/usage-ledger-faults";
+import { CUT_OFF, ERROR, hook, layouts, real, scenarios, Stopped, World } from "../helpers/usage-ledger-faults";
+
+const WINDOWS = process.platform === "win32";
 
 /** What happens around the one operation that removes bytes from usage.jsonl. */
 describe("a disk that fills up while late rows are moved", () => {
