@@ -5012,6 +5012,7 @@ export const zh: Record<TKey, string> = {
   "sessions.settingsSubtitle": "启用可选的本地捕获后，会记录通过 OpenCodex 发送的未加密提示词，方便查看完整上下文和提示词缓存。",
   "sessions.storageSummary": "{sessions} 个会话 · {size}",
   "sessions.clearAll": "全部清除",
+  "sessions.clearUnsupported": "磁盘上仍有记录。请停止此代理。在 Windows 上，使用相同 OpenCodex 数据文件夹的 x64 版本可清除普通文件。x64 版本会跳过重解析点，请在重启前检查数据文件夹中 session-inspector/sessions 下的剩余记录。",
   "sessions.settingCapture": "启用会话捕获",
   "sessions.settingCaptureHint": "关闭前，即使重启代理也会保持启用。",
   "sessions.settingEnvForced": "已由 OPENCODEX_SESSION_INSPECTOR=1 强制启用。",

@@ -330,8 +330,13 @@ Refusal precedence is unchanged.
 This diagnostic mapping adds no automatic replay or retry.
 
 `GET /api/logs` accepts an optional opaque `cursor` from its previous response. The envelope preserves
-`logs`, `total`, `generatedAt` and `timeZone`, and adds `cursor` and `reset`. Without a cursor it returns
-the full filtered window. A valid unchanged prefix returns only appended rows; `reset: true` replaces
+`logs`, `total`, `generatedAt` and `timeZone`, and adds `cursor`, `reset` and `active`. `active` is a bounded
+read-time list of in-flight translated Claude Messages progress snapshots (stream preference, delivery mode,
+enqueued text counters, upstream generation counters and timestamps; no message text, headers or credentials);
+`requestId` filters both the completed rows and the active snapshots; queries narrowed by another
+row selector (`provider`, `model`, `account`, `conversation`, `status` or `protocolMode`) omit
+`active` entries rather than widening past their filter. Without a cursor it returns the full
+filtered window. A valid unchanged prefix returns only appended rows; `reset: true` replaces
 the client window after edits, eviction, query changes or restart. Invalid cursors return HTTP 400 with
 `error.code: "invalid_cursor"`. Authentication is unchanged. The dashboard falls back to full snapshots
 for older servers. This reduces response bytes for stable windows; server projection remains bounded
@@ -592,6 +597,11 @@ the index: a filtered response reports what a full scan would report. The index 
 rebuildable — delete the file and the next filtered query rebuilds it from `usage.jsonl`, which stays
 the only authority and is never truncated or rewritten. A replaced, truncated or rewritten ledger
 rebuilds the index rather than extending stale rows.
+A running proxy also keeps the index current by itself, shortly after it starts and every five
+minutes. It rebuilds an index left behind by an upgrade that changed the index format, catches up an
+index more than 16 MiB behind the ledger, and creates a missing index on a hub or on a Home with
+Remote Links once the ledger is larger than 16 MiB. Usage reads relayed for a Remote Link Child wait
+for that work instead of scanning the whole ledger once per Child.
 
 The index is created private to your user, and a file at that path that is not this index is left
 alone. If the index cannot be used — an unwritable home, a full disk, another process holding it, or

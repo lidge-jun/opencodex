@@ -5009,6 +5009,7 @@ export const es = {
   "sessions.settingsSubtitle": "La captura local opcional guarda prompts sin cifrar enviados por OpenCodex para inspeccionar el contexto y el caché.",
   "sessions.storageSummary": "{sessions} sesiones · {size}",
   "sessions.clearAll": "Borrar todo",
+  "sessions.clearUnsupported": "Quedan capturas en el disco. Detén este proxy. En Windows, usa la versión x64 con la misma carpeta de datos de OpenCodex para borrar archivos normales. Como x64 omite los puntos de reanálisis, revisa si quedan capturas en session-inspector/sessions antes de reiniciar.",
   "sessions.settingCapture": "Activar captura de sesiones",
   "sessions.settingCaptureHint": "Permanece activa entre reinicios hasta que la desactives.",
   "sessions.settingEnvForced": "Forzado por OPENCODEX_SESSION_INSPECTOR=1.",
