@@ -74,12 +74,12 @@ With `syncBeforeRename`, synchronous string writes flush the file before replace
 
 Owner-registry publication first refuses a directory symlink, applies POSIX mode `0700`, and requires `hardenSecretDir` for the locator directory. On Windows the default secret-directory ACL grants the current owner full control before removing inherited and broad-user access, without elevated-stage reader grants. A hardening failure skips this best-effort publication before any pointer is written.
 Under the armed test-home guard, `src/config/owner-registry.ts` uses the selected config home when its test override is absent and rejects protected-home destinations before reads, publication or retirement; production keeps the shared default-home registry. See [test state isolation](ops/test-sandbox-cleanup.md).
-The experimental [Windows ACL batching option](../docs-site/src/content/docs/troubleshooting/windows-acl-timeouts.md) preserves a separate successful owner grant before combining the two restrictions on a private entry. The default sequence and elevated staging keep their per-step failure handling.
+The experimental [Windows ACL batching option](../docs-site/src/content/docs/troubleshooting/windows-acl-timeouts.md) preserves a separate successful owner grant before combining the two restrictions on a private entry. The default sequence and elevated staging keep their per-step failure handling. Ordering, read-back and repair are in [Windows permission steps](config-ownership.md#windows-permission-steps).
 Windows hardening in the atomic writer is applied once per write, not once per harden call. Both calls stay
 `required: true` and still fail the write closed, but the pre-rename call resolves through the
 `src/lib/windows-secret-acl.ts` success memo: after the content write the writer re-asserts that the
-path still resolves to the object its descriptor holds, then re-attributes the memo to that same
-object so the freshness the data write moved does not read as a replacement. A different or unobservable object retires the memo and the pre-rename call performs the full sequence.
+path still resolves to the object its descriptor holds, reads its permissions back, then re-attributes the memo to that same
+object so the freshness the data write moved does not read as a replacement. A different or unobservable object, or permissions that are not as promised, retires the memo and the pre-rename call performs the full sequence.
 
 > Decision record: [ADR-0016](decisions/ADR-0016-config-surface.md)
 

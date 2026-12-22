@@ -729,7 +729,11 @@ running proxy's authenticated, read-only native-main admission endpoint, so a se
 reports the service's `foreign-ownership` or other fence reason; if the proxy cannot be queried it
 reports admission as unavailable. The Codex app-home targeting section also detects the narrow
 Windows Orca runtime-home mismatch and explains service migration when applicable. Paths shown by
-this diagnostic redact the OS username. Doctor prints repair hints but does not apply them.
+this diagnostic redact the OS username. Doctor prints repair hints but does not apply them, with one
+exception on Windows: the **Private files** section restores the permissions of a file OpenCodex wrote
+when Windows refuses to open it. It never changes the content, and it names every file it cannot repair
+with the reason and the next step. See
+[Windows file permissions](/troubleshooting/windows-acl-timeouts/#a-private-file-cannot-be-opened).
 
 Project-config diagnostics ignore provider examples inside TOML multiline strings, including
 `developer_instructions`. Real provider and profile settings after the closing delimiter are still
@@ -738,7 +742,7 @@ checked, even when an escaped quote immediately precedes that delimiter.
 The **OAuth reliability** section reports whether credential storage is writable, whether refresh
 single-flight/lock files can be created under `OPENCODEX_HOME`, non-healthy OAuth or Codex pool
 accounts (redacted ids) with a recovery `Action:`, and a static OK that the Codex forward path does
-not fabricate official-client metadata. Doctor never mutates credentials or applies repairs.
+not fabricate official-client metadata. Doctor never changes the content of credentials. Apart from the Windows file permissions above, it applies no repairs.
 
 ## Catalog sync
 
