@@ -1694,9 +1694,9 @@ export function latestCodexQuotaObservationSource(accountId: string): "wham" | "
 }
 
 /** No quota probe, pruning or generation stripping. Only the latest pair is needed. */
-export function recentPoolActivationSamples(accountId: string, record: CodexAccountCredentialRecord) {
+export function recentPoolActivationSamples(accountId: string, historyIdentity: string | undefined) {
   hydrateAccountQuotasFromDisk();
-  return quotaHistory.peekSamples(accountId, poolQuotaHistoryIdentityOf(record)).slice(-2);
+  return quotaHistory.peekSamples(accountId, historyIdentity).slice(-2);
 }
 
 /**

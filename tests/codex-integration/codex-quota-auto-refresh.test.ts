@@ -250,7 +250,7 @@ describe("Codex quota window auto refresh", () => {
       } });
     };
     for (const minute of [2, 4, 6]) await sweep(minute, true);
-    return { starts, read, sweep, during: (run: () => void) => { during = run; } };
+    return { starts, at, read, sweep, during: (run: () => void) => { during = run; } };
   }
 
   test("readings from before a completed scheduled start cannot start the same window again", async () => {
@@ -286,6 +286,25 @@ describe("Codex quota window auto refresh", () => {
       for (const minute of [6.1, 7.5]) await sweep(minute, true);
       expect(starts).toEqual([8, 7.5]);
     } finally { warn.mockRestore(); setSystemTime(); }
+  });
+
+  test.each([1, 2, 3, 4, 5, 6, 7])("failed account read %i after a start and a clock set back cannot start the window again", async position => {
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    const original = accounts.readCodexAccountRecord;
+    let reads = 0;
+    let probe: ReturnType<typeof spyOn> | undefined;
+    try {
+      const { starts, sweep, at, during } = await headerlessStart();
+      during(() => {
+        at(3);
+        probe = spyOn(accounts, "readCodexAccountRecord").mockImplementation(id => ++reads === position ? null : original(id));
+      });
+      await sweep(8, false);
+      expect(reads).toBeGreaterThanOrEqual(position);
+      probe?.mockRestore();
+      await sweep(7, false);
+      expect(starts).toEqual([8]);
+    } finally { probe?.mockRestore(); warn.mockRestore(); setSystemTime(); }
   });
 
   test("traffic after a sliding clock replaces the obsolete deadline without another warmup", async () => {

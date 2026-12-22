@@ -484,7 +484,7 @@ export async function runCodexQuotaAutoRefresh(
         const record = accountId === MAIN_CODEX_ACCOUNT_ID ? null : readCodexAccountRecord(accountId);
         let historyOwner = poolQuotaHistoryIdentityOf(record);
         const setting = config.codexQuotaAutoRefresh![accountId]!;
-        const evidence = record ? recentPoolActivationSamples(accountId, record) : [];
+        const evidence = recentPoolActivationSamples(accountId, historyOwner);
         const decisionAt = clock();
         const { start, anchored } = observedActivation(evidence, record?.generation ?? -1, current,
           setting, scheduledByAccount.get(accountId) ?? {}, decisionAt, config.codexQuotaActivationHolds?.[accountId],
@@ -514,7 +514,7 @@ export async function runCodexQuotaAutoRefresh(
           historyOwner = owner; // Capturing a writer can initialize an older record's identity.
           generation = `pool:${live.generation}`;
           const observed = quotaFor(accountId);
-          const pair = recentPoolActivationSamples(accountId, live);
+          const pair = recentPoolActivationSamples(accountId, owner);
           const check = observedActivation(pair, live.generation, observed, config.codexQuotaAutoRefresh![accountId]!,
             scheduledByAccount.get(accountId) ?? {}, at, config.codexQuotaActivationHolds?.[accountId],
             liveCompletion(accountId)?.readBefore);
@@ -532,7 +532,7 @@ export async function runCodexQuotaAutoRefresh(
           due = dueCodexQuotaAutoRefreshWindows(config, accountId, observed, at);
           const unchanged = (policy: OcxConfig) => eligible(accountId, policy)
             && credentialGeneration(accountId) === generation
-            && sameHistory(accountId, owner) && recentPoolActivationSamples(accountId, live).at(-1) === latest
+            && sameHistory(accountId, owner) && recentPoolActivationSamples(accountId, owner).at(-1) === latest
             && !isCodexAccountHeldForCredits(policy, accountId, observed,
               policy.codexAccounts?.find(account => account.id === accountId)?.plan, at);
           if (!unchanged(config)) return false;
@@ -571,8 +571,8 @@ export async function runCodexQuotaAutoRefresh(
           const completed = { ...priorReceipt?.windows, ...windows };
           const claims = { ...priorReceipt?.claims };
           const readBefore = { ...priorReceipt?.readBefore };
-          const owner = accountId === MAIN_CODEX_ACCOUNT_ID ? null : readCodexAccountRecord(accountId);
-          const newestReading = owner ? recentPoolActivationSamples(accountId, owner).at(-1)?.observedAt : clock();
+          // The verified owner needs no further account read, which could fail here.
+          const newestReading = recentPoolActivationSamples(accountId, historyOwner).at(-1)?.observedAt;
           const after = quotaFor(accountId);
           const rearmed: CodexQuotaAutoRefreshWindows = { ...priorReceipt?.rearmed };
           for (const key of activationWindows) {
