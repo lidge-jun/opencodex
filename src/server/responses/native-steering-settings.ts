@@ -1,3 +1,4 @@
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import { REASONING_SUMMARY_DELIVERY_VALUES } from "../../types/wire";
 import { nativeResponseRecord as record } from "./native-response-json";
 
@@ -38,7 +39,7 @@ export function validSteeringSettings(frame: Frame): boolean {
     if (!record(value)) return false;
     if (key === "reasoning") {
       if (!only(value, ["effort", "summary", "generate_summary"])
-        || !optionalEnum(value.effort, ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"])
+        || !isNewReasoningLevel(value.effort) && !optionalEnum(value.effort, ["none", "minimal", "low", "medium", "high", "xhigh", "max", "ultra"])
         || !optionalEnum(value.summary, ["auto", "concise", "detailed", "none"])
         || !optionalEnum(value.generate_summary, ["auto", "concise", "detailed", "none"])) return false;
     } else if (key === "stream_options") {

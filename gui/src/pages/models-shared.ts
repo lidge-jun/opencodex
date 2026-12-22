@@ -159,6 +159,18 @@ export function modelDisplayNameValidationKey(value: string): TKey | null {
  */
 export const REASONING_EFFORT_LEVELS = ["none", "minimal", "low", "medium", "high", "xhigh", "max"] as const;
 
+/** The levels a form offers: the known ones, then any other level the model lists or the user stored. */
+export function reasoningLevelChoices(advertised: readonly string[] | undefined, stored: readonly string[]): string[] {
+  const listed = (advertised ?? []).filter(level => level !== "ultra");
+  return [...new Set([...REASONING_EFFORT_LEVELS, ...listed, ...stored])];
+}
+
+/** A level without a translation is shown by the name the provider gave it. */
+export function reasoningLevelLabel(level: string, t: TFn): string {
+  const translated = level === "ultra" || REASONING_EFFORT_LEVELS.some(known => known === level);
+  return translated ? t(`models.reasoningEffort.${level}` as TKey) : level;
+}
+
 export interface ProviderContextCapsResponse {
   cap?: number;
   value?: number;

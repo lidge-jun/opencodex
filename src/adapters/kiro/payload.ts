@@ -1,4 +1,5 @@
 import { normalizeKiroModelId } from "../../providers/kiro-models";
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import { namespacedToolName } from "../../types";
 import type {
   OcxAssistantMessage,
@@ -118,6 +119,7 @@ export function buildKiroPayload(
   profileArn: string | undefined,
   forcedCompletionMode?: KiroCompletionMode,
   wireClient: KiroWireClient = "ide",
+  configuredEfforts?: readonly string[],
 ): {
   payload: Record<string, unknown>;
   nameMap: Map<string, string>;
@@ -493,7 +495,9 @@ export function buildKiroPayload(
   const effort = effortField && parsed.options.reasoning === "ultra" && KIRO_NATIVE_EFFORTS.includes("max")
     ? "max" : parsed.options.reasoning;
   if (effortField && effort && effort !== "none") {
-    if (!KIRO_NATIVE_EFFORTS.includes(effort) && !kiroEmulatesUnsupportedEffort(parsed.modelId, effort)) {
+    // A new level that is configured for the model goes out as written (#10031).
+    const configured = isNewReasoningLevel(effort) && configuredEfforts?.includes(effort);
+    if (!KIRO_NATIVE_EFFORTS.includes(effort) && !configured && !kiroEmulatesUnsupportedEffort(parsed.modelId, effort)) {
       throw new Error(`Kiro ${normalizeKiroModelId(parsed.modelId)} does not support reasoning effort ${JSON.stringify(effort)}`);
     }
     // Model eligibility still owns unsupported-effort validation above; wire eligibility

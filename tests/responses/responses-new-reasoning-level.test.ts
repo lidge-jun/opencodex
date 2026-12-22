@@ -6,10 +6,14 @@ import { clampCatalogModelsToObservedCodexSupport } from "../../src/codex/catalo
 import { clearModelCache } from "../../src/codex/model-cache";
 import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { keepReasoningLevels, mapReasoningEffort } from "../../src/reasoning-effort";
+import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { startServer } from "../../src/server";
 import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import { fetchAllModels } from "../../src/server/management/shared";
-import type { OcxConfig, OcxProviderConfig } from "../../src/types";
+import { resolveAdapter } from "../../src/server/adapter-resolve";
+import { effectiveModelReasoningEfforts } from "../../src/server/management/model-rows";
+import { newReasoningLevelVerdict } from "../../src/server/new-reasoning-level";
+import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 /** An invented level. A provider can add one at any time. */
@@ -89,6 +93,7 @@ describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex d
     live.a = { nova: ["low", "high", NEW] };
     await start({ a: provider("a", { adapter }) });
     expect(await ask("a/nova")).toBe(NEW);
+    expect(getRequestLogEntries().at(-1)?.requestedEffort).toBe(NEW);
     expect(await ask("a/nova", "high")).toBe("high");
   });
 
@@ -174,6 +179,71 @@ describe("a level nobody can judge stays as it is", () => {
   });
 });
 
+test("a Claude model with a token budget logs what a new level became", async () => {
+  live.a = {};
+  await start({ a: provider("a", { adapter: "anthropic", liveModels: false, models: ["claude-haiku-4-5", "claude-opus-4-8"],
+    modelReasoningEfforts: { "claude-haiku-4-5": ["low", NEW], "claude-opus-4-8": ["low", NEW] } }) }, {}, false);
+  await ask("a/claude-haiku-4-5");
+  expect(sent.at(-1)!.body.thinking).toEqual({ type: "enabled", budget_tokens: 8192 });
+  expect(getRequestLogEntries().at(-1)).toMatchObject({ requestedEffort: NEW, effectiveEffort: "medium", reasoningWireField: "thinking_budget", reasoningWireValue: 8192 });
+  // Adaptive models take a level by name.
+  await ask("a/claude-opus-4-8");
+  expect(sent.at(-1)!.body.output_config).toEqual({ effort: NEW });
+});
+
+test.each([
+  ["ollama-native", "nova", (body: Record<string, any>) => body.think],
+  ["kiro", "claude-opus-5", (body: Record<string, any>) => body.additionalModelRequestFields?.output_config?.effort],
+] as const)("%s sends a listed new level and does not refuse the request", async (adapter, model, read) => {
+  const row = (efforts: string[]) => provider("a", { adapter, baseUrl: `http://127.0.0.1:${upstream.port}`, modelReasoningEfforts: { [model]: efforts } });
+  const build = async (efforts: string[]) => {
+    const request = await resolveAdapter(row(efforts)).buildRequest({
+      modelId: model, stream: false, context: { messages: [{ role: "user", content: "hi", timestamp: 0 }] }, options: { reasoning: NEW },
+    } as OcxParsedRequest, { headers: new Headers() });
+    return read(JSON.parse(String(request.body)));
+  };
+  expect(await build(["low", NEW])).toBe(NEW);
+  await expect((async () => build(["low", "high"]))()).rejects.toThrow("does not support reasoning");
+});
+
+describe("a list decides, wherever the request comes from", () => {
+  test("an empty list says that the model has no levels", async () => {
+    live.a = { nova: undefined };
+    await start({ a: provider("a", { modelReasoningEfforts: { nova: [] } }) });
+    expect(await ask("a/nova")).toBeUndefined();
+    expect(getRequestLogEntries().at(-1)?.requestedEffort).toBe(`${NEW}->none`);
+  });
+
+  test("ChatGPT passthrough is never judged, and a wire map entry counts as listing the level", () => {
+    const verdict = (row: OcxProviderConfig) =>
+      newReasoningLevelVerdict({ providerName: "a", provider: row, modelId: "nova" }, { providers: { a: row } } as unknown as OcxConfig, NEW);
+    const lists = { liveModels: false, modelReasoningEfforts: { nova: ["low"] } };
+    expect(verdict(provider("a", lists))).toBe("not-listed");
+    expect(verdict(provider("a", { ...lists, authMode: "forward" }))).toBe("unknown");
+    expect(verdict(provider("a", { ...lists, modelReasoningEffortMap: { nova: { [NEW]: "deep" } } }))).toBe("listed");
+  });
+
+  test("a Chat combo keeps a nested new level for a target that lists it", async () => {
+    live.a = { nova: ["low", NEW] };
+    live.b = { nova: ["low", "high"] };
+    const combos = { one: { targets: [{ provider: "a", model: "nova" }] }, two: { targets: [{ provider: "b", model: "nova" }] } };
+    await start({ a: provider("a", { adapter: "openai-chat" }), b: provider("b", { adapter: "openai-chat" }) }, { combos, protocols: { rollout: { nativeChatCombos: true } } } as unknown as Partial<OcxConfig>);
+    const nested = async (model: string) => {
+      const response = await fetch(`http://127.0.0.1:${proxy!.port}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }], reasoning: { effort: NEW }, stream: false }) });
+      expect(response.status).toBe(200);
+      return sent.at(-1)!.body.reasoning_effort;
+    };
+    expect(await nested("combo/one")).toBe(NEW);
+    expect(await nested("combo/two")).toBeUndefined();
+  });
+
+  test("the dashboard's model rows show it", () => {
+    const row = provider("a", { modelReasoningEfforts: { nova: ["low", NEW] } });
+    expect(effectiveModelReasoningEfforts({ providers: { a: row } } as unknown as OcxConfig, "a", "nova")).toEqual(["low", NEW]);
+  });
+});
+
 describe("new levels in lists", () => {
   test("they follow the known ones, once, and words that are not levels are dropped", () => {
     expect(keepReasoningLevels([NEW, "high", "low", NEW, "auto", "enabled", "Bad Name", ""])).toEqual(["low", "high", NEW]);
@@ -195,5 +265,41 @@ describe("new levels in lists", () => {
     for (const version of ["0.137.0", null]) {
       expect(clampCatalogModelsToObservedCodexSupport(rows(), known, version).removedEfforts).toEqual([NEW]);
     }
+  });
+});
+
+describe("a new level in the live list of a model that already has a list", () => {
+  const name = "baseten";
+  const model = "openai/gpt-oss-120b";
+  const entry = PROVIDER_REGISTRY.find(row => row.id === name)!;
+  const builtIn = entry.modelReasoningEfforts![model]!;
+  afterEach(() => clearModelCache(name));
+
+  async function listed(reported: string[], extra: Partial<OcxProviderConfig> = {}, id = model): Promise<string[] | undefined> {
+    const row = { adapter: entry.adapter, baseUrl: entry.baseUrl, authMode: "key", apiKey: "fixture-key", ...extra } as OcxProviderConfig;
+    row.fetch = (async () => Response.json({ data: [{ id, reasoning_efforts: reported }] })) as unknown as typeof fetch;
+    clearModelCache(name);
+    const models = await fetchAllModels({ port: 0, defaultProvider: name, providers: { [name]: row } } as OcxConfig);
+    return models.find(item => item.provider === name && item.id === id)?.reasoningEfforts;
+  }
+
+  test("OpenCodex's own list gains it, and loses nothing", async () => {
+    expect(builtIn).toEqual(["low", "medium", "high", "xhigh", "max"]);
+    expect(await listed(["low", NEW, "auto"])).toEqual([...builtIn, NEW]);
+    expect(await listed([])).toEqual(builtIn);
+  });
+
+  test("a copy of that list saved in the config is still OpenCodex's own", async () => {
+    expect(await listed(["low", NEW], { modelReasoningEfforts: { [model]: [...builtIn] } })).toEqual([...builtIn, NEW]);
+  });
+
+  test("a list the user wrote stays exactly as it is, for one model or for the provider", async () => {
+    expect(await listed(["low", "high", NEW], { modelReasoningEfforts: { [model]: ["high", "max"] } })).toEqual(["high", "max"]);
+    expect(await listed(["low", NEW], { reasoningEfforts: ["low", "high"] }, "vendor/other")).toEqual(["low", "high"]);
+  });
+
+  test("a model that hides reasoning on purpose keeps hiding it", async () => {
+    expect(await listed(["low", NEW], { noReasoningModels: [model] })).toEqual([]);
+    expect(await listed(["low", NEW], { modelReasoningEfforts: { [model]: [] } })).toEqual([]);
   });
 });

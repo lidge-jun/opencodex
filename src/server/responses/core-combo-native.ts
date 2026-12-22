@@ -43,6 +43,7 @@ import { comboStripsReasoningControls, stripUnsupportedReasoningControls } from 
 import { comboBlocksSpeedTier } from "../../combos/speed";
 import { clampComboCallerEffort } from "../../combos/request-capability";
 import { supportedLadderFor } from "../effort-policy";
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import { applyDroidReasoningDefault } from "../droid-reasoning-default";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { resolveOpenCodeGoTransport } from "../../providers/opencode-go-transport";
@@ -377,8 +378,8 @@ function applyComboEffort(
   const hadEffort = Object.hasOwn(body, "reasoning_effort");
   // With no string anywhere, a present top-level value (an explicit null) is passed on as before.
   const callerEffort = typeof body.reasoning_effort === "string" ? body.reasoning_effort
-    // The parser reads a nested effort only when it is a level it knows; anything else is no effort.
-    : typeof nested === "string" && OUTPUT_CONFIG_EFFORTS.has(nested) ? nested
+    // A nested effort counts when it is a level name; the target decides about a new one (#10031).
+    : typeof nested === "string" && (OUTPUT_CONFIG_EFFORTS.has(nested) || isNewReasoningLevel(nested)) ? nested
     : hadEffort ? body.reasoning_effort : undefined;
   const shaped = concreteComboRequestBody(
     callerEffort !== undefined || hadEffort ? { reasoning: { effort: callerEffort } } : {},

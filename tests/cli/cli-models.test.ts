@@ -955,6 +955,23 @@ describe("ocx models custom slash ids", () => {
     }
   });
 
+  test("models add saves a level nothing confirms and says so on stderr", () => {
+    const { dir } = freshConfig();
+    try {
+      const add = (id: string, levels: string) =>
+        runCli(["models", "add", "test", id, "--reasoning-efforts", levels, "--json"], { OPENCODEX_HOME: dir });
+      const unknown = add("new-model", "low,hgih");
+      expect(unknown.status).toBe(0);
+      expect(unknown.stderr).toContain("'hgih' is not a level OpenCodex knows");
+      expect(JSON.parse(unknown.stdout).model.reasoningEfforts).toEqual(["low", "hgih"]);
+      const known = add("other-model", "low,high");
+      expect(known.status).toBe(0);
+      expect(known.stderr).not.toContain("is not a level");
+    } finally {
+      removeTreeWithRetry(dir);
+    }
+  });
+
   test("models remove accepts raw and encoded slash selectors", () => {
     for (const target of ["test/openai/gpt-5.5", "test/openai-gpt-5.5"]) {
       const { dir } = freshConfig();

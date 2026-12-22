@@ -3,6 +3,7 @@ import { normalizeThinkingOptions } from "../../clients/reasoning-controls";
 import { nativeEffortClamp, shouldApplyNativeEffortClamp } from "../../codex/catalog";
 import { sanitizeLogMetadataString } from "../../lib/redact";
 import { stripBracketedModelSuffix } from "../../lib/model-suffix";
+import { isNewReasoningLevel } from "../../reasoning-effort";
 import type { RouteResult } from "../../router";
 import { hardLockRosterGuidance } from "./hard-lock-roster-guidance";
 import type { InboundWire } from "../../providers/registry";
@@ -402,6 +403,10 @@ export async function applyFinalRouteRequestNormalization(args: {
     if (leftOut) {
       if (raw && Object.keys(raw.reasoning as object).length === 0) delete raw.reasoning;
       logCtx.requestedEffort = `${leftOut}->none`;
+    } else {
+      // The parser has no name for it, so nothing has recorded what was asked for.
+      const kept = (raw?.reasoning as { effort?: unknown } | null | undefined)?.effort;
+      if (typeof kept === "string" && isNewReasoningLevel(kept)) logCtx.requestedEffort ??= kept;
     }
   }
 

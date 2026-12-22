@@ -38,7 +38,8 @@ import {
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { modelInList } from "../../types";
 import { declaredModelCapabilities, REASONING_CAPABILITY_FIELDS } from "../../providers/reasoning-capabilities";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, keepReasoningLevels, modelRecordValue } from "../../reasoning-effort";
+import { isReasoningEffortLearnedUnsupported } from "../../providers/reasoning-metadata";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue } from "../../reasoning-effort";
 import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { azureVendorModelMetadata, enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
@@ -302,6 +303,39 @@ export function captureCatalogModelPolicy(name: string, provider: OcxProviderCon
   }));
 }
 
+const userReasoningLists = new WeakMap<OcxProviderConfig, (modelId: string) => boolean>();
+
+/**
+ * Remember, for a captured provider, which models have a list of levels that the user wrote. The
+ * captured provider mixes them with OpenCodex's own lists. A copy of the built-in list, as saved when
+ * a provider is added from a preset, is not the user's.
+ */
+export function captureUserReasoningLists(
+  provider: OcxProviderConfig,
+  configured: OcxProviderConfig,
+  builtIn: Pick<OcxProviderConfig, "reasoningEfforts" | "modelReasoningEfforts"> | undefined,
+): void {
+  const listOf = (source: typeof builtIn, modelId: string) => modelRecordValue(source?.modelReasoningEfforts, modelId) ?? source?.reasoningEfforts;
+  userReasoningLists.set(provider, modelId => {
+    const own = listOf(configured, modelId);
+    if (own === undefined) return false;
+    const shipped = listOf(builtIn, modelId);
+    return own.length !== shipped?.length || own.some(effort => !shipped.includes(effort));
+  });
+}
+
+/**
+ * New levels the provider reports for a model whose list came from OpenCodex or a public catalog.
+ * Those lists can be older than the model. Only names without a rank are added: a known level that
+ * a shipped list leaves out can be missing because the provider refused it.
+ */
+function newlyReportedLevels(prov: OcxProviderConfig, modelId: string, list: readonly string[], reported: readonly string[] | undefined): string[] {
+  const writtenByUser = userReasoningLists.get(prov);
+  if (list.length === 0 || !reported || !writtenByUser || writtenByUser(modelId)) return [];
+  return reported.filter(effort => isNewReasoningLevel(effort) && !list.includes(effort)
+    && !isReasoningEffortLearnedUnsupported(prov, modelId, effort));
+}
+
 const reasoningHintSources = new WeakMap<CatalogModel, Partial<CatalogModel>>();
 
 /** The levels the provider itself reported for a discovered row, before configured lists replaced them. */
@@ -381,8 +415,11 @@ export function applyProviderConfigHints(
     reasoningCapabilities.supportsReasoningEffort = false;
     reasoningCapabilities.defaultThinkingEnabled = false;
   }
+  const shippedOrConfigured = configuredReasoningEfforts(prov, model.id);
   const reasoningEfforts = reasoningCapabilities.supportsReasoningEffort === false ? []
-    : configuredReasoningEfforts(prov, model.id) ?? reasoningSource.reasoningEfforts;
+    : shippedOrConfigured
+      ? [...shippedOrConfigured, ...newlyReportedLevels(prov, model.id, shippedOrConfigured, reasoningSource.reasoningEfforts)]
+      : reasoningSource.reasoningEfforts;
   const suppressSyntheticMax = modelRecordValue(prov.modelSuppressSyntheticMax, model.id)
     ?? (model.antigravityEffortWireModelIds !== undefined);
   const defaultReasoningEffort = reasoningCapabilities.supportsReasoningEffort === false ? undefined

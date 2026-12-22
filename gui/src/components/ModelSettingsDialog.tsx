@@ -4,7 +4,7 @@ import { createBoundedFetch, type BoundedFetch } from "../bounded-fetch";
 import { readJsonOrThrow } from "../fetch-json";
 import { useT, type TKey } from "../i18n/shared";
 import { Notice, Select } from "../ui";
-import { CUSTOM_OPTION, REASONING_EFFORT_LEVELS, type ModelRow } from "../pages/models-shared";
+import { CUSTOM_OPTION, REASONING_EFFORT_LEVELS, reasoningLevelChoices, reasoningLevelLabel, type ModelRow } from "../pages/models-shared";
 
 /**
  * The per-model overrides on ONE routed row, in the shape the row already reports them.
@@ -399,7 +399,7 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
             </div>
             {reasoning && (
               <div className="row models-field-row" style={{ flexWrap: "wrap" }}>
-                {REASONING_EFFORT_LEVELS.map(level => (
+                {reasoningLevelChoices(row.reasoningEfforts, [...baseline.ladder, ...ladder]).map(level => (
                   <label key={level} className="row models-modality-option">
                     <input
                       type="checkbox"
@@ -407,7 +407,7 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
                       onChange={event => toggleLevel(level, event.target.checked)}
                       disabled={busy}
                     />
-                    <span className="text-control">{t(("models.reasoningEffort." + level) as TKey)}</span>
+                    <span className="text-control">{reasoningLevelLabel(level, t)}</span>
                   </label>
                 ))}
               </div>
@@ -422,7 +422,7 @@ export default function ModelSettingsDialog({ row, apiBase, onRefresh, onFeedbac
                   value={defaultEffort}
                   options={[
                     { value: "", label: "—" },
-                    ...ladder.map(level => ({ value: level, label: t(("models.reasoningEffort." + level) as TKey) })),
+                    ...ladder.map(level => ({ value: level, label: reasoningLevelLabel(level, t) })),
                   ]}
                   onChange={setDefaultEffort}
                   disabled={busy}

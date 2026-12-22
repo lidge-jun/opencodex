@@ -1,5 +1,6 @@
 import { isValidProviderName } from "../config/provider-name";
 import { isListableReasoningLevel } from "../reasoning-effort";
+import { terminalSafeText } from "../lib/terminal-safe-text";
 import { resolveSlugSelection } from "../providers/slug-codec";
 import { printCatalogResult, runCatalogAction } from "./catalog-command-result";
 import { serializeManagementJson } from "./json-input";
@@ -90,6 +91,8 @@ export async function handleModelsCustomRuntimeCommand(
       const pinned = { ...deps, baseUrl: await runtimeBaseUrl(deps) };
       const response = await runtimeRequest("/api/custom-models", { method: "POST", redirect: "error", body }, pinned);
       const result = addedModel(response, input.provider, input.modelId);
+      const notices = record(response) && Array.isArray(response.notices) ? response.notices : [];
+      for (const notice of notices.slice(0, 16)) if (typeof notice === "string") console.error(terminalSafeText(notice.slice(0, 300)));
       return printCatalogResult(result, record(response) ? response.catalogRefresh : undefined, wantsJson,
         [`Saved custom model ${input.provider}/${input.modelId} (${result.id}).`]);
     }

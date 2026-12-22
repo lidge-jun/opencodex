@@ -11,14 +11,24 @@ The clamp for catalogs written locally follows the same version rule for new lev
 
 A level name without a known rank (`isNewReasoningLevel` in `src/reasoning-effort.ts`, #10031) stays in
 live lists, configured lists and catalog rows, after the known levels. It never takes part in ranking.
+A list that came from OpenCodex or a public catalog gains the new levels the live list reports and loses
+none. A list the user wrote, an empty one and a level the provider refused stay as they are. A known
+level is not added, because a shipped list can leave it out on purpose. A saved copy of the built-in
+list counts as OpenCodex's own (`captureUserReasoningLists` in `src/codex/catalog/model-hints.ts`).
+The settings API and the command line save a new level and return a notice when no list confirms it.
 Before a request is built, `src/server/new-reasoning-level.ts` checks it against the target model:
 - A level the user configured for the model, or that the provider's live list has in the provider's
   own words, is sent.
 - With a loaded live list, or a provider without one, a level in neither list is left out. The request
   log shows it as `<level>->none`.
+- A configured empty list says that the model has no levels. A `modelReasoningEffortMap` entry for the
+  level counts as listing it. An empty list from discovery carries no information.
 - An effort cap replaces a new level, because nothing shows that it is within the ceiling.
 - Without such evidence, and for ChatGPT passthrough, the request stays as it was. Before discovery
   has run, the built-in list alone proves nothing.
+- A Claude model that takes a token budget gets the medium one for a new level. The request log keeps the
+  requested name and shows `medium` with the budget that was sent.
+- Ollama and Kiro send a listed new level as written. An unlisted one that still reaches them is refused.
 Requests translated from Claude or Chat Completions to another protocol still drop unknown names.
 See `tests/responses/responses-new-reasoning-level.test.ts`.
 

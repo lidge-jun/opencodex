@@ -143,6 +143,7 @@ import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
 import { getProviderRegistryEntry } from "../../providers/registry";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
 import { isListableReasoningLevel, keepReasoningLevels } from "../../reasoning-effort";
+import { newReasoningLevelNotices } from "../new-reasoning-level";
 import { getInjectionDebugLogEntries } from "../../lib/injection-debug-log";
 import {
   clearDebugSettings,
@@ -1154,7 +1155,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       try { catalogRefresh = await convergeCodexCatalog(); }
       catch { catalogRefresh = { status: "failed", reason: "internal", phase: "gather", retryable: true, partialWrite: false }; }
     }
-    return jsonResponse({ ...state, changed: true, saved: true, catalogRefresh });
+    const notices = newReasoningLevelNotices(config, provider, modelId, ladder);
+    return jsonResponse({ ...state, changed: true, saved: true, ...(notices.length ? { notices } : {}), catalogRefresh });
   }
 
   if (url.pathname === "/api/custom-models" && req.method === "POST") {
@@ -1200,7 +1202,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     config.customModels = [...existing, entry];
     persistConfig(config);
     const catalogRefresh = await convergeCodexCatalog();
-    return jsonResponse({ ...entry, catalogRefresh }, 201);
+    const notices = newReasoningLevelNotices(config, provider, modelId, reasoning.values);
+    return jsonResponse({ ...entry, ...(notices.length ? { notices } : {}), catalogRefresh }, 201);
   }
 
   const customPutMatch = url.pathname.match(/^\/api\/custom-models\/([^/]+)$/);
@@ -1272,7 +1275,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     config.customModels = list;
     persistConfig(config);
     const catalogRefresh = await convergeCodexCatalog();
-    return jsonResponse({ ...cm, catalogRefresh });
+    const notices = body.reasoningEfforts === undefined ? [] : newReasoningLevelNotices(config, cm.provider, cm.modelId, cm.reasoningEfforts);
+    return jsonResponse({ ...cm, ...(notices.length ? { notices } : {}), catalogRefresh });
   }
 
   const customDelMatch = url.pathname.match(/^\/api\/custom-models\/([^/]+)$/);
