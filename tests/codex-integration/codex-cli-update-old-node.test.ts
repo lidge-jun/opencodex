@@ -1,8 +1,8 @@
 import { expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import { createCodexCliUpdatePlan, resolveCodexCliUpdateArtifactTarget, spawnCodexCliUpdateMetadata, type CodexCliUpdateSpawn } from "../../src/codex/cli-update-plan";
 import { startWindowsCliChild } from "../../src/codex/windows-cli-child";
 import { npmNodeUnsupported, windowsNpmExecutionArgs } from "../../src/codex/windows-npm-execution";
@@ -92,3 +92,18 @@ native("an old Node at the download is named, and nothing is left behind", async
   expect({ locked: locked(f), installed: installed(f) }).toEqual({ locked: false, installed: "1.0.0" });
   expect((await update(f, f.deps)).result).toMatchObject({ outcome: "applied", installedVersion: "1.1.0" });
 }, 2 * WINDOWS_APPLY_BUDGET_MS);
+
+/** Node as it was installed on the runner, not a copy: the folder and its permissions are what a user has. */
+const installedNodes = process.env.CI && process.platform === "win32"
+  ? [...new Set([node, "C:\\Program Files\\nodejs\\node.exe"].filter(existsSync).map(path => realpathSync.native(path)))] : [];
+native("the check starts the installed Node in its own folder", async () => {
+  if (!process.env.CI) return; // A computer of a developer may have other permissions.
+  expect(installedNodes.length).toBeGreaterThan(0);
+  const f = await fixture(), started: Record<string, string[]> = {};
+  for (const path of installedNodes) {
+    started[path] = [];
+    await createCodexCliUpdatePlan({ inspectionDeps: { ...f.deps.inspectionDeps, env: { ...f.deps.inspectionDeps.env, PATH: dirname(path) } },
+      spawnProcess: async bin => { started[path]!.push(bin); return { status: 1, stdout: "" }; } });
+  }
+  expect(started).toEqual(Object.fromEntries(installedNodes.map(path => [path, [path]])));
+}, WINDOWS_APPLY_BUDGET_MS);
