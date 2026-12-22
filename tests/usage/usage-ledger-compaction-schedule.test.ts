@@ -218,6 +218,8 @@ describe("when it runs", () => {
     await finished;
     clearInterval(poll);
     await active!.drain();
+    // Windows has no such mode. There the folder gets its own permissions, or the pass fails.
+    if (process.platform !== "win32") expect(statSync(usageSegmentsDir(usageLogPath())).mode & 0o777).toBe(0o700);
     const { stdout } = Bun.spawnSync([process.execPath, repoPath("src/cli/index.ts"), "storage", "ledger", "print"], { env: { ...process.env, OPENCODEX_HOME: home, HOME: home } });
     const printed = stdout.toString().trim().split("\n").map(line => JSON.parse(line).requestId as string);
     expect(printed.toSorted()).toEqual([...Array.from({ length: 3000 }, (_, id) => "r" + id), ...Array.from({ length: 20 }, (_, id) => "late" + id)].toSorted());

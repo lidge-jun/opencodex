@@ -104,8 +104,8 @@ test("a read past the end is reported, and a missing ledger is not an empty one"
   ledger.close();
 });
 
-test("the tests that stop a run at every file operation belong to the Windows release set of CI", () => {
-  const names = readdirSync(repoPath("tests/usage")).filter(name => /^usage-ledger-(faults|line-ends)-/.test(name));
-  expect(names.length).toBeGreaterThan(10);
+test("the tests that rename, delete or restore ledger files belong to the Windows release set of CI", () => {
+  const names = readdirSync(repoPath("tests/usage")).filter(name => /^usage-ledger-(faults|line-ends|compaction|switch)/.test(name));
+  expect(names.length).toBeGreaterThan(13);
   expect(names.filter(name => !isWindowsSensitive("tests/usage/" + name, readFileSync(repoPath("tests/usage/" + name), "utf8")))).toEqual([]);
 });

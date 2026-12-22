@@ -126,6 +126,17 @@ afterAll(() => {
 const HOUR = 60 * 60_000;
 const later = (): number => Date.now() + 2 * HOUR;
 
+/** Leaves blank lines out. Megabytes of equal ones lie between two files, and comparing is faster than trimming. */
+export function isNotBlank(): (line: string) => boolean {
+  let blank = "";
+  return line => {
+    if (line === blank) return false;
+    if (line.trim() !== "") return true;
+    blank = line || blank;
+    return false;
+  };
+}
+
 /** One home, its other programs, and the list of every row they were told is written. */
 export class World {
   readonly home = real.mkdtempSync(join(tmpdir(), "ocx-ledger-faults-"));
@@ -140,12 +151,13 @@ export class World {
     return JSON.stringify({ requestId: "r" + this.next++, timestamp: 1, note: "x".repeat(this.next % 40) }) + "\n";
   }
   append(count = 1): void {
-    for (; count > 0; count -= 1) {
-      const row = this.row();
-      const lost = this.endsInCutOffRow();
-      real.appendFileSync(this.ledger, row);
-      if (!lost) this.written.push(row.trim());
+    if (count > 0 && this.endsInCutOffRow()) {
+      real.appendFileSync(this.ledger, this.row());
+      count -= 1;
     }
+    const rows = Array.from({ length: count }, () => this.row());
+    if (count > 0) real.appendFileSync(this.ledger, rows.join(""));
+    this.written.push(...rows.map(row => row.trim()));
   }
   /** Another program ends in the middle of a row. */
   cutOff(): void {
@@ -186,7 +198,7 @@ export class World {
   seen(): string[] {
     const file = files.openUsageLedger(this.ledger);
     try {
-      return files.readUsageLedgerToEnd(file).toString("utf8").split("\n").filter(line => line.trim() !== "");
+      return files.readUsageLedgerToEnd(file).toString("utf8").split("\n").filter(isNotBlank());
     } finally { file.close(); }
   }
   compact(now = later): Promise<unknown> {

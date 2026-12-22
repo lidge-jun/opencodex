@@ -73,8 +73,9 @@ class Home {
     else this.expected.push(row);
   }
   async old([end, kind]: OldFile): Promise<void> {
-    for (let count = 0; count < 20; count += 1) this.append();
-    appendFileSync(this.ledger, OLD_ENDS[end]);
+    const rows = Array.from({ length: 20 }, () => this.row());
+    this.expected.push(...rows);
+    appendFileSync(this.ledger, rows.join("\n") + "\n" + OLD_ENDS[end]);
     await compactUsageLedger({ ...this.options, now: kind === "compressed" ? later : Date.now });
     expect(existsSync(this.ledger)).toBe(false);
   }
