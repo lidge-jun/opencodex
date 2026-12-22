@@ -157,7 +157,7 @@ export async function normalizeImageTargets(targets: NormalizeTarget[], options:
       // Re-check after admission: an abort landing between dequeue and decode-start
       // must not begin decoding (an in-flight native decode cannot be interrupted).
       if (abortSignal?.aborted) throw abortSignal.reason ?? new DOMException("Aborted", "AbortError");
-      const result = await processAt(b64, pos, mediaType, encode, validate);
+      const result = await processAt(b64, pos, mediaType, encode, validate, abortSignal);
       if (abortSignal?.aborted) throw abortSignal.reason ?? new DOMException("Aborted", "AbortError");
       return result;
     } finally {

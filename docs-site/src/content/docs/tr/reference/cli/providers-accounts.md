@@ -152,14 +152,14 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|least-loaded|reset-first>]  Havuz stratejisi; least-loaded yalnızca Kiro içindir.
+strategy <provider> [<quota|round-robin|fill-first|least-loaded|reset-first|preserve-long-quota>]  Havuz stratejisi; least-loaded yalnızca Kiro, preserve-long-quota yalnızca Codex içindir.
 sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Codex sıfırlama kredilerini inceleyin.
+grok-reset-coupons [<id>] [--json]  Grok sıfırlama kuponlarını inceleyin.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -399,30 +399,26 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 `--json`, `{ ok: true, id: string | null, label?: string }` döndürür ve asla
 anahtarı içermez.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Bir hesap için Codex sıfırlama kredilerini inceleyin. Bir krediyi tüketmek
-yıkıcıdır ve hem `--consume` hem de `--yes` gerektirir.
+Codex sıfırlama kredilerini inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz. Uyumluluk için korunan `--consume --yes` seçenekleri kullanım yetkisi vermez.
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-Bir xAI / Grok hesabı için kalan sıfırlama kuponlarını inceler veya bir tanesini kullanır.
+Kredi kullanmak için OCX panosunda ilgili hesabın **Reset Credits** iletişim kutusunu açın.
 
-`--consume` olmadan çağrıldığında, kullanılabilir kupon jetonlarını ve geçerlilik pencerelerini döndürür:
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
+
+Grok sıfırlama kuponlarını inceleyin. Yönetici belirteciyle envanteri sorgulayabilirsiniz. Uyumluluk için korunan `--consume --yes` seçenekleri kullanım yetkisi vermez.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-Bir sıfırlama kuponunu kullanmak faturalandırma durumunu değiştirir ve bir kupon jetonunu kalıcı olarak tüketir. `--consume` kesinlikle `--yes` gerektirir:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-İdempotent sonuç garantisi için `--operation-id <uuid>` (geçerli bir UUIDv4 olmalıdır) iletin. Ağ kopması veya komutun yeniden denenmesi durumunda, özdeş işlem kimlikleri ikinci bir kupon tüketmek yerine kalıcı olarak kaydedilen sonucu yeniden oynatır.
+Kupon kullanmak için OCX panosunda **Providers > xAI Grok > Accounts** bölümünü açıp hesabın bilet simgesini seçin.
 
 ### `ocx account main <alt-komut>`
 

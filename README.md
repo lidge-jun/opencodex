@@ -4,7 +4,7 @@
 
 <h3 align="center">One local gateway for your AI coding tools and models.</h3>
 <p align="center"><b>Use the models you choose with Codex, Claude Code, Claude Desktop and Grok Build,<br>
-and connect OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code and more through managed configs.</b><br>
+and connect OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App and more through managed configs.</b><br>
 <a href="https://opencodex.me/reference/client-support/">See every supported tool →</a></p>
 <p align="center">Part of GOAT: run your coding agents on any model, on any machine → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -375,7 +375,7 @@ A JEV Combo can instead ask a self-hosted decision model, such as Ollama's keyle
 <!-- sponsors:main-first-mention -->
 OpenAI (ChatGPT login or API key), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
 (local + Cloud), Cursor (experimental), and every OpenAI-compatible endpoint — plus DeepSeek,
-Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (affiliate), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global and CN (official PAT + CLI), SiliconFlow, and more. Full list: `ocx init` or the
 [provider docs](https://opencodex.me/guides/providers/).
 

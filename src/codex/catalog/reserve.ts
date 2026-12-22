@@ -38,6 +38,7 @@ export function createReserveCatalogProjection(
   delete source.upgrade;
   delete source.opencodex_account_observed_native;
   delete source.opencodex_account_observed_selectors;
+  delete source.opencodex_native_compaction;
   return { source, mainSelectors: [...mainSelectors] };
 }
 

@@ -1,6 +1,6 @@
 import type { OcxConfig } from "../../types";
 import { getCombo, resolveComboId } from "../../combos";
-import { isBareOpenAiFamilyModel, previewRouteModel, routeConcreteModel } from "../../router";
+import { isBareOpenAiFamilyModel, previewRouteModel, routeComboTargetModel } from "../../router";
 import { resolveChosenTarget } from "./shadow-target-availability";
 import { getRoutingProfile, resolvePolicyProfileId } from "../../routing/profile";
 import { ACCOUNT_GATED_NATIVE_OPENAI_MODELS, NATIVE_RESERVE_MODEL } from "../../codex/catalog/native-models";
@@ -195,7 +195,7 @@ function allDeclaredTargetsDenied(
   for (const target of targets) {
     let to: FallbackTarget;
     try {
-      const route = routeConcreteModel(config, `${target.provider}/${target.model}`);
+      const route = routeComboTargetModel(config, target);
       to = { provider: route.providerName, model: route.modelId };
     } catch { return undefined; }
     const kind = fallbackHopKind(hop.from, to);
@@ -228,6 +228,7 @@ async function modelEntitledAccountIds(config: OcxConfig, model: string, ultraFa
     // Only pool accounts can stand in for the locked main; never read main's own credential here.
     const snapshot = await resolveCodexModelEntitlements(config, {
       excludeAccountIds: new Set([MAIN_CODEX_ACCOUNT_ID]),
+      ...(ultraFast ? { ultraFast: true as const } : {}),
     });
     const entitledAccountIds = ACCOUNT_GATED_NATIVE_OPENAI_MODELS.has(model) ? entitledCodexAccountIdsForModel(snapshot, model) : undefined;
     return ultraFast ? eligibleCodexPoolAccountIdsForModel(config, {

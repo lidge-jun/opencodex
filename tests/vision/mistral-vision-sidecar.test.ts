@@ -306,7 +306,7 @@ describe("Mistral GLM vision sidecar defaults", () => {
     expect(sidecarCalls).toHaveLength(mode === "sidecar" ? 1 : 0);
     const forwarded = JSON.stringify(mainCalls[0]);
     if (mode === "sidecar") {
-      expect(sidecarCalls[0]!.model).toBe("gpt-5.6-luna");
+      expect(sidecarCalls[0]!.model).toBe("gpt-6-luna");
       expect(JSON.stringify(sidecarCalls[0])).toContain(IMAGE);
       expect(forwarded).toContain(CAPTION);
     }

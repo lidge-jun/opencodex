@@ -19,6 +19,7 @@ import { Notice, Select, ToastNotice, type NoticeTone } from "./ui";
 import { bootstrapApiSession, configureApiTargets, DEVICE_PROOF_CHANGED_EVENT, hasApiSession, hasRememberedDashboardDevice, installApiAuthFetch, logoutApiSession, SESSION_CHANGED_EVENT, SESSION_UNAVAILABLE_EVENT, TARGET_CHANGED_EVENT } from "./api";
 import { apiBaseForPlane, apiTargetIdentity, ClientStateChangedError, discoverApiTargets, isConnectedRuntime, runtimeRoleFromDocument, standaloneApiTargets, type ApiTargets } from "./api-targets";
 import { createTargetDiscovery } from "./api-target-lifecycle";
+import { useRemoteWorkspaceAvailability } from "./use-remote-workspace-availability";
 import { ConnectPairingForm } from "./connect-pairing";
 import { validateRemoteLinkSession } from "./connect-pairing-transport";
 import { type Page } from "./app-routing";
@@ -38,6 +39,7 @@ import { ProxyControls } from "./components/ui-v2/proxy-controls";
 import { BrandMark } from "./components/ui-v2/brand-mark";
 import { MainTopStrip, SidebarTopStrip } from "./components/app-titlebar";
 import { watchMacTitlebarMetrics, windowChromeHandlers } from "./lib/window-chrome";
+import { installHostVisibilityAttribute } from "./host-visibility";
 
 type Theme = ThemeMode;
 
@@ -53,6 +55,7 @@ const PAGE_TKEY: Record<Page, TKey> = {
   subagents: "nav.subagents",
   advisor: "nav.advisor",
   logs: "nav.logs",
+  sessions: "nav.sessions",
   usage: "nav.usage",
   storage: "nav.storage",
   remote: "nav.remote",
@@ -76,6 +79,7 @@ const Models = retryableLazy(() => import("./pages/Models"));
 const Advisor = retryableLazy(() => import("./pages/Advisor"));
 const Subagents = retryableLazy(() => import("./pages/Subagents"));
 const Logs = retryableLazy(() => import("./pages/Logs"));
+const Sessions = retryableLazy(() => import("./pages/Sessions"));
 const Usage = retryableLazy(() => import("./pages/Usage"));
 const Storage = retryableLazy(() => import("./pages/Storage"));
 const CodexSet = retryableLazy(() => import("./pages/CodexSet"));
@@ -163,7 +167,6 @@ export default function App() {
   const [sharedSessionReady, setSharedSessionReady] = useState(() => hasApiSession("shared"));
   const [sharedSessionEpoch, setSharedSessionEpoch] = useState(0);
   const [hubPairingOpen, setHubPairingOpen] = useState(false);
-  const [remoteWorkspaceAvailableState, setRemoteWorkspaceAvailable] = useState(false);
   const [sessionLoggingOut, setSessionLoggingOut] = useState(false);
   const [starOnboardingSettled, setStarOnboardingSettled] = useState(false);
   const handleStarOnboardingSettled = useCallback(() => setStarOnboardingSettled(true), []);
@@ -236,16 +239,7 @@ export default function App() {
   const sharedBase = apiBaseForPlane("shared", targets);
   const sharedTarget = apiTargetIdentity(targets);
 
-  useEffect(() => {
-    if (!sharedSessionReady) return;
-    const controller = new AbortController();
-    void fetch(`${sharedBase}/api/remote-workspace`, { signal: controller.signal, cache: "no-store" })
-      .then(response => response.ok ? response.json() as Promise<{ available?: unknown }> : Promise.reject(new Error("unavailable")))
-      .then(value => { if (!controller.signal.aborted) setRemoteWorkspaceAvailable(value.available === true); })
-      .catch(() => { if (!controller.signal.aborted) setRemoteWorkspaceAvailable(false); });
-    return () => controller.abort();
-  }, [page, sharedSessionReady, sharedBase]);
-  const remoteWorkspaceAvailable = sharedSessionReady && remoteWorkspaceAvailableState;
+  const remoteWorkspaceAvailable = useRemoteWorkspaceAvailability(sharedBase, sharedTarget.key, sharedSessionReady, page);
   // The sidebar row that owns this page, and the members its switcher may offer.
   const activeGroup = groupForPage(page);
   const sectionPages = activeGroup ? visibleGroupPages(activeGroup, { remoteWorkspaceAvailable }) : [];
@@ -277,6 +271,7 @@ export default function App() {
   useEffect(() => {
     if (desktopMac && appRef.current) return watchMacTitlebarMetrics(appRef.current);
   }, [desktopMac]);
+  useEffect(() => installHostVisibilityAttribute(), []);
   const menuBtnRef = useRef<HTMLButtonElement>(null);
   // Menu search and row shortcuts live in SidebarNav; App only says how to show the rail
   // (expand the collapsed rail, open the phone drawer) and how to navigate.
@@ -765,6 +760,7 @@ export default function App() {
                   {page === "subagents" && <Subagents key={sharedBase} apiBase={sharedBase} />}
                   {page === "advisor" && <Advisor key={sharedBase} apiBase={sharedBase} />}
                   {page === "logs" && <Logs apiBase={sharedBase} />}
+                  {page === "sessions" && <Sessions key={sharedBase} apiBase={sharedBase} />}
                   {page === "usage" && <Usage apiBase={sharedBase} connected={targets.connected || isConnectedRuntime()} apiKeyId={targets.apiKeyId} topology={targetError || (isConnectedRuntime() && !targets.connected) ? "unknown" : targets.usageTopology} />}
                   {page === "storage" && <Storage apiBase={sharedBase} />}
                   {page === "remote" && !remotePairingFormOpen && <RemoteLink key={`${sharedBase}:${sharedSessionEpoch}`} apiBase={sharedBase} diagnosticsApiBase={targets.link ? machineBase : sharedBase} sessionReady={sharedSessionReady}

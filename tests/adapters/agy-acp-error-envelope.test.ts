@@ -26,7 +26,7 @@ describe("upstream invalid argument envelope", () => {
   });
 });
 
-test("diagnostics report only fixed codes and numeric budget facts when history is clipped", async () => {
+test("diagnostics report only fixed codes and bounded prompt facts across clipped and fresh turns", async () => {
   const { setDebugSettings, clearDebugSettings } = await import("../../src/lib/debug-settings");
   const { getDebugLogEntries, resetDebugLogBufferForTests } = await import("../../src/lib/debug-log-buffer");
   const { parsed } = await import("../fixtures/agy-acp/harness");
@@ -46,10 +46,62 @@ test("diagnostics report only fixed codes and numeric budget facts when history 
     expect(data.blocksClipped + data.blocksDropped).toBeGreaterThan(0);
     expect(data.latestUserPreserved).toBe(true);
     expect(Object.values(data).every(v => typeof v === "number" || typeof v === "boolean")).toBe(true);
+    const deliveries = lines.filter(e => e.line.includes(":prompt-delivery]"));
+    expect(deliveries).toHaveLength(2);
+    const clippedDelivery = JSON.parse(deliveries[1]!.line.split("] ")[1]!);
+    expect(clippedDelivery).toEqual({
+      mode: "full-replay",
+      ingressBytes: data.ingressBytes,
+      promptBytes: data.promptBytes,
+      budgetBytes: data.budgetBytes,
+      blocksTotal: data.blocksTotal,
+      blocksKept: data.blocksKept,
+      blocksDropped: data.blocksDropped,
+      blocksClipped: data.blocksClipped,
+      latestUserPreserved: data.latestUserPreserved,
+      latestUserClipped: data.latestUserClipped,
+      images: data.images,
+    });
+    expect(clippedDelivery.blocksDropped + clippedDelivery.blocksClipped).toBeGreaterThan(0);
+    expect(clippedDelivery.ingressBytes).toBeGreaterThan(clippedDelivery.promptBytes);
     expect(JSON.stringify(lines)).not.toContain("SECRET");
     resetDebugLogBufferForTests();
     await run(script());
-    expect(getDebugLogEntries().some(e => e.line.includes(":prompt-budget]"))).toBe(false);
+    const freshLines = getDebugLogEntries().filter(e => e.line.startsWith("[ocx:agy-acp:"));
+    expect(freshLines.some(e => e.line.includes(":prompt-budget]"))).toBe(false);
+    const freshDeliveries = freshLines.filter(e => e.line.includes(":prompt-delivery]"));
+    expect(freshDeliveries).toHaveLength(1);
+    const fresh = JSON.parse(freshDeliveries[0]!.line.split("] ")[1]!);
+    expect(fresh).toEqual({
+      mode: "full-replay",
+      ingressBytes: expect.any(Number),
+      promptBytes: expect.any(Number),
+      budgetBytes: expect.any(Number),
+      blocksTotal: expect.any(Number),
+      blocksKept: expect.any(Number),
+      blocksDropped: 0,
+      blocksClipped: 0,
+      latestUserPreserved: true,
+      latestUserClipped: false,
+      images: 0,
+    });
+    expect(fresh.promptBytes).toBe(fresh.ingressBytes);
+    expect(fresh.promptBytes).toBeGreaterThan(0);
+    expect(fresh.promptBytes).toBeLessThanOrEqual(fresh.budgetBytes);
+  } finally { clearDebugSettings(); resetDebugLogBufferForTests(); }
+});
+
+test("provider debug off emits no prompt diagnostics", async () => {
+  const { setDebugSettings, clearDebugSettings } = await import("../../src/lib/debug-settings");
+  const { getDebugLogEntries, resetDebugLogBufferForTests } = await import("../../src/lib/debug-log-buffer");
+  const { parsed } = await import("../fixtures/agy-acp/harness");
+  setDebugSettings({ debug: false });
+  resetDebugLogBufferForTests();
+  try {
+    const request = parsed();
+    request.context.messages = [{ role: "user", content: "OFF_SECRET".repeat(40000) }, { role: "user", content: "latest" }];
+    await run(script(), { parsed: request });
+    expect(getDebugLogEntries().filter(e => e.line.startsWith("[ocx:agy-acp:"))).toEqual([]);
   } finally { clearDebugSettings(); resetDebugLogBufferForTests(); }
 });
 

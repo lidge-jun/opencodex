@@ -1,7 +1,7 @@
 import { Database } from "bun:sqlite";
 import { chmodSync, existsSync, mkdirSync } from "node:fs";
 import { join } from "node:path";
-import { getConfigDir } from "./paths";
+import { chmodIfDrifted, getConfigDir } from "./paths";
 import { hardenSecretDir, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
@@ -51,7 +51,7 @@ function configMutationDatabasePath(dir: string = getConfigDir()): string {
   if (!existsSync(dir)) {
     mkdirSync(dir, { recursive: true, mode: 0o700 });
   } else if (!windowsAcl) {
-    try { chmodSync(dir, 0o700); } catch { /* best-effort on existing dir */ }
+    try { chmodIfDrifted(dir, 0o700); } catch { /* best-effort on existing dir */ }
   }
   // Windows chmod does not set a DACL and can invalidate its freshness memo.
   if (windowsAcl) {

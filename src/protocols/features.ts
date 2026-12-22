@@ -203,7 +203,7 @@ function nonEmptyArray(value: unknown): value is unknown[] {
 
 const HOSTED_TOOL_TYPES = new Set([
   "web_search", "web_search_preview", "image_generation", "file_search",
-  "code_interpreter", "computer_use_preview", "mcp", "local_shell",
+  "code_interpreter", "computer_use_preview", "mcp", "local_shell", "video_read",
 ]);
 
 function hasPartType(messages: unknown, types: ReadonlySet<string>): boolean {

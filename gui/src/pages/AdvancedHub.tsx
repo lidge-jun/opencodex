@@ -47,6 +47,8 @@ const ENTRIES: readonly Entry[] = [
       "proxyV2.secTelemetry", "proxyV2.telemetryToggleLabel",
     ],
     words: ["web search", "vision", "shadow", "compaction", "compactionAdditionalInstructions", "fallback", "reasoning", "update", "sync", "telemetry", "privacy"] },
+  { id: "auto-speed", title: "models.autoSpeed.title", when: "models.autoSpeed.desc", term: { key: "models.autoSpeed.title" }, Icon: IconActivity,
+    page: "models", finds: ["models.autoSpeed.reserve"], words: ["quota", "speed", "fast", "ultrafast"] },
   { id: "routing", title: "shellV2.advRouting", when: "shellV2.advRoutingWhen", term: { key: "proxyV2.advTermRouting" }, Icon: IconShuffle, page: "models", subPath: "routing" },
   { id: "prompt", title: "shellV2.advPrompt", when: "shellV2.advPromptWhen", term: { key: "proxyV2.advTermPrompt" }, Icon: IconTerminal, page: "codex-set", subPath: "prompt" },
   { id: "claude", title: "shellV2.advClaude", when: "shellV2.advClaudeWhen", term: { name: "Claude Code" }, Icon: IconClaude, page: "claude", subPath: "code" },
@@ -101,7 +103,7 @@ export default function AdvancedHub({ navigate }: AdvancedHubProps) {
               key={entry.id}
               icon={<entry.Icon aria-hidden />}
               title={t(entry.title)}
-              term={termText(entry)}
+              term={"key" in entry.term && entry.term.key === entry.title ? undefined : termText(entry)}
               body={<><b className="font-medium text-fg">{t("shellV2.advancedWhen")}</b> · {t(entry.when)}</>}
               onOpen={() => navigate(entry.page, entry.subPath)}
               openLabel={t("shellV2.stepOpen")}

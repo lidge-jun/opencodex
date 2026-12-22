@@ -2,7 +2,7 @@
 
 ## Client rate-limit retry advice
 
-With a valid delay, `src/bridge/internal.ts` maps typed HTTP 429 `rate_limit_error` codes `resource_exhausted`, `rate_limit_exceeded`, and `slow_down` to `rate_limit_exceeded`. `src/lib/retry-delay.ts` formats typed and message-only rate-limit advice with the longest lower bound first; competing original hints are retained under an explicit provider-detail label. Other explicit verdicts, proxy replay budgets and event ordering are unchanged. Signed Anthropic progress follows the [progress-update contract](../providers/anthropic-progress.md). This creates no reasoning/history item; client retry policy, Grok HTTP status and combo preflight stay intact.
+With a valid delay, `src/bridge/internal.ts` maps typed HTTP 429 `rate_limit_error` codes `resource_exhausted`, `rate_limit_exceeded`, and `slow_down` to `rate_limit_exceeded`. `src/lib/retry-delay.ts` formats typed and message-only rate-limit advice with the longest lower bound first; competing original hints are retained under an explicit provider-detail label. Message-only `Retry-After: N` advice accepts a sentence-ending period after the number, but does not recover a numeric prefix from malformed decimals. Other explicit verdicts, proxy replay budgets and event ordering are unchanged. Signed Anthropic progress follows the [progress-update contract](../providers/anthropic-progress.md). This creates no reasoning/history item; client retry policy, Grok HTTP status and combo preflight stay intact.
 
 ## Adapter incomplete reasons
 
@@ -61,7 +61,7 @@ stays unpinned. `tests/providers/alibaba-token-plan-wire-defaults.test.ts` cover
 replay flag.
 
 Trusted custom Responses relays may opt into `preserveResponsesInputItemIds` and `preserveResponsesMessageMetadata` for launcher replay (#6220). Ordinary destinations still strip IDs when `store: false`, except a hosted `web_search_call`'s (#9300), and private `internal_chat_message_metadata_passthrough`; xAI custom-call ID repair remains active.
-Exact upstream IDs in a provider’s `arkKimiResponsesModels` opt in to the Ark Kimi Responses projection. Drop only `output.encrypted_content` from includes. Drop only the cipher on an unreferenced empty-summary reasoning item immediately before a user message when preceded by a user or matching function call/result pair. A developer message is also an eligible following boundary, but only after a matching function call/result pair; a preceding user alone does not qualify. Preserve meaningful or unknown fields, and leave forward auth and other models untouched. Google metadata follows the [destination-scoped replay projection](../providers/google.md#google-tool-call-thought-signature-replay).
+Exact upstream IDs in a provider’s `arkKimiResponsesModels` opt in to the Ark Kimi Responses projection. Drop only `output.encrypted_content` from includes. Drop only the cipher on an unreferenced empty-summary reasoning item immediately before a user message when preceded by a user or matching function call/result pair. A developer message is also an eligible following boundary, but only after a matching function call/result pair; a preceding user alone does not qualify. Preserve meaningful or unknown fields, and leave forward auth and other models untouched. Google metadata follows the [destination-scoped replay projection](../providers/google.md#google-tool-call-thought-signature-replay). The final serializer also applies captured exact-model compatibility axes: `src/adapters/openai-responses/passthrough.ts` drops only `output.encrypted_content` from `include` when `responsesOutputEncryptedContent` is false. It removes only `search_content_types` from hosted-search declarations, including promoted additional tools, when `responsesWebSearchContentTypes` is false, using `src/adapters/openai-responses/web-search.ts`. This runs after request transforms and preserves reasoning-item encryption, `external_web_access`, and unrelated search fields. `src/server/adapter-resolve.ts` carries the captured true, false, or absent state through refresh.
 
 xAI keeps `openai-chat` provider-wide; Grok 4.5/4.6/4.7 subscription Responses default to native `openai-responses`, retaining namespace, hosted-search and reasoning-replay normalization. The reserved `xai` OAuth transport is name-pinned
 to the Grok CLI gateway even if its saved base URL differs; custom provider IDs do not inherit this
@@ -103,9 +103,9 @@ Native routed Responses code-mode turns also receive the shared result-emission 
 instructions and the lowered exec input description: a bare awaited helper return is discarded by
 the host, so visible results need `text(...)` or `notify(...)` in that first call. Paired exec outputs
 containing only an empty completion/failure wrapper use the shared explanatory annotation. The
-whole result is examined; populated text, image/file parts, unpaired results, shell-only catalogs,
-compaction and OpenAI-operated destinations are untouched. This does not rewrite valid JavaScript
-or reconstruct output that the code-mode host never emitted.
+normalizer skips populated or multimodal results, unpaired calls, shell-only catalogs, portable compaction and OpenAI-operated destinations.
+Routed native v2 compaction uses the ordinary code-mode normalization to keep instructions, tool descriptions and replayed results cacheable. The trigger stays at the end of the input.
+Normalization preserves valid JavaScript and cannot reconstruct output that the host never emitted.
 
 Routed code-mode turns also carry the host contract for the nested helpers, stated in the same three
 injection sites as the result-emission rule (shared catalog nudge, Cursor code-mode guidance, native
@@ -296,7 +296,8 @@ is the worst place to guess.
 
 Membership enforcement refuses a routed provider that names a tool the request never declared:
 `src/bridge/sse.ts` emits `response.failed` and `src/bridge/response-json.ts` returns a failed
-response, both carrying `undeclared client tool`. That is the #1700 contract and it stands. Codex
+response. On direct requests the bridge reports `undeclared client tool` with type and code `invalid_request_error` (#1700, #9710). Earlier catalog guard refusals keep `undeclared_tool_call`.
+The direct refusal appends `(called tool: <name>)` for a plain identifier (rules in [error detail](../data-planes/error-detail.md)). Combo attempts keep the upstream error and fixed sentence for failover before the first output. Codex
 executes a top-level tool call, so a hallucinated `apply_patch` — which under code mode exists only
 as a nested `tools.apply_patch(...)` helper inside `exec` — is refused before it reaches the
 runtime, where it previously surfaced as a bare `aborted` with the file untouched.
@@ -465,7 +466,7 @@ identity can reuse the new socket. Malformed native metadata retains HTTP fallba
 without rewriting its body.
 
 Canonical WS quota and response metadata preceding the first Responses event are projected into bounded, allowlisted HTTP headers before commitment; each name and value follows the [response metadata header contract](../data-planes/error-detail.md#response-metadata-headers).
-`src/server/responses/codex-ws-session.ts` also retains the `x-reasoning-included` upgrade header when Bun exposes its handshake event, promoting the bounded candidate only after `open` validates the connection; the seed keeps the header present but carries only an exact `true`/`false` or an empty value. No other upgrade header reaches the client: request ids, model, turn state, quota and credits are response-scoped. The session also records the connection-scoped `x-codex-websocket-max-message-bytes` ceiling (`readCodexWsAdvertisedMessageLimit`, Rust `usize` syntax: optional `+`, leading zeros, zero included; a value beyond safe integers limits nothing; a repeated or malformed value is no advertisement). It is promoted at `open` like the inclusion header and never seeded into response metadata. `codex-ws-exchange.ts` compares each create frame, incremental recovery frame and native steering frame with it strictly by UTF-8 bytes, as Codex does (openai/codex ed7ca22bb6). An oversized opening frame never leaves: it takes the SSE fallback once, or, under native control, rejects before the channel attaches. An oversized full recovery frame after a sent delta takes the SSE path, and an oversized steering or injection frame throws the typed `NativeSteeringError`, so the channel rolls it back and accepts a corrected frame. At attach, the exchange hands the limit to the control (`setTransportMessageLimit`). `NativeInjectionChannel.assertOutboundFrame` therefore refuses an oversized injection before queuing it, even when it would wait behind an unacknowledged one. The static 16 MiB pre-dial ceiling is unchanged, including its SSE fallback when control is set (`tests/responses/codex-ws-handshake.test.ts`).
+`src/server/responses/codex-ws-session.ts` also retains the `x-reasoning-included` upgrade header when Bun exposes its handshake event, promoting the bounded candidate only after `open` validates the connection; the seed keeps the header present but carries only an exact `true`/`false` or an empty value. No other upgrade header reaches the client: request ids, model, turn state, quota and credits are response-scoped. The session records the connection's `x-codex-websocket-max-message-bytes` on the validated upgrade and keeps it private to that socket. `readCodexWsAdvertisedMessageLimit` accepts one unsigned decimal with an optional `+` and leading zeros. Zero is valid. A missing, repeated, malformed or unsafe integer leaves the connection on the historical fallback. At `open`, `codex-ws-exchange.ts` checks the serialized frame in UTF-8 bytes. The advertised maximum is inclusive and can raise or lower the limit (openai/codex ed7ca22bb6). Only the fallback rejects frames at or above 16 MiB minus 64 KiB (#2426). An oversized ordinary opening or full recovery frame takes the HTTP/SSE path once before that frame leaves the socket. Native control requires WebSocket transport, so an oversized opening fails before attachment. At attach, the exchange passes the advertised limit to `setTransportMessageLimit`. Steering and injection check their submissions before sending or queuing them, and the exchange checks the final serialized frame. A typed `NativeSteeringError` lets the channel roll back a refusal and accept corrected input. See `tests/responses/codex-ws-handshake.test.ts`.
 `src/server/responses/codex-ws-metadata.ts` rejects malformed or oversized raw headers and connection-nominated inclusion headers without changing transport failure or replay policy. Each canonical exchange starts from that connection signal; its own prelude metadata wins, including an explicit `false` value, and no prior exchange's metadata carries over. No signal is inferred from a model, configuration or encrypted input, and usage numbers are unchanged.
 Later metadata remains in the SSE body, while quota observations update only the captured serving account; neither changes committed HTTP headers. The pre-output hold freezes the same snapshot at its first Responses event. A client-facing WebSocket upgrade is already complete before upstream dispatch and cannot acquire this HTTP/SSE response header retroactively.
 `tests/responses/codex-ws-handshake.test.ts` and `tests/responses/codex-ws-handshake-validation.test.ts` cover the native loopback, reuse, bounds and failed-upgrade boundaries. Control frames remain bounded, and provider credential/cookie headers are not forwarded.
@@ -510,10 +511,9 @@ terminal observer. Native Responses, Chat Completions, Claude Messages, and WebS
 request logs must therefore finalize through the context-aware terminal mapper; recognized
 `cyber_policy` terminals stay `400 / cyber_policy` rather than collapsing to a generic 502.
 
-Raw SSE inspection remains upstream-first: client-facing block rewrites run after the original
-bytes are observed. The Grok-only `response.created_at` and `response.completed_at` compatibility
-rewrite is limited to `response.*` events with nonnegative safe integer values and leaves invalid or
-byte-identical payloads unchanged.
+Raw SSE inspection remains upstream-first: client-facing block rewrites run after observing the original
+bytes. The [Grok Build compatibility contract](../providers/xai-grok.md#grok-build-responses-sse)
+covers control-frame filtering and safe integer timestamp normalization on the client-facing stream.
 
 The client-facing boundary treats the first Responses terminal as authoritative in both relay
 shapes. High-confidence policy errors carried as `response.incomplete`, `response.failed`, or a

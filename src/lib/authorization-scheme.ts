@@ -93,3 +93,15 @@ export function carryAgentAssertionForCallerBearer(target: Headers, caller: Pick
   if (callerAuth.kind !== "bearer" || outboundAuth.kind !== "bearer" || callerAuth.token !== outboundAuth.token) return;
   target.set(AGENT_ASSERTION_HEADER, assertion);
 }
+
+/** Carry the account routing override only with the caller's own Bearer. */
+export function carryAccountRoutingForCallerBearer(target: Headers, caller: Pick<Headers, "get">): void {
+  const name = "x-openai-account-routing-override";
+  target.delete(name);
+  const value = caller.get(name);
+  if (!value) return;
+  const callerAuth = parseAuthorizationScheme(caller.get("authorization"));
+  const outboundAuth = parseAuthorizationScheme(target.get("authorization"));
+  if (callerAuth.kind !== "bearer" || outboundAuth.kind !== "bearer" || callerAuth.token !== outboundAuth.token) return;
+  target.set(name, value);
+}

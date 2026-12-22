@@ -352,7 +352,3 @@ export function noteKiroServedSuccess(accountId: string, generation: string, obs
   writeKiroUsageState(key, { ...old, exhausted: false, observedAt });
   return true;
 }
-
-
-
-

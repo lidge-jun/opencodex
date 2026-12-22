@@ -58,6 +58,7 @@ const OWNER_ACTION_KEYS: Record<string, TKey> = {
   "mise-managed": "remoteLink.child.ownerAction.mise-managed",
   "source-checkout": "remoteLink.child.ownerAction.source-checkout",
   "installer-unknown": "remoteLink.child.ownerAction.installer-unknown",
+  "standalone-binary": "remoteLink.child.ownerAction.standalone-binary",
   // #9172: the Home never applies an orchestrated update on Windows; the Child updates locally.
   "windows-apply": "remoteLink.child.ownerAction.windows-apply",
   // A route cached before the Home recorded the Child's platform; a fresh check decides it.

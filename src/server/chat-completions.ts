@@ -1,3 +1,5 @@
+import { withSseIdleKeepalive } from "../lib/sse-idle-keepalive";
+import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
 import { projectLocalModelRefusalLog } from "./request-log-failure-detail";
 import { carryWorkflowRefusal } from "./workflow-refusal";
 import { clientFacingModelLabel, clientFacingModelText, type ClientFacingModelLabel } from "../lib/error-destination";
@@ -13,6 +15,7 @@ import type { FailureVerdictSink } from "../chat/failure-verdict";
  * that need Responses-only behavior keep the Chat -> Responses -> Chat bridge.
  */
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
+import { copyInternalSessionAffinityHeaders } from "../providers/command-code-session";
 import {
   assertChatCompletionsRoutingBody,
   chatRawReasoningVisible,
@@ -196,6 +199,7 @@ export async function handleChatCompletions(
   if (logIds?.suppressProtocolTrace) suppressProtocolTrace(logCtx);
   // Set before routing so pre-dispatch refusals stay correlated. A Hermes-only id is marked as a
   // fallback, so a native id resolved later on the Responses bridge still replaces it.
+  rememberSessionInspectorIngress(logCtx, req.headers);
   assignNativeLogConversationId(logCtx, nativeLogConversationIdFromHeaders(req.headers));
   fillHermesLogConversationFallback(logCtx, req.headers);
   const translatorBudget = createTranslatorBudget();
@@ -574,9 +578,8 @@ async function handleChatCompletionsWithBudget(
   const agyAcpUnattendedHttpTurn = logIds?.agyAcpUnattendedHttpTurn === true
     || isUnattendedAgyAcpHttpTurn(req.headers, chatBody);
   const headers = new Headers({ "content-type": "application/json" });
-  // Internal bridge metadata; the Go resolver scopes and hashes it before upstream use.
-  const openCodeSession = req.headers.get("x-opencode-session");
-  if (openCodeSession) headers.set("x-opencode-session", openCodeSession);
+  // Internal bridge metadata; adapters/resolvers scope and hash it before upstream use.
+  copyInternalSessionAffinityHeaders(headers, req.headers);
   for (const name of FORWARD_HEADERS) {
     if (routeMayChangeCredentialDomain && (name === "authorization" || name === "chatgpt-account-id")) continue;
     if (name === "authorization" && !callerAuthorizationRoute) continue;
@@ -778,6 +781,17 @@ async function handleChatCompletionsWithBudget(
     const replayRefusal = refusalCode !== undefined;
     if (refusalCode !== undefined) {
       classified.code = refusalCode;
+      // The refusal is this proxy's own no-replay verdict, not a provider rate-limit
+      // window: classifyError's 429 remap would otherwise hand the client a rate-limit
+      // type with a two-second wait for a turn that may already have run.
+      classified.type = "upstream_error";
+      // The row must say the same thing the wire does. Without these, the final seam
+      // reclassifies the projected 429 as a provider rate limit on both the code and the
+      // derived cause. The refusal code is kept as received, and the row does not claim the
+      // terminal was written here: a code read from an upstream body is upstream evidence,
+      // and the deferred logger already marks a refusal this process built as synthetic.
+      logCtx.errorCode = refusalCode;
+      logCtx.causeHint = "transport-ambiguous";
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);
@@ -859,7 +873,7 @@ async function handleChatCompletionsWithBudget(
     if (stream) {
       // Stream failures surface as an error SSE frame then abort the body — never a
       // success completion that embeds `[error] ...` + clean [DONE].
-      return new Response(chatSse, {
+      return new Response(withSseIdleKeepalive(chatSse), {
         status: 200,
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",

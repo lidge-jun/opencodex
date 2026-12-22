@@ -1,9 +1,9 @@
 import { execFileSync } from "node:child_process";
 import { createHash } from "node:crypto";
 import { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync } from "node:fs";
-import { delimiter, dirname, join, resolve } from "node:path";
+import { delimiter, dirname, isAbsolute, join, resolve } from "node:path";
 import { atomicWriteFile, expandUserPath, getConfigDir, websocketsEnabled } from "../../config";
-import { CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, readRootTomlString, resolveCodexConfigPath } from "../paths";
+import { activeCodexModelsCachePath, CODEX_CONFIG_PATH, CODEX_MODELS_CACHE_PATH, DEFAULT_CATALOG_PATH, isDefaultCatalogPath, readCodexCatalogPath, readRootTomlString, resolveCodexConfigPath } from "../paths";
 import { clearModelCache, DEFAULT_MODEL_CACHE_TTL_MS, getFreshCached, getStaleCached, isModelsFetchCoolingDown, markModelsFetchFailure, setCached } from "../model-cache";
 import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
@@ -33,16 +33,22 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { decodeOverlayState } from "../shim-state-file";
 
 
-import { activeCodexModelsCachePath, catalogBackupPathFor, ensureStrictCatalogFields, findNativeTemplate, findSupportedNativeTemplate, isDefaultCatalogPath, legacyCatalogBackupPath, parseCatalogJson, readCatalog, readCatalogBackup, readCodexCatalogPath } from "./parsing";
-import { retainedNativeInheritanceTemplate } from "./native-template";
+import { catalogBackupPathFor, ensureStrictCatalogFields, findNativeTemplate, legacyCatalogBackupPath, parseCatalogJson, readCatalog, readCatalogBackup } from "./catalog-read";
+import { withDerivedBaseInstructions, withDerivedCatalogInstructions } from "./native-instructions";
+import { findSupportedNativeTemplate, retainedNativeInheritanceTemplate } from "./native-template";
 import type { RawCatalog, RawEntry } from "./parsing";
 import { isSpawnableCodexCandidate } from "../exec-invocation";
 import { validatedCodexExecInvocation, validatedCodexExecInvocationAsync } from "../exec-boundary";
 import { macCodexAppCommands } from "../mac-app-bundle";
 import { isPlainObject } from "../../lib/plain-data";
+import { codexLaunchProjectAliasIsOwned } from "../../cli/codex-launch-ownership";
 import {
+  discoverCodexRuntimeCandidates,
+  observeCodexRuntimeSelection,
   parsePersistedCodexRuntime,
   peekCodexRuntimeProcessCache,
+  persistCodexRuntimeIfUnchanged,
+  resolveCodexRuntime,
   resolveAndPersistCodexRuntime,
   resolveAndPersistCodexRuntimeAsync,
   codexRuntimeSelectionIdentity,
@@ -55,6 +61,7 @@ import type {
   EffortClampDiagnostic,
   ResolveCodexRuntimeResult,
   ResolvedCodexRuntime,
+  RestoreRuntimeSelection,
 } from "../runtime";
 import type {
   CatalogGatherEvidenceSession,
@@ -184,6 +191,7 @@ export type ExecFile = (
     stdio: ["ignore", "pipe", "ignore"];
     timeout: number;
     windowsHide: boolean;
+    env?: NodeJS.ProcessEnv;
     shell?: boolean;
     windowsVerbatimArguments?: boolean;
     signal?: AbortSignal;
@@ -442,15 +450,16 @@ export function loadBundledCodexCatalog(deps: BundledCatalogDeps = {}): Readonly
   return loadBundledCatalogObservation(deps).observedCatalog;
 }
 
-export function loadBundledCatalogObservation(deps: BundledCatalogDeps = {}): BundledCatalogObservation {
+function observeSelectedBundle(deps: BundledCatalogDeps, resolved: ResolveCodexRuntimeResult | null): BundledCatalogObservation {
   const useCache = !deps.commandCandidates && !deps.execFileSync && !deps.execFile && !deps.configDir && !deps.env;
-  const resolved = deps.commandCandidates ? null : resolveAndPersistCodexRuntime(bundledRuntimeDeps(deps));
-  const inputs = codexRuntimeSelectionIdentity(bundledRuntimeDeps(deps));
+  const runtimeDeps = bundledRuntimeDeps(deps);
+  const inputs = codexRuntimeSelectionIdentity(runtimeDeps);
+  const current = () => inputs === codexRuntimeSelectionIdentity(runtimeDeps);
   const candidates = unique(bundledCatalogCandidates(deps, resolved));
   const version = candidates.length === 1 ? (resolved?.runtime ?? deps.selectedRuntime)?.version ?? null : null;
   const steps = bundledCatalogSteps(candidates,
     useCache ? bundledRuntimeKey(resolved!.runtime) : null, version,
-    () => inputs === codexRuntimeSelectionIdentity(bundledRuntimeDeps(deps)));
+    current);
   let step = steps.next();
   while (!step.done) {
     let output: string | null = null;
@@ -459,6 +468,68 @@ export function loadBundledCatalogObservation(deps: BundledCatalogDeps = {}): Bu
     step = steps.next(output);
   }
   return { observedCatalog: step.value, observedVersion: step.value ? version : null };
+}
+
+export type ConfirmCatalogSelection = (accepts: (observed: BundledCatalogObservation) => boolean) => RestoreRuntimeSelection | undefined;
+
+export function loadBundledCatalogObservation(
+  deps: BundledCatalogDeps & { persistSelection?: boolean | "defer" | "connect" } = {},
+): BundledCatalogObservation & { confirmSelection?: ConfirmCatalogSelection } {
+  const runtimeDeps = bundledRuntimeDeps(deps);
+  const deferred = deps.persistSelection === "defer" || deps.persistSelection === "connect";
+  const stamp = deferred && !deps.commandCandidates
+    ? observeCodexRuntimeSelection(runtimeDeps) : null;
+  const resolve = deps.persistSelection === false || deferred
+    ? resolveCodexRuntime : resolveAndPersistCodexRuntime;
+  const resolved = deps.commandCandidates ? null : resolve(runtimeDeps);
+  const observation = observeSelectedBundle(deps, resolved);
+  const runtime = resolved?.runtime;
+  if (!stamp || !runtime || runtime.source === "fallback") return observation;
+  // A changed selection invalidates even a null observation: the probe may have
+  // stopped early, which would otherwise let sync publish an unverified catalog.
+  const changed = "Codex runtime selection changed during catalog sync. Retry sync.";
+  const after = observeCodexRuntimeSelection(runtimeDeps);
+  if (after.bytes !== stamp.bytes || after.envPath !== stamp.envPath) throw new Error(changed);
+  // First-time Hub/Link enrollment has always left ordinary PATH selection alone.
+  // Creating a discovery here would change how later full discovery ranks PATH.
+  if (deps.persistSelection === "connect" && runtime.source !== "environment") return observation;
+  return { ...observation, confirmSelection(accepts) {
+    const same = stamp.bytes && parsePersistedCodexRuntime(stamp.bytes)?.command === runtime.command;
+    if (same && runtime.source !== "environment") return;
+    // Only a new selection or an explicit override must name an absolute path.
+    if (!isAbsolute(runtime.command)) throw new Error("Use an absolute CODEX_CLI_PATH for catalog sync.");
+    // A saved discovery can be superseded by an installed CLI. Check what a consumer
+    // without this invocation's override would use, retaining the recovery trust boundary.
+    const env: NodeJS.ProcessEnv = {};
+    for (const [key, value] of Object.entries(deps.env ?? process.env)) {
+      const name = (deps.platform ?? process.platform) === "win32" ? key.toUpperCase() : key;
+      if (name !== "CODEX_CLI_PATH") env[name] = value;
+    }
+    const confirm = () => {
+      const check = discoverCodexRuntimeCandidates({ ...runtimeDeps, env },
+        command => command === runtime.command || codexLaunchProjectAliasIsOwned(command), false);
+      if (check.unverifiedInstall || !check.valid.some(candidate => candidate.source === "configured"
+        && candidate.command === runtime.command && candidate.version === runtime.version)) return false;
+      const effective = check.result.runtime;
+      if (effective.command === runtime.command && runtime.source !== "environment") return true;
+      const probe = deps.execFileSync ?? (execFileSync as unknown as ExecFile);
+      return accepts(observeSelectedBundle({ ...deps, env,
+        execFileSync: (file, args, options) => probe(file, args, { ...options, env }),
+        commandCandidates: () => [effective.command], selectedRuntime: effective }, null));
+    };
+    if (same) {
+      if (confirm()) {
+        const final = observeCodexRuntimeSelection(runtimeDeps);
+        if (final.bytes === stamp.bytes && final.envPath === stamp.envPath) return;
+        throw new Error(changed);
+      }
+    } else {
+      let restore: RestoreRuntimeSelection | undefined;
+      if (persistCodexRuntimeIfUnchanged(runtime, stamp, runtimeDeps, "discovered", confirm,
+        undo => { restore = undo; })) return restore;
+    }
+    throw new Error("Could not confirm the CLI for the shared catalog. Check the selection and retry sync.");
+  } };
 }
 
 /** Same candidate/parser authority, with version and bundled-model execs off the event loop. */
@@ -723,7 +794,9 @@ export function resolveCatalogSourceForGather(
   for (const role of roles) {
     const bytes = evidenceSession.readSource(role);
     if (bytes === null) continue;
-    const catalog = parseCatalogJson(Buffer.from(bytes).toString("utf8"));
+    const parsed = parseCatalogJson(Buffer.from(bytes).toString("utf8"));
+    // Codex writes its cache without the top-level prompt field the gate below looks for.
+    const catalog = role === "models-cache-fallback" ? withDerivedCatalogInstructions(parsed) : parsed;
     if (!catalog) continue;
     // Custom catalogs may intentionally contain only routed rows. Keep their existing source
     // priority (active, then backup/cache) without imposing the default catalog's native-template
@@ -766,7 +839,7 @@ export function loadCatalogForSync(path: string): RawCatalog | null {
   if (catalog && findNativeTemplate(catalog)) return catalog;
   return readCatalog(catalogBackupPathFor(path))
     ?? (isDefaultCatalogPath(path) ? readCatalog(legacyCatalogBackupPath()) : null)
-    ?? readCatalog(activeCodexModelsCachePath())
+    ?? withDerivedCatalogInstructions(readCatalog(activeCodexModelsCachePath()))
     ?? materializeBundledCodexCatalog(path)
     ?? catalog;
 }
@@ -799,7 +872,8 @@ export function loadCatalogTemplate(): RawEntry | null {
   const bundled = bundledCodexCatalogSnapshot();
   const fromRows = (catalog: RawCatalog | null) => {
     const template = findSupportedNativeTemplate(catalog
-      ? { ...catalog, models: (catalog.models ?? []).filter(isPlainObject) } : null);
+      // A current Codex writes models_cache.json without the top-level prompt field.
+      ? { ...catalog, models: (catalog.models ?? []).filter(isPlainObject).map(withDerivedBaseInstructions) } : null);
     // An emitted native has already passed strict normalization. Match that read surface,
     // including property insertion order, when the native survives only as source evidence.
     return template && template === retainedNativeInheritanceTemplate(catalog)

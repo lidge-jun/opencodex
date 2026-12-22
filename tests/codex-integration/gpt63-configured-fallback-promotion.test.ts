@@ -3,6 +3,7 @@ import { buildCatalogEntries, upstreamNativeEntry } from "../../src/codex/catalo
 import { mergeCatalogEntriesFromObservedState } from "../../src/codex/catalog/build-entries";
 import { catalogEntryEfforts, clampCatalogModelsToObservedCodexSupport } from "../../src/codex/catalog/effort";
 import { CODEX_NATIVE_ALIAS_CATALOG_KIND } from "../../src/codex/catalog/kinds";
+import { CODEX_ACCOUNT_BOUND_CATALOG_KIND } from "../../src/codex/catalog/account-models";
 import { COMBO_NAMESPACE } from "../../src/combos";
 import { configuredNativeOpenAiDisplayName, setConfiguredNativeOpenAiModels } from "../../src/codex/catalog/native-models";
 import type { RawEntry } from "../../src/codex/catalog/parsing";
@@ -65,6 +66,28 @@ test("Persistent recovery leaves routed, budgetless and customized rows alone", 
   const before = structuredClone(rows);
   clampCatalogModelsToObservedCodexSupport(rows, supported);
   expect(rows).toEqual(before);
+});
+
+test("Persistent recovery accepts structurally valid changed budgets and account rows", () => {
+  const pin = upstreamNativeEntry("gpt-6.3-astra")!;
+  const supported = new Set(catalogEntryEfforts(pin));
+  const messages = { persistent_instructions: "Custom instructions", persistent_turn_budget: {
+    instructions: "Work", deadline_template: "Deadline", budget_seconds: 42,
+  } };
+  const levels = pin.supported_reasoning_levels!.filter(level => level.effort !== "persistent").reverse();
+  for (const row of [
+    { ...pin, model_messages: messages, supported_reasoning_levels: levels },
+    { ...pin, slug: "account/gpt-6.3-astra", opencodex_catalog_kind: CODEX_ACCOUNT_BOUND_CATALOG_KIND, model_messages: messages, supported_reasoning_levels: levels },
+  ]) {
+    clampCatalogModelsToObservedCodexSupport([row], supported);
+    expect(catalogEntryEfforts(row)).toContain("persistent");
+    expect(row.model_messages).toEqual(messages);
+  }
+  for (const budget of [{ instructions: "Work", budget_seconds: 42 }, { instructions: "Work", deadline_template: "Deadline", budget_seconds: 0 }]) {
+    const row = { ...pin, model_messages: { ...messages, persistent_turn_budget: budget }, supported_reasoning_levels: levels };
+    clampCatalogModelsToObservedCodexSupport([row], supported);
+    expect(catalogEntryEfforts(row)).not.toContain("persistent");
+  }
 });
 
 describe("gpt-6.3-astra historical configured fallback", () => {

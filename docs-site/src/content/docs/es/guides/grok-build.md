@@ -59,6 +59,8 @@ Los controles `/effort` y `--effort` de Grok Build solo funcionan con modelos cu
 
 Grok Build se comunica con opencodex mediante la API Responses. Cuando la ruta anuncia una escala de razonamiento, el paso directo de Responses reenvía `reasoning.summary` según la configuración, de modo que las trazas de razonamiento llegan a Grok de forma nativa como elementos de razonamiento de Responses. Establece `reasoning.summary: "none"` si el cliente quiere que el modelo razone sin devolver la traza. Un valor explícito de `reasoning.summary` tiene prioridad sobre el valor predeterminado de la ruta.
 
+Para que el decodificador estricto de flujos de Grok Build siga funcionando con modelos enrutados, opencodex elimina los eventos de metadatos no admitidos y los eventos keepalive con nombre del flujo Responses de Grok Build. Las solicitudes Responses normales siguen recibiendo estos eventos del upstream.
+
 <a id="authentication-note"></a>
 
 ## Nota de autenticación

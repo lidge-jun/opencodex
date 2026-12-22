@@ -30,3 +30,14 @@ export function markAnthropicFamilyEnumeration<T extends object>(quota: T, autho
   return quota;
 }
 export function hasAnthropicFamilyEnumeration(quota: object): boolean { return enumerated.has(quota); }
+
+/**
+ * The real percent of an explicitly inactive session row, which publishes no five-hour meter.
+ * Only cooldown recovery reads it, on the same quota object the usage probe returned.
+ */
+const inactiveSessionPercents = new WeakMap<object, number>();
+export function markAnthropicInactiveSessionPercent<T extends object>(quota: T, percent: number | undefined): T {
+  if (percent !== undefined) inactiveSessionPercents.set(quota, percent);
+  return quota;
+}
+export function anthropicInactiveSessionPercent(quota: object): number | undefined { return inactiveSessionPercents.get(quota); }

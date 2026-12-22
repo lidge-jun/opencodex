@@ -3,7 +3,7 @@
 </p>
 
 <h3 align="center">Une passerelle locale pour vos outils de programmation IA et vos modèles.</h3>
-<p align="center"><b>Utilisez les modèles de votre choix avec Codex, Claude Code, Claude Desktop et Grok Build,<br>et connectez OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code et d’autres outils grâce aux configurations gérées.</b><br>
+<p align="center"><b>Utilisez les modèles de votre choix avec Codex, Claude Code, Claude Desktop et Grok Build,<br>et connectez OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App et d’autres outils grâce aux configurations gérées.</b><br>
 <a href="https://opencodex.me/fr/reference/client-support/">Voir tous les outils pris en charge →</a></p>
 <p align="center">Fait partie de GOAT : faites tourner vos agents de code sur n'importe quel modèle, sur n'importe quelle machine → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -372,7 +372,7 @@ sont jamais envoyés. Détails : [modèle de décision auto-hébergé](https://o
 <!-- sponsors:main-first-mention -->
 OpenAI (connexion ChatGPT ou clé API), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
 (local + Cloud), Cursor (expérimental) et tous les points de terminaison compatibles OpenAI — ainsi que DeepSeek,
-Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (lien d'affiliation), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global et CN (PAT officiel + CLI), SiliconFlow, et d'autres. Liste complète : `ocx init` ou la
 [documentation des fournisseurs](https://opencodex.me/fr/guides/providers/).
 

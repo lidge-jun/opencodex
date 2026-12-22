@@ -1,5 +1,7 @@
 import { publishCredentialSync } from "../local-credentials/generation";
-import { captureMainAccountIdentityGeneration, getMainQuotaCredentialGeneration, isMainAccountIdentityGenerationLive, isMainQuotaWriterLive, matchesMainQuotaCredential, observeMainDecisionCredentialUsable, type MainQuotaWriter } from "./main-account-cache";
+import { beginJwtPlanAttempt, jwtPlanAttemptAlreadyMade, storedMainAccountPlan, storeJwtMainAccountPlan } from "./main-account-plan";
+export { setMainAccountPlan } from "./main-account-plan";
+import { captureMainAccountIdentityGeneration, getMainQuotaCredentialGeneration, isMainAccountIdentityGenerationLive, isMainQuotaWriterLive, matchesMainQuotaCredential, noteCommittedMainRefresh, observeMainDecisionCredentialUsable, type MainQuotaWriter } from "./main-account-cache";
 import { observeMainCodexAccountIdentity } from "./account-lifecycle";
 import { classifyChatgptRefreshFailure, noteChatgptRefreshFailure } from "./chatgpt-refresh-failure";
 import { readBoundedResponseBody } from "../lib/bounded-body";
@@ -16,7 +18,7 @@ import {
   extractAccountId,
 } from "../oauth/chatgpt";
 import type { OAuthCredentials } from "../oauth/types";
-import { extractChatgptPlanType } from "./plan";
+import { resolveNativeWorkspace } from "./native-workspace";
 import { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
 import {
   refreshGrantFingerprintForToken,
@@ -55,14 +57,6 @@ import {
 } from "./native-main-refresh-mode";
 
 export { MAIN_CODEX_ACCOUNT_ID } from "./account-id";
-
-/**
- * Main account plan (e.g. "plus", "go", "free", "team"), populated from the WHAM usage
- * fetch. Used by the rotation usage-score so go/free main accounts score on monthly
- * percent, matching pool-account behavior.
- */
-let mainAccountPlan: string | null = null;
-let jwtPlanAttempted = false;
 const MAIN_TOKEN_REFRESH_SKEW_MS = 60_000;
 let beforeMainAuthJsonRenameForTests: (() => void) | null = null;
 let codexOwnedMainCredential: { home: string; expiresAt: number } | null = null;
@@ -260,7 +254,7 @@ function readMainAuthJsonCredential(options: MainAuthJsonReadOptions = {}): Main
     const { raw, root, tokens } = observation;
     const accessToken = nonEmptyString(tokens.access_token);
     const refreshToken = nonEmptyString(tokens.refresh_token);
-    const idToken = nonEmptyString(tokens.id_token);
+    const workspace = resolveNativeWorkspace(tokens);
     const credential: MainAuthJsonCredential = {
       path,
       rawSha256: sha256(raw),
@@ -270,11 +264,12 @@ function readMainAuthJsonCredential(options: MainAuthJsonReadOptions = {}): Main
       tokens,
       ...(accessToken ? { accessToken } : {}),
       ...(refreshToken ? { refreshToken } : {}),
-      chatgptAccountId: extractAccountId(idToken, accessToken) ?? nonEmptyString(tokens.account_id) ?? "",
+      chatgptAccountId: workspace.accountId ?? "",
     };
     // Finish the owned identity transition, including prior-account cleanup, before capturing
     // retention. Write guards and explicit pre-exchange tickets keep their existing authority.
-    if (options.serveRetained && credential.identity && !isNativeMainTrafficBlocked()) {
+    // An inconsistent token set is not a confirmed transition, so it cannot retire the prior identity.
+    if (options.serveRetained && credential.identity && workspace.consistent && !isNativeMainTrafficBlocked()) {
       observeMainCodexAccountIdentity(credential.chatgptAccountId);
     }
     const ticket = options.retainWith === undefined ? beginNativeMainObservation() : options.retainWith;
@@ -420,7 +415,7 @@ function persistRefreshedMainAuthJson(
     expected,
     JSON.stringify({ ...expected.root, tokens }, null, 2) + "\n",
   ));
-  advanceCodexCredentialMutationEpoch();
+  noteCommittedMainRefresh(expected.accessToken, expected.chatgptAccountId, accessToken, chatgptAccountId);
   return { accessToken, chatgptAccountId };
 }
 
@@ -865,26 +860,27 @@ export function forceRefreshMainAccountToken(
   return resolveMainAccountToken(dependencies, rejectedAccessToken);
 }
 
-export function setMainAccountPlan(plan: string | null): void {
-  mainAccountPlan = plan;
-  if (plan === null) jwtPlanAttempted = false;
+/**
+ * Main account plan (e.g. "plus", "go", "free", "team"), populated from the WHAM usage
+ * fetch. Used by the rotation usage-score so go/free main accounts score on monthly
+ * percent, matching pool-account behavior.
+ */
+export function getMainAccountPlan(): string | undefined {
+  const stored = storedMainAccountPlan();
+  if (stored) return stored;
+  if (jwtPlanAttemptAlreadyMade()) return undefined;
+  beginJwtPlanAttempt();
+  const tokens = readCodexTokens();
+  const jwtPlan = tokens
+    ? resolveNativeWorkspace(tokens).plan
+    : undefined;
+  if (jwtPlan) storeJwtMainAccountPlan(jwtPlan);
+  return jwtPlan;
 }
 
 /** Plan already published in this process. Never reads the login file. */
 export function observedMainAccountPlan(): string | undefined {
-  return mainAccountPlan || undefined;
-}
-
-export function getMainAccountPlan(): string | undefined {
-  if (mainAccountPlan) return mainAccountPlan;
-  if (jwtPlanAttempted) return undefined;
-  jwtPlanAttempted = true;
-  const tokens = readCodexTokens();
-  const jwtPlan = tokens
-    ? extractChatgptPlanType(tokens.id_token, tokens.access_token)
-    : undefined;
-  if (jwtPlan) mainAccountPlan = jwtPlan;
-  return jwtPlan;
+  return storedMainAccountPlan() || undefined;
 }
 
 /** Read-only main account token from ~/.codex/auth.json, or null when not logged in. */

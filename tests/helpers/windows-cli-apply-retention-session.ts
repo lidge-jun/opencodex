@@ -12,7 +12,7 @@ import { runCodexCliUpdateApplyInWorker, codexCliUpdateUnjoinedWorkerCount,
 import type { CodexCliApplyResult } from "../../src/codex/cli-update-apply";
 
 export const ACTUAL_APPLY_SOURCE = "ea4a38ec513cc18179989833fe8290a6d1ba737d";
-const OFFICIAL_BUN = "CB1D8E6564E655E49D30CEAD359750A1CBBD12F42651CAA4B62244D7BD93C244";
+const OFFICIAL_BUN = "19C7F6A954E07AF88D7BD7DBDBEF6FC8F77A361A2DBD0D11D96F45CB45D0734E";
 type Case = "close-within-grace" | "close-after-ledger-fallback";
 type Frame = Record<string, unknown> & { phase: string };
 type Operation = { id: number; name: string; promise: Promise<unknown>; status: "pending" | "fulfilled" | "rejected"; value?: unknown; error?: unknown };
@@ -27,7 +27,7 @@ export function createActualApplyRetentionSession(options: {
   caseId: Case; record: (event: Record<string, unknown>) => void;
 }) {
   need(options.executionAuthorized === true && options.sourceVerified === ACTUAL_APPLY_SOURCE, "SOURCE_AND_EXECUTION_ADMISSION_REQUIRED");
-  need(process.platform === "win32" && process.arch === "x64" && Bun.version === "1.4.4"
+  need(process.platform === "win32" && process.arch === "x64" && Bun.version === "1.5.0"
     && createHash("sha256").update(readFileSync(process.execPath)).digest("hex").toUpperCase() === OFFICIAL_BUN, "OFFICIAL_RUNTIME_REQUIRED");
   const temporaryRoot = realpathSync.native(options.fixtureVolumeRoot), within = relative(realpathSync.native(tmpdir()), temporaryRoot);
   need(!within.startsWith("..") && !isAbsolute(within), "OS_TEMP_ANCHOR_REQUIRED");

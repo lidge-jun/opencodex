@@ -15,7 +15,7 @@
       ],
       "children": {
         "cursor": [
-          "^(?:cursor)-"
+          "^(?:cursor)(?!-acp)-"
         ],
         "kiro": [
           "^(?:kiro)-"
@@ -48,7 +48,7 @@
     },
     "adapters": {
       "match": [
-        "^(?:bridge\\.test\\.ts|buffered|dsh-account-adapter|identity|run|tool|translator)-"
+        "^(?:bridge\\.test\\.ts|buffered|cursor-acp|dsh-account-adapter|identity|run|tool|translator)-"
       ],
       "children": {
         "google": [

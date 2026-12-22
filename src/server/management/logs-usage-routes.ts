@@ -56,7 +56,7 @@ import {
 } from "../../usage/log";
 import { getUsageDebugLogEntries } from "../../usage/debug";
 import { parseUsageTimeWindow, type UsageTimeWindow } from "../../usage/time-range";
-import { USAGE_RANGES, USAGE_SURFACES, parseRange, parseUsageSurface, rangeWindow, type UsageRange, type UsageSummary, type UsageSurface } from "../../usage/summary";
+import { USAGE_RANGES, USAGE_SUMMARY_SHAPE_VERSION, USAGE_SURFACES, parseRange, parseUsageSurface, rangeWindow, type UsageRange, type UsageSummary, type UsageSurface } from "../../usage/summary";
 import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
 import { getProviderRegistryEntry } from "../../providers/registry";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
@@ -71,6 +71,7 @@ import {
 import type { OcxClaudeCodeConfig, OcxConfig, OcxCustomModel, OcxProviderConfig } from "../../types";
 import { drainAndShutdown } from "../lifecycle";
 import { getRequestLogEntries, queryRequestLogs, type RequestLogEntry } from "../request-log";
+import { listClientDeliveryLiveSnapshots } from "../client-delivery-live";
 import { decodeRequestLogCursor, selectRequestLogPoll } from "../request-log-cursor";
 import { estimateComboCost, estimateRequestCost, normalizeCostTokens, tokensPerSecond } from "../../usage/cost";
 import { userCostOverlayVersion } from "../../usage/user-cost-overlays";
@@ -142,10 +143,16 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
     // what /api/logs wants; /api/request-history opts out at its own call sites.
     const logs = queried.logs.map(entry => requestLogDto(entry));
     const poll = selectRequestLogPoll(logs, url.searchParams, cursor);
+    const generatedAt = Date.now();
+    const requestId = url.searchParams.get("requestId")?.trim() || undefined;
+    const rowSelector = (["provider", "conversation", "conversationId", "model", "account", "protocolMode", "status"] as const)
+      .some(key => (url.searchParams.get(key)?.trim() ?? "") !== "");
+    const active = rowSelector ? [] : listClientDeliveryLiveSnapshots({ requestId, now: generatedAt });
     return jsonResponse({
       timeZone: Intl.DateTimeFormat().resolvedOptions().timeZone,
-      generatedAt: Date.now(),
+      generatedAt,
       total,
+      active,
       ...poll,
     });
   }
@@ -176,28 +183,71 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
   }
 
   if (url.pathname === "/api/debug" && req.method === "PUT") {
-    let body: { debug?: unknown; usage?: unknown; injection?: unknown; claude?: unknown; reset?: unknown };
+    let body: {
+      debug?: unknown;
+      usage?: unknown;
+      injection?: unknown;
+      claude?: unknown;
+      cursorClientToolTrace?: unknown;
+      reset?: unknown;
+    };
     try { body = await readManagementJsonBody(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
     if (body.reset === true) return jsonResponse(clearDebugSettings());
     if (body.reset === "debug" || body.reset === "provider") return jsonResponse(clearDebugSetting("debug"));
     if (body.reset === "usage") return jsonResponse(clearDebugSetting("usage"));
     if (body.reset === "injection") return jsonResponse(clearDebugSetting("injection"));
     if (body.reset === "claude") return jsonResponse(clearDebugSetting("claude"));
+    if (body.reset === "cursorClientToolTrace") {
+      const { disarmCursorClientToolTrace } = await import("../../adapters/cursor/client-tool-trace");
+      disarmCursorClientToolTrace();
+      return jsonResponse(getDebugSettings());
+    }
     const partial: Partial<Record<DebugFlag, boolean>> = {};
     for (const key of ["debug", "usage", "injection", "claude"] as const) {
       if (body[key] === undefined) continue;
       if (typeof body[key] !== "boolean") return jsonResponse({ error: `${key} must be a boolean` }, 400);
       partial[key] = body[key];
     }
-    if (Object.keys(partial).length === 0) {
-      return jsonResponse({ error: "provide debug/usage/injection/claude booleans or reset:true" }, 400);
+    let traceUpdate: { arm: boolean; targetTool?: string } | undefined;
+    if (body.cursorClientToolTrace !== undefined) {
+      const rawTrace = body.cursorClientToolTrace;
+      if (typeof rawTrace === "boolean") {
+        traceUpdate = { arm: rawTrace };
+      } else if (rawTrace && typeof rawTrace === "object" && !Array.isArray(rawTrace)) {
+        const record = rawTrace as { arm?: unknown; targetTool?: unknown };
+        if (typeof record.arm !== "boolean") {
+          return jsonResponse({ error: "cursorClientToolTrace.arm must be a boolean" }, 400);
+        }
+        if (record.targetTool !== undefined) {
+          const { isValidCursorClientToolTraceTarget } = await import("../../adapters/cursor/client-tool-trace");
+          if (typeof record.targetTool !== "string" || !isValidCursorClientToolTraceTarget(record.targetTool)) {
+            return jsonResponse({ error: "cursorClientToolTrace.targetTool must be 1..128 identifier chars" }, 400);
+          }
+          if (!record.arm) {
+            return jsonResponse({ error: "cursorClientToolTrace.targetTool cannot be set when arm is false" }, 400);
+          }
+          traceUpdate = { arm: true, targetTool: record.targetTool.trim() };
+        } else {
+          traceUpdate = { arm: record.arm };
+        }
+      } else {
+        return jsonResponse({ error: "cursorClientToolTrace must be a boolean or { arm: boolean, targetTool?: string }" }, 400);
+      }
+    }
+    if (Object.keys(partial).length === 0 && traceUpdate === undefined) {
+      return jsonResponse({ error: "provide debug/usage/injection/claude booleans, cursorClientToolTrace, or reset" }, 400);
+    }
+    if (traceUpdate) {
+      const { armCursorClientToolTrace, disarmCursorClientToolTrace } = await import("../../adapters/cursor/client-tool-trace");
+      if (traceUpdate.arm) armCursorClientToolTrace(traceUpdate.targetTool ? { targetTool: traceUpdate.targetTool } : undefined);
+      else disarmCursorClientToolTrace();
     }
     // Turning capture off should also flush already-captured entries (privacy contract).
     if (partial.claude === false) {
       const { clearClaudeInboundDebug } = await import("../../claude/inbound-debug");
       clearClaudeInboundDebug();
     }
-    return jsonResponse(setDebugSettings(partial));
+    return jsonResponse(Object.keys(partial).length > 0 ? setDebugSettings(partial) : getDebugSettings());
   }
 
   if (url.pathname === "/api/usage/source-facets" && req.method === "GET") {
@@ -354,6 +404,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
         && !filterRequested
         && cached.identityKey === identityKey
         && cached.maxReadBytes === effectiveReadLimit
+        && cached.shapeVersion === USAGE_SUMMARY_SHAPE_VERSION
         && cached.overlayVersion === userCostOverlayVersion()
         && cached.timeZone === observedTimeZone
         && now < cached.freshUntil
@@ -438,6 +489,7 @@ export async function handleLogsUsageRoutes(ctx: ManagementContext): Promise<Res
             revisionKey,
             identityKey: snapshotIdentity,
             maxReadBytes: effectiveReadLimit,
+            shapeVersion: USAGE_SUMMARY_SHAPE_VERSION,
             overlayVersion: aggregate.overlayVersion,
             timeZone: aggregate.timeZone,
             expiresAt: usageSummaryExpiresAt(nextRange, nextSurface, now),

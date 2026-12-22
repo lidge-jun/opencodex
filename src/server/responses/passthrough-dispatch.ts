@@ -1,6 +1,9 @@
-import { codexRequestDispatchGuard, isCodexDaybreakAlias } from "./codex-daybreak-wire";
+import { applyJevQuotaPacing, createPacedDispatchGuard, createPacingDispatchObserver } from "./jev-quota-pacing-apply";
+import { isCodexDaybreakAlias } from "./codex-daybreak-wire";
+import { beginDaybreakObservation } from "../../usage/daybreak-program";
 import { ContinuationReplayRequiredError } from "../../responses/continuation-replay-required";
 import { clientFacingModelText } from "../../lib/error-destination";
+import { recordSessionInspectorAdapterRequest } from "../../session-inspector/request-log-hook";
 import { providerAffinityGenerationIsCurrent } from "../../providers/api-key-selection";
 import { markProxyError } from "../../lib/client-error-body";
 import { CodexInstallationIdUnavailableError } from "../../codex/installation-id";
@@ -111,9 +114,8 @@ import {
   upstreamHostCircuitOpenResponse,
   usesCodexForwardPoolAuth,
   codexWsQuotaObserver,
-  shouldRetryCodexPoolAccountQuota,
-  shouldRetryCodexPoolAccountTransient,
-  retryCodexPoolOnAlternateAccount,
+  CODEX_POOL_TRAVERSAL_ADMISSION_MS,
+  rotateCodexPoolOnRefusals,
   PoolPreOutputRefusals,
   subscriptionPreOutputRefusalHold,
   codexPoolAccountEgressRoute,
@@ -170,12 +172,15 @@ import {
   isEncryptedFunctionOutputRejection, retainedReasoningStreamCandidate, retainedReasoningStreamRejection,
   outboundResponsesBodyCarriesEncryptedFunctionOutput,
   resetStreamedOpaqueBlobLogContext,
+  rememberVetoedReasoningCiphertextRejection,
   consoleGoUploadRejectionBody,
   CONSOLE_GO_UPLOAD_RETRY_DELAY_MS,
   refusedReasoningEffortDowngrade, withRawBodyReasoningEffort,
 } from "./core-opaque-recovery";
 import type { RequestLogContext } from "../request-log";
 import { preflightComboStreamResponse } from "./combo-stream-preflight";
+import { captureCurrentPhysicalSendUsage } from "../../lib/request-execution-budget";
+import { failedTerminalUsage } from "../request-log-payload";
 import type { RequestFailureStage } from "../../lib/request-failure-model";
 import {
   ambiguousResendAllowanceFor, ambiguousResendAuthorizer, UnsafePhysicalReplacement,
@@ -400,6 +405,7 @@ export async function preparePassthroughExchange(
         providerName: route.providerName,
         translatorBudget,
       });
+      recordSessionInspectorAdapterRequest(logCtx, parsed, request, route.providerName, transportState.adapter.name);
     } catch (error) {
       releaseCodexAuthContextProbeLease(admissionState.authCtx);
       const refusal = passthroughBuildErrorResponse(error, route.codexAccountNamespace);
@@ -572,6 +578,7 @@ export async function preparePassthroughExchange(
     const inspectedTerminalStatus = createTerminalStatusTracker();
     const passiveQuotaObserved = hasPassiveAccountQuota(route.providerName)
       && route.provider.authMode === "oauth";
+    let recordComboSpend: ReturnType<typeof captureCurrentPhysicalSendUsage>;
     const noteInspectedPayload = (payload: unknown) => {
       // First terminal stays authoritative even in metadata-only inspection, which
       // intentionally continues parsing after a failed/incomplete terminal.
@@ -579,6 +586,9 @@ export async function preparePassthroughExchange(
       const isFirstTerminal = inspectedTerminal === null && terminal !== null;
       if (isFirstTerminal) {
         inspectedTerminal = terminal;
+        // A failed target's raw usage belongs to this send. The next target reports only its own.
+        const failedUsage = recordComboSpend && terminal === "failed" ? failedTerminalUsage(payload) : undefined;
+        if (failedUsage) recordComboSpend?.(failedUsage);
         // The client boundary accepts a terminal by event type, even without a
         // response object. Such a terminal must permanently decline recall.
         if (terminal === "completed" && payload && typeof payload === "object"
@@ -781,17 +791,27 @@ export async function preparePassthroughExchange(
       transientSendPolicy()?.attempts,
       sendBudgetState.targetSendsUsed,
     );
-    const configuredTransientSendBudgetExhausted = (): boolean =>
-      transientSendPolicy() !== null && transientSendAttempts() === 0;
-    // Judged once on the inbound body and once per send on the body that physically leaves; the
-    // split and its reasons live in the sibling module.
+    const configuredTransientSendBudgetExhausted = (): boolean => transientSendPolicy() !== null && transientSendAttempts() === 0;
+    // Check replay safety on the inbound body and again on each physical send.
     const replayGuard = createNativeReplayGuard({
       providerExecuted: () => isXaiResponsesDestination(route.provider)
         && collectProviderExecutedCallTypes(clientToolAuthorizationBody).size > 0,
       parsed,
       currentRequest: () => request,
     });
-    const recordPhysicalSend = replayGuard.sendHandler;
+    // Native Codex skips alias selection for Blue, so inspect the serialized request after admission.
+    const observePhysicalSend = (sent: AdapterRequest) => {
+      if (options.comboAttempt) recordComboSpend = captureCurrentPhysicalSendUsage();
+      beginDaybreakObservation(logCtx, sent.outboundDaybreakBlue === true && isCanonicalOpenAiForwardProvider(route.provider));
+    };
+    const recordPhysicalSend = (next?: () => void) => replayGuard.sendHandler(() => {
+      next?.();
+      observePhysicalSend(request);
+    });
+    const onWireSend = createPacingDispatchObserver(config, route, admissionState, parsed, () => request);
+    const dispatchGuard = () => isCanonicalOpenAiForwardProvider(route.provider)
+      ? createPacedDispatchGuard(parsed, request, admissionState.authCtx, options.codexAuthPolicy ?? config,
+        route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
     /**
      * The operator's replacement grant for THIS logical request.
      *
@@ -827,7 +847,7 @@ export async function preparePassthroughExchange(
      */
     const sendAccounting = (permit?: Parameters<typeof transientSendReporter>[0]) => physicalSendAccounting(
       transientSendReporter(permit), (route.providerName === "github-copilot" && route.provider.authMode !== "forward")
-        || (isCodexDaybreakAlias(route.modelId) && isCanonicalOpenAiForwardProvider(route.provider))
+        || ((request.outboundDaybreakBlue || isCodexDaybreakAlias(route.modelId)) && isCanonicalOpenAiForwardProvider(route.provider))
         ? { permit, destination: () => errorDestinationLabel(request.url) } : undefined);
     const sendAmbiguousReplacement = (
       signal: AbortSignal = upstream.signal,
@@ -836,9 +856,7 @@ export async function preparePassthroughExchange(
         admissionState.authCtx.mainQuotaDispatch = renewMainQuotaDispatchForAttempt(admissionState.authCtx.mainQuotaDispatch);
       }
       const accounting = sendAccounting(), report = accounting.report;
-      const credentialGuard = isCanonicalOpenAiForwardProvider(route.provider)
-        ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config,
-          route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined;
+      const credentialGuard = dispatchGuard();
       let started = false;
       const run = () => fetchWithHeaderTimeout(
       request.url,
@@ -855,6 +873,7 @@ export async function preparePassthroughExchange(
         providerName: route.providerName,
         modelId: route.modelId,
         dispatchOverride: oauthDispatch(request, parsed, "passthrough"),
+        onWireSend,
         onPhysicalDispatch: recordPhysicalSend(() => {
           transportState.noteRoutedAttemptSend(passthroughEstimate, "connection-reset");
           if (report.beforeSend?.(reserveRetrySpend()) === false) throw new SendBudgetExhaustedError(errorDestinationLabel(request.url));
@@ -1023,6 +1042,11 @@ export async function preparePassthroughExchange(
       : sendAccounting();
     // #6969: Subscription sends hold empty lifecycle frames so a pre-output refusal reaches the ladder below.
     const preOutputRefusals = new PoolPreOutputRefusals();
+    const poolTraversal = {
+      visited: new Set<string>(),
+      identities: [],
+      deadline: Date.now() + CODEX_POOL_TRAVERSAL_ADMISSION_MS,
+    };
     const preOutputRefusalHold = () => subscriptionPreOutputRefusalHold(admissionState.authCtx, route.provider, connectMs, options.comboAttempt);
     const onContinuationDispatch = createNativeContinuationDispatch(sendBudgetState, logCtx);
     try {
@@ -1051,12 +1075,12 @@ export async function preparePassthroughExchange(
               dispatchOverride: oauthDispatch(request, parsed, "passthrough"),
               providerName: route.providerName,
               modelId: route.modelId,
+              onWireSend,
               onPhysicalDispatch: recordPhysicalSend(initialAccounting.onPhysicalDispatch),
               onContinuationDispatch,
               accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
               onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
-              beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+              beforeDispatch: dispatchGuard(),
               preOutputRefusalHold: preOutputRefusalHold(),
             }),
             route.provider.authMode === "forward")
@@ -1130,6 +1154,7 @@ export async function preparePassthroughExchange(
             nativeControl: nativeResponseControlEligible(route.provider, options.nativeControl) && options.inboundTransport === "websocket" && !options.comboAttempt
               && responseEffects.plaintextV2AgentMessageToolNames.size === 0 ? options.nativeControl : undefined,
             dispatchOverride: oauthDispatch(request, parsed, "passthrough", true),
+            onWireSend,
             onPhysicalDispatch: recordPhysicalSend(() => {
               upstream.signal.throwIfAborted();
               accounting.onPhysicalDispatch?.();
@@ -1142,8 +1167,7 @@ export async function preparePassthroughExchange(
             onContinuationDispatch,
             accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
             onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
-            beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-              ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+            beforeDispatch: dispatchGuard(),
           }), route.provider.authMode === "forward").then(adoptObservedResponse),
         { abortSignal: upstream.signal, label: safeHostLabel(request.url), destination: errorDestinationLabel(request.url),
           attempts: remainingTransientSendBudget(transientSendAttempts()),
@@ -1226,6 +1250,7 @@ export async function preparePassthroughExchange(
                   && responseEffects.plaintextV2AgentMessageToolNames.size === 0
                   ? options.nativeControl : undefined,
                 dispatchOverride: oauthDispatch(request, parsed, "passthrough", Boolean(replay)),
+                onWireSend,
                 onPhysicalDispatch: recordPhysicalSend(() => {
                   recoveryAccounting.onPhysicalDispatch?.();
                   replay?.(request, retryAdapter.name, innerRecovery);
@@ -1235,8 +1260,7 @@ export async function preparePassthroughExchange(
                 onContinuationDispatch,
                 accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
                 onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
-                beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                  ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                beforeDispatch: dispatchGuard(),
               }),
               route.provider.authMode === "forward")
               .then(adoptObservedResponse);
@@ -1342,6 +1366,7 @@ export async function preparePassthroughExchange(
         forwardHeaders: requestState.selectedForwardHeaders,
       });
       try {
+        applyJevQuotaPacing(parsed, route, admissionState.authCtx, Date.now(), config, requestState.selectedForwardHeaders, options.codexAuthPolicy);
         request = await replayAdapter.buildRequest(parsed, {
           headers: requestState.selectedForwardHeaders,
           providerName: route.providerName,
@@ -1610,14 +1635,14 @@ export async function preparePassthroughExchange(
                   && responseEffects.plaintextV2AgentMessageToolNames.size === 0
                   ? options.nativeControl : undefined,
                 dispatchOverride: oauthDispatch(request, parsed, "passthrough"),
+                onWireSend,
                 onPhysicalDispatch: recordPhysicalSend(failoverAccounting.onPhysicalDispatch),
                 providerName: route.providerName,
                 modelId: route.modelId,
                 onContinuationDispatch,
                 accountAutoPause: (name, provider, headers) => captureAccountAutoPauseAttempt(name, provider, { config, codex: admissionState.authCtx }, headers),
                 onCodexWsQuota: codexWsQuotaObserver(admissionState.authCtx, route.provider, route.modelId),
-                beforeDispatch: isCanonicalOpenAiForwardProvider(route.provider)
-                  ? codexRequestDispatchGuard(request, admissionState.authCtx, options.codexAuthPolicy ?? config, route.modelId, options.admission, options.visionDescribeTerminal === true) : undefined,
+                beforeDispatch: dispatchGuard(),
               }),
               route.provider.authMode === "forward")
               .then(adoptObservedResponse);
@@ -1647,81 +1672,49 @@ export async function preparePassthroughExchange(
     };
     recordDistributedResponseFailure(lastDistributedResponse ?? upstreamResponse, config, route.providerName, options.abortSignal);
     captureAffinityResponse(upstreamResponse);
-    if (!isReplayRefusalResponse(upstreamResponse) && usesCodexForwardPoolAuth(admissionState.authCtx, route.provider)) {
-      let poolRetryOutcome: number | undefined;
-      const model400Denial = await observePassthroughCodexModelDenial(upstreamResponse,
-        admissionState.authCtx, route.modelId, parsed.modelId, options.abortSignal);
-      if (wasAccountAutoPaused(upstreamResponse)) {
-        poolRetryOutcome = upstreamResponse.status;
-      } else if (model400Denial !== undefined) {
-        poolRetryOutcome = 400;
-      } else if (!admissionState.authCtx.fixedAccount && await shouldRetryCodexPoolAccountQuota(
-        upstreamResponse,
-        options.abortSignal,
-      )) {
-        // Pre-stream only: once SSE has begun, mid-stream quota stays terminal.
-        // ChatGPT sometimes wraps quota exhaustion in a generic 5xx. Normalize only
-        // body-confirmed cases to quota evidence so cooldown and rotation both apply.
-        poolRetryOutcome = upstreamResponse.status >= 500 ? 429 : upstreamResponse.status;
-      } else if (!admissionState.authCtx.fixedAccount && shouldRetryCodexPoolAccountTransient(upstreamResponse)) {
-        // A plain transient 5xx the same-account retry layer could not absorb. Keep the real
-        // status so it records as transient rather than quota.
-        poolRetryOutcome = upstreamResponse.status;
-      }
-
-      if (poolRetryOutcome !== undefined && !isAutomaticReplayBlocked(upstreamResponse)) {
-        // A stored Pool replay precludes an account move. The gated-model ladder may continue
-        // on the same confirmed account.
-        const storedReplaySpent = codex401ReplayKind === "stored" && !wasAccountAutoPaused(upstreamResponse);
-        const retry = await retryCodexPoolOnAlternateAccount({
-          callerAuthHeaders,
-          config,
-          route,
-          parsed,
-          logCtx,
-          options: { ...options, workflowRootId },
-          firstAuthCtx: admissionState.authCtx,
-          firstResponse: upstreamResponse,
-          outcomeStatus: poolRetryOutcome,
-          configuredSendsRemaining: transientSendPolicy() ? transientSendAttempts()
-            : compactHandoffSendCeiling === undefined ? undefined : Math.max(0, compactHandoffSendCeiling - sendBudgetState.sendsUsed),
-          sameAccountOnly: storedReplaySpent,
-          upstream,
-          connectMs,
-          stream: upstreamRequestsStream,
-          httpOnly: canonicalBufferedJson,
-          preOutputRefusalHold: preOutputRefusalHold(),
-          onPhysicalSend: (retryRequest, body) => {
-            sendBudgetState.noteTargetSends(1);
-            replayGuard.record(retryRequest, body);
-          },
-          onResponse: (response, retryAuthCtx, retryRequest) => {
-            adoptCodexWsStage(response, logCtx);
-            captureAffinityResponse(
-              response,
-              retryAuthCtx,
-              retryRequest,
-              retryAuthCtx.kind !== "main",
-            );
-          },
-        });
-        if (retry.kind === "no-alternate" && retry.upstreamResponse) upstreamResponse = retry.upstreamResponse;
-        if (retry.kind === "transport") {
-          admissionState.authCtx = retry.authCtx;
-          return transportFailureResponse(retry.error);
-        }
-        if (retry.kind === "retried") {
-          admissionState.authCtx = retry.authCtx;
-          request = retry.request;
-          refreshRequestToolAliases(request);
-          refreshUndeclaredToolGuard(request);
-          upstreamResponse = retry.upstreamResponse;
-          requestState.selectedForwardHeaders = retry.selectedForwardHeaders;
-          // Keep subagent quota-failure health keyed to the account that actually served.
-          requestState.subagentFallbackAccountId = retry.authCtx.accountId;
-        }
-      }
+    const poolRotation = await rotateCodexPoolOnRefusals({
+      traversal: poolTraversal,
+      upstreamResponse,
+      authCtx: admissionState.authCtx,
+      callerAuthHeaders,
+      config,
+      route,
+      parsed,
+      logCtx,
+      options: { ...options, workflowRootId },
+      codex401ReplayKind,
+      configuredSendsRemaining: () => transientSendPolicy() ? transientSendAttempts()
+        : compactHandoffSendCeiling === undefined ? undefined : Math.max(0, compactHandoffSendCeiling - sendBudgetState.sendsUsed),
+      upstream,
+      connectMs,
+      stream: upstreamRequestsStream,
+      httpOnly: canonicalBufferedJson,
+      preOutputRefusalHold,
+      observeModelDenial: (response, authCtx) => observePassthroughCodexModelDenial(response, authCtx, route.modelId, parsed.modelId, options.abortSignal),
+      onPhysicalSend: (retryRequest, body) => {
+        sendBudgetState.noteTargetSends(1);
+        replayGuard.record(retryRequest, body);
+        observePhysicalSend(retryRequest);
+      },
+      onResponse: (response, retryAuthCtx, retryRequest) => {
+        adoptCodexWsStage(response, logCtx);
+        captureAffinityResponse(response, retryAuthCtx, retryRequest, retryAuthCtx.kind !== "main");
+      },
+      onRetried: retry => {
+        admissionState.authCtx = retry.authCtx;
+        request = retry.request;
+        refreshRequestToolAliases(request);
+        refreshUndeclaredToolGuard(request);
+        requestState.selectedForwardHeaders = retry.selectedForwardHeaders;
+        // Keep subagent quota-failure health keyed to the account that actually served.
+        requestState.subagentFallbackAccountId = retry.authCtx.accountId;
+      },
+    });
+    if (poolRotation.kind === "transport") {
+      admissionState.authCtx = poolRotation.authCtx;
+      return transportFailureResponse(poolRotation.error);
     }
+    upstreamResponse = poolRotation.upstreamResponse;
     // #6969: a projection nothing above recovered goes on as the original stream, before any reader.
     upstreamResponse = preOutputRefusals.restore(upstreamResponse);
     // The deterministic route record cannot classify history it never observed (restart, expiry,
@@ -1743,6 +1736,12 @@ export async function preparePassthroughExchange(
         upstreamResponse = opaqueBlobRecovery.response;
         continue passthroughRecovery;
       }
+    } else if (upstreamResponse.status === 400 && isAutomaticReplayBlocked(upstreamResponse)) {
+      // A vetoed refusal keeps its original failure and is never resent. Only the client's next
+      // request may omit the ciphertext this destination refused (#9701).
+      await rememberVetoedReasoningCiphertextRejection({
+        response: upstreamResponse, outboundBody: request.body, parsed, signal: upstream.signal,
+      });
     }
 
     const recoveryContentType = upstreamResponse.headers.get("content-type")?.toLowerCase() ?? "";
@@ -1867,12 +1866,13 @@ export async function preparePassthroughExchange(
       console.warn(`[upstream-retry] codex websocket died before any Responses event (${safeHostLabel(request.url)}); `
         + "using one replacement over HTTP");
       let replacement: Response | undefined;
-      let unsafeReplacement = false;
+      let unsafeReplacement = false, replacementReset = false;
       while (!replacement) {
         try {
           replacement = await sendAmbiguousReplacement().then(adoptObservedResponse);
         } catch (err) {
           if (upstream.signal.aborted) return transportFailureResponse(err);
+          replacementReset = isConnectionResetError(err);
           if (reserveRetrySpend() && err instanceof SendBudgetExhaustedError) break passthroughRecovery;
           if (err instanceof UnsafePhysicalReplacement) { unsafeReplacement = true; break; }
           // A replacement that reset before its head is the pre-header row again: a configured
@@ -1890,7 +1890,8 @@ export async function preparePassthroughExchange(
       // the refusal rather than as a transport error the client would retry.
       if (unsafeReplacement) break passthroughRecovery;
       try { void upstreamResponse.body?.cancel().catch(() => {}); } catch { /* already consumed/closed */ }
-      upstreamResponse = replacement ? await settleOperatorReplacement(replacement, upstream.signal) : replayRefusalResponse();
+      upstreamResponse = replacement ? await settleOperatorReplacement(replacement, upstream.signal)
+        : replayRefusalResponse(replacementReset ? { code: "connection_reset" } : undefined); // Logs keep the observed reset.
       continue passthroughRecovery;
     }
 

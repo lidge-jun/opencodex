@@ -22,6 +22,7 @@ import { isCanonicalCommandCodeBaseUrl, isCanonicalKimiCodeBaseUrl } from "./can
 import { isDisplayOnlyQuota, isWeeklyAllowancePercent, type AccountQuotaMode, type ProviderQuota, type ProviderQuotaWindow, type QuotaFailureCode } from "../quota-types";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import type { ResetNearQuota } from "../../routing/machine-weighted-routing";
+import { generationAlreadyReconciled, generationWriterMayCommit } from "../../lib/generation-fence";
 
 /** Match oauth/index REFRESH_SKEW_MS — use stored access without refresh when still fresh. */
 const ACCOUNT_TOKEN_SKEW_MS = 60_000;
@@ -283,11 +284,11 @@ let liveAccountQuotaKeys = new Set<string>();
 let liveProviderQuotaKeys = new Set<string>();
 
 export function mayCommitAccountQuotaKey(key: string, writerGeneration: number): boolean {
-  return writerGeneration >= lastReconciledGeneration || liveAccountQuotaKeys.has(key);
+  return generationWriterMayCommit(writerGeneration, lastReconciledGeneration, () => liveAccountQuotaKeys.has(key));
 }
 
 export function mayCommitProviderQuotaKey(key: string, writerGeneration: number): boolean {
-  return writerGeneration >= lastReconciledGeneration || liveProviderQuotaKeys.has(key);
+  return generationWriterMayCommit(writerGeneration, lastReconciledGeneration, () => liveProviderQuotaKeys.has(key));
 }
 
 export interface ProviderAccountQuota {
@@ -588,7 +589,7 @@ export function sweepExpiredProviderAccountQuotaRows(now = Date.now()): number {
 }
 
 export function reconcileProviderAccountQuotaRows(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   hydrateAccountQuotaCache();
   let removed = 0;
   for (const key of accountQuotaCache.keys()) {

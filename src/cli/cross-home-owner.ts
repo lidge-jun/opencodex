@@ -17,6 +17,7 @@ import { readClientConnectionState } from "../client/state";
 import { findManagedRegion, resolveGrokHome } from "../grok/inject";
 import { providerTableString } from "../codex/injected-marker";
 import { isLocalAttestationSecret } from "../lib/local-management-attestation";
+import { ownerScope, samePidSpace, selfHolderIdentity } from "../lib/process-holder.mjs";
 import { isProtectedHomeUnderTest } from "../lib/test-home-guard";
 import { readOwnerRegistry } from "../config/owner-registry";
 import {
@@ -129,7 +130,16 @@ function recordedOwnerMayBeLive(pid: number, readCommandLine?: typeof readProces
 /** A temporarily vacant port does not release an active process's journal. */
 export function hasLiveStartupJournalOwner(): boolean {
   const owner = journalOwner({ readOnly: true });
-  return owner?.kind === "process" && journalProcessOwnerMayBeLive(owner);
+  if (owner?.kind !== "process") return false;
+  if (owner.pid === process.pid) {
+    const self = selfHolderIdentity();
+    // A same-numbered PID is self only with a recorded, matching identity; an absent,
+    // foreign or malformed identity keeps the fence (an adopted journal records this process's own).
+    // The parser drops a malformed startTime, so a missing one must be missing for this process too.
+    return owner.ownerScope === undefined || !samePidSpace(owner.ownerScope, ownerScope())
+      || owner.startTime !== self.startTime;
+  }
+  return journalProcessOwnerMayBeLive(owner);
 }
 
 function loopbackPort(raw: string | null): number | null {
@@ -306,7 +316,7 @@ export async function findCrossHomeOwnerDetailed(options: CrossHomeOwnerOptions 
           if (verdict === "dead") continue;
         }
         if (bindProof === true) continue;
-        noteIndeterminate(port, "a managed client port answered but its listener could not be classified");
+        noteIndeterminate(port, "could not verify a listener on a managed client port");
         continue;
       }
       if (identity.pid === null) {

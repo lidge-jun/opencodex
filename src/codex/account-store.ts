@@ -158,7 +158,7 @@ export function peekCodexAccountRecordStore(): Record<string, CodexAccountCreden
   return normalized;
 }
 
-/** Read the Codex account record store from disk with hardened permissions, and hand it to the opt-in decision-quota slot (a no-op unless JEV quota signals are active). */
+/** Read the Codex account record store with hardened permissions and publish it when Auto speed or JEV quota signals are active. */
 function loadCodexAccountRecordStore(): CodexAccountStore {
   const result = loadCodexAccountRecordStoreResult();
   return result.status === "ok" ? result.records : {};
@@ -204,7 +204,7 @@ function persist(store: CodexAccountStore): void {
 
 function persistCredentialMutation(store: CodexAccountStore): void {
   persist(store);
-  advanceCodexCredentialMutationEpoch();
+  advanceCodexCredentialMutationEpoch("pool");
 }
 
 /**
@@ -798,6 +798,7 @@ export type ForcedRefreshOutcome =
     }
   | { kind: "failed"; error: unknown };
 const MAX_CODEX_REFRESH_FLIGHTS = 32;
+const MAX_JOINED_REFRESH_RETRIES = 3;
 const CODEX_REFRESH_FLIGHT_STALE_MS = 120_000;
 interface RefreshFlight {
   promise: Promise<CodexRefreshResult>;
@@ -1190,6 +1191,7 @@ async function resolveCodexToken(
   id: string,
   forced?: ForcedRefreshFence,
   callerSignal?: AbortSignal,
+  retryDepth = 0,
 ): Promise<CodexRefreshResult> {
   if (callerSignal?.aborted) throw callerSignal.reason;
   const record = readCodexAccountRecord(id);
@@ -1295,28 +1297,43 @@ async function resolveCodexToken(
         // the owner's own credential was replaced while it waited for the lock. Adopting
         // that would copy another account's access and refresh tokens onto this one.
         refreshed.resolvedGrantFingerprint === refreshGrantFingerprint &&
-        // A joined flight that resolved to the rejected token proves nothing; fall
-        // through and open a real refresh instead of bumping the generation.
-        !(forced !== undefined && refreshed.credential.accessToken === forced.rejectedAccessToken) &&
         recordGrantFingerprint(current) === refreshGrantFingerprint
       ) {
-        if (!saveCodexAccountCredentialIfGeneration(id, current.generation, refreshed.credential)) {
-          throw new CodexCredentialGenerationConflictError();
+        if (!currentCred.chatgptAccountId || currentCred.chatgptAccountId !== refreshed.credential.chatgptAccountId) {
+          // A different workspace cannot adopt the owner's rotated credential, and retrying with
+          // a grant the owner already rotated would resend a consumed refresh token upstream.
+          if (refreshed.credential.refreshToken !== currentCred.refreshToken) {
+            throw new TokenRefreshError(
+              "revoked",
+              "Codex token refresh failed (revoked): shared refresh grant was rotated for another workspace; reauthenticate the account.",
+              undefined,
+              "refresh_token_reused",
+            );
+          }
+        } else if (!(forced !== undefined && refreshed.credential.accessToken === forced.rejectedAccessToken)) {
+          const adopted = { ...refreshed.credential, chatgptAccountId: currentCred.chatgptAccountId };
+          if (!saveCodexAccountCredentialIfGeneration(id, current.generation, adopted)) {
+            throw new CodexCredentialGenerationConflictError();
+          }
+          const generation = current.generation + 1;
+          dispatchRefreshGenerationHandoffs(id, current.generation, generation);
+          await notePlanFromRefreshedAccessToken(id, adopted.accessToken, generation);
+          return {
+            accessToken: adopted.accessToken,
+            chatgptAccountId: adopted.chatgptAccountId,
+            generation,
+            // This joiner performed its own CAS onto its own record, so the resulting
+            // generation is its own lineage even though another caller drove the fetch.
+            selfRefreshed: true,
+            provenance: "self-refresh",
+            resolvedGrantFingerprint: refreshGrantFingerprint,
+          };
         }
-        const generation = current.generation + 1;
-        await notePlanFromRefreshedAccessToken(id, refreshed.credential.accessToken, generation);
-        return {
-          accessToken: refreshed.credential.accessToken,
-          chatgptAccountId: refreshed.credential.chatgptAccountId,
-          generation,
-          // This joiner performed its own CAS onto its own record, so the resulting
-          // generation is its own lineage even though another caller drove the fetch.
-          selfRefreshed: true,
-          provenance: "self-refresh",
-          resolvedGrantFingerprint: refreshGrantFingerprint,
-        };
       }
-      return resolveCodexToken(id, forced, callerSignal);
+      if (retryDepth >= MAX_JOINED_REFRESH_RETRIES) {
+        throw new CodexCredentialGenerationConflictError();
+      }
+      return resolveCodexToken(id, forced, callerSignal, retryDepth + 1);
     }
   }
 

@@ -186,6 +186,7 @@ describe("Desktop-owned client runtime", () => {
     expect(parseDrainResult(`noise\n${doc({})}\n`, 0)).toEqual({ ok: true });
     expect(parseDrainResult(doc({ proxy: "stopped-orphan" }), 0)).toEqual({ ok: true });
     expect(parseDrainResult(doc({ ok: false, outcome: "history-incomplete", exitCode: 79 }), 79)).toEqual({ ok: true });
+    expect(parseDrainResult(doc({ ok: false, outcome: "history-deferred", exitCode: 80 }), 80)).toEqual({ ok: true });
     for (const [stdout, code] of [
       [doc({}), 1],
       [doc({ runtimeDown: false }), 0],
@@ -193,6 +194,8 @@ describe("Desktop-owned client runtime", () => {
       [doc({ outcome: "approval-changed" }), 0],
       [doc({ schema: "ocx-stop/2" }), 0],
       [doc({ outcome: "history-incomplete", exitCode: 79, ok: false, proxy: "respawned" }), 79],
+      [doc({ outcome: "history-deferred", exitCode: 80, ok: false, proxy: "unknown" }), 80],
+      [doc({ outcome: "history-deferred", exitCode: 80, ok: false }), 79],
       ["not json", 0],
     ] as const) expect(parseDrainResult(stdout, code).ok).toBe(false);
   });

@@ -106,6 +106,7 @@ Usage:
   ocx companion <show|set|reset>  Menu-bar and widget companion usage settings
   ocx telemetry <sub>         Anonymous usage telemetry status, preview, enable, and disable
   ocx lab <sub>               Inspect Lab evidence and control local automation
+  ocx agy-task <sub>          Explicit Antigravity task delegation (status|enable|disable|config|run|mcp)
   ocx codex-provider <sub>    Confirm custom Codex provider routing: status|allow|revoke
   ocx chatgpt <sub>          Experimental app-server shim: launch|restore|status (macOS)
   ocx claude [args...]        Launch Claude Code wired to the proxy (model discovery on)
@@ -146,6 +147,7 @@ const OPERATOR_HELP_GUIDANCE: Readonly<Record<string, readonly string[]>> = {
     "Inspect first: ocx account pool openai --json",
     "For Codex: quota prefers lower usage when choosing a replacement; fill-first keeps placing new work on the active account until its threshold, cooldown, or unavailability; round-robin spreads new work across eligible accounts.",
     "Reset-first prefers the nearest future five-hour or weekly reset among eligible accounts with threshold headroom; reset-near-weighted gives accounts closer to reset more weight for new work.",
+    "Codex only: preserve-long-quota prefers confirmed short-only accounts, then weekly, then monthly, with unknown windows last. Each group favors the earliest reset of its longest window.",
     "These choices are for new or unbound Codex work. Existing bindings follow affinity and recovery policy. Strategy support varies by provider.",
   ],
   "account pool": [

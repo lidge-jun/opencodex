@@ -328,3 +328,7 @@ manual and automatic triggers, while subsequent turns keep their conversation se
   Enforced by `tests/clients/link-ocx-child-conformance.test.ts`.
 - **INV-LINK-CHILD-OPS-01** — A Home without links starts no Child-ops timer and loads no Child-ops host or scheduler (route modules loaded by status, DELETE or policy reads may import `child-policy` statically); the host starts when the link listener owns its socket and stops when it closes.
   Enforced by `tests/lab/link-child-ops-no-timer.test.ts`.
+- **INV-LINK-EPHEMERAL-01** — An ephemeral lease link (link.ephemeral/1) is admitted only on the link ingress, by the key fingerprint in its own record; the previous generation's key is refused from the write that replaces it and an expired lease from its expiry instant, and no step of issue, replacement, expiry or sweep runs ssh or writes a tombstone.
+  Enforced by `tests/server/link-ephemeral-home.test.ts`.
+- **INV-LINK-CODEX-ROUTING-01** — A per-link Codex routing override (link.codex-routing/1) changes only `links.json`: setting, clearing or reading it never runs the Home's Codex injection or writes the Home's config, Codex `config.toml` or settings document, and `GET /v1/link-management/codex-routing` answers only the one unexpired link the admitting key belongs to, never a link a header or query names.
+  Enforced by `tests/server/link-codex-routing-home.test.ts`.

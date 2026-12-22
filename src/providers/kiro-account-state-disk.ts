@@ -42,4 +42,3 @@ export interface KiroPersistedVerdict {
   observedAt: number;
   identity: string;
 }
-

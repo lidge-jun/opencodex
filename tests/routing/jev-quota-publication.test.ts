@@ -5,6 +5,9 @@ import { bindRawDecisionWindows, bindRawCodexDecisionResets, publishAnthropicDec
 import { observeMainDecisionCredentialUsable, clearMainAccountInfoCache, observeMainQuotaIdentity, observeMainQuotaCredential, mainDecisionQuotaWriterGeneration, setMainAccountCredentialPresence } from "../../src/codex/main-account-cache";
 import { saveCodexAccountCredential, capturePoolQuotaWriter, removeCodexAccountCredential } from "../../src/codex/account-store";
 import { applyAccountQuotaFromUpstreamHeaders, parseUsageQuota, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { commitPoolQuotaResponse } from "../../src/codex/auth-api/pool-quota-probe";
+import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
+import { readJevPacingSeries, settleJevPacingHistoryPersistenceForTests } from "../../src/combos/jev-quota-pacing-history";
 import { saveCredential, getAccountSet, getAccountCredential, credentialGeneration, saveAccountCredential, setAccountPaused, markAccountNeedsReauth, removeAccount } from "../../src/oauth/store";
 import { probeAnthropicQuotaWithRecovery, setAnthropicQuotaAfterSettlementForTests } from "../../src/providers/quota/anthropic-cooldown-recovery";
 import { rawAnthropicUsageWindows, rawAnthropicHeaderWindows } from "../../src/providers/quota/anthropic-decision-windows";
@@ -101,6 +104,51 @@ test("partial Codex headers and credits preserve omitted window clocks; full obs
   expect(readLoadedDecisionQuotaPool("codex")?.[0]?.windows).toEqual([{ window: "weekly", percent: 20, observedAt: now }]);
 });
 
+test("a delayed Team balance cannot move the WHAM observation past a newer weekly header", async () => {
+  activateJevQuotaEvidence({ port: 0, defaultProvider: "openai", providers: {}, autoSpeed: { enabled: true } });
+  const cred = { accessToken: "fixture-access", refreshToken: "fixture-refresh", expiresAt: now + 3_600_000, chatgptAccountId: "fixture-subject" };
+  const generation = saveCodexAccountCredential("fixture", cred);
+  const poolWriter = capturePoolQuotaWriter("fixture", { ...cred, generation })!;
+  const reset = now + 3_600_000;
+  const header = (percent: number, at: number) => {
+    clock.mockReturnValue(at);
+    applyAccountQuotaFromUpstreamHeaders("fixture", new Headers({
+      "x-codex-secondary-used-percent": String(percent), "x-codex-secondary-reset-at": String(reset / 1000),
+    }), undefined, undefined, { poolWriter, poolResponse: true });
+  };
+  const series = () => readJevPacingSeries("codex", "fixture")?.weekly?.map(point => point.percent);
+  const windows = () => readLoadedDecisionQuotaPool("codex")?.find(row => row.id === "fixture")?.windows;
+  header(30, now - 8 * 3_600_000);
+  header(32, now - 4 * 3_600_000);
+  const observedAt = now - 30 * 60_000;
+  clock.mockReturnValue(observedAt);
+  const context = { accountId: "fixture", existing: null, configuredPlan: "team", generation,
+    writerGeneration: captureConfigGeneration(), poolWriter };
+  const usage = () => Response.json({ plan_type: "team", rate_limit: {
+    primary_window: { used_percent: 5, limit_window_seconds: 18_000, reset_at: reset / 1000 },
+    secondary_window: { used_percent: 35, limit_window_seconds: 604_800, reset_at: reset / 1000 },
+  } });
+  const started = Promise.withResolvers<void>(), release = Promise.withResolvers<void>();
+  const delayed = commitPoolQuotaResponse(usage(), { ...context, resolveWorkspaceBalance: async data => {
+    started.resolve(); await release.promise; return data;
+  } });
+  await started.promise;
+  header(40, now - 20 * 60_000);
+  clock.mockReturnValue(now);
+  release.resolve();
+  await delayed;
+  expect(windows()).toContainEqual({ window: "weekly", percent: 40, observedAt: now - 20 * 60_000, resetAt: reset });
+  expect(windows()).toContainEqual({ window: "5h", percent: 5, observedAt, resetAt: reset });
+  expect(series()).toEqual([30, 32, 40]);
+  header(41, now);
+  expect(series()).toEqual([30, 32, 40, 41]);
+  clock.mockReturnValue(now + 1);
+  await commitPoolQuotaResponse(usage(), context);
+  expect(series()).toEqual([35]);
+  deactivateJevQuotaEvidence();
+  await settleJevPacingHistoryPersistenceForTests();
+});
+
 test("main writers bind bearer generation and physical disappearance clears evidence", () => {
   observeMainQuotaIdentity("fixture-main"); setMainAccountCredentialPresence(true);
   const writer = observeMainQuotaCredential("fixture-access", "fixture-main")!;
@@ -173,6 +221,29 @@ test("Ollama Cloud balance windows are advisory; the included-credit meter is no
   invalidateDecisionKeyQuotas();
   publish({ included: { allowance_usd: 10, balance_usd: 0.1 } });
   expect(readLoadedDecisionKeyQuota("fixture", provider) ?? []).toEqual([]);
+});
+
+for (const provider of ["codex", "codex-main"]) test(`${provider} orders full and partial observations per window and generation`, () => {
+  const roster = (generation: number) => publishDecisionQuotaRoster(provider, [{ id: "fixture", generation, usable: true }]);
+  const read = () => readLoadedDecisionQuotaPool(provider)?.[0]?.windows;
+  const weekly = { window: "weekly", percent: 40, observedAt: now } as const;
+  const older = { ...weekly, percent: 35, observedAt: now - 1 };
+  const short = { ...older, window: "5h" } as const;
+  roster(1);
+  publishDecisionAccountQuota(provider, "fixture", 1, [weekly]);
+  expect(publishDecisionAccountQuota(provider, "fixture", 1, [older], true)).toEqual([]);
+  expect(publishDecisionAccountQuota(provider, "fixture", 1, [short])).toEqual([short]);
+  expect(read()).toEqual([weekly, short]);
+  // A full reading at the same clock supersedes the old full response and retires missing windows.
+  const equal = { ...weekly, percent: 39 };
+  publishDecisionAccountQuota(provider, "fixture", 1, [equal]);
+  expect(read()).toEqual([equal]);
+  roster(2);
+  expect(publishDecisionAccountQuota(provider, "fixture", 1, [weekly])).toEqual([]);
+  publishDecisionAccountQuota(provider, "fixture", 2, [older]);
+  expect(read()).toEqual([older]);
+  publishDecisionAccountQuota(provider, "fixture", 2, []);
+  expect(read()).toEqual([]);
 });
 
 test("snapshot reads cannot mutate retained evidence and config-root changes discard rows", () => {

@@ -18,6 +18,7 @@ import type { WindowsProcessWatch, WindowsTerminateResult } from "../../src/serv
 import { parseWindowsProcessSnapshot, WindowsSnapshotReadError, type WindowsStopProcessEntry } from "../../src/service/windows-process-evidence";
 import {
   DEFAULT_WINSW_STOP_TIMEOUT_MS,
+  WINDOWS_STOP_CAPS,
   windowsPartBWindowMs,
   windowsStopWorstCase,
 } from "../../src/service/windows-stop-budget";
@@ -214,7 +215,8 @@ describe("checked Windows stop, part A", () => {
     { name: "null then a denial", first: "null", second: "denied", preUpdate: true, deadlineMs: 75_000, reads: 2, outcome: "denied" },
     { name: "a timeout is not retried", first: "timeout", second: "list", preUpdate: true, deadlineMs: 75_000, reads: 1, outcome: "unknown" },
     { name: "a denial is not retried", first: "denied", second: "list", preUpdate: true, deadlineMs: 75_000, reads: 1, outcome: "denied" },
-    { name: "no room for a whole second cap", first: "null", second: "list", preUpdate: true, deadlineMs: 54_000, reads: 1, outcome: "unknown" },
+    { name: "one millisecond short of a whole second cap", first: "null", second: "list", preUpdate: true, deadlineMs: 54_499, reads: 1, outcome: "unknown" },
+    { name: "exactly a whole second cap fits", first: "null", second: "list", preUpdate: true, deadlineMs: 54_500, reads: 2, outcome: "stopped" },
     { name: "an interactive stop is not retried", first: "null", second: "list", preUpdate: false, deadlineMs: 75_000, reads: 1, outcome: "unknown" },
   ] as const)("pre-update bind read retry: $name", async ({ first, second, preUpdate, deadlineMs, reads, outcome }) => {
     const h = harness({}, []);
@@ -233,6 +235,116 @@ describe("checked Windows stop, part A", () => {
     expect(caps).toHaveLength(reads);
     expect(caps.every(cap => cap >= 5_000)).toBe(true);
     if (outcome !== "stopped") expect(mutations(h.calls)).toEqual([]);
+  });
+
+  test("pre-update reread samples one whole cap before the clock can move it below 5 s", async () => {
+    const h = harness({}, []);
+    const caps: number[] = [];
+    const baseNow = h.clock.clock.now;
+    let advanceOnRead = false;
+    h.deps.clock = {
+      now: () => { if (advanceOnRead) h.clock.advance(0.6); return baseNow(); },
+      sleep: h.clock.clock.sleep,
+    };
+    h.deps.enumerate = cap => {
+      caps.push(cap);
+      if (caps.length === 1) { advanceOnRead = true; return null; }
+      return [];
+    };
+    const required = windowsStopWorstCase({
+      managers: { scheduler: true, winsw: false, stray: false }, enumerationReused: false, orphanDiscovery: false, inheritedReceipts: 0,
+    }).totalMs;
+    const result = await stopWindowsServiceChecked(h.deps, {
+      // bindDeadline leaves 5001.5 ms at the start, so the guard samples 5000 ms and a
+      // second clock read at the dispatch would floor to 4999 ms.
+      admission: { deadlineAt: h.clock.now + required + 1.5, budget: { orphanDiscovery: false }, preUpdate: true },
+    });
+    expect(result).toMatchObject({ outcome: "stopped", changed: true });
+    expect(caps).toHaveLength(2);
+    expect(caps[0]).toBeGreaterThanOrEqual(5_000);
+    expect(caps[1]).toBeGreaterThanOrEqual(5_000);
+  });
+
+  test("pre-update reread binds the second snapshot alone", async () => {
+    let reads = 0;
+    const h = harness({}, supervisedTree());
+    h.deps.enumerate = () => {
+      reads++;
+      if (reads === 1) throw new Error("owner enrichment interrupted");
+      return supervisedTree();
+    };
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + 75_000, budget: { orphanDiscovery: false }, preUpdate: true },
+    });
+    expect(reads).toBe(2);
+    expect(result).toMatchObject({ outcome: "stopped" });
+    expect(result.bound.map(wrapper => wrapper.pid)).toEqual([30, 20]);
+    expect(result.terminated).toEqual([30, 20]);
+  });
+
+  test.each([
+    { deadlineMs: 60_499, admitted: false },
+    { deadlineMs: 60_500, admitted: true },
+  ])("two inherited receipts admission is exact at $deadlineMs ms", async ({ deadlineMs, admitted }) => {
+    const h = harness({}, []);
+    const required = windowsStopWorstCase({
+      managers: { scheduler: true, winsw: false, stray: false },
+      enumerationReused: false, orphanDiscovery: false, inheritedReceipts: 2,
+    });
+    expect(required.totalMs).toBe(59_500);
+    h.deps.scheduleServicePid = () => { h.clock.advance(1_000); return SCHEDULE_PID; };
+    const readCaps: number[] = [];
+    h.deps.enumerate = cap => { readCaps.push(cap); return []; };
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt: h.clock.now + deadlineMs, budget: { orphanDiscovery: false, inheritedReceipts: 2 }, preUpdate: true },
+    });
+    if (!admitted) {
+      expect(result).toMatchObject({ outcome: "unverified-budget", reason: "unverified-budget", changed: false });
+      expect(result.budget).toEqual({ requiredMs: 59_500, remainingMs: 59_499 });
+      expect(readCaps).toEqual([]);
+      expect(mutations(h.calls)).toEqual([]);
+      expect(h.calls).not.toContain("end");
+    } else {
+      expect(result).toMatchObject({ outcome: "stopped" });
+      expect(result.budget).toEqual({ requiredMs: 59_500, remainingMs: 59_500 });
+      expect(readCaps).toEqual([5_000]);
+    }
+  });
+
+  test("a 500-entry cold pre-update snapshot beyond 5 s fits the 10 s ceiling and later reserves", async () => {
+    const tree = [
+      ...supervisedTree(),
+      ...Array.from({ length: 496 }, (_, index) =>
+        entry(2_000 + index, 4, "svchost.exe", "C:\\Windows\\System32\\svchost.exe -k netsvcs", 1_000)),
+    ];
+    expect(tree).toHaveLength(500);
+    const h = harness({}, tree);
+    const readCaps: number[] = [];
+    const endCaps: number[] = [];
+    const budget = { orphanDiscovery: false, inheritedReceipts: 2 };
+    const required = windowsStopWorstCase({
+      managers: { scheduler: true, winsw: false, stray: false },
+      enumerationReused: false, ...budget,
+    });
+    const laterReservesMs = required.totalMs - WINDOWS_STOP_CAPS.enumeration;
+    // The Schedule PID lookup spends 1 s before admission. The snapshot, including slow
+    // owner enrichment over 500 entries, spends 6.2 s: beyond the historic 5 s cap, under
+    // the current 10 s coldEvidenceCeiling.
+    h.deps.scheduleServicePid = () => { h.clock.advance(1_000); return SCHEDULE_PID; };
+    h.deps.enumerate = cap => { readCaps.push(cap); h.clock.advance(6_200); return tree; };
+    h.deps.endTask = cap => { endCaps.push(cap); return "ended"; };
+    const deadlineAt = h.clock.now + 75_000;
+    const result = await stopWindowsServiceChecked(h.deps, {
+      admission: { deadlineAt, budget, preUpdate: true },
+    });
+    expect(result).toMatchObject({ outcome: "stopped" });
+    expect(result.budget).toEqual({ requiredMs: required.totalMs, remainingMs: 74_000 });
+    expect(readCaps).toEqual([WINDOWS_STOP_CAPS.coldEvidenceCeiling]);
+    expect(endCaps).toEqual([2_000]);
+    expect(result.terminated).toEqual([30, 20]);
+    const remainingBeforeDeadline = deadlineAt - h.clock.now;
+    expect(remainingBeforeDeadline).toBeGreaterThanOrEqual(laterReservesMs);
+    expect(remainingBeforeDeadline - laterReservesMs).toBe(13_300);
   });
 
   test.each([
@@ -600,6 +712,106 @@ describe("checked Windows stop, part A", () => {
     const h = harness({ childPid: null, probeScheduler: () => ({ status: "absent" }) }, [scheduleHost, launcher(20, SCHEDULE_PID, null)]);
     const result = await stopWindowsServiceChecked(h.deps);
     expect(result).toMatchObject({ outcome: "unknown", reason: "evidence-unreadable", changed: false });
+    expect(mutations(h.calls)).toEqual([]);
+  });
+
+  test("restart rechecks can use slack after task proof and before each wrapper", async () => {
+    const h = harness();
+    let checks = 0;
+    let proofCap = 0;
+    const terminateCaps: number[] = [];
+    h.deps.endTask = async (ms, recheck) => {
+      proofCap = ms;
+      await recheck!();
+      return "ended";
+    };
+    const terminate = h.deps.terminate;
+    h.deps.terminate = (pid, start, ms) => {
+      terminateCaps.push(ms);
+      h.clock.advance(250);
+      return terminate(pid, start, ms);
+    };
+    const result = await guardedStopWindowsServiceChecked(() => {
+      checks++;
+      h.clock.advance(3_200);
+    }, h.deps, {
+      admission: { deadlineAt: h.clock.now + 60_000, budget: { orphanDiscovery: false, partB: false }, schedulerRestart: true },
+    });
+    expect(result.outcome).toBe("stopped");
+    expect(checks).toBe(5);
+    expect(proofCap).toBe(10_000);
+    expect(terminateCaps).toEqual([3_000, 2_750]);
+    expect(result.terminated).toEqual([30, 20]);
+  });
+
+  test("restart rechecks share only the unused allowance across wrappers", async () => {
+    const h = harness();
+    const budget = { orphanDiscovery: false, partB: false };
+    const minimum = windowsStopWorstCase({
+      ...budget, managers: { scheduler: true, winsw: false, stray: false }, enumerationReused: false,
+    }).totalMs;
+    let checks = 0;
+    const caps: number[] = [];
+    h.deps.endTask = ms => { caps.push(ms); h.clock.advance(2_000); return "ended"; };
+    const terminate = h.deps.terminate;
+    h.deps.terminate = (pid, start, ms) => {
+      caps.push(ms);
+      return terminate(pid, start, ms);
+    };
+    const result = await guardedStopWindowsServiceChecked(() => {
+      if (++checks >= 3) h.clock.advance(3_200);
+    }, h.deps, { admission: { deadlineAt: h.clock.now + minimum, budget, schedulerRestart: true } });
+    expect(result.outcome).toBe("stopped");
+    expect(caps).toEqual([7_000, 3_000, 1_600]);
+  });
+
+  test("restart rechecks charge intervening WinSW work before extending the wrapper window", async () => {
+    const h = harness({ probeWinsw: () => "started", winswStopTimeoutMs: 0 });
+    const budget = { orphanDiscovery: false, partB: false, winswStopTimeoutMs: 0 };
+    const minimum = windowsStopWorstCase({
+      ...budget, managers: { scheduler: true, winsw: true, stray: false }, enumerationReused: false,
+    }).totalMs;
+    const caps: number[] = [];
+    h.deps.endTask = () => { h.clock.advance(2_000); return "ended"; };
+    h.deps.winswStop = () => { h.clock.advance(2_000); return "sent"; };
+    const terminate = h.deps.terminate;
+    h.deps.terminate = (pid, start, ms) => {
+      caps.push(ms);
+      return terminate(pid, start, ms);
+    };
+    let checks = 0;
+    const result = await guardedStopWindowsServiceChecked(() => {
+      // The WinSW check consumes the unused bind and poll budgets (5 s + 2 s).
+      if (++checks === 3) h.clock.advance(7_000);
+      else if (checks === 4) h.clock.advance(1_000);
+    }, h.deps, { admission: { deadlineAt: h.clock.now + minimum, budget, schedulerRestart: true } });
+    expect(result.outcome).toBe("stopped");
+    expect(caps).toEqual([2_000, 2_000]);
+  });
+
+  test("restart rechecks cannot spend the time reserved for the remaining stop", async () => {
+    const h = harness();
+    const budget = { orphanDiscovery: false, partB: false };
+    const minimum = windowsStopWorstCase({
+      ...budget, managers: { scheduler: true, winsw: false, stray: false }, enumerationReused: false,
+    }).totalMs;
+    let checks = 0;
+    const result = await guardedStopWindowsServiceChecked(() => {
+      if (++checks === 2) h.clock.advance(5_001);
+    }, h.deps, { admission: { deadlineAt: h.clock.now + minimum, budget, schedulerRestart: true } });
+    expect(result).toMatchObject({ outcome: "unverified-budget", changed: false });
+    expect(mutations(h.calls)).toEqual([]);
+  });
+
+  test("a restart exhausting the wrapper deadline does not claim an unattempted termination", async () => {
+    const h = harness({ endTask: () => "not-running" });
+    let checks = 0;
+    const result = await guardedStopWindowsServiceChecked(() => {
+      if (++checks === 3) h.clock.advance(60_000);
+    }, h.deps, {
+      admission: { deadlineAt: h.clock.now + 60_000, budget: { orphanDiscovery: false, partB: false }, schedulerRestart: true },
+    });
+    expect(result).toMatchObject({ outcome: "unknown", changed: false, terminated: [] });
     expect(mutations(h.calls)).toEqual([]);
   });
 

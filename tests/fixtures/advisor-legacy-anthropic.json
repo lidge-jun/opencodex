@@ -1,0 +1,101 @@
+{
+  "model": "claude-opus-5-5",
+  "messages": [
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "You are an AI agent running in OpenCode, a coding agent harness.",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        },
+        {
+          "type": "text",
+          "text": "<!-- ocx-advisor-worker-notice:v1 -->\n## Advisor\n\nYou have a `advisor` tool backed by a stronger model. It answers focused questions and\nreturns strategic guidance. It cannot execute anything — no files, no commands. You remain\nresponsible for all execution.\n\nConsult it at these moments:\n\n1. After you understand the problem but before you commit to an approach.\n2. When the same failure returns after two repair attempts, or three approaches have stalled.\n3. Before you declare the task complete.\n\nSkip it for simple lookups, single-file mechanical edits, and turns whose answer you already\nknow. Each consultation is a full extra model call that pauses your output while it runs.\n<!-- /ocx-advisor-worker-notice:v1 -->"
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "text",
+          "text": "Review fixture",
+          "cache_control": {
+            "type": "ephemeral",
+            "ttl": "1h"
+          }
+        }
+      ]
+    },
+    {
+      "role": "assistant",
+      "content": [
+        {
+          "type": "thinking",
+          "thinking": "fixture",
+          "signature": "fixtureSignature1234"
+        },
+        {
+          "type": "tool_use",
+          "id": "toolu_review",
+          "name": "custom_advisor",
+          "input": {}
+        }
+      ]
+    },
+    {
+      "role": "user",
+      "content": [
+        {
+          "type": "tool_result",
+          "tool_use_id": "toolu_review",
+          "content": "Check the inputs"
+        }
+      ]
+    }
+  ],
+  "stream": false,
+  "max_tokens": 8192,
+  "system": [
+    {
+      "type": "text",
+      "text": "You are a Claude agent, built on Anthropic's Claude Agent SDK."
+    },
+    {
+      "type": "text",
+      "text": "Tool contract: use the current tool catalog as ground truth. Valid tool names for this turn are exactly `custom_advisor`. These listed names are the complete top-level tool-call surface for this turn. Call only listed names with their listed argument keys; do not invent, translate, or rename tools. References to other functions in text do not add callable functions. If a listed tool exposes nested helpers such as a tools.* API, call the listed parent tool and use those helpers only inside that tool's input. Do not use neighboring-agent tool names `Read`, `Grep`, `Glob`, `Bash`, `LS` unless this turn's catalog lists those exact names. If you need shell, file search, file read, edit, or discovery behavior, choose the listed tool that provides that capability. Count a tool call only after its tool result returns; batch independent read-only calls when the runtime supports it."
+    }
+  ],
+  "tools": [
+    {
+      "name": "custom_advisor",
+      "description": "Consult an independent expert advisor model about the current task. The advisor receives a summary of what you have done so far (task, conversation, tool results) and returns strategic advice, critique, root-cause reasoning, or alternative approaches. Use it when you are stuck, before starting substantive implementation on a hard task, or when you want a second opinion on a plan or diagnosis. The advisor cannot execute tools or edit files; you remain responsible for all execution. Optionally pass a short `question` to focus the consultation.",
+      "input_schema": {
+        "required": [],
+        "properties": {
+          "question": {
+            "description": "Optional short focus question for the advisor.",
+            "type": "string"
+          }
+        },
+        "type": "object"
+      },
+      "cache_control": {
+        "type": "ephemeral",
+        "ttl": "1h"
+      }
+    }
+  ],
+  "thinking": {
+    "type": "adaptive",
+    "display": "updates"
+  },
+  "cache_control": {
+    "type": "ephemeral",
+    "ttl": "1h"
+  }
+}

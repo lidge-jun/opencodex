@@ -98,7 +98,7 @@ three answers rather than two. `live` enters the ownership and takeover-consent 
 recorded and configured endpoint was definitively dead, and **only that authorises starting a
 runtime**. Everything else is unknown — a non-zero exit, a timeout, output that will not parse, a
 schema this shell does not know, a missing binary — and unknown fails the state with a diagnostic
-and a retry. It is never read as absence, because that reading is what put a second proxy next to
+and a retry; a timeout also names Retry or a manual `ocx start` (#9340). It is never read as absence, because that reading is what put a second proxy next to
 the one already running. This replaces a file that read `runtime-port.json`, fell back to 10100 and
 started there, so a user with a configured `config.port` was started on a port they had not
 chosen; the probe budgets that decision needs live in the CLI, where they were tuned.
@@ -147,18 +147,27 @@ dashboard visibility, preference, and tray verdict in the same main-thread
 turn that applies both native policies. The preference and its tray item are
 macOS-only and do not depend on the proxy.
 
-The host window also answers whether the dashboard is visible at all. Windows WebView2 is reported
-to keep `document.visibilityState === "visible"` while the Tauri window sits hidden in the tray
-(tauri issues #10592 and #6864; macOS WKWebView does flip it, measured), so a hidden dashboard went
-on polling for nobody. `desktop/src-tauri/src/window.rs` therefore publishes the shell's own
-answer — the page global `window.__OPENCODEX_HOST_VISIBLE__` and an `opencodex:host-visibility`
-CustomEvent — from `show` and `hide`, with a label guard so only `main` reports while
-`exit::hide_windows` hides every window through the same `hide`; the main window's builder in
-`lib.rs` re-sends the current state on every `PageLoadEvent::Finished`, which covers a reload or
-the bootstrap page's later navigation to the dashboard URL. The GUI folds both the standard event
-and this one into a single predicate in `gui/src/host-visibility.ts`, which
-`gui/src/visibility-poll.ts` and `gui/src/client-resource.ts` read in place of
-`document.visibilityState`. The tray popup keeps its own equivalent bridge.
+The host window also answers whether the dashboard is visible at all, and suspends WebView2
+rendering while hidden. Tauri's `WebviewWindow::show`/`hide` and `WebviewWindowBuilder::visible(false)`
+toggle only the outer OS window (`tao`), leaving WebView2's `ICoreWebView2Controller` at
+`IsVisible = true` and `document.visibilityState === "visible"` while the app sits hidden in the
+Windows system tray (tauri issues #10592 and #6864; macOS WKWebView flips it on window hide).
+Without controller suspension, hidden renderers kept polling and compositing infinite CSS
+animations continuously. `desktop/src-tauri/src/window.rs` therefore synchronizes the inner
+`tauri::Webview` (`show()`/`hide()` → `ICoreWebView2Controller::SetIsVisible` on Windows) through
+`set_webview_visible` on `show`, `hide`, hidden autostart build in `lib.rs`, and the tray popup's
+build/show/hide paths in `popup.rs`, while `exit::hide_windows` hides the tray popup through
+`popup::hide` so its bridge and WebView2 controller suspend together. `window.rs` also publishes
+the shell's own answer — `window.__OPENCODEX_HOST_VISIBLE__`, `html[data-host-hidden]`, and an
+`opencodex:host-visibility` CustomEvent — from `show` and `hide` with a `main` label guard, and
+`lib.rs` re-sends the current state on every `PageLoadEvent::Finished`. The GUI folds both the
+standard event and this one into `gui/src/host-visibility.ts` (consumed by
+`gui/src/visibility-poll.ts`, `gui/src/client-resource.ts`, and `gui/src/App.tsx`), while
+`gui/src/design/base.css` and `desktop/ui/index.html` freeze CSS animations and transitions under
+`html[data-host-hidden]`. The bootstrap surface exits its spinning `running` state to `idle` once
+startup reaches `ready`, and the tray popup (`gui/src/pages/Tray.tsx`) mirrors `data-host-hidden`,
+clears in-flight spinner/skeleton states on hide/abort, and suspends its 60-second refresh interval
+until shown again (`tests/clients/desktop-hidden-webview-suspend.test.ts`).
 
 Every ending drains first, and so does the tray's Stop, which is not an ending: all of them take the
 same phase, so Stop pressed twice, Stop then Quit, and Stop during an update are one execution over
@@ -202,6 +211,10 @@ runtime and it was wanted before the update **or** requested again while drainin
 sequence brings one back in recovery mode. A runtime already stopped from the tray stays stopped after a failed update unless the person
 explicitly requests startup while that update drain is in flight; that newer request wins over the
 captured stopped intent. A quit's drain is never aborted.
+
+The tray keeps a retry reason while the same version is pending. Both the tray and update page
+distinguish runtime and service preparation failures without exposing raw diagnostics: a failed stop
+carries a bounded `StopFailureCategory` from `drain_current` through `RestartReadiness::DrainFailed` into `InstallFailure` with a fixed actionable message per known reason, generic for unknown output, the installer blocked, and after an unfinished drain `RestartReadiness::recovery`: tray Stop, then install (#9674).
 
 Without the window, `ocx update --desktop` installs the same signed Windows MSI from the bundled
 `ocx.exe` and restarts the runtime still serving the old version; the app's own updater path is

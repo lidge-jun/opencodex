@@ -46,22 +46,22 @@ function readInputModalities(raw: unknown): { values?: DeclaredInputModality[]; 
  * surface in a catalog the upstream never accepts. An empty array is meaningful (explicit
  * "no reasoning" hides the effort control) and must be preserved, not cleared.
  */
-function readReasoningEfforts(raw: unknown): { values?: string[]; error?: string } {
+function readReasoningEfforts(raw: unknown, allowPersistent = false): { values?: string[]; error?: string } {
   if (raw === undefined) return {};
   if (!Array.isArray(raw)) return { error: "reasoningEfforts must be an array" };
   const rejected: string[] = [];
   const values: string[] = [];
   for (const value of raw) {
     if (typeof value !== "string") return { error: "reasoningEfforts must contain only strings" };
-    if (!isDeclaredReasoningEffort(value)) { rejected.push(value); continue; }
+    if (!isDeclaredReasoningEffort(value) && !(allowPersistent && value === "persistent")) { rejected.push(value); continue; }
     if (!values.includes(value)) values.push(value);
   }
   if (rejected.length > 0) {
-    return { error: `unsupported reasoning effort: ${rejected.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra)` };
+    return { error: `unsupported reasoning effort: ${rejected.join(", ")} (allowed: none, minimal, low, medium, high, xhigh, max, ultra${allowPersistent ? ", persistent" : ""})` };
   }
   // Canonical order: the catalog writes supported_reasoning_levels in input order and the
   // fallback default picks the first entry, so a caller-chosen order must not leak through.
-  return { values: canonicalizeReasoningEfforts(values) };
+  return { values: [...canonicalizeReasoningEfforts(values), ...(values.includes("persistent") ? ["persistent"] : [])] };
 }
 
 /** Default effort must be a ladder member that the declared ladder actually includes. */
@@ -80,6 +80,8 @@ function readDefaultReasoningEffort(raw: unknown, efforts: string[] | undefined)
   return { value: raw };
 }
 import type { CatalogModel } from "../../codex/catalog";
+import { configuredProviderRoster } from "../../codex/catalog/provider-models";
+import { isPassiveRead } from "../../lib/passive-read";
 import { accountBoundNativeOpenAiSlugsBySelector, catalogModelSlug, configuredNativeAliasSlugs, disabledNativeSlugs, invalidateCodexModelsCache, nativeModelRows, shouldIncludeAccountBoundNativeOpenAi, uniqueCatalogModelsForPublicList } from "../../codex/catalog";
 import { CatalogGatherBusyError } from "../../codex/catalog/provider-fetch";
 import { clearModelCache, getProviderLiveModelCount, getStaleCached } from "../../codex/model-cache";
@@ -280,7 +282,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
         const known = config.modelDiscovery.knownModels ??= {};
         const at = new Date().toISOString();
         for (const name of Object.keys(config.providers)) {
-          known[name] ??= { ids: [...new Set(models.filter(m => m.provider === name).map(m => m.id))].sort(), removed: [], updatedAt: at };
+          known[name] ??= { ids: [...new Set(models.filter(m => m.provider === name).map(m => m.id))].sort(), removed: [], updatedAt: at, separateLimits: true };
         }
         baselineBootstrapped = true;
       }
@@ -464,7 +466,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   if (url.pathname === "/api/catalog" && req.method === "GET") {
     // Shared with GET|HEAD /v1/catalog (#809) so both planes emit identical bytes.
     const { serializePersistedCatalog, persistedCodexVersion } = await import("../catalog-download");
-    const serialized = await serializePersistedCatalog();
+    const serialized = await serializePersistedCatalog(config);
     // No size ceiling here on purpose: this route's behavior predates the shared serializer
     // and a 2,000-model catalog (~92 MB, within the supported bound) must keep working.
     if (serialized.body === null) return jsonResponse({ error: "catalog not found" }, 404, req, config);
@@ -480,7 +482,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
 
   if (url.pathname === "/api/models" && req.method === "GET") {
     triggerPriceCatalogRefresh();
-    return jsonResponse(await listManagementModelRows(config, { allowSuperseded: true }));
+    // A passive read (a Remote Link Child, #9865) projects the configured roster without discovery.
+    const roster = isPassiveRead() ? { models: configuredProviderRoster(config) } : {};
+    return jsonResponse(await listManagementModelRows(config, { allowSuperseded: true, ...roster }));
   }
 
   const modelCostsMatch = url.pathname.match(/^\/api\/providers\/([^/]+)\/model-costs$/);
@@ -713,9 +717,9 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       if (!(error instanceof ClientPathError)) throw error;
       return jsonResponse({ error: error.message }, 400, req, config);
     }
-    if ((requested === "t3code" || requested === "raycast" || requested === "droid" || requested === "qoder" || requested === "qoder-cn" || requested === "workbuddy" || requested === "workbuddy-ai") && shouldInjectApiAuthHeader(config)) {
+    if ((requested === "t3code" || requested === "github-copilot-app" || requested === "github-copilot" || requested === "raycast" || requested === "droid" || requested === "qoder" || requested === "qoder-cn" || requested === "workbuddy" || requested === "workbuddy-ai") && shouldInjectApiAuthHeader(config)) {
       return jsonResponse({
-        error: `${requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : "Raycast"} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
+        error: `${requested === "github-copilot-app" ? "GitHub Copilot Desktop App" : requested === "github-copilot" ? "GitHub Copilot CLI" : requested === "t3code" ? "T3 Code" : requested === "droid" ? "Factory Droid" : requested.startsWith("qoder") ? "Qoder" : requested.startsWith("workbuddy") ? "WorkBuddy" : "Raycast"} export requires an unauthenticated loopback destination; this listener requires an admission header the client cannot supply.`,
         reason: "non_loopback",
       }, 400, req, config);
     }
@@ -988,7 +992,7 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     if (body.reasoningEfforts !== undefined) {
       if (body.reasoningEfforts === null) ladder = null;
       else {
-        const parsed = readReasoningEfforts(body.reasoningEfforts);
+        const parsed = readReasoningEfforts(body.reasoningEfforts, true);
         if (parsed.error) return jsonResponse({ error: parsed.error }, 400);
         ladder = parsed.values ?? [];
       }

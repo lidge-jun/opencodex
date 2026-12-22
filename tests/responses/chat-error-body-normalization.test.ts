@@ -773,8 +773,8 @@ for (const buffered of [false, true]) test(`bridge undeclared refusal uses proxy
   const failure = payloads.find(value => value.error || value.response?.error);
   expect(failure).toBeDefined();
   const error = failure.error ?? failure.response.error;
-  expect(error.type).toBe(buffered ? "upstream_error" : "server_error");
-  expect(error.code).toBe("upstream_server_error");
+  expect(error.type).toBe("invalid_request_error");
+  expect(error.code).toBe("invalid_request_error");
   expect(error.message).toContain("undeclared client tool");
   expect(text).not.toContain(KEY);
 });

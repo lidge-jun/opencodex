@@ -1,3 +1,5 @@
+import type { JevQuotaPacingReport } from "../../lib/jev-quota-pacing-report";
+import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "../native-auto-speed";
 import { clientFacingModelLabel } from "../../lib/error-destination";
 /**
  * Native Chat and Messages candidates inside the combo loop.
@@ -33,7 +35,8 @@ import {
   sealRequestAttemptIdentity,
   type RequestLogContext,
 } from "../request-log";
-import { captureRouteStaticPolicy, routeConcreteModel } from "../../router";
+import { captureRouteStaticPolicy, routeComboTargetModel } from "../../router";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { comboDefaultEffort, concreteComboRequestBody, getCombo, type JevDecision } from "../../combos";
 import { comboAdvertisesEffortUnion } from "../../combos/capability-policy";
 import { comboStripsReasoningControls, stripUnsupportedReasoningControls } from "../../combos/request";
@@ -102,6 +105,7 @@ export interface NativeComboChildRun {
   comboDispatchPermit?: SingleUseDispatchPermit;
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
   turnAdmissionLease?: AdmissionLease;
+  onWireSend?: () => void;
   onFirstOutput: () => void;
   /** Reports to the combo's child callbacks; it never writes the parent's final row itself. */
   finishLog: NativeChatFinishLog;
@@ -119,6 +123,10 @@ interface NativeMessagesComboSource {
   readonly inbound: "messages";
   readonly envelope: ProtocolEnvelope;
   readonly selector?: NativeMessagesSelector;
+  /** Called for the accepted Messages or bridge child before the parent log can finalize. */
+  onChildCommitted?(childLog: RequestLogContext, native: boolean): void;
+  /** Called for a non-replayable failed child whose response will be served. */
+  onChildFailed?(childLog: RequestLogContext, native: boolean): void;
   dispatchNativeChild(input: Omit<NativeComboChildRun, "finishLog"> & { finishLog: NativeMessagesFinishLog }): Promise<Response>;
 }
 
@@ -126,6 +134,7 @@ export type ComboProtocolSource = NativeChatComboSource | NativeMessagesComboSou
 
 /** The native plan for one dispatch: the settled route and its own fresh body. */
 export interface NativeComboChildPlan {
+  quotaPacing?: JevQuotaPacingReport;
   route: RouteResult;
   body: Rec;
   sendBudget: RequestExecutionBudget;
@@ -234,7 +243,7 @@ export function createComboProtocolLanes(input: {
     let verdict: CandidateVerdict = {};
     let targetRoute: RouteResult | undefined;
     try {
-      targetRoute = routeConcreteModel(config, key);
+      targetRoute = routeComboTargetModel(config, target);
     } catch {
       // Not evidence about the path; dispatch keeps the existing routing failure surface.
       targetRoute = undefined;
@@ -279,7 +288,7 @@ export function createComboProtocolLanes(input: {
     refusal: () => {
       if (!reject) return undefined;
       const enabled = targets.filter(target => {
-        const provider = config.providers[target.provider];
+        const provider = resolveComboTargetProvider(config, target).provider;
         return provider !== undefined && provider.disabled !== true;
       });
       if (enabled.length === 0) return undefined;
@@ -300,13 +309,16 @@ export function createComboProtocolLanes(input: {
       if (!isRequestExecutionBudget(targetSendBudget)) return undefined;
       const route = settle(target, targetRoute);
       if (!nativeEligible(target, route)) return undefined;
+      if (inbound === "messages" && initialDecision) return undefined;
+      // releaseBody matches this copy by identity when the child fails.
       const body = envelope.freshBody();
+      const quotaPacing = prepareNativeAutoSpeed(config, body, "in-place")?.report;
       body.model = selector(target);
+      if (quotaPacing) comboSpeedTiers = [];
       if (inbound === "messages") {
-        if (initialDecision) return undefined;
         const callerTier = typeof body.service_tier === "string" ? body.service_tier : undefined;
         if (comboBlocksSpeedTier(comboSpeedTiers, undefined, callerTier)) delete body.service_tier;
-        return { route, body, sendBudget: targetSendBudget };
+        return { route, body, sendBudget: targetSendBudget, quotaPacing };
       }
       applyDroidReasoningDefault(body, droidDefaultEffort, {
         provider: targetRoute.provider,
@@ -330,7 +342,7 @@ export function createComboProtocolLanes(input: {
         if (initialDecision.effort === null) delete body.reasoning_effort;
         else body.reasoning_effort = initialDecision.effort;
       } else applyComboEffort(body, config, comboId, target, targetRoute);
-      return { route, body, sendBudget: targetSendBudget, comboSpeedTiers };
+      return { route, body, sendBudget: targetSendBudget, comboSpeedTiers, quotaPacing };
     },
   };
 }
@@ -419,6 +431,9 @@ export async function dispatchNativeComboChild(input: {
   const { plan, logCtx, childLog, attempt, startedAt, callbacks } = input;
   const inbound = input.source.inbound;
   childLog.providerAdapter = plan.route.provider.adapter;
+  // Match the bridge child's physical identity so the combo merge never records the
+  // configured selector as the wire or resolved model.
+  childLog.model = plan.route.modelId;
   markAttemptProtocolPath(attempt, {
     mode: deliveryModeForLane(inbound, "native", inbound),
     requestPath: requestPathForLane(inbound, "native", inbound),
@@ -457,6 +472,7 @@ export async function dispatchNativeComboChild(input: {
     sendBudget: plan.sendBudget,
     comboDispatchPermit: input.comboDispatchPermit,
     comboSpeedTiers: plan.comboSpeedTiers,
+    onWireSend: nativeAutoSendObserver(attempt, plan.quotaPacing),
     ...(input.turnAdmissionLease ? { turnAdmissionLease: input.turnAdmissionLease } : {}),
     onFirstOutput: () => {
       outputSeen = true;

@@ -47,7 +47,7 @@ const ok = (stdout = ""): SshRunResult => ({ code: 0, stdout, stderr: "" });
 const http = (body: unknown) => ok(JSON.stringify(body) + "\n200");
 const fakeBinary = new Uint8Array([0x7f, 0x45, 0x4c, 0x46, 1, 2, 3, 4]);
 const fakeSha = createHash("sha256").update(fakeBinary).digest("hex");
-type Step = "inspect" | "plant" | "purgePlant" | "census" | "probe" | "windows" | "uname" | "version" | "port" | "config" | "curl" | "before" | "connect" | "restart" | "health" | "catalog" | "disconnect";
+type Step = "inspect" | "plant" | "purgePlant" | "census" | "probe" | "windows" | "uname" | "version" | "port" | "config" | "curl" | "before" | "connect" | "restart" | "health" | "catalog" | "disconnect" | "boundDisconnect";
 
 function harness(lock: Partial<AliasLockDeps> = {}) {
   const remoteOcx = (args: string[]) => quoteRemote(remoteOcxArgv(args, "posix"));
@@ -85,6 +85,7 @@ function harness(lock: Partial<AliasLockDeps> = {}) {
         : command === remoteOcx(["link", "port"]) ? "port" : command === remoteOcx(["config", "show", "--json"]) ? "config"
         : command.includes("ocx-curl-preflight") ? "curl" : command.includes("'connect' '--link' '--key-stdin'") ? "connect"
         : command === remoteOcx(["restart"]) ? "restart" : command === remoteOcx(["disconnect"]) ? "disconnect"
+        : command.includes("'disconnect' '--expect-link'") ? "boundDisconnect"
         : command.includes("'ocx-child-http' '10100' 'healthz'") ? (restarted ? "health" : "before")
         : command.includes("'ocx-child-http' '10100' 'v1/catalog'") ? "catalog"
         : (() => { throw new Error("Unexpected SSH command: " + command.slice(0, 80)); })();
@@ -107,6 +108,8 @@ function harness(lock: Partial<AliasLockDeps> = {}) {
         case "before": return http({ service: "opencodex", pid: 1, port: 10100, role: "standalone", restartCapability: "v1" });
         case "health": return http({ service: "opencodex", pid: 1, port: 10100, role: "client", restartCapability: "v1" });
         case "catalog": for (const callback of callbacks) callback(keyId); return http({ models: [{ id: "m" }] });
+        // A Child rollback must be scripted by the test that expects one; otherwise its outcome stays unknown.
+        case "boundDisconnect": throw new Error("no bound disconnect scripted");
         default: return ok();
       }
     },
@@ -278,6 +281,19 @@ describe("a live enrollment with an operation id", () => {
     expect(h.journal().operations[0]!.state).toBe("residual");
     // A journalled attempt keeps its own entry; the plain-apply receipt is not written beside it.
     expect(h.journal().operations).toHaveLength(1);
+    expect(h.config.apiKeys).toEqual([]);
+    expect(h.store.links).toEqual([]);
+  });
+
+  test("a journalled attempt whose Child is rolled back to no link settles failed_clean with no residual (#9359)", async () => {
+    const h = harness();
+    h.overrides.restart = () => ({ code: 1, stdout: "", stderr: "" });
+    h.overrides.boundDisconnect = () => ok();
+    const applied = await h.enroll();
+    expect({ status: applied.status, code: code(applied), outcome: applied.body.outcome, residual: applied.body.residual, childDisconnected: applied.body.childDisconnected })
+      .toEqual({ status: 502, code: "child_restart_failed", outcome: "failed_clean", residual: undefined, childDisconnected: true });
+    expect(h.journal().operations).toEqual([expect.objectContaining({ state: "failed_clean" })]);
+    expect(h.journal().operations[0]!.childResidual).toBeUndefined();
     expect(h.config.apiKeys).toEqual([]);
     expect(h.store.links).toEqual([]);
   });

@@ -1,4 +1,4 @@
-/** Configuration rules for the Antigravity ACP provider (plan 080, B2/R2-1). */
+/** Configuration rules for the local ACP providers: Antigravity (plan 080, B2/R2-1) and Mistral Vibe (#9569). */
 import { describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
@@ -9,6 +9,9 @@ import { warnAndBackupInvalidConfig } from "../../src/config/salvage";
 import { installIsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 import { AGY_ACP_PROVIDER_ID, agyAcpConfigIssues, selectorCandidateProviders } from "../../src/config/schema/agy-acp-references";
+import { localAcpProvidersUnattendedTargetIssues, vibeAcpConfigIssues } from "../../src/config/schema/vibe-acp-references";
+import { deriveKeyLoginMap } from "../../src/providers/derive";
+import { validateApiKey } from "../../src/oauth/key-providers";
 import { AGY_ACP_DEFAULT_MODEL, AGY_ACP_SEED_MODELS } from "../../src/providers/registry/agy-acp-models";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { AGY_ACP_MIN_VERSION } from "../../src/adapters/agy-acp/binary";
@@ -388,6 +391,9 @@ describe("antigravity-acp configuration", () => {
     const row = PROVIDER_REGISTRY.find(entry => entry.id === AGY_ACP_PROVIDER_ID);
     expect(row?.models).toEqual([...AGY_ACP_SEED_MODELS]);
     expect(row?.defaultModel).toBe(AGY_ACP_DEFAULT_MODEL);
+    expect(AGY_ACP_SEED_MODELS).toContain("gemini-helium");
+    expect(row?.models).toContain("gemini-helium");
+    expect(row?.modelContextWindows?.["gemini-helium"]).toBe(1_048_576);
   });
 
   test("seeded ACP IDs are known for explicit routes and conservatively refused as unattended candidates", () => {
@@ -419,5 +425,89 @@ describe("antigravity-acp configuration", () => {
   test("the provider catalog advertises the runtime ACP CLI minimum", () => {
     const row = PROVIDER_REGISTRY.find(entry => entry.id === AGY_ACP_PROVIDER_ID);
     expect(row?.note).toContain(AGY_ACP_MIN_VERSION.join(".") + " or newer");
+  });
+});
+
+describe("mistral-vibe-acp configuration (#9569)", () => {
+  const vibe = { adapter: "vibe-acp", baseUrl: "https://docs.mistral.ai/vibe/code/use-vibe-in-other-ides", models: ["vibe"] };
+  const mistralApi = { adapter: "openai-chat", baseUrl: "https://api.mistral.ai/v1", apiKey: "${keychain:ocx-test-mistral}", models: ["mistral-small"] };
+  const vibeConfig = (extra: Record<string, unknown> = {}, providers: Record<string, unknown> = {}) => ({
+    ...getDefaultConfig(),
+    defaultProvider: "mistral",
+    providers: { mistral: { ...mistralApi }, "mistral-vibe-acp": { ...vibe }, ...providers },
+    ...extra,
+  }) as unknown as OcxConfig;
+
+  test("a keyless row beside the Mistral API row is valid; any credential or account setting is refused", () => {
+    expect(validateConfigCandidate(vibeConfig()).ok).toBe(true);
+    expect(validateConfigCandidate(vibeConfig({}, { "mistral-vibe-acp": { ...vibe, apiKey: "" } })).ok).toBe(true);
+    for (const field of [{ apiKey: "mistral-test-key" }, { apiKeyPool: [{ id: "a", key: "k" }] }, { oauthAccountFailover: { enabled: true } }, { authMode: "oauth" }, { anthropicAccountPool: { enabled: true } }, { codexAccountMode: "pool" }]) {
+      expect(vibeAcpConfigIssues(vibeConfig({}, { "mistral-vibe-acp": { ...vibe, ...field } }) as never).map(issue => issue.message).join("\n")).toContain("uses Vibe's own sign-in");
+    }
+    expect(messages(validateConfigCandidate(vibeConfig({}, { "mistral-vibe-acp": { ...vibe, apiKey: "mistral-test-key" } })))).toContain("providers.mistral-vibe-acp.apiKey");
+    // A custom row on the vibe-acp adapter is the same provider.
+    expect(messages(validateConfigCandidate(vibeConfig({}, { "my-vibe": { ...vibe, apiKey: "mistral-test-key" } })))).toContain("uses Vibe's own sign-in");
+  });
+
+  test("never a combo target or a combo decision model, so a combo cannot move a Vibe turn to the API", () => {
+    const pair = validateConfigCandidate(vibeConfig({ combos: { pair: { targets: [
+      { provider: "mistral-vibe-acp", model: "vibe" }, { provider: "mistral", model: "mistral-small" },
+    ] } } }));
+    expect(messages(pair)).toContain("The Mistral Vibe (ACP) provider cannot be a combo target");
+    const judge = validateConfigCandidate(vibeConfig({ combos: { judge: { strategy: "jev", decisionModel: "mistral-vibe-acp/vibe", targets: [{ provider: "mistral", model: "mistral-small" }] } } }));
+    expect(messages(judge)).toContain("The Mistral Vibe (ACP) provider cannot decide for a combo");
+    expect(validateConfigCandidate(vibeConfig({ combos: { api: { targets: [{ provider: "mistral", model: "mistral-small" }] } } })).ok).toBe(true);
+  });
+
+  test("never an unattended target: subagent fallback, subagent default, auto compaction, memory or shadow calls", () => {
+    const model = "mistral-vibe-acp/vibe";
+    const cases: Array<[Record<string, unknown>, string]> = [
+      [{ subagentModelFallback: [model] }, "cannot be a subagent fallback"],
+      [{ injectionModel: model, syncCodexSubagentDefaults: true }, "cannot be the managed subagent default"],
+      [{ compactionRouting: { model, triggers: ["auto"] } }, "cannot run automatic compaction"],
+      [{ memoryModels: { extract: { model } } }, "cannot run Codex memory turns"],
+      [{ shadowCallIntercept: { enabled: true, model } }, "cannot be the shadow-call target"],
+    ];
+    for (const [extra, text] of cases) expect(messages(validateConfigCandidate(vibeConfig(extra)))).toContain("The Mistral Vibe (ACP) provider " + text);
+    expect(validateConfigCandidate(vibeConfig({ compactionRouting: { model, triggers: ["manual"] } })).ok).toBe(true);
+    expect(localAcpProvidersUnattendedTargetIssues(vibeConfig({ subagentModelFallback: [model] }) as never)).toHaveLength(1);
+  });
+
+  test("disk loads drop a saved key and an unattended Vibe target with a warning instead of using them", async () => {
+    const home = mkdtempSync(join(tmpdir(), "ocx-vibe-acp-repair-"));
+    const previousHome = process.env.OPENCODEX_HOME;
+    const codexHome = installIsolatedCodexHome("ocx-vibe-acp-repair-codex-");
+    process.env.OPENCODEX_HOME = home;
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const raw = vibeConfig({ subagentModelFallback: ["mistral/mistral-small", "mistral-vibe-acp/vibe"] }, { "mistral-vibe-acp": { ...vibe, apiKey: "mistral-test-key" } });
+      writeFileSync(getConfigPath(), JSON.stringify(raw));
+      const loaded = loadConfig();
+      expect(loaded.providers["mistral-vibe-acp"]?.apiKey).toBeUndefined();
+      expect(loaded.providers.mistral?.apiKey).toBe(mistralApi.apiKey);
+      expect(loaded.subagentModelFallback).toEqual(["mistral/mistral-small"]);
+      expect(JSON.stringify(warn.mock.calls)).toContain("providers.mistral-vibe-acp.apiKey");
+      expect(JSON.stringify(warn.mock.calls)).not.toContain("mistral-test-key");
+    } finally {
+      warn.mockRestore();
+      if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previousHome;
+      codexHome.restore();
+      await removeTreeAfterBackgroundWork(home);
+    }
+  });
+
+  test("no key login: the row is outside the key-login map and a key is never validated against any URL", async () => {
+    expect(Object.keys(deriveKeyLoginMap())).not.toContain("mistral-vibe-acp");
+    expect(Object.keys(deriveKeyLoginMap())).toContain("mistral");
+    const entry = PROVIDER_REGISTRY.find(row => row.id === "mistral-vibe-acp")!;
+    const fetchSpy = spyOn(globalThis, "fetch");
+    try {
+      expect(await validateApiKey("mistral-vibe-acp", { ...entry, dashboardUrl: entry.dashboardUrl! } as never, "mistral-test-key")).toBe(false);
+      expect(await validateApiKey("renamed", { ...entry, adapter: "vibe-acp" } as never, "mistral-test-key")).toBe(false);
+      expect(fetchSpy).not.toHaveBeenCalled();
+    } finally {
+      fetchSpy.mockRestore();
+    }
   });
 });

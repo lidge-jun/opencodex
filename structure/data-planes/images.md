@@ -18,7 +18,7 @@ file-backed image references in messages, agent messages or tool results before 
 dispatch. Other provider routes retain their own image handling; a usable image URL takes
 precedence over a file ID. `tests/providers/claude-cli-client-http.test.ts` covers this boundary.
 
-Mistral's registry entry in `src/providers/registry/entries-extended.ts` declares `zai-glm-5-3` native input as text-only, so registry enrichment enrolls that model in the enabled vision sidecar for existing configurations: the catalog advertises image attachments and request preprocessing sends GLM descriptions. Native Mistral vision models and explicit operator modalities retain precedence (`tests/vision/mistral-vision-sidecar.test.ts`).
+Mistral's registry entry in `src/providers/registry/entries-gateways.ts` declares `zai-glm-5-3` native input as text-only, so registry enrichment enrolls that model in the enabled vision sidecar for existing configurations: the catalog advertises image attachments and request preprocessing sends GLM descriptions. Native Mistral vision models and explicit operator modalities retain precedence (`tests/vision/mistral-vision-sidecar.test.ts`).
 
 A registry entry can also declare `inputModalities` for the whole provider. It covers ids the per-model maps do not list, such as models from live discovery, and a per-model declaration still wins. AI Stupid Level declares text, so an image for one of its pinned models is described or stripped instead of being sent to the router (`tests/providers/aistupidlevel-provider.test.ts`).
 
@@ -240,6 +240,14 @@ falls through to another paid upstream. The relay accepts bounded JSON generatio
 then forwards the decoded JSON without rewriting Codex's edit schema. Each paid Images POST receives
 one upstream attempt; client cancellation aborts the upstream and pool-only failures update the
 existing account-health state. Unknown Images subpaths still reach the JSON `/v1/*` 404 guard.
+A successful relay response keeps its exact bytes, status, content type and bounded image request
+ID. Image usage is read best-effort from those bounded bytes only when the 2xx response Content-Type is `application/json` or `*/*+json` (case-insensitive, ignoring parameters)
+within the shared response-log inspection bound; a complete input/output or prompt/completion pair
+is read as detailed usage, and a valid lone `total_tokens` safe non-negative integer is recorded as a
+reported total-only observation without fabricated input/output or cost. Explicit zero is preserved,
+detail subtotals are never added twice, and missing, unsupported, malformed or oversized usage leaves
+the row unreported. Non-image wires keep the pair-only parser. Hosted Responses image-tool usage
+remains separate.
 
 When the OpenAI credential path is unavailable or its authentication fails, `generations` (not
 `edits`) may fall back to Google Antigravity if that provider has an unpaused account. A paused
@@ -377,3 +385,4 @@ Dashboard Fast-row persistence and client refresh follow the [Fast selector rows
 
 Image-bearing Codex history follows the selected model's existing compaction handling after a
 [compaction routing override](../transports/responses-failover.md#compaction-routing-overrides).
+Image responses relay the image generation request ID only when it is a bounded opaque token.

@@ -4,7 +4,7 @@
 
 <h3 align="center">Una puerta de enlace local para tus herramientas de programación con IA y sus modelos.</h3>
 <p align="center"><b>Usa los modelos que elijas con Codex, Claude Code, Claude Desktop y Grok Build.<br>
-Conecta OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code y más con configuraciones administradas.</b><br>
+Conecta OpenCode, Pi, Qoder, WorkBuddy, Kilo, Cline, T3 Code, GitHub Copilot Desktop App y más con configuraciones administradas.</b><br>
 <a href="https://opencodex.me/es/reference/client-support/">Ver todas las herramientas compatibles →</a></p>
 <p align="center">Parte de GOAT: usa tus agentes de programación con cualquier modelo en cualquier equipo → <a href="https://trygoat.ai">trygoat.ai</a></p>
 
@@ -322,7 +322,7 @@ Un Combo JEV puede consultar un modelo de decisión autoalojado, como `tev1` de 
 
 <!-- sponsors:main-first-mention -->
 OpenAI (sesión de ChatGPT o clave API), Anthropic, Google Gemini, xAI, Kimi, Azure OpenAI, Ollama
-(local y nube), Cursor (experimental) y cualquier endpoint compatible con OpenAI. También DeepSeek, Groq, OpenRouter, [OpenDesign Go](https://go.open-design.ai/), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
+(local y nube), Cursor (experimental) y cualquier endpoint compatible con OpenAI. También DeepSeek, Groq, OpenRouter, [OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (enlace de afiliado), OpenGateway, Together, Fireworks, Cerebras, Mistral, Hugging Face, NVIDIA NIM, MiniMax,
 Qwen Cloud, Qoder Global y CN (PAT oficial y CLI), SiliconFlow y más. Consulta la lista completa en `ocx init` o en la
 [guía de proveedores](https://opencodex.me/es/guides/providers/).
 

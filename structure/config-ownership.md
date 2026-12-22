@@ -4,6 +4,22 @@
 manifest (`.opencodex-uninstall.json`) that bound what `ocx uninstall` may remove from the
 OpenCodex state root. The removal rules themselves are in [Config Surface](config.md).
 
+Ownership can be claimed only while the root is empty, so a writer calls
+`initializeConfigOwnership` before it creates anything there, its own lock files included. Saving
+the Codex runtime (`src/codex/runtime.ts`) does this before it takes the lock beside
+`codex-runtime.json`; otherwise a new home stays unowned and `ocx uninstall` refuses it
+(`tests/codex-integration/codex-catalog-writer.test.ts`).
+
+`ocx start`, `ocx ensure` and `ocx sync` claim an absent or empty home before they take their first
+lock in it: `src/service/home-mutation-lease.ts` before the service-state lease, and
+`acquireSyncGuard` in `src/update/sync-update-mutex.mjs` before the sync mutex. The npm launcher
+takes that mutex under Node, so creation lives in `src/lib/config-ownership-create.mjs`.
+
+A home that already holds anything is never claimed. Homes OpenCodex 2.100.30 and earlier left
+unowned look the same as a directory that held someone's files first, so uninstall refuses both, and
+`src/lib/config-ownership-refusal.ts` explains the cause and prints a command that moves it aside
+(`tests/config/config-ownership-first-command.test.ts`).
+
 ## One lock for every manifest update
 
 Every manifest read-modify-write holds one cross-process lock, `.opencodex-uninstall.lock` in the

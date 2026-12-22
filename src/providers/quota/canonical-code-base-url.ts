@@ -1,5 +1,6 @@
+import { COMMAND_CODE_BASE_URL } from "../command-code-client";
+
 export const KIMI_CODE_BASE_URL = "https://api.kimi.com/coding/v1";
-export const COMMAND_CODE_BASE_URL = "https://api.commandcode.ai";
 
 export function normalizedBaseUrl(value: string): string | null {
   try {

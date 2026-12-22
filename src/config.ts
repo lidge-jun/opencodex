@@ -29,7 +29,7 @@ export {
   type AtomicWriteAsyncTestSeam,
   type AtomicWriteIO,
 } from "./config/atomic-write";
-export { expandUserPath, getConfigDir, getConfigPath, hardenConfigDir } from "./config/paths";
+export { chmodIfDrifted, expandUserPath, getConfigDir, getConfigPath, hardenConfigDir } from "./config/paths";
 export {
   getPidPath,
   getRuntimePortPath,
@@ -180,6 +180,7 @@ import {
   sanitizeAgyAcpForLoad,
   sanitizeModelCostsForLoad,
   sanitizeCreditPriceForLoad,
+  sanitizeBatchAccessForLoad,
   sanitizeCapabilityDeclarationsForLoad,
   warnInheritedFastWireConflicts,
   warnDegradedTopLevelOptIns,
@@ -240,6 +241,7 @@ function loadConfigUnobserved(): OcxConfig {
     sanitizeAgyAcpForLoad(parsed);
     sanitizeModelCostsForLoad(parsed);
     sanitizeCreditPriceForLoad(parsed);
+    sanitizeBatchAccessForLoad(parsed);
     sanitizeCapabilityDeclarationsForLoad(parsed);
     const result = configSchema.safeParse(parsed);
     if (result.success) {

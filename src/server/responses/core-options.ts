@@ -27,7 +27,7 @@ import type { UpstreamHostAdmissionLease } from "../../codex/upstream-host-healt
 import type { AccountLease } from "../../oauth/kiro-account-load";
 import type { PolicyRequestScope } from "./policy-request-scope";
 import type { SpendAdmissionPolicy } from "../../lib/spend-reservation-ledger";
-import type { OcxParsedRequest } from "../../types";
+import type { OcxParsedRequest, OcxRequestOptions } from "../../types";
 import type { PolicyRequestEvidence } from "../../routing/evaluator";
 import type { ConnectionReplayScope } from "../../responses/state/connection-scope";
 
@@ -51,6 +51,8 @@ export interface ConsumedComboFailure {
   providerModerationRefusal?: boolean;
   /** Complete bounded-envelope provider-413 intake verdict captured before display truncation. */
   providerIntakeRefusal?: boolean;
+  /** Complete bounded-envelope OpenRouter request-budget verdict captured before display truncation. */
+  openRouterWeightExceedsBudget?: boolean;
   /** Structured upstream `error.code` when present in the failure body. */
   upstreamCode?: string;
   /**
@@ -63,6 +65,12 @@ export interface ConsumedComboFailure {
   upstreamRootCode?: string;
   /** Sanitized structured `error.message`; compared only against proxy-owned constants, never emitted. */
   upstreamMessage?: string;
+  /**
+   * Complete canonical message for budget classification. `null` means the body parsed as
+   * JSON and carried no recognized message, so unrelated serialized fields are not evidence.
+   * Absent means no authoritative reading was captured.
+   */
+  upstreamCompleteMessage?: string | null;
   /** Complete structured provider type, retained for conservative recovery classification. */
   upstreamType?: string;
   /** Valid numeric/date value used only for cooldown calculation. */
@@ -229,6 +237,11 @@ export interface HandleResponsesOptions {
    */
   promptCacheKeyIsSharedCohort?: boolean;
   /**
+   * Synthetic `session_id` promoted from a body `prompt_cache_key` by the outer Responses ingress
+   * (#9137), forwarded to combo children so they retain its non-conversation provenance.
+   */
+  promotedPromptCacheSessionId?: string;
+  /**
    * Wire protocol the ORIGINAL client spoke. The Chat and Anthropic surfaces translate
    * their body into a Responses shape and replay through this function, so without an
    * explicit value the replay would look like a native Responses request and an
@@ -236,6 +249,12 @@ export interface HandleResponsesOptions {
    * it. Omitted means a genuine Responses inbound.
    */
   inboundWire?: InboundWire;
+  /**
+   * A Messages `output_config.format` json_schema the shared translator dropped as
+   * unrepresentable. Process-local; the Claude CLI adapter refuses it before spawn while other
+   * destinations retain the translator's existing drop behavior.
+   */
+  droppedMessagesJsonSchemaFormat?: OcxRequestOptions["textFormat"];
   /**
    * Set by a translating ingress (Chat / Anthropic) when the client sent an explicit empty
    * tool catalog. Those wires may defer tool delivery, so their translated body carries no
@@ -293,6 +312,8 @@ export interface HandleResponsesOptions {
   callerDirectAuth?: CallerDirectAuth | null;
   /** Internal recursion guard; callers outside this module must not set it. */
   comboAttempt?: boolean;
+  /** Immutable Codex account binding the Combo selected for this bridged child. */
+  comboExpectedCodexAccount?: { namespace: string; accountId: string };
   /** Explicit speeds the selected Combo target permits for this concrete attempt. */
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
   /**

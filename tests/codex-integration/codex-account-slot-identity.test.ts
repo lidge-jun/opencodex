@@ -4,9 +4,10 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { flushConfigDirHardening } from "../../src/config/paths";
 import { saveCodexAccountCredential } from "../../src/codex/account-store";
+import { unbindCodexAccountEgressConfig } from "../../src/codex/account-egress-runtime";
 import { codexAccountUnusableReason } from "../../src/codex/account-usability";
 import { reconcileMainCodexAccountRuntimeState, resetMainCodexAccountIdentityTrackingForTests } from "../../src/codex/account-lifecycle";
-import type { CodexAuthAccountDto } from "../../src/codex/auth-api/account-list";
+import { listCodexAuthAccounts, type CodexAuthAccountDto } from "../../src/codex/auth-api/account-list";
 import { handleCodexAuthAPI } from "../../src/codex/auth-api/routes";
 import { clearMainAccountInfoCache } from "../../src/codex/main-account-cache";
 import { setMainAccountPlan } from "../../src/codex/main-account";
@@ -15,6 +16,7 @@ import { clearCodexUpstreamHealth, clearThreadAccountMap } from "../../src/codex
 import { runPassiveRead } from "../../src/lib/passive-read";
 import type { OcxConfig } from "../../src/types";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
+import { bindCodexPoolRoutingConfigForTests } from "../helpers/codex-pool-routing";
 
 /**
  * Security proof for the slot identity fields on the account-list API: `slotId`, `slotKind`
@@ -97,6 +99,7 @@ beforeEach(() => {
 
 afterEach(async () => {
   globalThis.fetch = originalFetch;
+  unbindCodexAccountEgressConfig(config);
   resetRuntime();
   await drainAndRemoveFixtureRoots({
     roots: [{ path: home }],
@@ -113,6 +116,45 @@ afterEach(async () => {
 });
 
 describe("Codex account slot identity metadata", () => {
+  test.each(["same member", "different member", "member switches back"])(
+    "a second account read during a slow pool probe preserves only a continuously verified main member: %s",
+    async scenario => {
+      writeAdminToken(ADMIN_TOKEN);
+      const signIn = (user: string, label: string) => writeNative({
+        access_token: jwt({ account: ACCOUNT, user, label }), account_id: ACCOUNT,
+      });
+      signIn(USER, "native-initial");
+      const poolAccess = jwt({ account: ACCOUNT, user: USER, label: "slow-pool" });
+      savePool(poolAccess);
+      bindCodexPoolRoutingConfigForTests(config);
+      const started = Promise.withResolvers<void>();
+      const release = Promise.withResolvers<void>();
+      globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
+        if (String(input) !== "https://chatgpt.com/backend-api/wham/usage") throw new Error("unexpected fixture fetch");
+        if (new Headers(init?.headers).get("Authorization") === `Bearer ${poolAccess}`) {
+          started.resolve();
+          await release.promise;
+        }
+        return Response.json({ rate_limit: { primary_window: { used_percent: 18 } } });
+      }) as typeof fetch;
+      const pendingList = listCodexAuthAccounts(config, true);
+      try {
+        await started.promise;
+        signIn(scenario === "same member" ? USER : "another-member", "native-refreshed");
+        const [currentMain] = await listCodexAuthAccounts({ ...config, codexAccounts: [] }, true);
+        expect(currentMain?.upstreamAccountKey).toMatch(KEY_FORMAT);
+        if (scenario === "member switches back") signIn(USER, "native-restored");
+        release.resolve();
+        const firstMain = (await pendingList).find(row => row.id === "__main__");
+        expect(firstMain).toBeDefined();
+        expect(firstMain?.upstreamAccountKey).toBe(scenario === "same member" ? currentMain?.upstreamAccountKey : undefined);
+      } finally {
+        release.resolve();
+        await pendingList;
+      }
+    },
+  );
+
   test("the account-list response carries no upstream identifiers, tokens, or admin secret", async () => {
     writeAdminToken(ADMIN_TOKEN);
     const nativeAccess = jwt({ account: ACCOUNT, user: USER, label: "native-access" });

@@ -68,40 +68,9 @@ export function decideCompactionRecovery(
 ): CompactionRecoveryDecision {
   const config = readCompactionRecoveryConfig(value);
   if (!config) return { recover: false, reason: "disabled" };
-  const flags = [evidence.cancelled, evidence.nonReplayable, evidence.partialOutput, evidence.toolEffects,
-    evidence.authenticationDenied, evidence.policyDenied, evidence.budgetDenied, evidence.refusal, evidence.upstreamFailure];
-  if (flags.some(flag => typeof flag !== "boolean")
-    || !Number.isSafeInteger(evidence.recoveryAttempts) || evidence.recoveryAttempts < 0
-    || !Number.isSafeInteger(evidence.remainingSends) || evidence.remainingSends < 0
-    || !safeName(evidence.originalModel, MODEL_LIMIT) || !safeName(evidence.fallbackModel, MODEL_LIMIT)
-    || !safeName(evidence.provider, 128)
-    || !["ordinary", "compaction-v1", "compaction-v2"].includes(evidence.requestKind)
-    || !["completed", "failed", "incomplete", "unknown"].includes(evidence.responseStatus)
-    || (evidence.httpStatus !== undefined && (!Number.isInteger(evidence.httpStatus) || evidence.httpStatus < 100 || evidence.httpStatus > 599))
-    || [evidence.errorCode, evidence.errorType].some(code => code !== undefined && !safeName(code, 128))) {
-    return { recover: false, reason: "invalid-evidence" };
-  }
-  if (evidence.requestKind === "ordinary") return { recover: false, reason: "ordinary-request" };
-  if (evidence.recoveryAttempts !== 0) return { recover: false, reason: "already-attempted" };
-  const status = evidence.httpStatus;
-  const codes = [evidence.errorCode, evidence.errorType].filter((code): code is string => code !== undefined);
-  if (evidence.cancelled || status === 499 || codes.some(code => code === "cancelled" || code === "canceled" || code === "client_cancelled")) {
-    return { recover: false, reason: "cancelled" };
-  }
-  if (evidence.nonReplayable || evidence.partialOutput || evidence.toolEffects) return { recover: false, reason: "unsafe-replay" };
-  if (evidence.authenticationDenied || evidence.policyDenied || evidence.budgetDenied || evidence.refusal
-    || status === 401 || status === 403 || status === 402 || status === 429
-    || codes.some(code => PROTECTED_CODE.test(code.toLowerCase()) || code === "failed_precondition")) {
-    return { recover: false, reason: "protected-failure" };
-  }
-  if (evidence.remainingSends === 0) return { recover: false, reason: "budget-exhausted" };
-  if (evidence.originalModel === evidence.fallbackModel) return { recover: false, reason: "same-model" };
-  if (evidence.responseStatus === "completed") return { recover: false, reason: "succeeded" };
-  const failedHttp = status !== undefined && status >= 400;
-  if (!evidence.upstreamFailure || (!failedHttp && evidence.responseStatus !== "failed")) {
-    return { recover: false, reason: "unclassified-failure" };
-  }
-  const code = evidence.errorCode;
+  const guarded = guardRecoveryEvidence(evidence, { refuseSameModel: true });
+  if ("refusal" in guarded) return guarded.refusal;
+  const { status, code } = guarded;
   const requestFailure = status === undefined || status === 200 || status === 400 || status === 413 || status === 422 || status >= 500;
   if (requestFailure && code && CONTEXT_CODES.has(code)) return { recover: true, model: config.model, reason: "context-overflow" };
   if (requestFailure && code && COMPACTION_CODES.has(code)) return { recover: true, model: config.model, reason: "compaction-output" };
@@ -113,4 +82,71 @@ export function decideCompactionRecovery(
     return { recover: true, model: config.model, reason: "upstream-unavailable" };
   }
   return { recover: false, reason: "unclassified-failure" };
+}
+
+type RecoveryRefusal = Extract<CompactionRecoveryDecision, { recover: false }>;
+
+export type CompactionOverflowShrinkDecision =
+  | { shrink: true; reason: "context-overflow" }
+  | { shrink: false; reason: RecoveryRefusal["reason"] | "not-context-overflow" };
+
+/**
+ * Same-route shrink eligibility for `compactionOverflowShrink`. Every refusal of the emergency
+ * policy applies except the different-model requirement: the retry goes back to the conversation's
+ * own route with a smaller input. Only a classified context overflow qualifies, because any other
+ * failure would simply repeat on the same route.
+ */
+export function decideCompactionOverflowShrink(
+  enabled: unknown,
+  evidence: CompactionRecoveryEvidence,
+): CompactionOverflowShrinkDecision {
+  if (enabled !== true) return { shrink: false, reason: "disabled" };
+  const guarded = guardRecoveryEvidence(evidence, { refuseSameModel: false });
+  if ("refusal" in guarded) return { shrink: false, reason: guarded.refusal.reason };
+  const { status, code } = guarded;
+  // The same request-failure statuses the emergency rung accepts for a context code.
+  const requestFailure = status === undefined || status === 200 || status === 400 || status === 413 || status === 422 || status >= 500;
+  return requestFailure && code !== undefined && CONTEXT_CODES.has(code)
+    ? { shrink: true, reason: "context-overflow" }
+    : { shrink: false, reason: "not-context-overflow" };
+}
+
+type GuardedEvidence = { refusal: RecoveryRefusal } | { status: number | undefined; code: string | undefined };
+
+/** The refusals both recovery policies share, in their original order. */
+function guardRecoveryEvidence(evidence: CompactionRecoveryEvidence, options: { refuseSameModel: boolean }): GuardedEvidence {
+  const flags = [evidence.cancelled, evidence.nonReplayable, evidence.partialOutput, evidence.toolEffects,
+    evidence.authenticationDenied, evidence.policyDenied, evidence.budgetDenied, evidence.refusal, evidence.upstreamFailure];
+  if (flags.some(flag => typeof flag !== "boolean")
+    || !Number.isSafeInteger(evidence.recoveryAttempts) || evidence.recoveryAttempts < 0
+    || !Number.isSafeInteger(evidence.remainingSends) || evidence.remainingSends < 0
+    || !safeName(evidence.originalModel, MODEL_LIMIT) || !safeName(evidence.fallbackModel, MODEL_LIMIT)
+    || !safeName(evidence.provider, 128)
+    || !["ordinary", "compaction-v1", "compaction-v2"].includes(evidence.requestKind)
+    || !["completed", "failed", "incomplete", "unknown"].includes(evidence.responseStatus)
+    || (evidence.httpStatus !== undefined && (!Number.isInteger(evidence.httpStatus) || evidence.httpStatus < 100 || evidence.httpStatus > 599))
+    || [evidence.errorCode, evidence.errorType].some(code => code !== undefined && !safeName(code, 128))) {
+    return { refusal: { recover: false, reason: "invalid-evidence" } };
+  }
+  if (evidence.requestKind === "ordinary") return { refusal: { recover: false, reason: "ordinary-request" } };
+  if (evidence.recoveryAttempts !== 0) return { refusal: { recover: false, reason: "already-attempted" } };
+  const status = evidence.httpStatus;
+  const codes = [evidence.errorCode, evidence.errorType].filter((code): code is string => code !== undefined);
+  if (evidence.cancelled || status === 499 || codes.some(code => code === "cancelled" || code === "canceled" || code === "client_cancelled")) {
+    return { refusal: { recover: false, reason: "cancelled" } };
+  }
+  if (evidence.nonReplayable || evidence.partialOutput || evidence.toolEffects) return { refusal: { recover: false, reason: "unsafe-replay" } };
+  if (evidence.authenticationDenied || evidence.policyDenied || evidence.budgetDenied || evidence.refusal
+    || status === 401 || status === 403 || status === 402 || status === 429
+    || codes.some(code => PROTECTED_CODE.test(code.toLowerCase()) || code === "failed_precondition")) {
+    return { refusal: { recover: false, reason: "protected-failure" } };
+  }
+  if (evidence.remainingSends === 0) return { refusal: { recover: false, reason: "budget-exhausted" } };
+  if (options.refuseSameModel && evidence.originalModel === evidence.fallbackModel) return { refusal: { recover: false, reason: "same-model" } };
+  if (evidence.responseStatus === "completed") return { refusal: { recover: false, reason: "succeeded" } };
+  const failedHttp = status !== undefined && status >= 400;
+  if (!evidence.upstreamFailure || (!failedHttp && evidence.responseStatus !== "failed")) {
+    return { refusal: { recover: false, reason: "unclassified-failure" } };
+  }
+  return { status, code: evidence.errorCode };
 }

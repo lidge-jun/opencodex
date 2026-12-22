@@ -24,6 +24,7 @@ import { effectiveLinkRoutes, emptyLinkStore, readLinkStore, type LinkRecord, ty
 import { CANDIDATE_KILL_GRACE_MS, createRouteRounds, type LinkRouteStatus } from "./route-rounds";
 import { linkSuspendedByRevoke, operationsJournalPath, revokeSuspensions } from "./operations-journal";
 import type { RouteProofRegistry } from "./route-proof";
+import { hasExpiredLease, hasLeaseRecords, LEASE_SWEEP_INTERVAL_MS } from "./ephemeral-lease";
 
 export type LinkTunnelStatus =
   | {
@@ -52,6 +53,8 @@ export interface LinkSupervisor {
   start(): void;
   ensureStarted(): Promise<void>;
   reload(): Promise<void>;
+  /** True once started and until stopped; a caller that must not start tunnels (the lease fallback sweep) checks it. */
+  running?(): boolean;
   stopLink(linkId: string): Promise<void>;
   /** Reserve a link against reconnects and automatic spawns for a removal transaction. */
   holdLink?(linkId: string): () => void;
@@ -66,6 +69,23 @@ export interface LinkSupervisor {
   connectionGeneration?(linkId: string): string | undefined;
   notifyAuthenticatedRequest?(apiKeyId: string): void;
   stop(): Promise<void>;
+}
+
+export interface LinkSupervisorBookkeepingForTests {
+  states: string[];
+  connectionNames: string[];
+  generations: string[];
+  linkRevisions: string[];
+  holds: string[];
+  reconnects: string[];
+}
+
+const supervisorBookkeepingForTests = new WeakMap<LinkSupervisor, () => LinkSupervisorBookkeepingForTests>();
+
+export function inspectLinkSupervisorBookkeepingForTests(
+  supervisor: LinkSupervisor,
+): LinkSupervisorBookkeepingForTests | null {
+  return supervisorBookkeepingForTests.get(supervisor)?.() ?? null;
 }
 
 interface WatchedProcess {
@@ -156,6 +176,11 @@ export interface LinkSupervisorDeps {
   routeProof?: RouteProofRegistry;
   /** The operation journal; a link with an unsettled revoke there is not reconnected (src/link/operations-journal.ts). */
   operationsJournalPath?: string;
+  /**
+   * Removes every expired ephemeral lease with its key (link.ephemeral/1). The supervisor calls it from a timer that
+   * runs only while a lease exists, and only once one has expired; one call at a time. It opens no SSH.
+   */
+  sweepExpiredLeases?: () => Promise<void> | void;
 }
 
 const TIMER_MS = 1_000;
@@ -320,9 +345,12 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
   const draining = new Set<{ linkId: string; child: SshChild; stopAt: number; killed: boolean; warned: boolean }>();
   /** Per-link generation, advanced by spawns and explicit stop/removal reservations. */
   const generations = new Map<string, number>();
+  /** Global monotonic generation counter so removed and re-added link IDs never reuse an older generation. */
+  let nextGeneration = 0;
   /** The process-unique connection name of each link's current ssh child, minted at spawn. */
   const connectionNames = new Map<string, string>();
   const linkRevisions = new Map<string, number>();
+  let nextLinkRevision = 0;
   /** Reconnects in flight, so overlapping requests for one link restart it once. */
   const reconnects = new Map<string, Promise<boolean | "suspended">>();
   /** Only a manual reconnect that drained an owned child can open this short retry window. */
@@ -601,7 +629,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
 
   const registerGeneration = (linkId: string): number => {
     const previous = generations.get(linkId) ?? 0;
-    const generation = previous + 1;
+    const generation = ++nextGeneration;
     generations.set(linkId, generation);
     const release = forwardReleases.get(linkId);
     if (release?.generation === previous) release.generation = generation;
@@ -632,14 +660,14 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       if (children.get(linkId)?.child !== child) return;
       children.delete(linkId);
       conditionalRemovePidfile(linkId, child.pid);
-      if (stopping) return;
+      if (stopping || generations.get(linkId) !== generation) return;
       exiting.set(linkId, generation);
       try {
         let stderr = "";
         // An unreadable stderr (the runner rejects it past its size cap) still reports the exit.
         try { stderr = child.stderr ? await child.stderr : ""; } catch { /* classified as unknown */ }
         // A reconnect may have started a fresh child meanwhile; its own lifecycle owns the state.
-        if (generations.get(linkId) !== generation) return;
+        if (stopping || generations.get(linkId) !== generation) return;
         if (rounds.exited(linkId, child, stderr, resume => scheduleForwardRelease(linkId, generation, resume))) {
           if (forwardReleases.get(linkId)?.pending) history.recordFailure(linkId, "remote_forward_conflict", now());
           else forwardReleases.delete(linkId);
@@ -654,15 +682,20 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         setEvent(linkId, { type: "exit", now: now(), stderrClass }, exitCause(stderrClass));
       } finally {
         if (exiting.get(linkId) === generation) exiting.delete(linkId);
+        pruneRemovedLink(linkId);
       }
     }).catch(() => {
       if (children.get(linkId)?.child !== child) return;
       children.delete(linkId);
       conditionalRemovePidfile(linkId, child.pid);
-      if (stopping) return;
+      if (stopping || generations.get(linkId) !== generation) return;
       forwardReleases.delete(linkId);
-      if (rounds.exited(linkId, child, "")) return;
+      if (rounds.exited(linkId, child, "")) {
+        pruneRemovedLink(linkId);
+        return;
+      }
       setEvent(linkId, { type: "exit", now: now(), stderrClass: "network" }, "network");
+      pruneRemovedLink(linkId);
     });
   };
 
@@ -868,6 +901,31 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       clearTimer(timer);
       timer = undefined;
     }
+    syncLeaseTimer();
+  };
+
+  // Lease expiry (link.ephemeral/1). Admission already refuses an expired lease; this only cleans it up.
+  let leaseTimer: ReturnType<typeof setInterval> | undefined;
+  let leaseSweep: Promise<void> | undefined;
+  const leaseTick = (): void => {
+    if (stopping || leaseSweep || !deps.sweepExpiredLeases) return;
+    // Judged on the file, not the loaded store: a lease is due whatever wrote links.json last.
+    let current: LinkStore;
+    try { current = readStore(); } catch { current = store; }
+    if (!hasExpiredLease(current, now())) return;
+    const sweep = deps.sweepExpiredLeases;
+    leaseSweep = Promise.resolve()
+      .then(() => sweep())
+      .catch(error => { warn(`[link] lease sweep failed: ${error instanceof Error ? error.name : "unknown"}`); })
+      .finally(() => { leaseSweep = undefined; });
+  };
+  const syncLeaseTimer = (): void => {
+    const wanted = Boolean(deps.sweepExpiredLeases) && hasLeaseRecords(store) && !stopping;
+    if (wanted && leaseTimer === undefined) leaseTimer = setTimer(leaseTick, LEASE_SWEEP_INTERVAL_MS);
+    if (!wanted && leaseTimer !== undefined) {
+      clearTimer(leaseTimer);
+      leaseTimer = undefined;
+    }
   };
 
   const begin = (): void => {
@@ -912,11 +970,40 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     if (generations.get(linkId) === generation) put(linkId, IDLE);
   };
 
-  const invalidateLink = (linkId: string): void => {
+  const invalidateTunnel = (linkId: string): void => {
     forwardReleases.delete(linkId);
-    linkRevisions.set(linkId, (linkRevisions.get(linkId) ?? 0) + 1);
-    generations.set(linkId, (generations.get(linkId) ?? 0) + 1);
+    exiting.delete(linkId);
+    generations.set(linkId, ++nextGeneration);
     rounds.cancel(linkId);
+  };
+
+  const invalidateLink = (linkId: string): void => {
+    linkRevisions.set(linkId, ++nextLinkRevision);
+    invalidateTunnel(linkId);
+  };
+
+  /**
+   * A removed record loses its tunnel state even if a hold or reconnect still
+   * needs its generation fence. A new record with the same ID starts fresh.
+   */
+  const pruneRemovedLink = (linkId: string): void => {
+    if (
+      recordInstances.has(linkId)
+      || store.links.some(link => link.id === linkId)
+      || children.has(linkId)
+      || exiting.has(linkId)
+    ) {
+      return;
+    }
+    states.delete(linkId);
+    connectionNames.delete(linkId);
+    forwardReleases.delete(linkId);
+    history.forget(linkId);
+    rounds.forget(linkId);
+    if (!holds.has(linkId) && !reconnects.has(linkId)) {
+      generations.delete(linkId);
+      linkRevisions.delete(linkId);
+    }
   };
 
   const holdLink = (linkId: string): (() => void) => {
@@ -926,14 +1013,18 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       if (released) return;
       released = true;
       const remaining = (holds.get(linkId) ?? 1) - 1;
-      if (remaining) holds.set(linkId, remaining); else holds.delete(linkId);
+      if (remaining) holds.set(linkId, remaining);
+      else {
+        holds.delete(linkId);
+        pruneRemovedLink(linkId);
+      }
     };
     // A cancellation that throws must not leave a hold nobody can release.
     try { invalidateLink(linkId); } catch (error) { release(); throw error; }
     return release;
   };
 
-  return {
+  const supervisor: LinkSupervisor = {
     start() {
       if (lifecycleFlight) return;
       begin();
@@ -941,6 +1032,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     connectionGeneration(linkId) {
       return children.has(linkId) ? connectionNames.get(linkId) : undefined;
     },
+    running: () => started && !stopping,
     ensureStarted() {
       return runLifecycle(begin);
     },
@@ -998,8 +1090,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         // a replaced instance); one with nothing watched is settled again from its pidfile below.
         const flaggedChanged = [...changed].filter(linkId => orphanUnverified.has(linkId));
         for (const linkId of changed) {
-          forwardReleases.delete(linkId);
-          rounds.cancel(linkId);
+          invalidateTunnel(linkId);
           const watch = orphanWatches.get(linkId);
           const next = nextStore.links.find(link => link.id === linkId);
           if (watch && orphanUnverified.has(linkId) && next && rounds.isMultiRoute(next)) {
@@ -1013,8 +1104,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         // A removed link takes its block with it; a link added again later is settled from its pidfile below.
         for (const linkId of recordInstances.keys()) {
           if (nextInstances.has(linkId)) continue;
-          forwardReleases.delete(linkId);
-          rounds.cancel(linkId);
+          invalidateTunnel(linkId);
           orphanWatches.delete(linkId);
           orphanUnverified.delete(linkId);
           unreadablePidfiles.delete(linkId);
@@ -1065,11 +1155,17 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         }
         // A link new to this process settles from its pidfile as it would at startup.
         for (const record of nextStore.links) if (!knownBefore.has(record.id) && rounds.isMultiRoute(record)) recheckPidfile(record);
-        for (const linkId of [...states.keys()]) {
-          if (!nextInstances.has(linkId)) { history.forget(linkId); rounds.forget(linkId); }
-        }
         recordInstances.clear();
         for (const [linkId, instance] of nextInstances) recordInstances.set(linkId, instance);
+        const trackedIds = new Set([
+          ...states.keys(),
+          ...connectionNames.keys(),
+          ...generations.keys(),
+          ...linkRevisions.keys(),
+        ]);
+        for (const linkId of trackedIds) {
+          if (!nextInstances.has(linkId)) pruneRemovedLink(linkId);
+        }
         for (const record of nextStore.links) {
           if (stopping || record.direction !== "hub-initiated" || children.has(record.id)) continue;
           spawnFor(record);
@@ -1079,7 +1175,9 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     },
     stopLink(linkId: string) {
       invalidateLink(linkId);
-      return runLifecycle(() => stopChild(linkId));
+      return runLifecycle(async () => {
+        try { await stopChild(linkId); } finally { pruneRemovedLink(linkId); }
+      });
     },
     holdLink,
     reconnect(linkId: string) {
@@ -1117,7 +1215,10 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
         }
         spawnFor(fresh);
         restarted = true;
-      }).then(() => restarted).finally(() => { reconnects.delete(linkId); });
+      }).then(() => restarted).finally(() => {
+        reconnects.delete(linkId);
+        pruneRemovedLink(linkId);
+      });
       reconnects.set(linkId, flight);
       return flight;
     },
@@ -1165,6 +1266,7 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
     },
     async stop() {
       stopping = true;
+      syncLeaseTimer();
       forwardReleases.clear();
       rounds.stop();
       try {
@@ -1188,6 +1290,15 @@ export function createLinkSupervisor(deps: LinkSupervisorDeps = {}): LinkSupervi
       try { await deps.flushDiagnostics?.(); } catch { /* best effort */ }
     },
   };
+  supervisorBookkeepingForTests.set(supervisor, () => ({
+    states: [...states.keys()],
+    connectionNames: [...connectionNames.keys()],
+    generations: [...generations.keys()],
+    linkRevisions: [...linkRevisions.keys()],
+    holds: [...holds.keys()],
+    reconnects: [...reconnects.keys()],
+  }));
+  return supervisor;
 }
 
 export type { Pidfile };

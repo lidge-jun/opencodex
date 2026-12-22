@@ -10,6 +10,8 @@ opencodex는 Codex App을 직접 고치지 않습니다. Codex CLI/TUI와 같은
 allowlist를 적용해 routed row를 picker에서 제거할 수 있습니다. 명시적 `nativeAlias: true` combo가
 이 업스트림 버그를 위한 호환 모드입니다.
 
+Pool 계정 또는 저장된 Direct 로그인을 바꾼 뒤 카탈로그를 다시 만들 때, opencodex는 로그인 변경이 확인되면 이전 로그인의 계정 제한 모델 캐시를 사용하지 않습니다. 카탈로그를 새로 고치기 전까지는 이전 항목이 보일 수 있습니다. 다시 만들려면 `ocx sync`를 실행하세요. 현재 로그인을 읽을 수 없으면 캐시가 만료될 때까지 항목이 남을 수 있습니다. 선택기에 표시된다고 해서 접근 권한이 있는 것은 아니며, 요청 시 검사 방식은 바뀌지 않습니다.
+
 OpenAI 항목에는 네이티브 Codex 로그인과 네임스페이스가 붙은 `openai-apikey/<model>` API key
 경로라는 두 가지 credential 경로가 있습니다. `codexAccountMode`만 Pool과 Direct 사이에서 바꾸는 것은
 선택기 id를 바꾸지 않습니다. 하지만 `codexAccountPickerEnabled`로 계정 한정 선택기 행이 활성화되어 있고
@@ -269,8 +271,9 @@ Codex가 HTTP로 모델 목록을 불러올 때도 현재 적용 중인 설정�
 라우팅 항목에서는 `ultraFastTier`가 `provider/model` 식별자가 정확히 일치하는 저장된 항목에 사용자가
 별도로 넣은 Ultra Fast tier를 보존합니다. 자동 생성된 라우팅 tier는 사용자 제공 tier로
 취급하지 않습니다. bare native `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra`, `gpt-6.2-sol` 항목과 신뢰된 계정별 복제
-항목에서는 `ultraFastTier`를 켜면 네이티브 기본 tier를 바꾸지 않고 누락된 Ultrafast 선택지도
-생성합니다. 끄면 자동 생성한 것으로 추적되는 네이티브 tier 메타데이터만 제거하며,
+항목에서는 `ultraFastTier`를 켜면 네이티브 기본 tier를 바꾸지 않고 생성된 카탈로그와 실시간
+`/v1/models?client_version=…` 목록 모두에 Ultrafast 선택지가 표시됩니다.
+계정에서 확인된 모델 목록에 해당 모델이 없으면 그 계정 항목의 자동 생성 Ultrafast 선택지는 제거됩니다. 목록을 관찰하지 못한 경우에는 스위치 설정을 따릅니다. 끄면 자동 생성한 것으로 추적되는 네이티브 tier 메타데이터만 제거하며,
 사용자가 별도로 넣거나 수정한 네이티브 tier 항목은 보존합니다.
 
 [OpenAI 속도 안내](https://learn.chatgpt.com/docs/agent-configuration/speed#ultrafast-mode)는 GPT-6.2 Astra와 Sol,

@@ -86,7 +86,7 @@ describe("sidecar-settings remaining vision controls", () => {
     expect(unset.status).toBe(200);
     expect((await unset.json() as { vision: Record<string, unknown> }).vision).toMatchObject({
       enabled: true,
-      model: "gpt-5.6-luna",
+      model: "gpt-6-luna",
       reasoning: "low",
       maxDescriptionsPerTurn: resolveMaxDescriptionsPerTurn(undefined),
       timeoutMs: DEFAULT_VISION_TIMEOUT_MS,
@@ -131,6 +131,35 @@ describe("sidecar-settings remaining vision controls", () => {
     expect((await timeout.json() as { vision: { timeoutMs: number } }).vision.timeoutMs).toBe(12_000);
     expect(config.visionSidecar?.maxDescriptionsPerTurn).toBe(3);
     expect(persistedVision()?.timeoutMs).toBe(12_000);
+  });
+
+  test("mixed sidecar writes commit together and an invalid search section leaves both untouched", async () => {
+    const config = emptyConfig({ visionSidecar: { ...FULL_VISION } });
+    const path = join(isolatedHome!, "config.json");
+    const update = await putSidecarSettings(config, {
+      webSearch: { streamRoutedModelOutput: true },
+      vision: { timeoutMs: 12_000 },
+    });
+    expect(update.status).toBe(200);
+    const persisted = readFileSync(path, "utf8");
+    expect(JSON.parse(persisted)).toMatchObject({
+      webSearchSidecar: { streamRoutedModelOutput: true },
+      visionSidecar: { ...FULL_VISION, timeoutMs: 12_000 },
+    });
+
+    const reject = await putSidecarSettings(config, {
+      webSearch: { streamRoutedModelOutput: false, xSearch: { fromDate: 42 } },
+      vision: { timeoutMs: 20_000 },
+    });
+    expect(reject.status).toBe(400);
+    expect(await reject.json()).toMatchObject({ error: expect.stringContaining("webSearch.xSearch.fromDate") });
+    expect(readFileSync(path, "utf8")).toBe(persisted);
+    const get = await getSidecarSettings(config);
+    expect(get.status).toBe(200);
+    expect(await get.json()).toMatchObject({
+      webSearch: { streamRoutedModelOutput: true },
+      vision: { timeoutMs: 12_000 },
+    });
   });
 
   test("partial updates preserve fields that were not supplied", async () => {

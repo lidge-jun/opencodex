@@ -47,7 +47,7 @@ const identicalValues = new Set([
   "Gentle Shell", "Kimi Code", "MiniMax Code", "Command Code", "Prime Agent", "Command Code - Auth",
   "OrcaRouter - API", "OrcaRouter - Auth", "Volcengine Ark", "Volcengine Ark Coding Plan", "Volcengine Ark Agent Plan",
   "Command Code - OAuth", "Command Code - API", "Windows PowerShell", "macOS", "Windows", "Linux",
-  "AWS IAM Identity Center", "npm (global)", "Qoder CN", "WorkBuddy (CN)", "WorkBuddy AI", "T3 Code", "GOAT",
+  "AWS IAM Identity Center", "npm (global)", "Qoder CN", "WorkBuddy (CN)", "WorkBuddy AI", "T3 Code", "GitHub Copilot CLI", "GOAT",
   "Responses", "Messages", "Chat Completions", "Responses API", "Messages API", "Chat Completions API",
   "CODEX_HOME", "AGENTS.md", "ArrayBuffers", "OAuth", "API", "IR", "ID", "TTFT", "JEV", "RPM", "rev",
   "v1", "v2", "base", "200k", "1M", "claude-sonnet-4-6", "OK", "https://...",

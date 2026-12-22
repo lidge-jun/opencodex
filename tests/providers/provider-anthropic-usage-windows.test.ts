@@ -54,11 +54,22 @@ test("cached display-only family rows drop expired and malformed entries", () =>
   expect(quota?.displayWindows).toEqual([{ label: "Fable", scope: "model", percent: 0, resetAt: future }]);
 });
 
-test("R3 inactive session retains the zero session meter", async () => {
+test("R3 inactive session omits the 5h meter", async () => {
   const quota = await parse(inactiveSessionUsage);
-  expect(quota?.fiveHourPercent).toBe(0);
+  expect(quota?.fiveHourPercent).toBeUndefined();
   expect(quota?.fiveHourResetAt).toBeUndefined();
-  expect(rawAnthropicUsageWindows(inactiveSessionUsage, now).map(row => row.window)).toEqual(["5h", "weekly"]);
+  expect(rawAnthropicUsageWindows(inactiveSessionUsage, now).map(row => row.window)).toEqual(["weekly"]);
+});
+
+test("an inactive session row with a percent does not resurrect legacy five_hour", async () => {
+  const body = { five_hour: { utilization: 12, resets_at: weeklyReset }, seven_day: { utilization: 53, resets_at: weeklyReset },
+    limits: [{ kind: "session", percent: 42, resets_at: weeklyReset, is_active: false },
+      { kind: "weekly_all", percent: 53, resets_at: weeklyReset, is_active: true }] };
+  const quota = await parse(body);
+  expect(quota?.fiveHourPercent).toBeUndefined();
+  expect(quota?.fiveHourResetAt).toBeUndefined();
+  expect(quota?.weeklyPercent).toBe(53);
+  expect(rawAnthropicUsageWindows(body, now).map(row => row.window)).toEqual(["weekly"]);
 });
 
 test("limits weekly_all works with missing five_hour and no legacy seven_day", async () => {
@@ -115,9 +126,12 @@ test("R1 inactive weekly retains both shared projections", async () => {
   expect(rawAnthropicUsageWindows(maxTeamInactiveWeeklyUsage, now).map(row => row.window)).toEqual(["5h", "weekly"]);
   expect(providerQuotaWindows(quota!, "measured", now).map(row => row.id)).toEqual(["5h", "weekly"]);
 });
-test("R2 inactive session retains its measured usage", async () => {
+test("R2 inactive session does not resurrect legacy five_hour", async () => {
   const quota = await parse(maxTeamInactiveSessionUsage);
-  expect(quota).toMatchObject({ fiveHourPercent: 40, fiveHourResetAt: Date.parse(weeklyReset), weeklyPercent: 56 });
+  expect(quota).toMatchObject({ weeklyPercent: 56 });
+  expect(quota?.fiveHourPercent).toBeUndefined();
+  expect(quota?.fiveHourResetAt).toBeUndefined();
+  expect(rawAnthropicUsageWindows(maxTeamInactiveSessionUsage, now).map(row => row.window)).toEqual(["weekly"]);
 });
 test("R5 Ultra null five_hour and missing session flag has no 5h meter", async () => {
   const quota = await parse({ five_hour: null, limits: [{ kind: "session", percent: 7 }] });
@@ -259,8 +273,9 @@ test("a usage probe without a share drops the previous weekly allowance", () => 
 
 test("an inactive Fable row with no legacy key is displayed with its percent, reset and weekly share", async () => {
   const quota = await parse(inactiveFableShareUsage);
-  // The inactive session still shows because legacy five_hour is not null (#8088 is unchanged).
-  expect(quota).toMatchObject({ fiveHourPercent: 35, weeklyPercent: 91, weeklyResetAt: Date.parse(inactiveFableWeeklyReset) });
+  // The inactive session row is skipped, so legacy five_hour cannot publish a 5h meter.
+  expect(quota).toMatchObject({ weeklyPercent: 91, weeklyResetAt: Date.parse(inactiveFableWeeklyReset) });
+  expect(quota?.fiveHourPercent).toBeUndefined();
   expect(quota?.customWindows ?? []).toEqual([]);
   // The bar is Fable's own 4%, never the weekly-scale used_percent_of_weekly (2).
   expect(quota?.displayWindows).toEqual([{ label: "Fable", scope: "model", percent: 4,
@@ -284,7 +299,7 @@ test("display-only rows never reach routing, exhaustion or reset ordering", asyn
   expect(decisions(quota)).toEqual(decisions(routedOnly));
   expect(decisions(louder)).toEqual(decisions(routedOnly));
   // The binding weekly_all row (91%, critical) still drives routing; Fable's 4% does not.
-  expect(providerQuotaWindows(quota, "measured", now).map(row => [row.id, row.usedPercent])).toEqual([["5h", 35], ["weekly", 91]]);
+  expect(providerQuotaWindows(quota, "measured", now).map(row => [row.id, row.usedPercent])).toEqual([["weekly", 91]]);
   expect(anthropicModelPercents(quota, "claude-fable-5-2")).not.toContain(4);
   expect(rawAnthropicUsageWindows(inactiveFableShareUsage, now).some(row => row.window === "fable")).toBe(false);
 });

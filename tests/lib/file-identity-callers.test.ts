@@ -20,7 +20,8 @@ const scopes: Record<string, string[]> = {
   "src/codex/coordinator-doctor.ts": ["inspectTarget"],
   "src/codex/native-main-lock-file.ts": ["openStableLockFile", "assertStableLockFile"],
   "src/codex/native-residue.ts": ["readRegularFile", "classifyHistoryDatabase"],
-  "src/codex/history-provider.ts": ["patchFirstLineProviderInPlace", "assertHistoryDescriptorIdentity", "historyFileIdentity"],
+  "src/codex/history-provider.ts": ["historyFileIdentity"],
+  "src/codex/history-rollout-file.ts": ["patchFirstLineProviderInPlace", "assertHistoryDescriptorIdentity"],
   // shim-fingerprint.ts and shim-state-file.ts keep numeric dev/ino fields for the persisted shim
   // state format; their runtime comparisons use bigint identity and have behavioral coverage.
   "src/codex/shim-restore-lock.ts": ["readShimRestoreLockSnapshot", "tryAcquireShimRestoreLock"],
@@ -28,7 +29,7 @@ const scopes: Record<string, string[]> = {
   "src/remote-control/workspace-executor.ts": ["assertOpenedRegularFile", "assertApprovedRootIdentity"],
   "src/config/initialize.ts": ["identifiesDescriptor"],
   "src/service/state-lock.ts": ["readLockSnapshot"],
-  "src/oauth/store.ts": ["snapshot", "createOAuthFileLock"],
+  "src/oauth/refresh-intent.ts": ["snapshot", "createOAuthFileLock"],
   "src/claude/intercept/proxy-auth.ts": ["assertSameNode", "readPinnedToken", "ensurePrivateDirectory", "ensureClaudeInterceptProxyToken"],
   "src/claude/desktop-remote-store-io.ts": ["read"],
   "src/server/persistent-gui-session.ts": ["readRecords"],

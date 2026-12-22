@@ -6,7 +6,9 @@ import { createScanner, LanguageVariant, SyntaxKind } from "typescript/unstable/
 import { fetchWithHeaderTimeout, providerFetch, sendWithConnectionPolicy, storedPoolReplayDispatchNotifier } from "../../src/server/responses/fetch-helpers";
 import { createResponsesSendBudget } from "../../src/server/responses/request-send-budget";
 import { createSidecarSendBudget } from "../../src/server/responses/sidecar-send-budget";
-import { createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
+import { buildOpenAIChatPassthroughRequest, createOpenAIChatAdapter } from "../../src/adapters/openai-chat";
+import { encodeNativeBunUploadBody } from "../../src/lib/proxy-env";
+import type { OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import { repoRoot as resolveRepoRoot } from "../helpers/repo-root";
 import { createPhysicalSendReporter, createRequestExecutionBudget } from "../../src/lib/request-execution-budget";
 import { errorDestinationLabel, SendBudgetExhaustedError } from "../../src/lib/upstream-retry";
@@ -113,6 +115,45 @@ describe("native Codex HTTP upload representation", () => {
       await sendWithConnectionPolicy(capture.execute, target, { method: "POST", body });
       expect(capture.calls.at(-1)!.init?.body).toBe(body);
     }
+  });
+
+  test("native Bun upload encodes custom openai-chat native and translated builders as UTF-8 bytes", () => {
+    const provider = {
+      adapter: "openai-chat", baseUrl: "https://edge.example.test/v1", authMode: "key", apiKey: "fixture-key",
+    } as OcxProviderConfig;
+    const content = "é🦊".repeat(60_000);
+    const native = buildOpenAIChatPassthroughRequest(provider, {
+      model: "fixture-model", messages: [{ role: "user", content }], stream: false,
+    }, "fixture-model", false);
+    const translated = createOpenAIChatAdapter(provider).buildRequest({
+      modelId: "fixture-model", stream: false,
+      context: { messages: [{ role: "user", content }], tools: [] }, options: {},
+    } as OcxParsedRequest);
+    for (const built of [native, translated]) {
+      const body = built.body as string;
+      expect(typeof body).toBe("string");
+      expect(built.url).toBe("https://edge.example.test/v1/chat/completions");
+      const init = { method: built.method, headers: built.headers, body };
+      const encoded = encodeNativeBunUploadBody(built.url, init);
+      expect(encoded).not.toBe(init);
+      const sent = encoded?.body;
+      expect(sent instanceof Uint8Array).toBe(true);
+      expect(Buffer.from(sent as Uint8Array).equals(Buffer.from(body, "utf8"))).toBe(true);
+      expect(new Headers(encoded?.headers).get("content-type")).toBe("application/json");
+      expect(init.body).toBe(body);
+    }
+  });
+
+  test("native Bun upload keeps canonical small strings and non-string bodies unchanged", () => {
+    const small = "{}";
+    expect(encodeNativeBunUploadBody(endpoint, { method: "POST", body: small })?.body).toBe(small);
+    const bytes = new TextEncoder().encode("bytes");
+    const byteInit: RequestInit = { method: "POST", body: bytes };
+    expect(encodeNativeBunUploadBody("https://edge.example.test/v1/chat/completions", byteInit)).toBe(byteInit);
+    const large = "x".repeat(1024 * 1024);
+    const encodedLarge = encodeNativeBunUploadBody(endpoint, { method: "POST", body: large })?.body;
+    expect(encodedLarge instanceof Uint8Array).toBe(true);
+    expect(Buffer.from(encodedLarge as Uint8Array).equals(Buffer.from(large, "utf8"))).toBe(true);
   });
 
   test("nested dispatch preserves the encoded buffer and propagates failure without retry", async () => {
@@ -234,8 +275,11 @@ describe("Responses fetch-helper import boundary", () => {
       // Import-free plugin rewrite slot (src/plugins/upstream-hooks.ts).
       "../../plugins/upstream-hooks",
       "../../providers/request-pacing",
+      // #9434 per-send wire record: an import-free normalizer, and its Response marks (request-pacing only).
+      "../../usage/attempt-wire",
       // Turn-state handle redemption at the send (src/server/turn-state-handles.ts); node: built-ins only.
       "../turn-state-handles",
+      "./attempt-wire-marks",
       // Opt-in request-body codec at the final send (#7247); runtime imports are node: built-ins only.
       // Opt-in incremental Codex WS upload gate; the flag itself lives in src/config.
       "./codex-ws-incremental",

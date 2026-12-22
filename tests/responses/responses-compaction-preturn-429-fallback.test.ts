@@ -1,5 +1,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { ADAPTER_REGISTRY } from "../../src/adapters/registry";
+import { clearComboSelectionState, clearComboTargetCooldowns } from "../../src/combos";
+import { clearKeyCooldowns } from "../../src/providers/key-failover";
 import { getDefaultConfig } from "../../src/config";
 import { handleResponses } from "../../src/server/responses";
 import { shouldAttemptOpaqueBlobRecovery } from "../../src/server/responses/core-opaque-recovery";
@@ -687,6 +689,103 @@ describe("Responses V2 pre-turn compaction HTTP 429 fallback (#9543)", () => {
     );
     expect(decoratedLogRes.status).toBe(429);
     expect(decoratedLogRes.headers.get("retry-after")).toBe("13828");
+  });
+
+  test("combo pre-turn compaction checks the failed child route after preserving the parent alias", async () => {
+    clearComboSelectionState();
+    clearComboTargetCooldowns();
+    clearKeyCooldowns();
+    const retryAfter = "13828";
+    globalThis.fetch = (async () => new Response(
+      JSON.stringify({ type: "error", error: { type: "rate_limit_error", message: "Rate limited" } }),
+      { status: 429, headers: { "content-type": "application/json", "retry-after": retryAfter } },
+    )) as typeof fetch;
+
+    const meta = turnMetadata();
+    const combo = {
+      strategy: "failover" as const,
+      targets: [{ provider: "anthropic-apikey", model: "claude-sonnet-5-5" }],
+    };
+    const deniedConfig = baseConfig({
+      combos: { "claude-combo": combo },
+      fallback: { routes: { "anthropic-apikey/claude-sonnet-5-5": { provider: false } } },
+    });
+    try {
+      const deniedRes = await handleResponses(
+        makeRequest(compactionBody("combo/claude-combo"), { "x-codex-turn-metadata": meta }),
+        deniedConfig,
+        { model: "", provider: "" },
+      );
+      expect(deniedRes.status).toBe(429);
+      expect(deniedRes.headers.get("retry-after")).toBe(retryAfter);
+
+      clearComboSelectionState();
+      clearComboTargetCooldowns();
+      clearKeyCooldowns();
+      const allowedRes = await handleResponses(
+        makeRequest(compactionBody("combo/claude-combo"), { "x-codex-turn-metadata": meta }),
+        baseConfig({ combos: { "claude-combo": combo } }),
+        { model: "", provider: "" },
+      );
+      expect(allowedRes.status).toBe(429);
+      expect(allowedRes.headers.get("retry-after")).toBeNull();
+    } finally {
+      clearComboSelectionState();
+      clearComboTargetCooldowns();
+      clearKeyCooldowns();
+    }
+  });
+
+  test.each([
+    ["live", 429, "72"],
+    ["captured", 429, "72"],
+    ["allowed", 429, null],
+    ["live", 401, null],
+  ] as const)("combo checks the returned 429 provider with %s policy and a final %i", async (policy, lastStatus, expected) => {
+    const calls: string[] = [];
+    const provider = (name: string) => ({
+      adapter: "openai-chat" as const,
+      authMode: "key" as const,
+      apiKey: "fixture-" + name,
+      baseUrl: `https://${name}.example/v1`,
+      models: ["model-" + name],
+    });
+    const fallback = { providers: { second: { provider: false } } };
+    const config = baseConfig({
+      defaultProvider: "first",
+      providers: { first: provider("first"), second: provider("second") },
+      combos: { chain: { strategy: "failover", targets: [
+        { provider: "first", model: "model-first" },
+        { provider: "second", model: "model-second" },
+      ] } },
+      ...(policy === "live" ? { fallback } : {}),
+    });
+    const log: RequestLogContext = { model: "", provider: "" };
+    globalThis.fetch = (async (input: RequestInfo | URL) => {
+      const host = new URL(input instanceof Request ? input.url : String(input)).hostname;
+      calls.push(host);
+      const first = host === "first.example";
+      const status = first ? 429 : lastStatus;
+      return Response.json({ error: { message: "retry later", type: status === 429 ? "rate_limit_error" : "authentication_error" } }, {
+        status, headers: { "retry-after": first ? "36" : "72" },
+      });
+    }) as typeof fetch;
+    try {
+      const response = await handleResponses(
+        makeRequest(compactionBody("combo/chain"), { "x-codex-turn-metadata": turnMetadata() }),
+        config, log,
+        policy === "captured" ? { admission: { kind: "loopback", callerPolicy: { fallbackPolicies: [{ config: { fallback }, deviceIds: [] }] } } } : {},
+      );
+      expect(calls).toEqual(["first.example", "second.example"]);
+      expect(log.routeDecision?.selected?.provider).toBe("first");
+      expect(log.comboTarget?.provider).toBe(lastStatus === 401 ? "first" : "second");
+      expect(response.status).toBe(429);
+      expect(response.headers.get("retry-after")).toBe(expected);
+    } finally {
+      clearComboSelectionState();
+      clearComboTargetCooldowns();
+      clearKeyCooldowns();
+    }
   });
 
   test("native-passthrough preserves Retry-After on nested response.error insufficient_quota while omitting it for generic rate_limit_exceeded", async () => {

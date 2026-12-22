@@ -102,6 +102,21 @@ test.each(["bun", "npm"] as const)("%s driver retains verified install when its 
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
+test("Windows Node apply launches with an absent runtime", async () => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-win-absent-")));
+  try {
+    const plan = buildOrchestratedPlan({ ...base, cliRoot: home });
+    let started = false;
+    const result = await (await import("../../src/update/orchestrated-node-driver.mjs")).applyNodeOrchestratedUpdate({ ok: true, mode: "apply" }, {
+      platform: "win32", installer: "npm", currentVersion: "2.0.0", cliRoot: home, home, launcher: join(home, "bin/ocx.mjs"),
+      resolveBun: () => ({ path: "bun" }), plan: () => ({ status: 0, stdout: JSON.stringify(plan) }), identity: () => ({ kind: "absent" }),
+      spawn: () => { started = true; throw new Error("stop after admission"); },
+    });
+    expect(started).toBe(true);
+    expect(result.result.error).not.toBe("plan-changed");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("apply admission binds the observed plan and deadline before any update driver runs", () => {
   const plan = buildOrchestratedPlan(base);
   const request = { ok: true, mode: "apply" } as const;
@@ -173,4 +188,13 @@ test("a recorded CLI claim is service ownership only when a service is installed
   expect(classifyPlanRuntimeOwner(identity, owner, { kind: "none" }, true)).toMatchObject({ runtimeOwner: "service", permits: true });
   expect(classifyPlanRuntimeOwner(identity, owner, { kind: "unknown", reason: "fixture", desktopSeen: false }, true)).toMatchObject({ runtimeOwner: "unknown", permits: false });
   expect(classifyPlanRuntimeOwner({ kind: "unknown" }, { kind: "none", revision: 1 }, { kind: "none" }, false)).toMatchObject({ runtimeOwner: "unknown", permits: false });
+});
+
+test("MSI executable pair identifies desktop ownership; a lone executable does not", async () => {
+  const { classifyOrchestratedInstall } = await import("../../src/update/orchestrated-entry");
+  const input = { installer: "standalone" as const, path: "C:\\Program Files\\OpenCodex\\ocx.exe" };
+  const { windowsDesktopInstall } = await import("../../src/desktop-update/install");
+  const probe = (exists: boolean) => () => !!windowsDesktopInstall({ platform: "win32", standalone: true, execPath: input.path, exists: () => exists });
+  expect(classifyOrchestratedInstall(input, { windowsDesktop: probe(true) }).desktopPath).toBe(true);
+  expect(classifyOrchestratedInstall(input, { windowsDesktop: probe(false) }).desktopPath).toBe(false);
 });

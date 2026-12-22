@@ -38,13 +38,14 @@ import upstreamModelsSnapshot from "../data/upstream-models.json";
 import { generatedModelMetadata, readCatalog, readCodexCatalogPath } from "./parsing";
 import type { CatalogModel, RawEntry } from "./parsing";
 import { UPSTREAM_NATIVE_ENTRIES } from "./metadata";
+import { nativeModelSupportsPersistent, repairPersistentLevel } from "./persistent-reasoning";
 import { applyConfiguredUltraFast, clearComboServiceTiers } from "./configured-tiers";
 import { nativeOpenAiCapabilitySourceSlug, SELF_DESCRIBED_NATIVE_OPENAI_MODELS, NATIVE_GPT63_ASTRA_MODEL, NATIVE_RESERVE_MODEL } from "./native-models";
 import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
 import {
-  compareCodexVersions,
+  codexVersionSupportsPersistent,
   formatClampLogLines,
   formatRuntimeLogLine,
   displayCodexRuntimePath,
@@ -58,6 +59,10 @@ import {
 export function nativeEffortClamp(slug: string, effort: string | undefined): string | null {
   if (!effort) return null;
   if (slug.includes("/")) return null; // routed models map efforts in their adapters
+  if (effort === "persistent" || effort === "disabled") {
+    if (nativeModelSupportsPersistent(slug)) return effort === "persistent" ? "disabled" : null;
+    return nativeEffortClamp(slug, "max") ?? "max";
+  }
   // `ultra` is a client-facing catalog choice (max reasoning plus proactive delegation) that
   // codex-rs converts to `max` before any request (core/src/client.rs
   // `reasoning_effort_for_request`). The ChatGPT backend rejects it with HTTP 400 even for a
@@ -70,12 +75,12 @@ export function nativeEffortClamp(slug: string, effort: string | undefined): str
     : [];
   if (levels.length === 0) {
     if (wire !== "max") return null;
-    // Not snapshot-covered. gpt-5.6 natives have a REAL max rung (ensureGpt56ReasoningLevels
-    // restores it even off-snapshot) -> never clamp. Every other bare native (gpt-5.5,
-    // a retired slug a client still asks for, and future old-ladder slugs)
-    // really stops at xhigh — the ChatGPT backend error names exactly none..xhigh — so clamp
-    // the synthetic top tier.
-    if (!isGpt56NativeSlug(slug)) return "xhigh";
+    // No row to read. Discovered and configured natives have one, so this is a model nothing has
+    // described yet, or a retired slug a client still asks for. Every GPT-5.6 or newer row
+    // upstream ships lists a real max rung, so a newer id keeps it: folding it to xhigh would
+    // silently weaken a model released after this build. Older ids (gpt-5.5, gpt-5.4) really
+    // stop at xhigh, where the ChatGPT backend error names exactly none..xhigh.
+    if (!isGpt56NativeSlug(slug) && !isMaxRungGeneration(slug)) return "xhigh";
     return effort === wire ? null : wire;
   }
   const supported = levels.flatMap(l => typeof l.effort === "string" ? [l.effort] : []);
@@ -85,6 +90,14 @@ export function nativeEffortClamp(slug: string, effort: string | undefined): str
   if (requestedRank < 0) return null;
   const available = supported.filter(e => rank.includes(e)).sort((a, b) => rank.indexOf(a) - rank.indexOf(b));
   return available.filter(e => rank.indexOf(e) <= requestedRank).at(-1) ?? available[0] ?? null;
+}
+
+/** `gpt-<major>[.<minor>]` at 5.6 or later. Unversioned and look-alike ids (gpt-4o, gpt-60b) are not. */
+function isMaxRungGeneration(slug: string): boolean {
+  const version = /^gpt-(\d{1,2})(?:\.(\d{1,2}))?(?:-|$)/.exec(slug);
+  if (!version) return false;
+  const major = Number(version[1]);
+  return major > 5 || (major === 5 && Number(version[2] ?? 0) >= 6);
 }
 
 export function shouldApplyNativeEffortClamp(
@@ -436,8 +449,7 @@ export function supportedCodexReasoningEffortsFromObservedCatalog(
     if (typeof model.default_reasoning_level === "string") efforts.add(model.default_reasoning_level);
   }
   if (!efforts.size) return null;
-  // Codex 0.177 supports persistent_turn_budget before its bundle lists GPT-6.3 Astra.
-  if (compareCodexVersions(version, "0.177.0") >= 0) efforts.add("persistent");
+  if (codexVersionSupportsPersistent(version)) efforts.add("persistent");
   return efforts;
 }
 
@@ -476,20 +488,7 @@ export function clampEntryToCodexSupportedEfforts(
     // `catalogEffortCompatibility` below.
     const kept = levels.filter(level => typeof level?.effort === "string"
       && (supported.has(level.effort) || UNCLAMPABLE_REASONING_EFFORTS.has(level.effort)));
-    // A previous sync can leave Astra's budget intact but remove Persistent from the saved row.
-    // Repair only the exact truncated list, preserving operator edits and the current default.
-    if (entry.slug === NATIVE_GPT63_ASTRA_MODEL && supported.has("persistent")
-      && !entry.opencodex_catalog_kind && entry.owned_by !== COMBO_NAMESPACE) {
-      const pin = UPSTREAM_NATIVE_ENTRIES.get(entry.slug);
-      const pinned = pin?.supported_reasoning_levels;
-      const budget = (pin?.model_messages as RawEntry | undefined)?.persistent_turn_budget;
-      if (Array.isArray(pinned) && budget
-        && Bun.deepEquals((entry.model_messages as RawEntry | undefined)?.persistent_turn_budget, budget)
-        && Bun.deepEquals(levels, pinned.filter(level => level.effort !== "persistent"))) {
-        const persistent = pinned.find(level => level.effort === "persistent");
-        if (persistent) kept.push({ ...persistent });
-      }
-    }
+    repairPersistentLevel(entry, supported, kept);
     if (requiresExactReserveEfforts(entry) || entry.opencodex_acp_thought_levels === true) {
       entry.supported_reasoning_levels = kept;
       if (kept.length === 0) {

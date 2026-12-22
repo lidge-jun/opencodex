@@ -6,7 +6,7 @@ import type { AdapterRequest } from "../base";
 import { frameAgentRouterMessages } from "../agentrouter";
 import { applyExplicitChatDeveloperRole } from "./developer-role";
 import { singleLeadingSystemMessages } from "./single-system";
-import { limitMistralChatImages } from "./mistral-image-limit";
+import { prepareChatImages } from "./image-limit";
 import { openRouterProviderPayload, resolveOpenRouterRouting } from "../../providers/openrouter-routing";
 import { resolveVercelGatewayRouting, vercelGatewayProviderPayload } from "../../providers/vercel-gateway-routing";
 import { fastPolicyForModel } from "../../providers/service-tier";
@@ -18,6 +18,7 @@ import { modelInList, type OcxProviderConfig } from "../../types";
 import { mapReasoningEffort, modelRecordValue } from "../../reasoning-effort";
 import { resolveReasoningCapabilities } from "../../providers/reasoning-capabilities";
 import { chatParallelToolCallsWireValue } from "./parallel-tool-calls";
+import { chatOnlyToolChoiceRefusal, chatToolCallingDisabled, rawChatToolChoiceRequiresTool } from "./tool-calling";
 import { applyExplicitChatReasoningWirePolicy, declaresIndependentChatReasoningControls,
   nativeChatUltraWireEffort } from "./reasoning-wire";
 import { declaresThinkingToggleWire, reasoningControlsAreUnsupported } from "../reasoning-controls";
@@ -70,8 +71,14 @@ export function buildOpenAIChatPassthroughRequest(
   replayScope?: OcxReasoningReplayScopeRef,
   maxSerializedBytes = TRANSLATOR_MAX_TURN_BYTES,
   translatorBudget?: TranslatorBudget,
+  incomingHeaders?: Headers,
+  clientPrincipalId?: string,
 ): AdapterRequest {
-  const { url, headers, hasCredential } = openAIChatTransport(provider);
+  const { url, headers, hasCredential } = openAIChatTransport(provider, { replayScope, incomingHeaders, clientPrincipalId });
+  // A chat-only model gets no tool fields; a choice that obliges a tool call is refused (#9556).
+  const chatOnly = chatToolCallingDisabled(provider, modelId);
+  if (chatOnly && rawChatToolChoiceRequiresTool(rawBody.tool_choice)) throw new Error(chatOnlyToolChoiceRefusal(modelId));
+  const callerTools = !chatOnly && Array.isArray(rawBody.tools) && rawBody.tools.length > 0;
 
   const body: Record<string, unknown> = {
     model: provider.modelSuffixBracketStrip ? stripBracketedModelSuffix(modelId) : modelId,
@@ -82,19 +89,19 @@ export function buildOpenAIChatPassthroughRequest(
     // and the conversion changes the role of those messages and nothing else, so the position
     // of every message and every other field survive unchanged. Missing thinking history is
     // repaired below using the same preserve policy as the translated Chat builder.
-    // The explicit single-system policy can then merge instruction slots, and Mistral's
-    // per-request image cap applies as it does to translated Chat.
-    messages: limitMistralChatImages(singleLeadingSystemMessages(applyExplicitChatDeveloperRole(
+    // The explicit single-system policy can then merge instruction slots, and the per-request
+    // image cap and image-detail policy apply as they do to translated Chat.
+    messages: prepareChatImages(singleLeadingSystemMessages(applyExplicitChatDeveloperRole(
       frameAgentRouterMessages(provider.baseUrl, rawBody.messages),
       provider,
     ), provider), provider, modelId),
     stream,
   };
   for (const field of CHAT_PASSTHROUGH_FIELDS) {
+    if (chatOnly && (field === "tools" || field === "tool_choice")) continue;
     if (rawBody[field] !== undefined) body[field] = rawBody[field];
   }
-  const replayPlan = planNativeChatReasoningReplay(body.messages, provider, modelId, replayScope,
-    Array.isArray(rawBody.tools) && rawBody.tools.length > 0, maxSerializedBytes);
+  const replayPlan = planNativeChatReasoningReplay(body.messages, provider, modelId, replayScope, callerTools, maxSerializedBytes);
   if (protectGlmSummaryBudget(body, provider.baseUrl, body.reasoning_effort)) body.reasoning_effort = "low";
   const toggleWire = declaresThinkingToggleWire(provider, modelId);
   const independentControls = declaresIndependentChatReasoningControls(provider, modelId);
@@ -114,7 +121,7 @@ export function buildOpenAIChatPassthroughRequest(
     if (effort === undefined) delete body.reasoning_effort;
     else body.reasoning_effort = effort;
   }
-  const hasTools = Array.isArray(rawBody.tools) && rawBody.tools.length > 0;
+  const hasTools = callerTools;
   const requestedEffort = typeof body.reasoning_effort === "string" ? body.reasoning_effort : undefined;
   const explicitThinkingEnabled = rawBody.reasoning !== null && typeof rawBody.reasoning === "object"
     && typeof (rawBody.reasoning as { enabled?: unknown }).enabled === "boolean"
