@@ -5,11 +5,12 @@ import { join } from "node:path";
 import { gunzipSync, gzipSync } from "node:zlib";
 import {
   attachSessionTurnResponse, captureSessionTurn, finalizeSessionTurn, getCapturedSessionTurn,
-  getSessionInspectorMemoryUsageForTests, parseResponseJsonToBlocks, resetSessionInspectorForTests,
+  getSessionInspectorMemoryUsageForTests, resetSessionInspectorForTests,
   setSessionInspectorLoadLimitsForTests, setSessionInspectorMemoryLimitsForTests, updateSessionInspectorSettings,
   type CapturedTurn,
 } from "../../src/session-inspector";
 import * as removal from "../../src/session-inspector/snapshot-removal";
+import { parseResponseJsonToBlocks } from "../../src/session-inspector/response-capture";
 
 const previousHome = process.env.OPENCODEX_HOME;
 const previousFlag = process.env.OPENCODEX_SESSION_INSPECTOR;
