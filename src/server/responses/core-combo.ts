@@ -14,7 +14,9 @@ import { resolveOutputCeiling } from "./input-admission";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
 import { isMetaAiResponsesDestination } from "../../responses/muse-tool-name-alias";
 import { chatCanPreserveMandatoryToolChoice, hasMandatoryToolChoice } from "./combo-required-tool-contract";
-import { isComboVisionDescriptionRefusal, isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal } from "./policy-request-scope";
+import { carriesCompactionTrigger, claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
+import { refuseMandatoryToolChoice, requestUserAgent } from "./mandatory-tool-choice";
+import { isComboVisionDescriptionRefusal, isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal, forcedToolChoiceRefusalModel } from "./policy-request-scope";
 import { isCodexAccountCooldownResponse } from "../../codex/account-cooldown-response";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { parseSyntheticRowId } from "../fast-row";
@@ -367,6 +369,9 @@ export async function executeComboResponses(
   let comboPayloadReadable = false;
   const payloadEligible = (target: (typeof combo.targets)[number]): boolean =>
     comboPayloadReadable || !unreadableEncryptedAgentTask || canDecryptUnreadableAgentTask(target);
+  // A Claude member that rejects the forced choice; names the model when no member can honor it.
+  let forcedChoiceModel: string | undefined;
+  const forcedChoiceTargets = new Set<string>();
   const museToolEligible = (target: (typeof combo.targets)[number]): boolean => {
     if (!hasMandatoryToolChoice(body)) return true;
     try {
@@ -381,6 +386,13 @@ export async function executeComboResponses(
       const provider = resolveWireProtocolOverride(route.providerName, modelId, route.provider, inboundWire, policy);
       // Copilot's Auto account may settle on a different wire; the child checks that result.
       if (route.providerName === "github-copilot" && provider.authMode !== "forward") return true;
+      // A compaction turn passes here; the member itself decides once the turn is parsed.
+      if (claudeRejectsForcedChoice(body, provider.adapter, modelId, options.messagesForcesClientTool) && !carriesCompactionTrigger(body)
+        && forcedToolChoiceHandling(config, requestUserAgent(req, options)).action === "refuse") {
+        forcedChoiceModel ??= modelId;
+        forcedChoiceTargets.add(targetKey(target));
+        return false;
+      }
       return provider.adapter === "openai-chat" ? chatCanPreserveMandatoryToolChoice(body, provider, modelId)
         : provider.adapter !== "openai-responses" || !isMetaAiResponsesDestination(buildResponsesTransport(provider, { headers: req.headers }).url);
     } catch {
@@ -570,6 +582,8 @@ export async function executeComboResponses(
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
   // A quota-only pin that only lacks paid-call consent is refused for consent, as a new turn is.
   let pinBlockedByConsent = false;
+  // A quota-only pin whose Claude model rejects the forced choice is refused for that, naming the model.
+  let pinBlockedByForcedChoice: string | undefined;
   const toolLoopPinRaw = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
     ? undefined
     : toolLoopPinnedPick({
@@ -580,6 +594,7 @@ export async function executeComboResponses(
       eligible: target => {
         const allowed = maySpendOnTarget(target);
         if (!allowed && combo.quotaOnlyFallback) pinBlockedByConsent = true;
+        if (allowed && !museToolEligible(target) && forcedChoiceTargets.has(targetKey(target))) pinBlockedByForcedChoice = target.model;
         return allowed && targetEligible(target);
       },
       quotaExhausted,
@@ -591,6 +606,7 @@ export async function executeComboResponses(
   }
   if (!toolLoopPin && combo.quotaOnlyFallback && isToolLoopContinuation(body)) {
     if (options.abortSignal?.aborted) return clientCancelledResponse();
+    if (pinBlockedByForcedChoice) return refuseMandatoryToolChoice(logCtx, options, pinBlockedByForcedChoice);
     return pinBlockedByConsent ? comboMeteredConsentRefused() : toolLoopTargetUnavailableResponse();
   }
   // The route identity the lane recorded for a quota-only pin, checked again when its child sends.
@@ -631,6 +647,7 @@ export async function executeComboResponses(
         { parentThreadId: inboundClientThreadId },
       );
       if (!options.abortSignal?.aborted && onlyMuseToolIncompatible()) {
+        if (forcedChoiceModel) return refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel);
         return comboUnavailableResponse("No available targets for combo; targets cannot preserve mandatory tool_choice",
           { diagnostics: unsupportedToolChoice(0) });
       }
@@ -652,6 +669,7 @@ export async function executeComboResponses(
     if (protocolRefusal) return protocolRefusal;
     if (onlyReplayIncompatibleTargetsRemain()) return targetIncompatibleResponse();
     if (!options.abortSignal?.aborted && onlyMuseToolIncompatible()) {
+      if (forcedChoiceModel) return refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel);
       return comboUnavailableResponse("No available targets for combo; targets cannot preserve mandatory tool_choice",
         { diagnostics: unsupportedToolChoice(0) });
     }
@@ -973,6 +991,7 @@ export async function executeComboResponses(
         ? streamingIncompleteResponse(responseModel, zeroOutputLimitFailure.usage, "max_output_tokens", options.translatorBudget)
         : jsonIncompleteResponse(responseModel, zeroOutputLimitFailure.usage, "max_output_tokens");
     }
+    if (targetsExhausted && toolChoiceRefusalsOnly === true && forcedChoiceModel) return finalize(refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel));
     if (targetsExhausted && toolChoiceRefusalsOnly === true) return finalize(comboUnavailableResponse("No available targets for combo; attempted targets cannot preserve mandatory tool_choice", { diagnostics: unsupportedToolChoice(comboTargetsDispatched) }));
     if (lastFailure?.status === 429 || lastFailure?.status === 402) return finalize(lastFailure);
     const privacyOrLastFailure = () => xaiPrivacyFailure
@@ -1637,6 +1656,7 @@ export async function executeComboResponses(
     lastFailureUpstreamCode = failure.upstreamCode;
     lastFailureText = failure.classificationText;
     toolChoiceRefusalsOnly = (toolChoiceRefusalsOnly ?? true) && isMandatoryToolChoiceRefusal(failure.response);
+    forcedChoiceModel ??= forcedToolChoiceRefusalModel(failure.response);
     const localDeadline = failure.response.status === 504 && upstreamErrorIsLocal(childLog);
     // A real target failure ends the session pin (#7525).
     if (!localDeadline) jevPin?.forget();

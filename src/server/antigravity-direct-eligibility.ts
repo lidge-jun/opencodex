@@ -12,6 +12,7 @@
  * (`src/protocols/plan-snapshot.ts`) both ask here, so a preview and the real send cannot
  * disagree about the lane.
  */
+import { withActiveMessagesTools } from "../claude/active-tools";
 import { chatBodyCarriesImage } from "../chat/image-parts";
 import { contentToText } from "../chat/inbound";
 import { isClaudeWebSearchToolName } from "../claude/outbound";
@@ -149,8 +150,9 @@ function anthropicText(content: unknown): string {
 
 /** A Messages hosted web-search tool (or a forced WebSearch choice) would engage the sidecar. */
 function messagesDeclaresHostedWebSearch(body: Readonly<Rec>): boolean {
-  const tools = Array.isArray(body.tools)
-    && body.tools.some(tool => isRec(tool) && typeof tool.type === "string" && tool.type.startsWith("web_search"));
+  const active = withActiveMessagesTools(body).tools;
+  const tools = Array.isArray(active)
+    && active.some(tool => isRec(tool) && typeof tool.type === "string" && tool.type.startsWith("web_search"));
   const choice = body.tool_choice;
   return tools || (isRec(choice) && choice.type === "tool" && typeof choice.name === "string"
     && isClaudeWebSearchToolName(choice.name));

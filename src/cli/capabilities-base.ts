@@ -928,12 +928,12 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["api","policy"],
-    summary: "Read the protocol policy, or change the Messages surface, unrepresentable policy and rollout switches.",
+    summary: "Read the protocol policy, or change the Messages surface, unrepresentable policy, forced tool choice policy and rollout switches.",
     routes: [{"method":"GET","path":"/api/protocols"},{"method":"PATCH","path":"/api/protocols/settings"}],
-    flags: [{"name":"--messages","value":"string","summary":"Open or close the Messages API: on or off. Off also turns the Claude integration off."},{"name":"--unrepresentable","value":"string","summary":"legacy keeps today's behavior; reject refuses a request its path cannot carry."},{"name":"--rollout","value":"string","summary":"One switch as name=on or name=off; repeatable. Every switch defaults off except antigravityDirect."},{"name":"--json","value":"boolean","summary":"Emit the resulting GET /api/protocols body."}],
+    flags: [{"name":"--messages","value":"string","summary":"Open or close the Messages API: on or off. Off also turns the Claude integration off."},{"name":"--unrepresentable","value":"string","summary":"legacy keeps today's behavior; reject refuses a request its path cannot carry."},{"name":"--forced-tool-choice","value":"string","summary":"For Claude models that reject a forced tool_choice: refuse answers 400, auto sends auto instead, default refuses except for OpenCode 1.x."},{"name":"--rollout","value":"string","summary":"One switch as name=on or name=off; repeatable. Every switch defaults off except antigravityDirect."},{"name":"--json","value":"boolean","summary":"Emit the resulting GET /api/protocols body."}],
     mutates: true,
     json: "payload",
     details: ["A bare invocation reads and never writes.","A setting flag changes the operator's config; run it only when the operator asks for that change."],
-    usage: "ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>] [--rollout <switch>=<on|off>]... [--json]",
+    usage: "ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>] [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]",
   },
 ];

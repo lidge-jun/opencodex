@@ -1,4 +1,5 @@
 import { createTranslatedMessagesRequest } from "./claude-internal-request";
+import { withActiveMessagesTools } from "../claude/active-tools";
 import {
   anthropicNativePassthrough,
   callerSubscriptionObservationKey,
@@ -147,7 +148,8 @@ import { messagesSelectorTargetsSecondaryInstance, messagesSecondaryInstanceUnav
 import { checkRepresentable, unrepresentableMessage } from "../protocols/guard";
 import { requestPathForLane } from "../protocols/path";
 import { resolveApiSurfaceSettings, resolveProtocolSettings } from "../protocols/settings";
-import { markProtocolBlocked, markProtocolEntry } from "../protocols/trace";
+import { addProtocolReason, markProtocolBlocked, markProtocolEntry } from "../protocols/trace";
+import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
 import { recordProtocolShadowPlan } from "../protocols/shadow-plan";
 import { captureAnthropicClientIdentity } from "../adapters/anthropic/client-identity";
 import { nativeMessagesDeclineReason, type NativeMessagesSelector } from "./messages-native-eligibility";
@@ -381,6 +383,7 @@ async function handleClaudeMessagesWithBudget(
 
   let anthropicBody: unknown;
   let anthropicHostedAdvisorSelection: HostedAdvisorSelection | undefined;
+  let translatedToolSource: Rec | undefined;
   let internalBody: Rec;
   let cacheKeySource: ClaudeCacheKeySource = null;
   let nativeReasoningReplay: ReadonlyMap<string, string> | undefined;
@@ -542,12 +545,21 @@ async function handleClaudeMessagesWithBudget(
       ? () => sourceEnvelope.features()
       : () => (scannedFeatures ??= featuresFromMessagesBody(messagesBody));
     if (!reserveDowngraded && !effortRow && !fastRow && isRec(anthropicBody) && wantsNativePassthrough(req, config, requestPolicy, anthropicBody.model, cc, classifierNativePassthrough)) {
+      // This lane never reaches the bridge, so the forced tool_choice rule is applied here (#10009).
+      const forcedChoice = forcedMessagesToolChoiceHandling(anthropicBody, String(anthropicBody.model), config, req.headers.get("user-agent"));
+      if (forcedChoice?.action === "refuse") {
+        markProtocolBlocked(logCtx, { inbound: "messages", reasonCodes: ["forced-tool-choice"], features: messagesFeatures });
+        if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 400, { closeReason: "non_stream" });
+        return anthropicErrorResponse(400, forcedToolChoiceRefusalMessage(anthropicBody.model as string), "invalid_request_error");
+      }
       markProtocolEntry(logCtx, { inbound: "messages", lane: "native", features: messagesFeatures });
+      const forwardBody: Rec = forcedChoice ? withAutoMessagesToolChoice(anthropicBody) : anthropicBody;
+      if (forcedChoice) addProtocolReason(logCtx, forcedChoice.reason);
       recordProtocolShadowPlan(logCtx, config, { inbound: "messages", model: requestedModel });
-      if (classifierEffortOverride) applyClassifierEffortOverride(anthropicBody, classifierEffortOverride);
+      if (classifierEffortOverride) applyClassifierEffortOverride(forwardBody, classifierEffortOverride);
       let projectedBody: Rec;
       try {
-        projectedBody = nativeAnthropicProjection(anthropicBody, translatorBudget);
+        projectedBody = nativeAnthropicProjection(forwardBody, translatorBudget);
       } catch (err) {
         if (!isTranslatorBudgetExceededError(err)) throw err;
         if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 413, { closeReason: "non_stream" });
@@ -610,7 +622,9 @@ async function handleClaudeMessagesWithBudget(
       };
       delete anthropicBody.thinking;
     }
-    anthropicHostedAdvisorSelection = hostedAdvisorSelection(anthropicBody);
+    // The translated request offers the tools that system messages left active; the native lane sends the original.
+    translatedToolSource = isRec(anthropicBody) ? withActiveMessagesTools(anthropicBody) : undefined;
+    anthropicHostedAdvisorSelection = hostedAdvisorSelection(translatedToolSource);
     // On the direct lane the core receives only the request settings; the conversation is
     // already decoded into the IR. Without a plan the translation below runs as before.
     directPlan = planMessagesAntigravityDirect(anthropicBody, cc, config, translatorBudget);
@@ -810,6 +824,7 @@ async function handleClaudeMessagesWithBudget(
   }
   const nativeSelector: NativeMessagesSelector = {
     effortRow: !!effortRow, fastRow: !!fastRow, routeSelector: String(internalBody.model ?? ""), claudeCode: cc,
+    clientUserAgent: req.headers.get("user-agent"),
     // PF-10: a stored second OAuth account turns on the bridge's rotation, so it stays there.
     ...(settledRoute?.provider.authMode === "oauth" && settledInstance
       ? { oauthFailoverQuorum: anthropicRoutingFor(settledInstance).hasAnthropicFailoverQuorum() } : {}),
@@ -954,7 +969,10 @@ async function handleClaudeMessagesWithBudget(
     let nativeBody: Rec;
     try {
       // Built from the source envelope when there is one, after the managed-client steps above.
-      nativeBody = nativeAnthropicProjection(envelope ? envelope.freshBody() : anthropicBody as Rec, translatorBudget);
+      const sourceBody = envelope ? envelope.freshBody() : anthropicBody as Rec;
+      const forcedChoice = forcedMessagesToolChoiceHandling(sourceBody, nativeMessagesRoute.modelId, config, nativeSelector.clientUserAgent);
+      if (forcedChoice?.action === "auto") addProtocolReason(logCtx, forcedChoice.reason);
+      nativeBody = nativeAnthropicProjection(forcedChoice?.action === "auto" ? withAutoMessagesToolChoice(sourceBody) : sourceBody, translatorBudget);
     } catch (err) {
       if (!isTranslatorBudgetExceededError(err)) throw err;
       if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 413, { closeReason: "non_stream" });
@@ -1084,17 +1102,17 @@ async function handleClaudeMessagesWithBudget(
     // Without this the replay would look native and a Responses-scoped wire default
     // would fire, disagreeing with the pre-flight decision above.
     inboundWire: "anthropic",
+    clientUserAgent: req.headers.get("user-agent"),
+    messagesForcesClientTool: isRec(anthropicBody) && forcesClientMessagesTool(anthropicBody),
     ...(droppedMessagesJsonSchemaFormat ? { droppedMessagesJsonSchemaFormat } : {}),
     // An explicit empty `tools` array is a deny-all declaration the translation drops with
     // the rest of the catalog; carried separately so the undeclared-tool guard can still
     // enforce it while partial and absent catalogs stay deferred.
-    clientDeclaredEmptyToolCatalog: isRec(anthropicBody)
-      && Array.isArray(anthropicBody.tools)
-      && anthropicBody.tools.length === 0,
+    clientDeclaredEmptyToolCatalog: Array.isArray(translatedToolSource?.tools) && translatedToolSource.tools.length === 0,
     nativeReasoningReplay,
     nativeReasoningMint,
     // Out of body like the replay above: the core hands these to an Anthropic destination only.
-    anthropicServerTools: declaredAnthropicServerTools(anthropicBody),
+    anthropicServerTools: declaredAnthropicServerTools(translatedToolSource),
     anthropicHostedAdvisorSelection,
     anthropicServerReplay: replayedAnthropicServerBlocks(anthropicBody),
     anthropicSystemCachePrefix: isRec(anthropicBody) ? systemCachePrefix(anthropicBody.system) : undefined,
@@ -1102,7 +1120,7 @@ async function handleClaudeMessagesWithBudget(
     anthropicToolLoadingSource: cacheKeySource === "metadata" && isRec(anthropicBody)
       && ((Array.isArray(cc?.appendOnlyToolLoadingModels) && cc.appendOnlyToolLoadingModels.length > 0)
         || (Array.isArray(cc?.chatToolDispatchModels) && cc.chatToolDispatchModels.length > 0))
-      ? { tools: anthropicBody.tools, messages: anthropicBody.messages, tool_choice: anthropicBody.tool_choice } : undefined,
+      ? { tools: translatedToolSource?.tools, messages: anthropicBody.messages, tool_choice: translatedToolSource?.tool_choice } : undefined,
     claudeGoAffinity: { sessionLane: claudeGoSessionLane },
     claudeNativeSessionId,
     ...(claudeBridgePoolSession ? { claudeBridgePoolSession } : {}),

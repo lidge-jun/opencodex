@@ -406,6 +406,9 @@ than nudged.
 - The Windows part of `lane=all` runs the tests that can differ on Windows plus core paths
   (`scripts/ci/windows-test-set.ts`). `windows-full.yml` runs the complete suite there. It blocks nothing;
   file and fix what it finds.
+- To check single test files on a hosted Windows runner before `ci:windows`, run
+  `gh workflow run windows-files.yml --ref <branch> -f files="tests/windows/x.test.ts"`. It is a diagnosis
+  and replaces no required check.
 - A shard runs all its batches after a test failure and repeats a failed batch once, whole and in the same
   order. A pass is reported as flaky in the job summary. Fix a flaky test instead of relying on the repeat.
   A crash or a timeout is never repeated.

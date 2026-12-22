@@ -399,6 +399,10 @@ export async function fetchAllModels(
     /** The response renders visibility from this detached state. */
     publishProjection?: (projection: OcxConfig) => void;
     allowSuperseded?: boolean;
+    /** Optional owner fence for callers whose discovery may outlive their publication turn. */
+    isCurrent?: () => boolean;
+    /** Keep an unmanaged provider refresh from starting the optional Codex bundled probe. */
+    skipCodexRuntimeProbe?: boolean;
   } = {},
 ): Promise<CatalogModel[]> {
   // A Remote Link read: no upstream, no initial selection, no write (#6959).
@@ -407,14 +411,17 @@ export async function fetchAllModels(
   const baseline = captureInitialSelectionBaseline(config);
   const discoveryBaseline = captureModelDiscoveryBaseline(config);
   const revisions = options.providerContentRevisions ?? new Map<string, string>();
+  const isCurrent = options.isCurrent ?? (() => true);
   const outcomes: Array<{ provider: string; state: "authoritative" | "degraded" }> = [];
   const models = await gatherRoutedModels(config, {
     providerModelOutcomes: outcomes,
     providerContentRevisions: revisions,
+    skipCodexRuntimeProbe: options.skipCodexRuntimeProbe,
   });
   const authoritative = new Set(outcomes.filter(outcome => outcome.state === "authoritative").map(outcome => outcome.provider));
   const superseded = [...revisions].filter(([provider, revision]) => observeModelCacheRevision(provider) !== revision);
   if (superseded.length > 0) {
+    if (!isCurrent()) return models;
     const { allowSuperseded, publishProjection } = options;
     if (!allowSuperseded || !publishProjection) throw new CatalogGatherBusyError();
     for (const [provider, revision] of superseded) {
@@ -425,13 +432,16 @@ export async function fetchAllModels(
     const projection = projectSupersededModelDiscovery(config, discoveryBaseline, models,
       [...authoritative]);
     if (!projection) throw new CatalogGatherBusyError();
+    if (!isCurrent()) return models;
     publishProjection(projection);
     return models;
   }
-  finalizeInitialModelSelection(config, baseline, uniqueCatalogModelsForPublicList(models), [...authoritative]);
+  if (!isCurrent()) return models;
+  finalizeInitialModelSelection(config, baseline, uniqueCatalogModelsForPublicList(models), [...authoritative], isCurrent);
+  if (!isCurrent()) return models;
   let publicationConfig = config;
   if (!finalizeModelDiscovery(config, discoveryBaseline, models, [...authoritative], revisions,
-    projection => { publicationConfig = projection; options.publishProjection?.(projection); })) {
+    projection => { publicationConfig = projection; options.publishProjection?.(projection); }, isCurrent)) {
     throw new CatalogGatherBusyError();
   }
   if (publicationConfig !== config && !options.publishProjection) {
