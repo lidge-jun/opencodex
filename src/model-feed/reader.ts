@@ -55,6 +55,7 @@ interface FeedState {
   ignored: Readonly<Record<string, number>>;
   lastSuccessfulCheck: number | null;
   lastAttemptAt: number | null;
+  consecutiveFailures: number;
   lastError: ModelFeedErrorCode | null;
   etag: string | null;
 }
@@ -80,6 +81,7 @@ function stateFor(configDir: string): FeedState {
       ignored: emptyIgnored(),
       lastSuccessfulCheck: null,
       lastAttemptAt: null,
+      consecutiveFailures: 0,
       lastError: null,
       etag: null,
     };
@@ -249,14 +251,15 @@ export function modelFeedStatus(
 export function setModelFeedCheckState(configDir: string, value: { readonly attemptedAt?: number; readonly successfulAt?: number; readonly error?: ModelFeedErrorCode | null; readonly etag?: string | null }): void {
   const state = stateFor(configDir);
   if (value.attemptedAt !== undefined) state.lastAttemptAt = value.attemptedAt;
-  if (value.successfulAt !== undefined) state.lastSuccessfulCheck = value.successfulAt;
+  if (value.successfulAt !== undefined) { state.lastSuccessfulCheck = value.successfulAt; state.consecutiveFailures = 0; }
+  if (value.error) state.consecutiveFailures = Math.min(state.consecutiveFailures + 1, 7);
   if (value.error !== undefined) state.lastError = value.error;
   if (value.etag !== undefined) state.etag = value.etag;
 }
 
-export function modelFeedRefreshState(configDir: string): Readonly<{ lastSuccessfulCheck: number | null; lastAttemptAt: number | null; lastError: ModelFeedErrorCode | null; etag: string | null; hasMemoryCopy: boolean }> {
+export function modelFeedRefreshState(configDir: string): Readonly<{ lastSuccessfulCheck: number | null; lastAttemptAt: number | null; lastError: ModelFeedErrorCode | null; consecutiveFailures: number; etag: string | null; hasMemoryCopy: boolean }> {
   const state = stateFor(configDir);
-  return { lastSuccessfulCheck: state.lastSuccessfulCheck, lastAttemptAt: state.lastAttemptAt, lastError: state.lastError, etag: state.etag, hasMemoryCopy: state.feed !== null };
+  return { lastSuccessfulCheck: state.lastSuccessfulCheck, lastAttemptAt: state.lastAttemptAt, lastError: state.lastError, consecutiveFailures: state.consecutiveFailures, etag: state.etag, hasMemoryCopy: state.feed !== null };
 }
 
 export function saveModelFeedEnvelopeForTests(bytes: Uint8Array, configDir: string, trustedKeys: readonly MinisignKey[]): AcceptModelFeedResult {

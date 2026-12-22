@@ -86,7 +86,7 @@ async function runRefresh(options: ModelFeedRefreshOptions): Promise<ModelFeedRe
   if (state.lastSuccessfulCheck !== null && at - state.lastSuccessfulCheck < MODEL_FEED_REFRESH_INTERVAL_MS) {
     return { status: "skipped", reason: "rate-limited" };
   }
-  if (state.lastError !== null && state.lastAttemptAt !== null && at - state.lastAttemptAt < MODEL_FEED_FAILURE_BACKOFF_MS) {
+  if (state.lastError !== null && state.lastAttemptAt !== null && at - state.lastAttemptAt < Math.min(MODEL_FEED_REFRESH_INTERVAL_MS, MODEL_FEED_FAILURE_BACKOFF_MS * 2 ** Math.max(0, state.consecutiveFailures - 1))) {
     return { status: "skipped", reason: "backoff" };
   }
   setModelFeedCheckState(configDir, { attemptedAt: at });

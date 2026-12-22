@@ -33,6 +33,27 @@ function response(status: number, body: Uint8Array | ReadableStream<Uint8Array>,
 }
 
 describe("model feed refresh", () => {
+  test("increases failure backoff to one hour and resets it after success", async () => {
+    const signed = keyAndEnvelope(1);
+    const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
+    let now = 1_000_000;
+    let succeed = false;
+    const options = { configDir: dir, trustedKeys: [signed.key], now: () => now, fetchImpl: async () => succeed ? response(200, signed.envelope) : response(503, new Uint8Array()) };
+    for (const pause of [60_000, 120_000, 240_000, 480_000, 960_000, 1_920_000, 3_600_000, 3_600_000]) {
+      expect((await refreshModelFeed(options)).status).toBe("failed");
+      now += pause - 1;
+      expect(await refreshModelFeed(options)).toEqual({ status: "skipped", reason: "backoff" });
+      now++;
+    }
+    succeed = true;
+    expect((await refreshModelFeed(options)).status).toBe("updated");
+    now += 3_600_000;
+    succeed = false;
+    expect((await refreshModelFeed(options)).status).toBe("failed");
+    now += 60_000;
+    expect((await refreshModelFeed(options)).status).toBe("failed");
+  });
+
   test("status never exposes ignored feed data", async () => {
     const secret = "unknown-content-should-not-escape";
     const signed = keyAndEnvelope(1, [{ vendor: "anthropic", id: "m", source: "vendor-docs", verifiedAt: "2027-02-10", baseUrl: secret, headers: { nested: secret }, apiKey: secret, instructions: secret }]);
