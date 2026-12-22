@@ -479,9 +479,13 @@ export function clampEntryToCodexSupportedEfforts(
   supported: ReadonlySet<string> | null,
   version: string | null = null,
 ): void {
-  if (!supported || isCodexControlPlaneModel(entry.slug)) return;
+  if (!supported) return;
+  // Codex's own reviewer row keeps the known levels it came with. A new one, left over from a newer
+  // Codex, would stop an older one from loading the whole file (#10031).
+  const controlPlane = isCodexControlPlaneModel(entry.slug);
+  if (controlPlane && !namesNewLevel(entry)) return;
   // Codex 0.138.0 and newer read level names they do not know (#10031).
-  const usable = (effort: string): boolean => supported.has(effort)
+  const usable = (effort: string): boolean => supported.has(effort) || (controlPlane && EVERY_KNOWN_EFFORT.has(effort))
     || (isNewReasoningLevel(effort) && codexVersionSupportsCustomEfforts(version));
   const levels = Array.isArray(entry.supported_reasoning_levels)
     ? entry.supported_reasoning_levels as Array<{ effort?: string }>
@@ -590,9 +594,10 @@ export function catalogEffortCompatibility(
   };
 }
 
-const EVERY_KNOWN_EFFORT: ReadonlySet<string> = new Set([...CODEX_REASONING_LEVELS.map(level => level.effort), "none", "minimal", "persistent"]);
+/** Stands in for the levels of a Codex that could not be asked: only names that are new to OpenCodex are in doubt. */
+export const EVERY_KNOWN_EFFORT: ReadonlySet<string> = new Set([...CODEX_REASONING_LEVELS.map(level => level.effort), "none", "minimal", "persistent"]);
 
-function namesNewLevel(entry: RawEntry): boolean {
+export function namesNewLevel(entry: RawEntry): boolean {
   const levels: unknown[] = Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [];
   return isNewReasoningLevel(entry.default_reasoning_level)
     || levels.some(level => isNewReasoningLevel((level as { effort?: unknown } | null)?.effort));

@@ -8,7 +8,8 @@ For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort n
 versions and unknown versions use the observed closed ladder. Empty names are never accepted.
 A prerelease of 0.138.0 is older than the release. Each recovery candidate uses its own version.
 The clamp for catalogs written locally follows the same version rule for new level names,
-also when the runtime reported no levels at all. Known levels stay unchanged in that case.
+also when the runtime reported no levels at all. Known levels stay unchanged in that case. The row of
+Codex's own reviewer keeps every known level and loses only a new one that this Codex cannot load.
 
 A level name without a known rank (`isNewReasoningLevel` in `src/reasoning-effort.ts`, #10031) stays in
 live lists, configured lists and catalog rows, after the known levels. It never takes part in ranking.
@@ -48,6 +49,8 @@ levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime rec
 - A row with a missing or malformed level list, or with an empty level name, makes every Codex reject
   the whole file. Only that row is left out, the user is told which one, and no other Codex is searched
   for it. A catalog without a usable model is still refused.
+- A Codex that could not be asked for its levels or version loses only level names that are new to
+  OpenCodex. The record then has `unknownCodex`, and no other Codex is searched.
 See `tests/clients/client-catalog-adjustment.test.ts`.
 
 Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
@@ -55,7 +58,7 @@ GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `p
 both sync and client compatibility checks. Accepting `persistent` in the supported set does not
 add `persistent` to arbitrary models; for older or unknown versions, a nonempty ladder that omits
 `persistent` makes a downloaded catalog using it incompatible, while an absent bundle or one
-listing no efforts keeps client compatibility `unverified`.
+listing no efforts keeps client compatibility `unverified`. Known levels are then written unchanged.
 
 On macOS, both full and fast discovery add a probe for the native executable at
 `Contents/Resources/codex-cli/CodexCLI.app/Contents/MacOS/codex` only when a saved non-app

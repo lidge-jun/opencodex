@@ -18,7 +18,7 @@
  */
 import { loadBundledCatalogObservation, type ConfirmCatalogSelection } from "../codex/catalog/bundled";
 import { adjustCatalogForCodex, readableCatalogRow, type CatalogAdjustment } from "./catalog-adjustment";
-import { catalogEffortCompatibility, codexSupportedReasoningEfforts } from "../codex/catalog/effort";
+import { catalogEffortCompatibility, codexSupportedReasoningEfforts, EVERY_KNOWN_EFFORT } from "../codex/catalog/effort";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import type { RestoreRuntimeSelection } from "../codex/runtime";
 import type { RawEntry } from "../codex/catalog/parsing";
@@ -184,7 +184,16 @@ export function assertClientCatalogCompatible(
   });
   // Other consumers of the shared file may not inherit this invocation's CODEX_CLI_PATH.
   if (assessment.kind === "compatible") return confirmFor(body);
-  if (assessment.kind !== "incompatible") return;
+  if (assessment.kind !== "incompatible") {
+    // Nothing is known about this Codex. Older ones cannot load a level they do not know, and a missing
+    // level does less harm than a catalog that does not load.
+    const doubtful = onAdjusted && catalogEffortCompatibility(parseModels(body) ?? [], EVERY_KNOWN_EFFORT, incumbentVersion);
+    if (!doubtful || doubtful.compatible) return;
+    const adjusted = adjustCatalogForCodex(body, null, incumbentVersion);
+    if (!adjusted) throw new ClientCatalogIncompatibleError(doubtful.unsupportedEfforts, doubtful.affectedModels);
+    onAdjusted(adjusted.body, adjusted.adjustment);
+    return;
+  }
   let restore: RestoreRuntimeSelection | undefined;
   const onConfirmed = (undo: RestoreRuntimeSelection) => { restore = undo; };
   const recover: CatalogCompatibilityDeps["recoverRuntime"] = deps.recoverRuntime ?? (deps.supportedEfforts ? undefined :
@@ -195,7 +204,10 @@ export function assertClientCatalogCompatible(
     catalogEffortCompatibility(models, supported, version).compatible;
   const recovered = models.length > 0 && !readsAll(judged, incumbentVersion) && recover?.(readsAll, onConfirmed);
   if (recovered && models.length === all.length) return restore;
-  const adjusted = onAdjusted && adjustCatalogForCodex(body, recovered ? null : judged, incumbentVersion);
+  const adjusted = onAdjusted && (recovered
+    // The Codex that was found reads every level, so only the unreadable rows go.
+    ? adjustCatalogForCodex(body, EVERY_KNOWN_EFFORT, "0.138.0")
+    : adjustCatalogForCodex(body, judged, incumbentVersion));
   if (adjusted) {
     onAdjusted(adjusted.body, adjusted.adjustment);
     return recovered ? restore : judged ? confirmFor(adjusted.body) : undefined;

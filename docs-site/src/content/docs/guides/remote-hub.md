@@ -137,7 +137,8 @@ A Codex older than 0.138.0 cannot read a catalog with a reasoning level it does 
 installed Codex can read the hub's catalog, `ocx connect` and `ocx sync` remove only the levels it
 cannot use from the copy on this machine. The same applies to the level `persistent` before Codex
 0.177.0. A model without any usable level is left out. Upgrade Codex and run `ocx sync` to get the full
-list back. If OpenCodex cannot find out which levels the installed Codex supports, it removes none.
+list back. If OpenCodex cannot find out which Codex is installed, it removes only levels that are new to
+OpenCodex, because an older Codex would not load the catalog. `ocx doctor` shows which Codex was found.
 
 A model whose list of levels is missing or damaged is also left out, because no Codex can read it.
 Correct or remove that model on the hub, then run `ocx sync`. OpenCodex tells you once what changed.
