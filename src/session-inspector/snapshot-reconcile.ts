@@ -115,7 +115,7 @@ export function splitCovered(source: string, originals: CapturedTurn[], destinat
   });
 }
 
-export function deferSplit(
+function deferSplit(
   source: string, originals: CapturedTurn[], destination: MovingTurn[], token: symbol,
 ): number {
   const previous = new Map(originals.map(old => [old.id, old]));
@@ -127,6 +127,40 @@ export function deferSplit(
     if (history(turn).includes(tag) && rememberLoadedMove(source, old, turn, tag, token)) pending++;
   }
   return pending;
+}
+
+/** Register every source claim before the first child can be saved. */
+export function prepareSplit(
+  source: string, destinations: Map<string, CapturedTurn[]>, sessions: ReadonlyMap<string, MovingSession>,
+): MoveProtection | null {
+  const guard = { count: 0, token: Symbol() };
+  let expected = 0;
+  for (const [id, originals] of destinations) {
+    expected += originals.length;
+    const target = sessions.get(id);
+    if (target) guard.count += deferSplit(source, originals, target.turns, guard.token);
+  }
+  return guard.count && guard.count === expected ? guard : null;
+}
+
+/** Detach each successful claim immediately, even if another one needs a retry. */
+export function settleMoves(
+  turns: MovingTurn[], operation: "save" | "delete",
+  retire: (move: Move, destination: CapturedTurn) => boolean,
+): boolean {
+  for (const turn of turns) {
+    const pending = turn[movedFrom];
+    if (!pending) continue;
+    for (let index = pending.length - 1; index >= 0; index--) {
+      const move = pending[index]!;
+      if (operation === "save") move.saved = true;
+      else if (!move.exact || !move.saved) continue;
+      if (retire(move, turn)) pending.splice(index, 1);
+      else if (operation === "delete") return false;
+    }
+    if (!pending.length) delete turn[movedFrom];
+  }
+  return true;
 }
 
 export function reconcileLoadedCopies<T extends { id: string; turns: CapturedTurn[] }>(

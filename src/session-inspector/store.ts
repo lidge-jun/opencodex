@@ -36,10 +36,10 @@ import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, support
 import { parsePromptPayload } from "./parser";
 import { expandedRetainedBytes, memoryVictims, MEMORY_LIMIT_DEFAULTS } from "./retained-size";
 import {
-  abandonMoves, automaticCountPolicy, deferSplit, fingerprint, hasSnapshotSlot, lostRawInput,
-  markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom,
-  newestSessionFiles, planSavedEdit, reconcileLoadedCopies, rememberLoadedMove, safeSessionStem, savedFilesPastLimit,
-  savedRecord, savedTurnsCovered, snapshotStem, splitCovered, splitLoadedTurns, type Move, type MoveProtection, type MovingTurn, type SavedEdit,
+  abandonMoves, automaticCountPolicy, fingerprint, hasSnapshotSlot, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES,
+  movedFrom, newestSessionFiles, planSavedEdit, prepareSplit, reconcileLoadedCopies, rememberLoadedMove, safeSessionStem,
+  savedFilesPastLimit, savedRecord, savedTurnsCovered, settleMoves, snapshotStem, splitLoadedTurns,
+  type Move, type MoveProtection, type MovingTurn, type SavedEdit,
 } from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
@@ -554,22 +554,14 @@ function splitMixedSubagentSessionsOnLoad(): void {
   for (const id of adjusted) admission.memoryAdjusted.add(id);
   if (admission.admitted) applyMemoryPlan(admission);
   for (const [source, destinations] of moves) {
-    let saved = admission.admitted;
-    const guard = { count: 0, token: Symbol() };
-    let independent = memoryDivergedDiskSessions.has(source) || admission.memoryAdjusted.has(source);
-    for (const [id, originals] of destinations) {
-      const target = sessions.get(id);
-      const written = target && !admission.memoryAdjusted.has(id) && persistSession(target, source);
-      if (written && splitCovered(source, originals, target.turns)) continue;
-      saved = false;
-      const count = target && !memoryDivergedDiskSessions.has(source)
-        ? deferSplit(source, originals, target.turns, guard.token) : 0;
-      guard.count += count;
-      if (count !== originals.length) independent = true;
+    if (!memoryDivergedDiskSessions.has(source)) {
+      const independent = !admission.admitted || admission.memoryAdjusted.has(source);
+      memoryDivergedDiskSessions.set(source, independent ? null : prepareSplit(source, destinations, sessions));
     }
-    finishSnapshotMove(source, saved, admission.memoryAdjusted);
-    if (!independent && guard.count && memoryDivergedDiskSessions.has(source)) {
-      memoryDivergedDiskSessions.set(source, guard);
+    if (!admission.admitted) continue;
+    for (const id of destinations.keys()) {
+      const target = sessions.get(id);
+      if (target && !admission.memoryAdjusted.has(id)) persistSession(target, source);
     }
   }
   settleSavedCount();
@@ -976,15 +968,8 @@ function persistSession(session: StoredSession, source?: string): boolean {
       try { unlinkSync(legacyPath); } catch { /* ignore */ }
     }
     const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
-    for (const turn of session.turns as MovingTurn[]) {
-      if (!turn[movedFrom]) continue;
-      const pending = turn[movedFrom].filter(move => {
-        move.saved = true;
-        return !editSavedTurns(move.source, budget, { move, destination: turn });
-      });
-      if (pending.length) turn[movedFrom] = pending;
-      else delete turn[movedFrom];
-    }
+    settleMoves(session.turns, "save", (move, destination) =>
+      editSavedTurns(move.source, budget, { move, destination }));
   } catch {
     /* persistence must never break request path */
     return false;
@@ -1932,11 +1917,8 @@ export function deleteCapturedSession(sessionId: string): boolean {
   // Keep the receipt until the exact interrupted source copy is gone. An
   // ordinary unsaved move has no such authority over its only durable copy.
   const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
-  for (const turn of session.turns as MovingTurn[]) {
-    for (const move of turn[movedFrom] ?? []) {
-      if (move.exact && move.saved && !editSavedTurns(move.source, budget, { move, destination: turn })) return false;
-    }
-  }
+  if (!settleMoves(session.turns, "delete", (move, destination) =>
+    editSavedTurns(move.source, budget, { move, destination }))) return false;
   discardSession(session);
   return true;
 }

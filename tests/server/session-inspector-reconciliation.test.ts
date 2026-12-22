@@ -465,24 +465,75 @@ test("a legacy split sheds duplicate raw input before dropping a child at the tu
   expect(getCapturedSessionTurn(child.id, "first")?.rawBodyJson).toBe(before.rawBodyJson);
 });
 
-test("a mixed legacy source resumes saving after both child moves settle", () => {
-  for (const id of ["parent", "first", "second"]) capture("earlier", id);
+function mixedSource(children: string[], enabled: boolean) {
+  for (const id of ["parent", ...children]) capture("earlier", id);
   const original = saved("earlier");
   Reflect.deleteProperty(original.session, "lineageResolved");
   for (const t of original.session.turns.slice(1)) t.requestMetadata._headers = {
     "x-codex-parent-thread-id": "earlier", "thread-id": t.id,
   };
   writeFileSync(file("earlier"), gzipSync(JSON.stringify(original)));
-  persist(false);
+  if (!enabled) persist(false);
   resetSessionInspectorForTests();
+}
+
+function saveChild(id: string) {
+  captureSessionTurn({
+    conversationId: "earlier", requestId: id + "-later", provider: "provider", model: "model",
+    headers: { "x-codex-parent-thread-id": "earlier", "thread-id": id },
+    body: { input: "later" }, payloadSource: "outbound",
+  });
+}
+
+test("a startup split with one failed child leaves no unowned parent copy", () => {
+  mixedSource(["first", "second"], true);
+  const originalGzip = Bun.gzipSync;
+  const codec = spyOn(Bun, "gzipSync").mockImplementation((data, options) => {
+    if (JSON.parse(data.toString()).session?.subagentThreadId === "second") throw new Error("unavailable");
+    return originalGzip(data, options);
+  });
+  let children;
+  try { children = listCapturedSessions().filter(s => s.isSubagent); }
+  finally { codec.mockRestore(); }
+  const first = children.find(c => c.subagentThreadId === "first")!;
+  const second = children.find(c => c.subagentThreadId === "second")!;
+  expect(existsSync(file(first.id))).toBe(true);
+  expect(existsSync(file(second.id))).toBe(false);
+  expect(saved("earlier").session.turns.map(t => t.id)).toContain("second");
+  saveChild("second");
+  expect(saved("earlier").session.turns.map(t => t.id)).toEqual(["parent"]);
+  expect(deleteCapturedSession(first.id)).toBe(true);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionDetail(first.id)).toBeNull();
+  expect(getCapturedSessionTurn(second.id, "second")?.id).toBe("second");
+});
+
+test("deleting a saved split child releases its source claim exactly once", () => {
+  mixedSource(["first", "second", "third"], false);
+  const first = listCapturedSessions().find(c => c.subagentThreadId === "first")!;
+  persist(true);
+  setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1 });
+  saveChild("first");
+  expect(existsSync(file(first.id))).toBe(true);
+  expect(saved("earlier").session.turns.map(t => t.id)).toContain("first");
+  setSessionInspectorLoadLimitsForTests(null);
+  expect(deleteCapturedSession(first.id)).toBe(true);
+  expect(saved("earlier").session.turns.map(t => t.id)).toEqual(["parent", "second", "third"]);
+  saveChild("second");
+  expect(saved("earlier").session.turns.map(t => t.id)).toEqual(["parent", "third"]);
+  saveChild("third");
+  capture("earlier", "follow-up");
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("earlier", "follow-up")?.id).toBe("follow-up");
+  expect(getCapturedSessionDetail(first.id)).toBeNull();
+});
+
+test("a mixed legacy source resumes saving after both child moves settle", () => {
+  mixedSource(["first", "second"], false);
   expect(listCapturedSessions().filter(s => s.isSubagent)).toHaveLength(2);
   persist(true);
   for (const id of ["first", "second"]) {
-    captureSessionTurn({
-      conversationId: "earlier", requestId: id + "-later", provider: "provider", model: "model",
-      headers: { "x-codex-parent-thread-id": "earlier", "thread-id": id },
-      body: { input: "later" }, payloadSource: "outbound",
-    });
+    saveChild(id);
     if (id === "first") expect(saved("earlier").session.turns.map(t => t.id)).toContain("second");
   }
   expect(saved("earlier").session.turns.map(t => t.id)).toEqual(["parent"]);
