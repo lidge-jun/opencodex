@@ -20,7 +20,7 @@ export interface CodexCliUpdatePlanView {
   location: string | null;
   session: { state: CodexCliSessionState; matches: number | null };
   command: readonly string[] | null;
-  /** The Node.js that is too old to run the update. Only with the refusal node_unsupported. */
+  /** The Node.js that is too old or not started. Only with the refusals node_unsupported and node_not_trusted. */
   node: { version: string | null; path: string } | null;
 }
 

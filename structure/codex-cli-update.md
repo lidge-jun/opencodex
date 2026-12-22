@@ -136,7 +136,7 @@ The bounds are 8,192 entries, 128 MiB per file and 512 MiB total; unsupported au
 `src/codex/windows-npm-execution.ts` installs an argv-bound synchronous Node resolution hook before
 npm's entrypoint. Both CommonJS and ESM may load only builtins and files within the held npm tree;
 ancestor/global fallback, including a later-created volume-root node_modules, refuses before module
-execution. Node before 22.15 (and 23.0 to 23.4) lacks these hooks and stops before npm; metadata and pack read the marker that the module then prints (`npmNodeUnsupported`), Node before 18.18 is asked for its version, and the plan refuses with `node_unsupported`, that Node's version and path, and the npm command. The install runs only after both on the same pinned Node. Executable-local DLLs are pinned too.
+execution. Node before 22.15 (and 23.0 to 23.4) lacks these hooks and stops before npm; metadata and pack read the marker that the module then prints (`npmNodeUnsupported`), Node before 18.18 is asked for its version, and the plan refuses with `node_unsupported`, that Node's version and path, and the npm command. The install runs only after both on the same pinned Node. A toolchain whose permissions or layout are not accepted is never started and refuses with `node_not_trusted` and the refused path; one that could not be opened just now stays `target_unresolved`, and registry metadata that fails verification is `target_unverified`, without a command. Executable-local DLLs are pinned too.
 A completed Windows plan has a deterministic ID. Only the bounded x64 prefix predicate below
 may set `applicable: true`; other observed layouts retain `windows_apply_disabled`.
 Active/unknown sessions still refuse earlier. Apply never overrides a refused plan.

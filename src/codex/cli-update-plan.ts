@@ -62,7 +62,9 @@ export type CodexCliUpdateRefusal =
   | "installed_version_unverified"
   | "install_content_unverified"
   | "target_unresolved"
+  | "target_unverified"
   | "node_unsupported"
+  | "node_not_trusted"
   | "already_current"
   | "target_not_newer"
   | "blocked_active_session"
@@ -83,14 +85,16 @@ export interface CodexCliUpdateSession {
 
 export type CodexCliUpdateTarget =
   | Readonly<{ kind: "resolved"; version: string; integrity: string; artifacts?: CodexCliArtifactSet }>
-  | Readonly<{ kind: "unresolved"; reason: string; node?: CodexCliUpdateNode }>;
+  | Readonly<{ kind: "unresolved"; reason: string; node?: CodexCliUpdateNode; unverified?: true }>;
 
-/** The Node.js beside the managed npm, when it is too old to start npm the way an update needs it. */
+/** The Node.js beside the managed npm, when it is too old for an update or not started because of its folder. */
 export interface CodexCliUpdateNode {
-  /** As that Node reported it, for example v22.14.0. */
+  /** As that Node reported it, for example v22.14.0. Null when it was not started. */
   readonly version: string | null;
   /** Where it is, without the name of the user. A computer can have several. */
   readonly path: string;
+  /** Only with node_not_trusted: the file or folder whose permissions or layout are not accepted. */
+  readonly refusedPath?: string;
 }
 
 export interface CodexCliUpdatePlan {
@@ -117,9 +121,9 @@ export interface CodexCliUpdatePlan {
    * re-observe before it can rely on the same bytes.
    */
   readonly installContentDigest: string | null;
-  /** Indicative install argv for the operator to read; the apply phase this plan precedes verifies a packed tarball against the bound sha512 rather than trusting a moving spec. */
+  /** With a refusal, the way to update by hand where that is safe. Otherwise the indicative install argv for the operator to read; the apply phase this plan precedes verifies a packed tarball against the bound sha512 rather than trusting a moving spec. */
   readonly command: readonly string[] | null;
-  /** Only with the refusal node_unsupported. The command then is the way to update by hand. */
+  /** Only with the refusals node_unsupported and node_not_trusted. */
   readonly node?: CodexCliUpdateNode;
 }
 
@@ -583,6 +587,7 @@ export async function resolveCodexCliUpdateTarget(
 function shownNodePath(node: string, env: NodeJS.ProcessEnv | undefined): string {
   for (const folder of [env?.HOME, homedir()]) {
     const home = folder ? win32.normalize(folder).replace(/\\+$/, "") : "";
+    if (home.length > 3 && node.toLowerCase() === home.toLowerCase()) return "~";
     if (home.length > 3 && node.toLowerCase().startsWith(home.toLowerCase() + "\\")) return redactUserPath("~" + node.slice(home.length));
   }
   return redactUserPath(node);
@@ -621,8 +626,10 @@ export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdat
     const artifacts = await codexCliArtifactSetAsync(pinned, query, platform, arch);
     return Object.freeze({ kind: "resolved", version: artifacts.main.version,
       integrity: artifacts.main.integrity, artifacts });
-  } catch {
-    return Object.freeze({ kind: "unresolved", reason: "main/platform artifact metadata unverified", ...(node ? { node } : {}) });
+  } catch (error) {
+    // The registry answered, but the checksum, the address or the packages are not what an update accepts.
+    const unverified = /^(?:artifact_metadata|backing_reference|backing_metadata)_unverified$/.test((error as Error).message);
+    return Object.freeze({ kind: "unresolved", reason: "main/platform artifact metadata unverified", ...(node ? { node } : {}), ...(unverified ? { unverified } : {}) });
   } finally {
     // Best-effort like the version resolver: a lasting lock leaves owned metadata residue.
     if (isolation) await removeNpmConfigIsolation(isolation.dir);
@@ -635,7 +642,7 @@ function refusedPlan(
   channel: CodexCliUpdateChannel,
   target: CodexCliUpdateTarget | null,
   session: CodexCliUpdateSession,
-  node?: CodexCliUpdateNode,
+  byHand: { readonly node?: CodexCliUpdateNode } | null = null,
 ): CodexCliUpdatePlan {
   return Object.freeze({
     schemaVersion: CODEX_CLI_UPDATE_SCHEMA_VERSION,
@@ -653,8 +660,8 @@ function refusedPlan(
     targetIntegrity: target?.kind === "resolved" ? target.integrity : null,
     session,
     installContentDigest: report.installContentDigest,
-    command: node ? codexCliUpdateCommand(channel) : null,
-    ...(node ? { node } : {}),
+    command: byHand ? codexCliUpdateCommand(channel) : null,
+    ...(byHand?.node ? { node: byHand.node } : {}),
   });
 }
 
@@ -719,20 +726,29 @@ async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdateP
   const resolveTarget = deps.resolveTarget
     ?? (ch => resolveCodexCliUpdateArtifactTarget(ch, deps.spawnProcess ?? spawnCodexCliUpdateMetadata, deps.inspectionDeps?.env,
       platform, windowsEvidence?.arch ?? deps.inspectionDeps?.arch ?? process.arch, windowsEvidence ?? undefined));
-  const target = windowsEvidence
-    ? await withWindowsCodexCliPlanToolchain(report, () => resolveTarget(channel))
+  let refusedPath: string | undefined;
+  const target: CodexCliUpdateTarget = windowsEvidence
+    ? await withWindowsCodexCliPlanToolchain(report, () => resolveTarget(channel), path => { refusedPath = path; })
       ?? Object.freeze({ kind: "unresolved" as const, reason: "Windows toolchain identity changed" })
     : await resolveTarget(channel);
   if (target.kind !== "resolved") {
-    if ("node" in target && target.node) return refusedPlan("node_unsupported", report, channel, target, NOT_EVALUATED, target.node);
-    return refusedPlan(orTimeout("target_unresolved"), report, channel, target, NOT_EVALUATED);
+    if (target.node) return refusedPlan("node_unsupported", report, channel, target, NOT_EVALUATED, { node: target.node });
+    if (windowsEvidence && refusedPath) {
+      const shown = (path: string) => shownNodePath(path, deps.inspectionDeps?.env);
+      return refusedPlan("node_not_trusted", report, channel, target, NOT_EVALUATED,
+        { node: Object.freeze({ version: null, path: shown(windowsEvidence.node), refusedPath: shown(refusedPath) }) });
+    }
+    // No command here: what was not accepted must not be installed by hand instead.
+    if (target.unverified) return refusedPlan("target_unverified", report, channel, target, NOT_EVALUATED);
+    const refusal = orTimeout("target_unresolved");
+    return refusedPlan(refusal, report, channel, target, NOT_EVALUATED, refusal === "target_unresolved" ? {} : null);
   }
   // Raw equality is not the gate: a resolved target must advance the installed
   // version by semver precedence. Equal versions are already current and lower
   // ones are refused rather than applied as a silent downgrade.
   const targetSemver = parseStrictSemver(target.version);
   if (!targetSemver) {
-    return refusedPlan("target_unresolved", report, channel, target, NOT_EVALUATED);
+    return refusedPlan("target_unverified", report, channel, target, NOT_EVALUATED);
   }
   const versionOrder = compareStrictSemver(targetSemver, installedSemver);
   if (versionOrder === 0) {

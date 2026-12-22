@@ -1,8 +1,9 @@
-import { expect, test } from "bun:test";
+import { expect, spyOn, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
+import { existsSync, linkSync, mkdirSync, mkdtempSync, realpathSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
+import { handleCodexCliUpdateCommand } from "../../src/cli/codex-cli-update";
 import { createCodexCliUpdatePlan, resolveCodexCliUpdateArtifactTarget, spawnCodexCliUpdateMetadata, type CodexCliUpdateSpawn } from "../../src/codex/cli-update-plan";
 import { startWindowsCliChild } from "../../src/codex/windows-cli-child";
 import { npmNodeUnsupported, windowsNpmExecutionArgs } from "../../src/codex/windows-npm-execution";
@@ -73,15 +74,45 @@ test("the path of that Node does not show the name of the user", async () => {
   expect(await shown("C:\\Program Files\\nodejs\\node.exe", "C:\\")).toBe("C:\\Program Files\\nodejs\\node.exe");
 });
 
-for (const old of [true, false]) test(old ? "a plan with an old Node is refused as that, with the way to update by hand" : "a plan without a registry answer keeps its reason", async () => {
-  const at = { version: "v22.14.0", path: String.raw`C:\Program Files\nodejs\node.exe` };
-  const plan = await createCodexCliUpdatePlan({ platform: "linux",
+const at = { version: "v22.14.0", path: "C:\\Program Files\\nodejs\\node.exe" };
+for (const [name, target, refusal, command, help] of [
+  ["an old Node", { node: at }, "node_unsupported", manual, "too old for the update"],
+  ["no answer of the registry", {}, "target_unresolved", manual, "check your network and proxy"],
+  ["an entry without a valid checksum", { unverified: true }, "target_unverified", null, "Do not install it by hand"],
+] as const) test("a plan with " + name + " says so, with the way to update by hand only where that is safe", async () => {
+  const planDeps = { platform: "linux" as const,
     inspect: async () => ({ schemaVersion: 1, managed: true, reason: "managed_npm_global", provenance: "npm-global", packageVersion: "1.0.0",
       versionEvidence: { kind: "package-manifest" }, installContentDigest: "a".repeat(64), location: "codex", shim: { status: "none" } }) as never,
-    resolveTarget: () => ({ kind: "unresolved", reason: "metadata", ...(old ? { node: at } : {}) }) });
-  expect(plan).toMatchObject({ applicable: false, planId: null, refusal: old ? "node_unsupported" : "target_unresolved", command: old ? manual : null });
-  expect(plan.node).toEqual(old ? at : undefined);
+    resolveTarget: () => ({ kind: "unresolved" as const, reason: "metadata", ...target }) };
+  const plan = await createCodexCliUpdatePlan(planDeps);
+  expect(plan).toMatchObject({ applicable: false, planId: null, refusal, command });
+  expect(plan.node).toEqual("node" in target ? at : undefined);
+  const lines: string[] = [], log = spyOn(console, "log").mockImplementation((...args) => { lines.push(args.join(" ")); });
+  try { await handleCodexCliUpdateCommand(["plan"], { createPlan: async () => plan }); } finally { log.mockRestore(); }
+  const text = lines.join("\n");
+  expect(text).toContain(help);
+  expect(text.includes("npm install -g")).toBe(command !== null);
+  expect(text).not.toContain("indicative");
 });
+
+native("a Node that others may change or that a link leads to is not started, and the plan names it", async () => {
+  for (const [what, change] of [
+    ["permissions", (folder: string) => Bun.spawnSync(["icacls", folder, "/grant", "*S-1-1-0:(OI)(CI)M"])],
+    ["a second name", (folder: string) => linkSync(join(folder, "node_modules", "npm", "package.json"), join(folder, "second-name.json"))],
+  ] as const) {
+    const f = await fixture(), folder = f.deps.inspectionDeps.env.PATH;
+    let started = 0;
+    const plan = () => createCodexCliUpdatePlan({ inspectionDeps: f.deps.inspectionDeps, spawnProcess: async () => { started++; return { status: 1, stdout: "" }; } });
+    expect(await plan(), what).toMatchObject({ refusal: "target_unresolved", command: manual });
+    expect(started).toBe(1);
+    change(folder);
+    const refused = await plan();
+    expect(refused, what).toMatchObject({ applicable: false, refusal: "node_not_trusted", command: manual, node: { version: null } });
+    expect(refused.node!.path.toLowerCase().endsWith("node.exe")).toBe(true);
+    expect(refused.node!.refusedPath, what).toContain(what === "permissions" ? basename(folder) : "package.json");
+    expect(started).toBe(1);
+  }
+}, 2 * WINDOWS_APPLY_BUDGET_MS);
 
 native("an old Node at the download is named, and nothing is left behind", async () => {
   const f = await fixture();

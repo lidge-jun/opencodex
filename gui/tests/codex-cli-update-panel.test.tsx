@@ -220,6 +220,23 @@ test("an old Node.js is named with the way to update by hand, and no update is o
   const host = await mount();
   await click(button(host, "Check for update"));
   for (const text of ["v22.14.0", path, "npm install -g @openai/codex@latest", "too old for this update"]) expect(host.textContent).toContain(text);
-  expect(host.textContent).not.toContain("npm registry.");
   expect(button(host, "Update Codex CLI")).toBeUndefined();
+});
+
+test("a Node.js that is not started and an entry that is not verified each say what to do", async () => {
+  const path = "~\\nvm\\node.exe", command = ["npm", "install", "-g", "@openai/codex@latest"];
+  for (const [refusal, extra, shown, hidden] of [
+    ["node_not_trusted", { command, node: { version: null, path, refusedPath: "~" } }, [path, "another account", "npm install -g"], "Unknown · "],
+    ["target_unverified", { command: null }, ["Do not install it by hand"], "npm install -g"],
+    ["target_unresolved", { command }, ["network and proxy", "npm install -g"], "npm registry."],
+  ] as const) {
+    serve(() => Response.json(plan({ applicable: false, refusal, planId: null, targetVersion: null, ...extra })));
+    const host = await mount();
+    await click(button(host, "Check for update"));
+    for (const text of shown) expect(host.textContent).toContain(text);
+    expect(host.textContent).not.toContain(hidden);
+    expect(button(host, "Update Codex CLI")).toBeUndefined();
+    await act(async () => { root!.unmount(); });
+    root = undefined;
+  }
 });

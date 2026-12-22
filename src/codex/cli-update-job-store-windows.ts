@@ -62,7 +62,7 @@ import * as recoveryFfi from "bun:ffi";
 import { getConfigDir } from "../config/paths";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { forgetEphemeralSecretPath, hardenSecretDir, hardenSecretPath, hardenSecretDirAsync, hardenSecretPathAsync } from "../lib/windows-secret-acl";
-import { verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, type WindowsAclEntry } from "../lib/windows-owner-acl";
+import { refusedWindowsEntry, verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, windowsOwnerAclTimedOut, type WindowsAclEntry } from "../lib/windows-owner-acl";
 import { retryWindowsFileOperation } from "../lib/windows-atomic-replace";
 import {
   CODEX_CLI_JOB_STORE_DIR, CODEX_CLI_JOB_STORE_FILE, CODEX_CLI_JOB_STORE_LOCK,
@@ -194,6 +194,10 @@ export class WindowsApplyAcquisition {
 
 export class WindowsCliToolchainCleanupError extends Error {
   constructor(readonly acquisition: WindowsApplyAcquisition) { super("toolchain_cleanup_unverified"); }
+}
+/** The toolchain is there and was read, but its permissions or its layout are not accepted. Trying again does not help. */
+export class WindowsToolchainRefusedError extends Error {
+  constructor(readonly path: string) { super("unsafe_store"); }
 }
 // Failed native closes remain strongly owned even when acquisition rejects.
 const retainedToolchains = new Set<WindowsApplyAcquisition>();
@@ -968,7 +972,7 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
   const pins = new WindowsApplyAuthorityPins(), ctx: Ctx = { ffi, kernel, nt, pins };
   const acquisition = new WindowsApplyAcquisition(ctx, pins);
   retainedToolchains.add(acquisition);
-  let transferred = false, closed = false, total = 0;
+  let transferred = false, closed = false, total = 0, looking = resolve(node, "..");
   const entries: WindowsAclEntry[] = [], observations: unknown[] = [];
   const canonical = (handle: bigint): string => {
     const buffer = Buffer.alloc(32768 * 2);
@@ -1001,6 +1005,7 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
     for (const entry of readdirSync(canonical(parent.handle))) if (/\.dll$/i.test(entry)) {
       add(relOpen(ctx, parent.handle, entry, false, ACCESS_READ, SHARE_LEAF), false, "write-private");
     }
+    looking = npmRoot;
     const npmChain = pinChain(ctx, npmRoot, ACCESS_READ);
     for (const entry of npmChain) add(entry.handle, true,
       canonical(entry.handle).length >= canonical(parent.handle).length ? "write-private" : "trusted-ancestry");
@@ -1009,6 +1014,7 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
       for (const entry of readdirSync(path, { withFileTypes: true }).sort((a, b) => a.name.localeCompare(b.name))) {
         // relOpen + inspect rejects reparse points and all unexpected object kinds.
         const directory = entry.isDirectory();
+        looking = join(path, entry.name);
         const child = relOpen(ctx, handle, entry.name, directory, ACCESS_READ, SHARE_LEAF);
         add(child, directory, "write-private");
         if (directory) walk(child);
@@ -1021,7 +1027,13 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
       try { add(relOpen(ctx, entry.handle, "node_modules", true, ACCESS_READ, SHARE_DIR), true, "write-private"); }
       catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
     }
-    for (let i = 0; i < entries.length; i += 512) await verifyAcl(entries.slice(i, i + 512));
+    for (let i = 0; i < entries.length; i += 512) {
+      const batch = entries.slice(i, i + 512);
+      if (await verifyWindowsEntriesAclAsync(aclTargets(batch), ACL_VERIFY_TIMEOUT_MS)) continue;
+      const refused = windowsOwnerAclTimedOut() ? undefined : refusedWindowsEntry(aclTargets(batch), ACL_VERIFY_TIMEOUT_MS);
+      if (typeof refused === "number") throw new WindowsToolchainRefusedError(batch[refused]!.path);
+      throw new Error("unsafe_store", { cause: "permissions_unread" });
+    }
     const digest = createHash("sha256").update(JSON.stringify(observations)).digest("hex");
     transferred = true;
     return { digest, async release(): Promise<boolean> {
@@ -1030,6 +1042,12 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
       if (pins.remaining) throw new WindowsCliToolchainCleanupError(acquisition);
       retainedToolchains.delete(acquisition); return true;
     } };
+  } catch (error) {
+    // With a cause, Windows could not open or read something just now. Without one, a link, a limit or the path is refused.
+    if (error instanceof Error && error.message === "unsafe_store" && !error.cause && !(error instanceof WindowsToolchainRefusedError)) {
+      throw new WindowsToolchainRefusedError(looking);
+    }
+    throw error;
   } finally { if (!transferred) {
     pins.closeAll(kernel);
     if (pins.remaining) throw new WindowsCliToolchainCleanupError(acquisition);

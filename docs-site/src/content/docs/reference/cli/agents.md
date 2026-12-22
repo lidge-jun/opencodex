@@ -1305,7 +1305,11 @@ write authority; other observed prefixes retain `windows_apply_disabled`. Active
 Windows layouts return `windows_inspection_deferred` before registry/process queries. When Windows takes too long
 to check the permissions, plan and apply report `permission_check_timeout`: try again when the computer is less busy.
 On Windows the Node.js that npm uses must be 22.15, 23.5 or newer. With an older one, plan and apply report
-`node_unsupported`, and the plan names that Node.js and the npm command to update Codex yourself. The rest of OpenCodex works with older versions.
+`node_unsupported`. The rest of OpenCodex works with older versions. They report `node_not_trusted`, without starting
+that Node.js, when another account may change its files or a folder above them, or when a link leads to them. In both cases the
+plan names the Node.js and the npm command to update Codex yourself.
+`target_unresolved` means that the latest version could not be read: try again, and check network and proxy.
+`target_unverified` means that the registry entry has no valid checksum or official address. Do not install that version by hand.
 A refusal exits 0: inspect `applicable` and `refusal`. The printed install argv is indicative; this
 command installs nothing, changes no application state and never signals a session.
 A plan ID alone is not installation authorization: apply requires separate explicit confirmation.
