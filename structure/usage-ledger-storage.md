@@ -12,7 +12,7 @@ A renamed file owns 4 MiB of offsets after its last byte (`USAGE_LEDGER_GAP_BYTE
 
 ## One row is at most 1 MiB
 
-`src/usage/ledger-row.ts` keeps a row within `USAGE_LEDGER_MAX_ROW_BYTES`, which every reader already required. A longer row loses its oldest attempts, those without usage first. `droppedAttempts` records provider, model, count and sends of what was dropped. Tokens, request spend and the attempt count stay those of the whole request. If a dropped attempt could have cost something, the cost of the request is unknown. Request history and analytics find such a request by provider and model of the dropped attempts too. Health scoring sees the stored attempts only.
+`src/usage/ledger-row.ts` keeps a row within `USAGE_LEDGER_MAX_ROW_BYTES`, which every reader already required. A longer row loses its oldest attempts, those without usage first. `droppedAttempts` records provider, model, count and sends of what was dropped. Tokens, request spend and the attempt count stay those of the whole request. If a dropped attempt could have cost something, the cost of the request is unknown. Usage totals and their provider and model filters count dropped attempts under their own provider and model. Request history and routing analytics filter by the provider and model of the request, as for any other row, and count dropped attempts in the attempt count. Health scoring sees the stored attempts only.
 
 ## How rows are compressed
 
@@ -21,11 +21,11 @@ A renamed file owns 4 MiB of offsets after its last byte (`USAGE_LEDGER_GAP_BYTE
 1. `usage.jsonl` is flushed and renamed once it has 256 MiB. The next append creates a new one.
 2. The renamed file is written into parts of up to 512 MiB of rows (`src/usage/ledger-part.ts`): independent zstd frames of about 256 KiB, a description and a checksum. `zstd -dc` prints the rows.
 3. Each part is flushed, read back, compared byte for byte and only then gets its final name.
-4. The plain file stays until it has not changed for an hour. Then the parts are compared with it once more and it is deleted.
+4. The plain file stays until it has not changed for an hour. Then the parts are compared with it once more, it is renamed to `*.retired`, which readers ignore, and it is deleted after any row that still reached it is in `usage.jsonl`.
 
 While the plain file exists, readers use it and ignore the parts. A crash at any step leaves every row readable exactly once, and the next run continues from the files that are there (`tests/usage/usage-ledger-compaction.test.ts`). `src/lib/durable-sync.ts` does the flushes: `F_FULLFSYNC` on macOS and a write-through move on Windows. If the disk does not confirm one, nothing is deleted.
 
-A process that opened `usage.jsonl` before the rename, was suspended for more than an hour in the middle of one append and writes after the deletion loses that row.
+A process that opened `usage.jsonl` before the rename, was suspended for more than an hour in the middle of one append and writes after the deletion loses that row. A row that was cut off, for example by a crash, joins a row appended right after it, as in any plain ledger. It never joins the next file.
 
 ## When it runs
 
@@ -39,4 +39,4 @@ A plain ledger is trimmed as before (`src/usage/ledger-retention.ts`). Once the 
 
 ## The way back
 
-`ocx storage ledger restore` (`src/cli/storage-ledger.ts`) writes all rows into one plain `usage.jsonl` and removes the parts. It needs the same lease and refuses while the proxy runs. The rename of the finished file is the only point of change: the manifest already describes that file, so after a crash readers know whether the parts still count. It also recovers a renamed file that outgrew its 4 MiB, which ordinary reads refuse.
+`ocx storage ledger restore` (`src/cli/storage-ledger.ts`) writes all rows into one plain `usage.jsonl` and removes the parts. It needs the same lease and refuses while the proxy runs. The rename of the finished file is the only point of change: the manifest already describes that file, so after a crash readers know whether the parts still count. It also recovers a renamed file that outgrew its 4 MiB, which ordinary reads refuse. Rows that another program appends while it runs are moved to the new file before the old ones are deleted. There is no grace period, so a program that is still in the middle of an append when the command ends loses that row.

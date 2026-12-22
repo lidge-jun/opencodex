@@ -7,6 +7,7 @@ import { queryRequestHistory, closeRequestHistoryIndex } from "../../src/routing
 import { buildIndexFile } from "../../src/routing/history/build-file";
 import { usageLedgerRetentionStatus } from "../../src/server/usage-ledger-retention";
 import { inspectUsageFilterIndexHealth, refreshUsageFilterIndexForHome } from "../../src/usage/filter-index";
+import { restoreUsageLedger } from "../../src/usage/ledger-compaction";
 import { currentUsageLogRevision, openUsageLedger, usageLedgerStoredBytes } from "../../src/usage/ledger-file";
 import { LEDGER_MANIFEST_NAME, ledgerManifestText, partFileName, pendingFileName, readLedgerLayout, USAGE_LEDGER_GAP_BYTES, USAGE_LEDGER_MAX_ROW_BYTES, UsageLedgerIncompleteError, usageSegmentsDir } from "../../src/usage/ledger-layout";
 import { writeLedgerPart } from "../../src/usage/ledger-part";
@@ -196,6 +197,20 @@ describe("rows that arrive after the rename", () => {
     expect(() => openUsageLedger()).toThrow("ocx storage ledger restore");
     await expect(scanUsageLedgerCooperatively({ onEntry: () => {} })).rejects.toBeInstanceOf(UsageLedgerIncompleteError);
     expect(statSync(pending).size).toBeGreaterThan(USAGE_LEDGER_GAP_BYTES);
+  });
+
+  test("a cut-off row that fills the gap to its last byte does not swallow the next row", async () => {
+    writeFileSync(usageLogPath(), lines(0, 3));
+    const pending = renameLedger();
+    writeFileSync(usageLogPath(), lines(10, 11));
+    const blank = `${" ".repeat(1023)}\n`;
+    const torn = '{"requestId":"torn'.padEnd(1024, "x");
+    appendFileSync(pending, blank.repeat(USAGE_LEDGER_GAP_BYTES / 1024 - 1) + torn);
+    expect(() => openUsageLedger()).toThrow("ocx storage ledger restore");
+    await restoreUsageLedger({ ledgerPath: usageLogPath() });
+    const { scanned, counts } = await everyReader();
+    expect(scanned).toEqual(["r0", "r1", "r2", "r10"]);
+    expect(counts.invalid).toBe(1);
   });
 
   test("no append can come near the size of the gap", () => {

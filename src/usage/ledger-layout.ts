@@ -104,7 +104,12 @@ export interface LedgerManifest {
  * Recognizes the restored file by its size and first bytes. Those are the oldest rows, which the
  * usage.jsonl it replaces does not have. A file id would not survive a copy of the home.
  */
-export interface RestoredHead { bytes: number; headSha256: string }
+export interface RestoredHead {
+  bytes: number;
+  headSha256: string;
+  /** How much of each renamed plain file the restored file holds, by file name. */
+  plain?: Record<string, number>;
+}
 const RESTORED_HEAD_BYTES = 64 * 1024;
 
 export function restoredHead(fd: number, bytes: number): RestoredHead {
@@ -134,10 +139,10 @@ function holdsRestoredRows(ledgerPath: string, expected: RestoredHead): boolean 
 }
 
 /** Whether a restore was announced, and whether it replaced usage.jsonl. Then the pieces are leftovers. */
-export function readRestoreMark(ledgerPath: string): "none" | "open" | "committed" {
+export function readRestoreMark(ledgerPath: string): { state: "none" | "open" } | { state: "committed"; plain: Record<string, number> } {
   const restored = readManifest(usageSegmentsDir(ledgerPath))?.restored;
-  if (!restored) return "none";
-  return holdsRestoredRows(ledgerPath, restored) ? "committed" : "open";
+  if (!restored) return { state: "none" };
+  return holdsRestoredRows(ledgerPath, restored) ? { state: "committed", plain: restored.plain ?? {} } : { state: "open" };
 }
 
 export function ledgerManifestText(identity: LedgerIdentity, { start, currentStart, restored }: LedgerManifest): string {
@@ -153,17 +158,30 @@ function readManifest(dir: string): StoredManifest | null {
       && [value.start, value.currentStart].every(offset => Number.isSafeInteger(offset) && offset! >= 0)
       && value.start! <= value.currentStart!;
     if (!valid) return null;
-    const { bytes, headSha256 } = value.restored ?? {};
-    const restored = Number.isSafeInteger(bytes) && bytes! > 0 && typeof headSha256 === "string" ? { bytes: bytes!, headSha256 } : undefined;
+    const { bytes, headSha256, plain } = value.restored ?? {};
+    const restored = Number.isSafeInteger(bytes) && bytes! > 0 && typeof headSha256 === "string"
+      ? { bytes: bytes!, headSha256, plain: Object.fromEntries(Object.entries(plain ?? {}).filter(([, size]) => Number.isSafeInteger(size) && size >= 0)) } : undefined;
     return { ledger: value.ledger!, start: value.start!, currentStart: value.currentStart!, ...(restored ? { restored } : {}) };
   } catch {
     return null;
   }
 }
 
+function endsWithLineFeed(path: string, size: number): boolean {
+  const fd = openSync(path, "r");
+  try {
+    const last = Buffer.alloc(1);
+    return readSync(fd, last, 0, 1, size - 1) === 1 && last[0] === LF;
+  } finally {
+    closeSync(fd);
+  }
+}
+
 function pendingLateBytes(path: string, start: number, nextStart: number, allowOverflow: boolean): number {
-  const end = start + statSync(path).size;
-  if (end > nextStart && !allowOverflow) {
+  const { size } = statSync(path);
+  const end = start + size;
+  // A full gap leaves no room for the LF that ends a row that was cut off.
+  if (!allowOverflow && (end > nextStart || (end === nextStart && !endsWithLineFeed(path, size)))) {
     throw new UsageLedgerIncompleteError(`${path} grew by more than it may after it was renamed. Its rows are still there; run \`${USAGE_LEDGER_RESTORE_COMMAND}\` to put them back`);
   }
   return lateLedgerBytes(end, nextStart);

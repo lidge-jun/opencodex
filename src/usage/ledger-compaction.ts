@@ -10,12 +10,14 @@
  * that append without it (`ocx batch`, an older process that is shutting down) are expected: a row that
  * lands in a file after it was renamed is noticed and kept.
  *
- * What remains: a process that opened usage.jsonl before the rename, was suspended for longer than
- * the grace period and writes after the plain file is gone loses that one row.
+ * What remains: a process that opened a file before it was renamed, was suspended since and writes
+ * after that file is deleted loses that one row. When compressing, that takes longer than the grace
+ * period. A restore has no grace period, so there it is a program that is still in the middle of an
+ * append when the command ends.
  */
 import { createHash } from "node:crypto";
-import { closeSync, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statfsSync, statSync, unlinkSync, writeSync } from "node:fs";
-import { dirname, join } from "node:path";
+import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, rmdirSync, statfsSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { basename, dirname, join } from "node:path";
 import { flushDirectoryToDisk, flushFileToDisk, renameDurably } from "../lib/durable-sync";
 import {
   isLedgerPieceName, lateLedgerBytes, LEDGER_MANIFEST_NAME, ledgerIdentityText, ledgerManifestText, partFileName, pendingFileName, readLedgerLayout, readRestoreMark,
@@ -37,11 +39,18 @@ const SPACE_RESERVE_BYTES = 64 * 1024 * 1024;
 const CHUNK_BYTES = 1024 * 1024;
 const TEMPORARY_SUFFIX = ".tmp";
 const RESTORE_NAME = "restore" + TEMPORARY_SUFFIX;
+/**
+ * A plain file on its way out, with the length that is safe elsewhere: `<name>.<length>.retired`, and
+ * for the usage.jsonl that a restore replaced `replaced.<length>.retired`. Readers ignore both.
+ */
+const RETIRED = /^(.+)\.(\d+)\.retired$/;
+const REPLACED_NAME = "replaced";
+const retiredName = (name: string, safeBytes: number): string => `${name}.${safeBytes}.retired`;
 export const LEDGER_STATUS_NAME = "status.json";
 
 export type CompactionStep =
-  | "renamed" | "recorded" | "part-written" | "part-verified" | "part-published" | "before-delete" | "deleted"
-  | "drop-recorded" | "restore-written" | "restore-marked" | "restore-committed" | "restore-piece-deleted";
+  | "renamed" | "recorded" | "part-written" | "part-verified" | "part-published" | "before-delete" | "retired" | "deleted"
+  | "drop-recorded" | "restore-written" | "restore-marked" | "restore-linked" | "restore-committed" | "restore-piece-deleted";
 
 export interface CompactionOptions {
   ledgerPath: string;
@@ -129,6 +138,89 @@ function lineEndAfter(read: LedgerRead, from: number, end: number): number {
   return end;
 }
 
+/** Which of these rows the file does not hold. It can be many GB, so it is read in chunks. */
+function rowsNotIn(path: string, rows: Buffer[]): { missing: Buffer[]; endsInRow: boolean } {
+  let fd: number;
+  try {
+    fd = openSync(path, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { missing: rows, endsInRow: false };
+    throw error;
+  }
+  try {
+    const overlap = Math.max(0, ...rows.map(row => row.length));
+    const buffer = Buffer.allocUnsafe(8 * CHUNK_BYTES + overlap);
+    let missing = rows;
+    let kept = 0;
+    let lastByte = 0x0a;
+    for (let position = 0; ;) {
+      const count = readSync(fd, buffer, kept, buffer.length - kept, position);
+      if (count <= 0) return { missing, endsInRow: lastByte !== 0x0a };
+      position += count;
+      const window = buffer.subarray(0, kept + count);
+      lastByte = window[window.length - 1]!;
+      missing = missing.filter(row => !window.includes(row));
+      // A row can lie across two chunks.
+      kept = Math.min(overlap, window.length);
+      window.copy(buffer, 0, window.length - kept);
+    }
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/**
+ * Appends the rows after `from` in an outgoing file to usage.jsonl and returns once they are on the
+ * disk. Can be repeated after a crash: a row that already arrived is not added again.
+ */
+function keepLateRows(fd: number, from: number, ledgerPath: string): void {
+  const size = fstatSync(fd).size;
+  if (size <= from) return;
+  const late = Buffer.alloc(size - from);
+  for (let filled = 0; filled < late.length;) {
+    const count = readSync(fd, late, filled, late.length - filled, from + filled);
+    if (count <= 0) throw new LedgerCompactionError("a renamed file could not be read to its end");
+    filled += count;
+  }
+  const rows: Buffer[] = [];
+  for (let start = 0; start < late.length;) {
+    const index = late.indexOf(0x0a, start);
+    const row = late.subarray(start, index < 0 ? late.length : index);
+    if (row.length > 0) rows.push(row);
+    start += row.length + 1;
+  }
+  const { missing: wanted, endsInRow } = rowsNotIn(ledgerPath, rows);
+  if (wanted.length === 0) return;
+  const missing = wanted.flatMap(row => [row, Buffer.from("\n")]);
+  // An earlier try may have been cut off in the middle of a row.
+  if (endsInRow) missing.unshift(Buffer.from("\n"));
+  const target = openSync(ledgerPath, "a", 0o600);
+  try {
+    writeFully(target, Buffer.concat(missing));
+    flushFileToDisk(target);
+  } finally {
+    closeSync(target);
+  }
+}
+
+/** Deletes a plain file whose first `safeBytes` are stored elsewhere. Later rows are moved first. */
+function deletePlainFile(path: string, safeBytes: number, ledgerPath: string): void {
+  const fd = openSync(path, "r");
+  let open = true;
+  try {
+    keepLateRows(fd, safeBytes, ledgerPath);
+    const moved = fstatSync(fd).size;
+    if (process.platform === "win32") {
+      closeSync(fd);
+      open = false;
+    }
+    unlinkSync(path);
+    if (open) keepLateRows(fd, Math.max(safeBytes, moved), ledgerPath);
+  } finally {
+    if (open) closeSync(fd);
+  }
+}
+
 interface PlannedPart { path: string; start: number; end: number; nextStart: number }
 
 function planParts(dir: string, identity: LedgerIdentity, piece: LedgerPiece, end: number, read: LedgerRead, partBytes: number): PlannedPart[] {
@@ -196,15 +288,28 @@ class Run {
   sweep(): void {
     if (!existsSync(this.dir)) return;
     const mark = readRestoreMark(this.options.ledgerPath);
-    if (mark === "committed") {
-      deletePieces(this.dir, this.step);
+    if (mark.state === "committed") {
+      deletePieces(this.options.ledgerPath, mark.plain, this.step);
       return;
     }
     for (const name of readdirSync(this.dir)) if (name.endsWith(TEMPORARY_SUFFIX)) removeIfPresent(join(this.dir, name));
+    this.deleteRetired(mark.state === "open");
     const layout = readLedgerLayout(this.options.ledgerPath);
     if (!layout) return;
-    if (mark === "open" || !layout.recorded) writeManifest(this.dir, layout.original, { start: layout.base, currentStart: layout.currentStart });
+    if (mark.state === "open" || !layout.recorded) writeManifest(this.dir, layout.original, { start: layout.base, currentStart: layout.currentStart });
     for (const path of layout.dropped) removeIfPresent(path);
+  }
+
+  /** Finish deletions that were cut off. */
+  deleteRetired(restoreIsOpen: boolean): void {
+    for (const name of readdirSync(this.dir)) {
+      const [, original, safeBytes] = RETIRED.exec(name) ?? [];
+      if (original === undefined) continue;
+      const path = join(this.dir, name);
+      // A restore that never happened: this is a second name of the usage.jsonl in use.
+      if (original === REPLACED_NAME && restoreIsOpen) unlinkSync(path);
+      else deletePlainFile(path, Number(safeBytes), this.options.ledgerPath);
+    }
   }
 
   /** Give the plain ledger its final name. The next append creates a new usage.jsonl. */
@@ -309,32 +414,15 @@ class Run {
       flushDirectoryToDisk(this.dir);
       this.step("before-delete");
       if (!unchanged(before, facts(fstatSync(fd))) || !unchanged(before, facts(statSync(piece.path)))) return 1;
-      unlinkSync(piece.path);
+      // From here on the parts are the ledger. The plain file stays until it is known to hold nothing more.
+      const retired = join(this.dir, retiredName(basename(piece.path), before.size));
+      renameDurably(piece.path, retired);
+      this.step("retired");
+      deletePlainFile(retired, before.size, this.options.ledgerPath);
       this.step("deleted");
-      this.keepLateRows(fd, before.size);
       flushDirectoryToDisk(this.dir);
       return 0;
     });
-  }
-
-  /** Rows written to a file that has just lost its name go to the current usage.jsonl. */
-  keepLateRows(fd: number, from: number): void {
-    const size = fstatSync(fd).size;
-    if (size <= from) return;
-    const rows = Buffer.allocUnsafe(size - from);
-    let filled = 0;
-    while (filled < rows.length) {
-      const count = readSync(fd, rows, filled, rows.length - filled, from + filled);
-      if (count <= 0) break;
-      filled += count;
-    }
-    const target = openSync(this.options.ledgerPath, "a", 0o600);
-    try {
-      writeFully(target, rows.subarray(0, filled));
-      flushFileToDisk(target);
-    } finally {
-      closeSync(target);
-    }
   }
 
   /** Drop the oldest parts that the size limit does not need. Never leaves less than a trim would. */
@@ -400,11 +488,19 @@ export async function compactUsageLedger(options: CompactionOptions): Promise<Co
   return delayMs > 0 ? { kind: "waiting", delayMs } : { kind: "idle" };
 }
 
-/** Deletes the pieces after their rows are back in usage.jsonl. The manifest goes last: it is what says so. */
-function deletePieces(dir: string, step: (step: CompactionStep) => void): void {
+/**
+ * Deletes the pieces after their rows are back in usage.jsonl. The manifest goes last: it is what says
+ * so, and how much of each plain file was copied.
+ */
+function deletePieces(ledgerPath: string, plain: Record<string, number>, step: (step: CompactionStep) => void): void {
+  const dir = usageSegmentsDir(ledgerPath);
   for (const name of readdirSync(dir)) {
-    if (!isLedgerPieceName(name) && !name.endsWith(TEMPORARY_SUFFIX) && name !== LEDGER_STATUS_NAME) continue;
-    removeIfPresent(join(dir, name));
+    const path = join(dir, name);
+    const retired = RETIRED.exec(name);
+    if (retired) deletePlainFile(path, Number(retired[2]), ledgerPath);
+    else if (plain[name] !== undefined) deletePlainFile(path, plain[name], ledgerPath);
+    else if (isLedgerPieceName(name) || name.endsWith(TEMPORARY_SUFFIX) || name === LEDGER_STATUS_NAME) removeIfPresent(path);
+    else continue;
     step("restore-piece-deleted");
   }
   flushDirectoryToDisk(dir);
@@ -421,10 +517,13 @@ export type RestoreOutcome = { kind: "plain" } | { kind: "restored"; bytes: numb
 export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledgerPath" | "pause" | "onStep">): Promise<RestoreOutcome> {
   const { ledgerPath } = options;
   const run = new Run({ ...options, rotate: false });
-  if (existsSync(run.dir) && readRestoreMark(ledgerPath) === "committed") {
-    const { size: bytes } = statSync(ledgerPath);
-    run.sweep();
-    return { kind: "restored", bytes };
+  if (existsSync(run.dir)) {
+    const mark = readRestoreMark(ledgerPath);
+    if (mark.state === "committed") {
+      deletePieces(ledgerPath, mark.plain, run.step);
+      return { kind: "restored", bytes: statSync(ledgerPath).size };
+    }
+    run.deleteRetired(mark.state === "open");
   }
   const layout = readLedgerLayout(ledgerPath, { allowOverflow: true });
   if (!layout) return { kind: "plain" };
@@ -470,7 +569,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
       const fd = openSync(piece.path, "r");
       try {
         const size = fstatSync(fd).size;
-        plainSizes.set(piece.path, size);
+        plainSizes.set(basename(piece.path), size);
         await copy((target, offset, length, position) => readSync(fd, target, offset, length, position), 0, size);
       } finally { closeSync(fd); }
     }
@@ -494,9 +593,8 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     }
     if (check.digest("hex") !== hash.copy().digest("hex")) throw new LedgerCompactionError("the restored file could not be read back");
     run.step("restore-written");
-    writeManifest(run.dir, layout.original, { start: layout.base, currentStart: layout.currentStart, restored: restoredHead(output, bytes) });
+    writeManifest(run.dir, layout.original, { start: layout.base, currentStart: layout.currentStart, restored: { ...restoredHead(output, bytes), plain: Object.fromEntries(plainSizes) } });
     run.step("restore-marked");
-    for (const [path, size] of plainSizes) if (statSync(path).size !== size) throw new LedgerCompactionError("another program wrote to the usage history; run the command again");
     // No await from here to the rename: only another program can still append.
     if (current !== undefined) {
       const size = fstatSync(current).size;
@@ -510,6 +608,14 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
       throw new LedgerCompactionError("another program wrote to the usage history; run the command again");
     }
     flushFileToDisk(output);
+    if (current !== undefined) {
+      // A second name keeps the replaced file until rows that still reach it have been moved.
+      try {
+        linkSync(ledgerPath, join(run.dir, retiredName(REPLACED_NAME, copied)));
+        flushDirectoryToDisk(run.dir);
+      } catch { /* no hard links here; the open file is checked below instead */ }
+    }
+    run.step("restore-linked");
     if (process.platform === "win32") {
       // Windows neither moves nor replaces a file this process still has open.
       closeSync(output);
@@ -520,8 +626,8 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     committed = true;
     flushDirectoryToDisk(dirname(ledgerPath));
     run.step("restore-committed");
-    if (current !== undefined) run.keepLateRows(current, copied);
-    deletePieces(run.dir, run.step);
+    if (current !== undefined) keepLateRows(current, copied, ledgerPath);
+    deletePieces(ledgerPath, Object.fromEntries(plainSizes), run.step);
     return { kind: "restored", bytes };
   } finally {
     if (current !== undefined) closeSync(current);

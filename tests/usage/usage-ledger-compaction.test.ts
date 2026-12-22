@@ -1,6 +1,6 @@
 /** Compressing old rows and putting them back never loses or doubles a row, wherever it is cut off. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmdirSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -77,12 +77,9 @@ describe("compressing", () => {
     expect((await compact({ now: later, onStep: step })).kind).toBe("waiting");
     expect(pendingFiles()).toHaveLength(1);
     expect(ids()).toEqual(range(502));
-    // Written after the file lost its name.
-    const after = (name: CompactionStep): void => { if (name === "deleted" && process.platform !== "win32") writeSync(open, row(502)); };
     await compact({ now: later });
-    if (pendingFiles().length > 0) await compact({ now: later, onStep: after });
     closeSync(open);
-    expect(ids().slice(0, 502)).toEqual(range(502));
+    expect(ids()).toEqual(range(502));
     expect(readLedgerLayout(ledger)!.identity).not.toEqual(identity);
   });
 
@@ -90,11 +87,57 @@ describe("compressing", () => {
     writeFileSync(ledger, rows(0, 500));
     const open = openSync(ledger, "a");
     await compact();
-    await compact({ now: later, onStep: name => { if (name === "deleted") writeSync(open, row(500)); } });
+    await compact({ now: later, onStep: name => { if (name === "retired") writeSync(open, row(500)); } });
     closeSync(open);
     expect(pendingFiles()).toHaveLength(0);
     expect(readFileSync(ledger, "utf8")).toBe(row(500));
     expect(ids()).toEqual(range(501));
+  });
+
+  test("a late row survives when it cannot be moved at first, and arrives once", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    const open = openSync(ledger, "a");
+    await compact();
+    // usage.jsonl cannot be opened for writing: a folder has its name.
+    const blocked = compact({ now: later, onStep: name => { if (name === "retired") { writeSync(open, row(500)); mkdirSync(ledger); } } });
+    await expect(blocked).rejects.toThrow();
+    closeSync(open);
+    rmdirSync(ledger);
+    expect(files().filter(name => name.endsWith(".retired"))).toHaveLength(1);
+    expect(await compact({ now: later })).toEqual({ kind: "idle" });
+    expect(files().filter(name => name.endsWith(".retired"))).toHaveLength(0);
+    expect(ids()).toEqual(range(501));
+  });
+
+  test("the check for rows that already arrived also finds one that lies across two reads", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact();
+    const [pending] = pendingFiles();
+    const safe = statSync(join(usageSegmentsDir(ledger), pending!)).size;
+    await compact({ now: later });
+    writeFileSync(join(usageSegmentsDir(ledger), pending + "." + safe + ".retired"), rows(0, 501));
+    // Reads are 8 MiB plus the length of the longest row without its line feed.
+    const filler = JSON.stringify({ requestId: "r9999", note: "z".repeat(1000) }) + "\n";
+    const before = Math.floor((8 * 1024 * 1024 + row(500).length - 1 - 40) / filler.length);
+    const pad = 8 * 1024 * 1024 + row(500).length - 1 - 40 - before * filler.length;
+    writeFileSync(ledger, filler.repeat(before) + " ".repeat(pad - 1) + "\n" + row(500) + filler);
+    const size = statSync(ledger).size;
+    await compactUsageLedger({ ledgerPath: ledger, rotate: false });
+    expect(statSync(ledger).size).toBe(size);
+  });
+
+  test("a late row that was moved before a crash is not added again", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    await compact();
+    const [pending] = pendingFiles();
+    const safe = statSync(join(usageSegmentsDir(ledger), pending!)).size;
+    await compact({ now: later });
+    // What is left if the process dies between the append and the deletion.
+    writeFileSync(join(usageSegmentsDir(ledger), pending + "." + safe + ".retired"), rows(0, 502));
+    appendFileSync(ledger, row(500));
+    await compact({ now: later });
+    expect(ids()).toEqual(range(502));
+    expect(files().some(name => name.endsWith(".retired"))).toBe(false);
   });
 
   test("a compressed file that was damaged during the wait is never trusted", async () => {
@@ -209,6 +252,40 @@ describe("restoring", () => {
   });
 });
 
+describe("rows that arrive while a restore runs", () => {
+  test.each(["restore-written", "restore-marked", "restore-linked", "restore-committed", "restore-piece-deleted"] as const)("into a renamed file at %s", async step => {
+    writeFileSync(ledger, rows(0, 500));
+    const open = openSync(ledger, "a");
+    await compact();
+    appendFileSync(ledger, row(500));
+    let written = false;
+    await restoreUsageLedger({ ledgerPath: ledger, onStep: name => {
+      if (name !== step || written || pendingFiles().length === 0) return;
+      written = true;
+      writeSync(open, row(501));
+    } });
+    closeSync(open);
+    if (step !== "restore-piece-deleted") expect(written).toBe(true);
+    expect(ids().toSorted((a, b) => a - b)).toEqual(range(written ? 502 : 501));
+    expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
+  });
+
+  test("a crash after the switch does not lose a row that reached an old file", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    const renamed = openSync(ledger, "a");
+    await compact();
+    appendFileSync(ledger, row(500));
+    const replaced = openSync(ledger, "a");
+    crash("restore", "restore-committed");
+    writeSync(renamed, row(501));
+    writeSync(replaced, row(502));
+    closeSync(renamed);
+    closeSync(replaced);
+    expect((await restoreUsageLedger({ ledgerPath: ledger })).kind).toBe("restored");
+    expect(ids().toSorted((a, b) => a - b)).toEqual(range(503));
+  });
+});
+
 /** A real process that dies at the step, so no cleanup code runs. */
 function crash(mode: "compact" | "restore", step: CompactionStep, count = 1, extra: Partial<CompactionOptions> = {}): void {
   const child = Bun.spawnSync([process.execPath, fixturePath("ledger-compaction-crash.ts"), mode, ledger, step, String(count), JSON.stringify({ ...settings, ...extra })], {
@@ -236,11 +313,11 @@ describe("a crash at any step", () => {
     expect(readFileSync(ledger, "utf8")).toBe(rows(0, 805));
   });
 
-  test.each(["before-delete", "deleted"] as const)("while deleting the plain file: %s", async step => {
+  test.each(["before-delete", "retired", "deleted"] as const)("while deleting the plain file: %s", async step => {
     writeFileSync(ledger, rows(0, 800));
     await compact();
     crash("compact", step, 1, { graceMs: 0 });
-    expect(pendingFiles()).toHaveLength(step === "deleted" ? 0 : 1);
+    expect(pendingFiles()).toHaveLength(step === "before-delete" ? 1 : 0);
     expect(ids()).toEqual(range(800));
     expect(await compact({ now: later })).toEqual({ kind: "idle" });
     expect(ids()).toEqual(range(800));
@@ -257,7 +334,7 @@ describe("a crash at any step", () => {
     expect(ids()).toEqual(kept);
   });
 
-  test.each([["restore-written", 1], ["restore-marked", 1], ["restore-committed", 1], ["restore-piece-deleted", 1], ["restore-piece-deleted", 2]] as const)(
+  test.each([["restore-written", 1], ["restore-marked", 1], ["restore-linked", 1], ["restore-committed", 1], ["restore-piece-deleted", 1], ["restore-piece-deleted", 2]] as const)(
     "while restoring: %s %d", async (step, count) => {
       writeFileSync(ledger, rows(0, 800));
       await compact({ now: later });
