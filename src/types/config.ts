@@ -401,6 +401,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
       missing?: Record<string, number>;
       /** Saved under separate active and removed limits; absent on baselines older builds wrote. */
       separateLimits?: true;
+      /** Evidence for the automatic suffix of each provider-local list. No duplicate model ids. */
+      automaticChoices?: Partial<Record<"disabled" | "selected", { count: number; digest: string }>>;
     }>;
     recentArrivals?: Record<string, Array<{
       id: string;

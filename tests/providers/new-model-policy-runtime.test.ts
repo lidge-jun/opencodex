@@ -234,6 +234,32 @@ function admitFixture(): OcxConfig {
   return config;
 }
 
+test.each(["off", "admit"] as const)("a full %s list rotates on disk and in the running catalog", policy => {
+  const initial = policy === "admit" ? admitFixture() : fixture();
+  initial.modelDiscovery!.knownModels!.vendor!.separateLimits = true;
+  saveConfig(initial);
+  const cfg = loadConfig();
+  armClaudeCodeBaseline(cfg);
+  const current = (c: OcxConfig) => policy === "admit" ? c.providers.vendor.selectedModels! : c.disabledModels!;
+  const next = (i: number) => Array.from({ length: 2_000 }, (_, j) => ({
+    provider: "vendor", id: `model-${i}-${j}`,
+  }));
+  let live = cfg;
+  for (const round of [0, 1, 2, 3]) {
+    if (round === 2) live = loadConfig();
+    const roster = next(round);
+    expect(finalizeModelDiscovery(live, captureModelDiscoveryBaseline(live), roster, ["vendor"], new Map())).toBe(true);
+    expect(current(live)).toEqual(current(loadConfig()));
+    expect(current(live).length).toBeLessThanOrEqual(4_001);
+    expect(filterCatalogVisibleModels(roster as never, live)).toHaveLength(policy === "off" ? 0 : 2_000);
+  }
+  expect(current(live)[0]).toBe(policy === "admit" ? "a" : "vendor/b");
+  expect(current(live)).not.toContain(policy === "admit" ? "model-0-0" : "vendor/model-0-0");
+  const before = bytes();
+  expect(finalizeModelDiscovery(live, captureModelDiscoveryBaseline(live), next(3), ["vendor"], new Map())).toBe(true);
+  expect(bytes()).toBe(before);
+});
+
 test("#8236 an admitted arrival reaches the running config and survives a later selection save", () => {
   saveConfig(admitFixture());
   const config = loadConfig();

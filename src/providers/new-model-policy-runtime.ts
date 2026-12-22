@@ -7,12 +7,12 @@ import { adoptPersistedModelDiscovery } from "../config/live-reconcile";
 import type { OcxConfig } from "../types";
 import { reconcileSuccessfulModelDiscoveries } from "./new-model-policy";
 
-/** Selections `admit` widened during one reconcile, keyed by provider. */
+/** Policy writes replace the array. Retirement and admission can leave its length unchanged. */
 function admitSelections(target: OcxConfig, run: () => boolean): Record<string, string[] | undefined> {
-  const before = new Map(Object.entries(target.providers).map(([name, provider]) => [name, provider.selectedModels?.length]));
+  const before = new Map(Object.entries(target.providers).map(([name, provider]) => [name, provider.selectedModels]));
   run();
   return Object.fromEntries(Object.entries(target.providers)
-    .filter(([name, provider]) => provider.selectedModels?.length !== before.get(name))
+    .filter(([name, provider]) => provider.selectedModels !== before.get(name))
     .map(([name, provider]) => [name, provider.selectedModels]));
 }
 
