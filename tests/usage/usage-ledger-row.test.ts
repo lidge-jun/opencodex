@@ -8,7 +8,7 @@ import { computeEntryCost } from "../../src/usage/entry-cost";
 import { USAGE_LEDGER_MAX_ROW_BYTES } from "../../src/usage/ledger-layout";
 import { appendUsageEntry, readUsageEntries, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageAttempt, type PersistedUsageEntry } from "../../src/usage/log";
 import { normalizeUsageEntryForTest } from "../../src/usage/log-normalize";
-import { createUsageSummaryAccumulator, summarizeUsage } from "../../src/usage/summary";
+import { createUsageSummaryAccumulator, summarizeUsage, usageAttributions } from "../../src/usage/summary";
 import { requestLogEntryFromPersistedUsage } from "../../src/server/request-log";
 import { costResult, requestLogDto } from "../../src/server/management/shared";
 import { createJevStatsAccumulator, normalizePersistedJevDecision } from "../../src/usage/jev-stats";
@@ -228,6 +228,17 @@ test("a filter by a target without any stored attempt counts every one of them, 
     expect(report().summary.sends).toBe(14);
     expect(report({ provider: "openai" }).summary.sends ?? 0).toBe(0);
   }
+});
+
+test("a row with tokens but no attempts keeps them, whatever it says is missing", () => {
+  // OpenCodex always keeps the last attempt, so only an edited row looks like this.
+  const row = normalizeUsageEntryForTest({
+    ...request([]), usage: { inputTokens: 100, outputTokens: 50 }, totalTokens: 150,
+    droppedAttempts: [{ provider: "anthropic", model: "claude-opus-4-8", count: 1, sends: 1, missing: 1 }],
+  });
+  expect(usageAttributions(row).map(({ provider, model, usage }) => [provider, model, usage?.inputTokens])).toEqual([["openai", "gpt-5.5", 100]]);
+  const { summary, models } = summarizeUsage([row], "all", NOW);
+  expect([summary.totalTokens, models.map(model => [model.provider, model.totalTokens])]).toEqual([150, [["openai", 150]]]);
 });
 
 test("a stored count that makes no sense is ignored", () => {

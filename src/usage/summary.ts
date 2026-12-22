@@ -444,8 +444,8 @@ function missingAttributions(entry: PersistedUsageEntry): UsageAttribution[] {
 
 export function usageAttributions(entry: PersistedUsageEntry): UsageAttribution[] {
   if (!entry.attempts?.length) {
-    // Only a filtered row can name nothing but missing attempts.
-    const missing = missingAttributions(entry);
+    // Only a filtered row names nothing but missing attempts, and it has no tokens of its own.
+    const missing = entry.usage || entry.totalTokens !== undefined ? [] : missingAttributions(entry);
     if (missing.length > 0) return missing;
     return [{
       requestId: entry.requestId,
