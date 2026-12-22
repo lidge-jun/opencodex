@@ -64,7 +64,13 @@ function populate(count: number): string[] {
 }
 
 test.skipIf(!removal.supportsSnapshotRemoval())("count trimming continues after a failed removal and retries the same cap", () => {
-  const files = populate(7);
+  const clock = spyOn(Date, "now").mockReturnValue(1_780_000_000_000);
+  let files: string[];
+  try {
+    files = populate(7);
+  } finally {
+    clock.mockRestore();
+  }
   const open = removal.snapshotDirectory;
   let failed = false;
   const probe = spyOn(removal, "snapshotDirectory").mockImplementation(dir => {
@@ -84,7 +90,9 @@ test.skipIf(!removal.supportsSnapshotRemoval())("count trimming continues after 
   try {
     reduceCount();
     expect(failed).toBe(true);
-    expect(files.filter(existsSync)).toHaveLength(6);
+    expect(files.filter(existsSync)).toEqual([files[0]!, ...files.slice(2)]);
+    expect(getCapturedSessionDetail("session-1")).toBeNull();
+    expect(getCapturedSessionTurn("session-0", "session-0")?.status).toBe(200);
   } finally {
     probe.mockRestore();
   }
@@ -362,6 +370,8 @@ test.skipIf(!removal.supportsSnapshotRemoval())("tied activity times do not let 
   try {
     const paths = populate(6);
     reduceCount();
+    expect(getCapturedSessionDetail("session-0")).toBeNull();
+    expect(paths.filter(existsSync)).toEqual(paths.slice(1));
     const total = getSessionInspectorMemoryUsageForTests().totalBytes;
     setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: total - 1 });
     updateSessionInspectorSettings({ enabled: true });
@@ -374,19 +384,32 @@ test.skipIf(!removal.supportsSnapshotRemoval())("tied activity times do not let 
   }
 });
 
-test.skipIf(!removal.supportsSnapshotRemoval())("full protected slots keep a fresh capture in memory", () => {
-  const paths = populate(6);
-  reduceCount();
-  setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: 64 });
-  updateSessionInspectorSettings({ enabled: true });
-  setSessionInspectorMemoryLimitsForTests(null);
-  expect(listCapturedSessions()).toHaveLength(0);
-  expect(paths.filter(existsSync)).toHaveLength(5);
-  capture("fresh", "more");
-  expect(getCapturedSessionTurn("fresh", "more")?.id).toBe("more");
-  expect(existsSync(file("fresh"))).toBe(false);
-  expect(paths.filter(existsSync)).toHaveLength(5);
-});
+for (const timing of ["increasing", "tied"]) {
+  test.skipIf(!removal.supportsSnapshotRemoval())(`full protected slots keep a fresh capture in memory (${timing} activity)`, () => {
+    let now = 1_780_000_000_000;
+    const clock = spyOn(Date, "now").mockImplementation(() => timing === "increasing" ? ++now : now);
+    try {
+      const paths = populate(6);
+      // Make disk order independent of both insertion order and the session ID.
+      if (timing === "tied") utimesSync(file("session-3"), 1_500_000_000, 1_500_000_000);
+      reduceCount();
+      const kept = paths.filter((_, i) => i !== (timing === "tied" ? 3 : 0));
+      expect(paths.filter(existsSync)).toEqual(kept);
+      expect(listCapturedSessions().map(session => file(session.id)).sort()).toEqual(kept);
+      const originals = kept.map(path => readFileSync(path));
+      setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: 64 });
+      updateSessionInspectorSettings({ enabled: true });
+      setSessionInspectorMemoryLimitsForTests(null);
+      expect(listCapturedSessions()).toHaveLength(0);
+      capture("fresh", "more");
+      expect(getCapturedSessionTurn("fresh", "more")?.id).toBe("more");
+      expect(existsSync(file("fresh"))).toBe(false);
+      expect(kept.map(path => readFileSync(path))).toEqual(originals);
+    } finally {
+      clock.mockRestore();
+    }
+  });
+}
 
 test("a second deferred move retires the intermediate copy despite unresolved first-source cleanup", () => {
   capture("A", "stay-A");

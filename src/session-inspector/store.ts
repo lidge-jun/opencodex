@@ -1263,6 +1263,13 @@ function enforceRetention(removed?: ReadonlySet<string>): void {
     while (evictIdx > 0 && ordered[evictIdx]!.turns.some(t => t.inFlight)) {
       evictIdx--;
     }
+    // On an activity tie, follow the disk trim so a saved session keeps its live owner.
+    if (removed?.size) {
+      const oldest = ordered[evictIdx]!.lastActivityAt;
+      const matched = ordered.findLastIndex(s => s.lastActivityAt === oldest
+        && !s.turns.some(t => t.inFlight) && removed.has(safeSessionStem(s.id)));
+      if (matched >= 0) evictIdx = matched;
+    }
     const [evicted] = ordered.splice(evictIdx, 1);
     if (!evicted) break;
     discardSession(evicted, !removed && !memoryDivergedDiskSessions.has(evicted.id));
