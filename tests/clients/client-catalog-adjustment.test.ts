@@ -1,4 +1,4 @@
-import { describe, expect, test } from "bun:test";
+import { beforeAll, describe, expect, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { existsSync, mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { spawnSync } from "node:child_process";
@@ -6,6 +6,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { adjustCatalogForCodex, catalogAdjustmentNotice } from "../../src/client/catalog-adjustment";
 import { assertClientCatalogCompatible, ClientCatalogIncompatibleError } from "../../src/client/catalog-compatibility";
+import { COLD_SPAWN_WARMUP_HOOK_BUDGET_MS, warmModuleGraph } from "../helpers/cold-spawn-warmup";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { repoRoot } from "../helpers/repo-root";
 import { INTERNAL_DEADLINE_MS, SPAWN_BUDGET_MS } from "../helpers/test-budget";
@@ -16,6 +17,7 @@ const row = (slug: string, levels: string[], defaultLevel?: string) => ({
   slug, supported_reasoning_levels: levels.map(effort => ({ effort, description: `about ${effort}` })),
   ...(defaultLevel ? { default_reasoning_level: defaultLevel } : {}), context_window: 1000,
 });
+const CHILD_IMPORT = `const { disconnectClient, syncConnectedClient } = require("./src/client/connect");`;
 const catalog = (...models: object[]) => JSON.stringify({ models });
 type Row = ReturnType<typeof row>;
 const levels = (model: Row) => model.supported_reasoning_levels.map(level => level.effort);
@@ -141,6 +143,11 @@ describe("the catalog gate", () => {
   });
 });
 
+// The first child would otherwise pay for loading the connect graph out of its own deadline.
+beforeAll(async () => {
+  await warmModuleGraph({ graph: "client-connect/adjustment-eval", source: CHILD_IMPORT, cwd: repoRoot() });
+}, COLD_SPAWN_WARMUP_HOOK_BUDGET_MS);
+
 test("a connected client is told once per change and gets the full catalog after an upgrade", () => {
   const home = mkdtempSync(join(tmpdir(), "ocx-adjust-home-"));
   const codexHome = mkdtempSync(join(tmpdir(), "ocx-adjust-codex-"));
@@ -163,7 +170,7 @@ test("a connected client is told once per change and gets the full catalog after
   /** Each run is a new process, as it is for the command line. */
   const run = (operation: "sync" | "disconnect", body = "", version = "0.137.0") => {
     const child = spawnSync(process.execPath, ["--eval", `
-      const { disconnectClient, syncConnectedClient } = require("./src/client/connect");
+      ${CHILD_IMPORT}
       const lifecycleLockDeps = { lockPath: process.env.OPENCODEX_HOME + "/lifecycle.sqlite" };
       const body = ${JSON.stringify(body)};
       (async () => {
