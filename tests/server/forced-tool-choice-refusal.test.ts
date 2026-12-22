@@ -63,8 +63,8 @@ type Setting = "refuse" | "auto" | undefined;
 interface Wire { provider: string; body: Record<string, any> }
 
 async function send(protocol: Protocol, {
-  setting, userAgent, named = true, stream = false, model = `anth/${OPUS}`, combo, native = false, direct = false, compaction = false, quotaOnly = false, override, headers,
-}: { setting?: Setting; userAgent?: string; named?: boolean; stream?: boolean; model?: string; combo?: { provider: string; model: string }[]; native?: boolean; direct?: boolean; compaction?: boolean; quotaOnly?: boolean; override?: Record<string, unknown>; headers?: Record<string, string> } = {}) {
+  setting, userAgent, named = true, stream = false, model = `anth/${OPUS}`, combo, native = false, direct = false, compaction = false, quotaOnly = false, chatAutoOnly = false, override, headers,
+}: { setting?: Setting; userAgent?: string; named?: boolean; stream?: boolean; model?: string; combo?: { provider: string; model: string }[]; native?: boolean; direct?: boolean; compaction?: boolean; quotaOnly?: boolean; chatAutoOnly?: boolean; override?: Record<string, unknown>; headers?: Record<string, string> } = {}) {
   const wires: Wire[] = [];
   const upstream = (provider: string, streamed: () => Response, buffered: () => Response) => (async (_input: unknown, init?: RequestInit) => {
     const body = JSON.parse(String(init?.body));
@@ -76,9 +76,9 @@ async function send(protocol: Protocol, {
     protocols: { ...(setting ? { forcedToolChoice: setting } : {}), rollout: { managedMessagesNative: native, directEncoders: direct } },
     providers: {
       anth: { adapter: "anthropic", baseUrl: "https://anth.invalid", authMode: "key", apiKey: "sk-ant-fixture", models: [OPUS, "claude-opus-5", "claude-haiku-4-5"], fetch: upstream("anth", claudeToolTurn, claudeToolMessage) },
-      gpt: { adapter: "openai-chat", baseUrl: "https://gpt.invalid/v1", authMode: "key", apiKey: "sk-fixture", models: ["g"], fetch: upstream("gpt", chatToolTurn, chatToolMessage) },
+      gpt: { adapter: "openai-chat", baseUrl: "https://gpt.invalid/v1", authMode: "key", apiKey: "sk-fixture", models: ["g"], ...(chatAutoOnly ? { autoToolChoiceOnlyModels: ["g"] } : {}), fetch: upstream("gpt", chatToolTurn, chatToolMessage) },
     },
-    ...(combo ? { combos: { pair: { strategy: "failover", targets: combo, ...(quotaOnly ? { quotaOnlyFallback: true, allowMeteredTargets: true } : {}) } } } : {}),
+    ...(combo ? { combos: { pair: { strategy: "failover", targets: combo, ...(quotaOnly ? { quotaOnlyFallback: true, allowMeteredTargets: true, capabilityPolicy: "union" } : {}) } } } : {}),
   } as unknown as OcxConfig;
   const selected = combo ? "combo/pair" : model;
   const schema = { type: "object", properties: { op: { type: "string" } } };
@@ -247,6 +247,31 @@ describe("Anthropic-defined tools beside a client tool", () => {
   });
 });
 
+describe("Messages choices are judged on the original body", () => {
+  const typed = (type: string, name: string) => ({ type, name });
+  const cases: [string, Record<string, unknown>][] = [
+    ["any with only a tool the translation drops", { tools: [typed("bash_20250124", "bash")], tool_choice: { type: "any" } }],
+    ["a named tool the translation drops", { tools: [typed("text_editor_20250728", "str_replace_based_edit_tool")], tool_choice: { type: "tool", name: "str_replace_based_edit_tool" } }],
+    ["a client tool named like a hosted one", { tools: [typed("web_search_20250305", "web_search"), { name: "web_search", input_schema: { type: "object" } }], tool_choice: { type: "tool", name: "web_search" } }],
+  ];
+  for (const [label, override] of cases) for (const native of [true, false]) for (const combo of [undefined, [{ provider: "anth", model: OPUS }]]) {
+    test(`${label} is refused (native=${native}, ${combo ? "combo" : "direct"})`, async () => {
+      expectRefusal("messages", await send("messages", { native, combo, override }));
+    });
+  }
+  for (const combo of [undefined, [{ provider: "anth", model: OPUS }]]) test(`OpenCode 1.x gets auto on the native lane (${combo ? "combo" : "direct"})`, async () => {
+    const { wires, trace } = await send("messages", { native: true, combo, userAgent: OPENCODE_1, override: { tools: [typed("bash_20250124", "bash")], tool_choice: { type: "any" } } });
+    expect(wires.map(wire => [wire.body.tool_choice, wire.body.tools])).toEqual([[{ type: "auto" }, [typed("bash_20250124", "bash")]]]);
+    expect(trace?.reasonCodes).toContain("forced-tool-choice-auto-for-opencode-1");
+  });
+  for (const [type, name] of [["web_search_20250305", "web_search"], ["web_fetch_20250910", "web_fetch"], ["code_execution_20250825", "code_execution"]] as const) {
+    test(`a forced hosted ${name} is still sent`, async () => {
+      const override = { tools: [typed(type, name)], tool_choice: { type: "tool", name } };
+      for (const native of [true, false]) expect((await send("messages", { native, override })).wires).toHaveLength(1);
+    });
+  }
+});
+
 describe("a combo with a forced tool_choice", () => {
   const claude = { provider: "anth", model: OPUS };
   for (const protocol of ["messages", "chat", "responses"] as const) {
@@ -278,9 +303,23 @@ describe("refusals that another check would otherwise pre-empt", () => {
       { type: "function_call_output", call_id: call.call_id, output: "done" }] } }));
   });
 
+  test("a pinned member that is not Claude is not blamed on another Claude member", async () => {
+    const input = [{ type: "message", role: "user", content: [{ type: "input_text", text: "hi" }] }];
+    const quota = { combo: [{ provider: "gpt", model: "g" }, { provider: "anth", model: OPUS }], quotaOnly: true, chatAutoOnly: true, headers: { "thread-id": "forced-choice-chat-lane" } };
+    const first = await send("responses", { ...quota, override: { tool_choice: "auto", store: false } });
+    expect(first.wires.map(wire => wire.provider)).toEqual(["gpt"]);
+    const call = (JSON.parse(first.text) as { output: { type: string; call_id: string }[] }).output.find(item => item.type === "function_call")!;
+    const next = await send("responses", { ...quota, override: { tool_choice: "required", store: false, input: [...input,
+      { type: "function_call", call_id: call.call_id, name: "todo", arguments: "{}" },
+      { type: "function_call_output", call_id: call.call_id, output: "done" }] } });
+    expect(next.response.status).toBe(409);
+    expect(next.text).toContain("combo_tool_target_unavailable");
+    expect(next.wires).toEqual([]);
+  });
+
   test("an encrypted agent task is not recovered for a request that is refused anyway", async () => {
     resetAgentTaskRecoveryState();
-    const run = async (tool_choice: string) => {
+    const run = async (tool_choice: string, model = `anth/${OPUS}`) => {
       const urls: string[] = [];
       const realFetch = globalThis.fetch;
       globalThis.fetch = (async (input: unknown) => {
@@ -289,22 +328,26 @@ describe("refusals that another check would otherwise pre-empt", () => {
       }) as typeof globalThis.fetch;
       try {
         const base = routedConfig();
-        const config = { ...base, providers: { ...base.providers,
+        const config = { ...base, routingProfiles: { daily: { alias: "daily", candidates: [{ provider: "anth", model: OPUS }] } }, providers: { ...base.providers,
           anth: { adapter: "anthropic", baseUrl: "https://anth.invalid", authMode: "key", apiKey: "sk-ant-fixture", models: [OPUS] } } } as unknown as OcxConfig;
         const response = await handleResponses(new Request("http://localhost/v1/responses", { method: "POST",
           headers: { ...Object.fromEntries(new Headers(codexHeaders())), "content-type": "application/json" },
-          body: JSON.stringify({ model: `anth/${OPUS}`, stream: false, input: encryptedInput(), tool_choice, tools: [{ type: "function", name: "todo", parameters: { type: "object" } }] }),
+          body: JSON.stringify({ model, stream: false, input: encryptedInput(), tool_choice, tools: [{ type: "function", name: "todo", parameters: { type: "object" } }] }),
         }), config, { model: "", provider: "" } as RequestLogContext);
         return { status: response.status, text: await response.text(), urls };
       } finally {
         globalThis.fetch = realFetch;
       }
     };
-    const refused = await run("required");
-    expect(refused.status).toBe(400);
-    expect(refused.text).toContain("protocols.forcedToolChoice");
-    expect(refused.urls).toEqual([]);
-    expect((await run("auto")).urls).toEqual(["chatgpt.com", "anth.invalid"]);
+    for (const model of [`anth/${OPUS}`, "policy/daily"]) {
+      const refused = await run("required", model);
+      expect(refused.status).toBe(400);
+      expect(refused.text).toContain("protocols.forcedToolChoice");
+      expect(refused.urls).toEqual([]);
+      resetAgentTaskRecoveryState();
+      expect((await run("auto", model)).urls).toEqual(["chatgpt.com", "anth.invalid"]);
+      resetAgentTaskRecoveryState();
+    }
   });
 });
 
@@ -365,6 +408,9 @@ describe("which choices count as forcing a client tool", () => {
     [{ tools: [tool], tool_choice: { type: "function", name: "advisor" } }, false],
     [{ tools: [{ type: "function", name: "advisor" }], tool_choice: { type: "function", name: "advisor" } }, true],
     [{ tools: [{ type: "namespace", name: "project", tools: [{ type: "function", name: "advisor" }] }], tool_choice: { type: "function", name: "advisor" } }, true],
+    [{ tools: [search], tool_choice: { type: "function", name: "web_search", namespace: "project" } }, true],
+    [{ tools: [search], tool_choice: { type: "allowed_tools", mode: "required", tools: [{ type: "function", name: "web_search" }] } }, false],
+    [{ tools: [search], tool_choice: { type: "allowed_tools", mode: "required", tools: [search] } }, false],
     [{ tools: [{ type: "tool_search" }], tool_choice: { type: "tool_search" } }, true],
     [{ tools: [{ type: "mcp", server_label: "docs" }], tool_choice: "required" }, false],
     [{ tools: [{ type: "image_generation" }], tool_choice: { type: "image_generation" } }, false],

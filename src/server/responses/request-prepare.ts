@@ -1309,7 +1309,7 @@ export async function prepareResponsesRequest(
     unreadableEncryptedAgentTask = hasUnreadableEncryptedAgentTask(
       (body as { input?: unknown } | undefined)?.input,
     );
-    const forcedChoiceRefusal = unreadableEncryptedAgentTask && refuseForcedChoiceBeforeRecovery({ body, route, config, req, options, logCtx }); if (forcedChoiceRefusal) return forcedChoiceRefusal;
+    const forcedChoiceRefusal = unreadableEncryptedAgentTask && refuseForcedChoiceBeforeRecovery({ body, route, config, req, options, logCtx, policyCandidate: !!policyScope.eligibility }); if (forcedChoiceRefusal) return forcedChoiceRefusal;
     if (unreadableEncryptedAgentTask) try {
       const result = await recoverEncryptedAgentTaskWithResult(
         req,

@@ -357,6 +357,7 @@ export async function executeComboResponses(
     comboPayloadReadable || !unreadableEncryptedAgentTask || canDecryptUnreadableAgentTask(target);
   // A Claude member that rejects the forced choice; names the model when no member can honor it.
   let forcedChoiceModel: string | undefined;
+  const forcedChoiceTargets = new Set<string>();
   const museToolEligible = (target: (typeof combo.targets)[number]): boolean => {
     if (!hasMandatoryToolChoice(body)) return true;
     try {
@@ -372,9 +373,10 @@ export async function executeComboResponses(
       // Copilot's Auto account may settle on a different wire; the child checks that result.
       if (route.providerName === "github-copilot" && provider.authMode !== "forward") return true;
       // A compaction turn passes here; the member itself decides once the turn is parsed.
-      if (claudeRejectsForcedChoice(body, provider.adapter, modelId) && !carriesCompactionTrigger(body)
+      if (claudeRejectsForcedChoice(body, provider.adapter, modelId, options.messagesForcesClientTool) && !carriesCompactionTrigger(body)
         && forcedToolChoiceHandling(config, requestUserAgent(req, options)).action === "refuse") {
         forcedChoiceModel ??= modelId;
+        forcedChoiceTargets.add(targetKey(target));
         return false;
       }
       return provider.adapter === "openai-chat" ? chatCanPreserveMandatoryToolChoice(body, provider, modelId)
@@ -578,7 +580,7 @@ export async function executeComboResponses(
       eligible: target => {
         const allowed = maySpendOnTarget(target);
         if (!allowed && combo.quotaOnlyFallback) pinBlockedByConsent = true;
-        if (allowed && !museToolEligible(target) && forcedChoiceModel) pinBlockedByForcedChoice = target.model;
+        if (allowed && !museToolEligible(target) && forcedChoiceTargets.has(targetKey(target))) pinBlockedByForcedChoice = target.model;
         return allowed && targetEligible(target);
       },
       quotaExhausted,

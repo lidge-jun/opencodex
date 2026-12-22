@@ -148,7 +148,7 @@ import { checkRepresentable, unrepresentableMessage } from "../protocols/guard";
 import { requestPathForLane } from "../protocols/path";
 import { resolveApiSurfaceSettings, resolveProtocolSettings } from "../protocols/settings";
 import { addProtocolReason, markProtocolBlocked, markProtocolEntry } from "../protocols/trace";
-import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
+import { forcedMessagesToolChoiceHandling, forcedToolChoiceRefusalMessage, forcesClientMessagesTool, withAutoMessagesToolChoice } from "../protocols/forced-tool-choice";
 import { recordProtocolShadowPlan } from "../protocols/shadow-plan";
 import { captureAnthropicClientIdentity } from "../adapters/anthropic/client-identity";
 import { nativeMessagesDeclineReason, type NativeMessagesSelector } from "./messages-native-eligibility";
@@ -1099,6 +1099,7 @@ async function handleClaudeMessagesWithBudget(
     // would fire, disagreeing with the pre-flight decision above.
     inboundWire: "anthropic",
     clientUserAgent: req.headers.get("user-agent"),
+    messagesForcesClientTool: isRec(anthropicBody) && forcesClientMessagesTool(anthropicBody),
     ...(droppedMessagesJsonSchemaFormat ? { droppedMessagesJsonSchemaFormat } : {}),
     // An explicit empty `tools` array is a deny-all declaration the translation drops with
     // the rest of the catalog; carried separately so the undeclared-tool guard can still

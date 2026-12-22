@@ -8,6 +8,7 @@ refusal records no attempt, cooldown, health or spend. Combo and policy candidat
 that names the model; the client gets the 400 only when no candidate can honor the choice. The Anthropic adapter still
 sends `auto`, and the trace reason says why the request was allowed through. The native Messages lane declines a refused choice with
 `forced-tool-choice`, so the bridge answers. For `auto` it stays native and replaces the choice there, because the bridge
-would drop Anthropic-defined tools such as `bash`. An encrypted agent task is not recovered for a choice that will be refused. A Messages request forwarded with the caller's own Anthropic
+would drop Anthropic-defined tools such as `bash`. The ingress judges the original Messages body and passes
+the answer on, because translation drops those tools. An encrypted agent task is not recovered for a choice that will be refused. A Messages request forwarded with the caller's own Anthropic
 credential has no bridge, so `src/server/claude-messages.ts` applies the same rule before it forwards. Compaction turns and hosted tools are exempt.
 `tests/server/forced-tool-choice-refusal.test.ts` pins this.

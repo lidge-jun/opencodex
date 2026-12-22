@@ -254,6 +254,8 @@ export interface HandleResponsesOptions {
    * the forced `tool_choice` compatibility rule (src/protocols/forced-tool-choice.ts).
    */
   clientUserAgent?: string | null;
+  /** The original Messages body forces a tool the client runs; read by the same rule. */
+  messagesForcesClientTool?: boolean;
   /**
    * A Messages `output_config.format` json_schema the shared translator dropped as
    * unrepresentable. Process-local; the Claude CLI adapter refuses it before spawn while other

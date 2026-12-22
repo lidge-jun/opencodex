@@ -58,23 +58,28 @@ function declaredToolEntries(body: Rec): unknown[] {
     .flatMap(entry => isRec(entry) && entry.type === "namespace" && Array.isArray(entry.tools) ? [entry, ...entry.tools] : [entry]);
 }
 
+/** Whether one selector picks a tool the client runs. The declared type decides; a name alone does not. */
+function selectsClientTool(selector: unknown, declared: readonly unknown[]): boolean {
+  if (!isClientTool(selector)) return false;
+  if ((selector.type !== "function" && selector.type !== "custom") || typeof selector.name !== "string") return true;
+  // Only client tools live in a namespace.
+  if (typeof selector.namespace === "string" && selector.namespace !== "") return true;
+  if (declared.some(entry => isClientTool(entry) && entry.name === selector.name)) return true;
+  // A function selector may name a declared hosted tool ("web_search"), or Anthropic's hosted advisor,
+  // whose declaration is carried outside the body and may have been withheld by the spend policy.
+  return selector.name !== ADVISOR_SERVER_TOOL_NAME
+    && !(HOSTED_TYPES.has(selector.name) && declared.some(entry => isRec(entry) && !isClientTool(entry)));
+}
+
 /** Whether this Responses-shaped body forces one of the client's own tools. */
 export function forcesClientTool(rawBody: unknown): boolean {
   if (!isRec(rawBody)) return false;
   const choice = rawBody.tool_choice;
-  if (choice === "required") return declaredToolEntries(rawBody).some(isClientTool);
-  if (!isRec(choice)) return false;
-  if (choice.type === "tool_search") return true;
-  if (choice.type === "allowed_tools") {
-    return choice.mode === "required" && Array.isArray(choice.tools) && choice.tools.some(isClientTool);
-  }
-  if ((choice.type !== "function" && choice.type !== "custom") || typeof choice.name !== "string" || choice.name.trim() === "") return false;
   const declared = declaredToolEntries(rawBody);
-  if (declared.some(entry => isClientTool(entry) && entry.name === choice.name)) return true;
-  // A function choice may name a declared hosted tool ("web_search"), or Anthropic's hosted advisor,
-  // whose declaration is carried outside the body and may have been withheld by the spend policy.
-  return choice.name !== ADVISOR_SERVER_TOOL_NAME
-    && !(HOSTED_TYPES.has(choice.name) && declared.some(entry => isRec(entry) && !isClientTool(entry)));
+  if (choice === "required") return declared.some(isClientTool);
+  if (!isRec(choice)) return false;
+  if (choice.type !== "allowed_tools") return selectsClientTool(choice, declared);
+  return choice.mode === "required" && Array.isArray(choice.tools) && choice.tools.some(entry => selectsClientTool(entry, declared));
 }
 
 // Anthropic defines these tools and the client runs them. Its other typed tools run at the provider.
@@ -118,9 +123,13 @@ export function carriesCompactionTrigger(rawBody: unknown): boolean {
 // Adapters whose Claude requests are built by the Anthropic adapter, which would send "auto".
 const ANTHROPIC_BODY_ADAPTERS = new Set(["anthropic", "zed"]);
 
-/** Whether sending this body to this model would have to give up the forced choice. */
-export function claudeRejectsForcedChoice(rawBody: unknown, adapter: string, modelId: string): boolean {
-  return ANTHROPIC_BODY_ADAPTERS.has(adapter) && rejectsForcedToolChoice(modelId) && forcesClientTool(rawBody);
+/**
+ * Whether sending this body to this model would have to give up the forced choice. `messagesForced`
+ * is the answer for the original Messages body and wins when given: translation drops tools such as
+ * `bash` and turns a choice of hosted `web_fetch` into a function choice.
+ */
+export function claudeRejectsForcedChoice(rawBody: unknown, adapter: string, modelId: string, messagesForced?: boolean): boolean {
+  return ANTHROPIC_BODY_ADAPTERS.has(adapter) && rejectsForcedToolChoice(modelId) && (messagesForced ?? forcesClientTool(rawBody));
 }
 
 export function forcedToolChoiceRefusalMessage(modelId: string): string {
