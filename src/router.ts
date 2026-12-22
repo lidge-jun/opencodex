@@ -48,6 +48,7 @@ import { matchingDeniedModel, ModelDeniedError } from "./lib/denied-models";
 import { workBuddyCatalogIdentity } from "./providers/workbuddy";
 import { agyCatalogSelection } from "./adapters/agy-acp/profiles";
 import { getRoutingCached } from "./codex/model-cache";
+import { liveRosterDestination, rememberedLiveModelIds } from "./codex/live-model-ids";
 import { codexAccountNamespaceEntries } from "./codex/account-namespaces";
 import {
   buildRouteDecisionTrace,
@@ -236,17 +237,35 @@ export function knownModelIdsForProvider(
  */
 const compactionFallbackWarnings = new Set<string>();
 /**
+ * Ids of the last live list from before a restart, while no live list is loaded. They say how an id
+ * is spelled, for decoding and for telling a real `x--fast` from a synthetic row. They are not known
+ * models: keep them out of listings, aliases and collision checks.
+ */
+export function coldRosterIds(provName: string, prov: OcxProviderConfig): readonly string[] {
+  if (prov.liveModels === false
+    || getRoutingCached(provName, () => routedCatalogAuthority(provName, prov)) !== null) return [];
+  return rememberedLiveModelIds(provName, () => liveRosterDestination(provName, prov));
+}
+
+/**
  * Last-resort decode for a direct provider-qualified slug the live roster cannot resolve yet.
  * Retained ids win (an encoded slash-valued retained id included), then the operator-declared
- * modelDisplayNames keys. Neither list feeds alias generation.
+ * modelDisplayNames keys, then the ids of the last live list from before a restart. None of them
+ * feeds alias generation.
  */
-function decodeDisplayNameFallback(prov: OcxProviderConfig, decoded: string): string {
+function decodeColdRosterFallback(provName: string, prov: OcxProviderConfig, decoded: string, selector: string): string {
   const retained = prov.retainModels ?? [];
   // Any retained claim, even an ambiguous one the codec refuses to guess, ends the fallback.
   if (retained.some(id => id === decoded || encodeRoutedModelId(id) === decoded)) {
     return decodeRoutedModelId(decoded, retained);
   }
-  return decodeRoutedModelId(decoded, Object.keys(prov.modelDisplayNames ?? {}));
+  const displayNames = Object.keys(prov.modelDisplayNames ?? {});
+  const named = decodeRoutedModelId(decoded, displayNames);
+  // As above, a claim by several names is not guessed and ends the fallback.
+  if (displayNames.some(id => id === decoded || encodeRoutedModelId(id) === decoded)) return named;
+  const remembered = coldRosterIds(provName, prov);
+  // The whole selector can be the native id (orcarouter/auto), as in the live lookup above.
+  return remembered.includes(selector) ? selector : decodeRoutedModelId(decoded, remembered);
 }
 
 function warnCompactionDefaultProviderFallbackOnce(providerName: string): void {
@@ -618,10 +637,11 @@ function routeModelInternal(
         ? decoded
         : resolveModelAlias(config, prov, known, requestedModel, provName)
           // Last resort for direct requests while the live roster is cold: display-name keys are
-          // operator-declared native ids, consulted only here so they never claim aliases or shadow
-          // known or retained ids. Concrete policy/combo/redirect targets (bypassCombos) keep the
-          // exact model their evaluator selected, so evidence and eligibility describe what is sent.
-          ?? (bypassCombos ? decoded : decodeDisplayNameFallback(prov, decoded));
+          // operator-declared native ids and the remembered list is the provider's own, consulted
+          // only here so they never claim aliases or shadow known or retained ids. Concrete
+          // policy/combo/redirect targets (bypassCombos) keep the exact model their evaluator
+          // selected, so evidence and eligibility describe what is sent.
+          ?? (bypassCombos ? decoded : decodeColdRosterFallback(provName, prov, decoded, modelId));
       return routeResult(
         config,
         provName,

@@ -40,6 +40,7 @@ import {
   type ProviderModelDiscoveryFailure,
   type ProviderModelDiscoveryWarningCondition,
 } from "../model-cache";
+import { liveRosterDestination, rememberLiveModelIds } from "../live-model-ids";
 import {
   buildModelsRequest,
   getModelsOAuthAccessSnapshot,
@@ -281,8 +282,15 @@ async function fetchProviderModelsUncached(
     outcome: { provider: name, state: current ? state : "degraded" },
     contentRevision: current ? observeModelCacheRevision(name) : "superseded",
   });
-  const publishCache = (models: CatalogModel[], authority?: string) =>
-    setCached(name, models, Date.now(), cacheGeneration, authority, discoveryGeneration);
+  const rosterDestination = liveRosterDestination(name, prov);
+  const publishCache = (models: CatalogModel[], authority?: string) => {
+    if (!setCached(name, models, Date.now(), cacheGeneration, authority, discoveryGeneration)) return false;
+    // A list fetched while the active account changed belongs to neither account for certain.
+    if (rosterDestination === liveRosterDestination(name, prov)) {
+      rememberLiveModelIds(name, rosterDestination, models.map(model => model.id), metadataConfigDir);
+    }
+    return true;
+  };
   const supersededSuccess = (models: CatalogModel[]): ProviderModelsResult => ({
     ...observed(models, "degraded", false),
     contentRevision: callerLocalModelDiscoveryRevision(cacheGeneration),

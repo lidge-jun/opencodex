@@ -1566,6 +1566,7 @@
     "router-blocked-cross-provider.test.ts": "routing",
     "router-combo-failover-classification.test.ts": "routing", "router-combo-openrouter-budget.test.ts": "routing", "combo-failure-transport-parity.test.ts": "routing",
     "router-discarded-baseurl-warning.test.ts": "routing",
+    "router-slash-id-after-restart.test.ts": "routing",
     "router-template-baseurl.test.ts": "routing",
     "router.test.ts": "routing",
     "routing-analytics.test.ts": "routing",
