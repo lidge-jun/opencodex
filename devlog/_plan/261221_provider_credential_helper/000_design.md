@@ -22,7 +22,7 @@ Some gateways only take Bearer tokens that last a few minutes. Today you have to
 
 `example` is the provider name. The provider itself stays a normal `authMode: "key"` row with no `apiKey`. If it does have a key, a key pool or OAuth, that wins and we warn that the helper is ignored.
 
-This only works for custom `openai-chat` and `openai-responses` providers to start with. No images, no custom header names and nothing in the dashboard.
+This is for custom `openai-chat` and `openai-responses` providers that take a Bearer token. You can't set it from the dashboard, on purpose.
 
 ## Why not a field on the provider
 
@@ -44,7 +44,13 @@ I also looked at a separate file. It works, but then there are two files to back
 
 No shell, absolute path and stdin closed. On Windows that means `.exe` only, since `.cmd` and `.bat` need a shell. The helper gets `baseScopedEnv()`, `USER`, `LOGNAME` and anything listed in `env`. Nothing from the request goes in.
 
-It gets 5 seconds by default and 30 at most. We read up to 16 KiB of stdout and throw stderr away. The output has to be one line that's a valid Bearer token.
+It gets 5 seconds by default and 30 at most. We read up to 16 KiB of stdout and throw stderr away. The output is either one line with the token or JSON with an expiry:
+
+```json
+{ "token": "...", "expiresAt": "2026-12-22T10:00:00Z" }
+```
+
+With plain output `ttlSeconds` is required. With JSON we use `expiresAt`. If the token isn't a valid Bearer token or has already expired, that's an error.
 
 Two things bit me here:
 
@@ -59,11 +65,11 @@ The token is only sent when the provider's base URL matches `origin`, which has 
 
 My first try was to put the token on the provider like OAuth does. That fails, because `providerApiKeySelectionIsCurrent` looks the key up again before sending and doesn't find it. What worked was letting `routedProviderConfig` fall back to the cached token when there's no key. With that, chat completions, Responses and Messages all picked up a new token without a restart. I put the tokens in memory by hand for this, so a real helper hasn't been through it yet.
 
-Whoever sends the request has to wait for a token first: Responses, native Chat, compaction, embeddings, model discovery and the provider test. If pacing holds a request past the token's lifetime, it has to wait for a new one again.
+Whoever sends the request has to wait for a token first: Responses, native Chat, compaction, embeddings, images, model discovery and the provider test. If pacing holds a request past the token's lifetime, it has to wait for a new one again.
 
 Blocked-model redirects need a small change too. `crossProviderRedirectTarget` skips a provider that has no key. It runs before anyone has fetched a token, so it should treat a provider with a helper as usable.
 
-One annoying part is that reasoning replay, learned reasoning support and quota reports all hash the key to tell accounts apart. With a new token every few minutes they'd think it's a new account every time. I'd hash the provider name, origin and command instead. I've only read that code, not run it.
+One annoying part is that reasoning replay, learned reasoning support and quota reports all hash the key to tell accounts apart. With a new token every few minutes they'd think it's a new account every time. So we hash the provider name, origin and command instead. The token doesn't tell us which login it came from, so if you switch logins the old state sticks around until you change the command. I've only read that code, not run it.
 
 ## 401s
 
@@ -85,10 +91,4 @@ Tokens we've sent are already covered by `outbound-credential-registry.ts`. One 
 
 ## Order
 
-I'd do this in three PRs: the config block and a test for every way of writing it, then the runner and cache with real processes on all three platforms, then the senders, the 401 retry and docs. Nothing runs a command until the third.
-
-## Questions
-
-1. Is the separate block okay? Or do you want the provider field?
-2. Are you fine with the one retry on a 401? We could also just return it and use a new token next time.
-3. If we don't hash the token, we won't notice when the helper switches to another login. I think that's fine for a first version. Do you?
+Three PRs: the config block and a test for every way of writing it, then the runner and cache with real processes on all three platforms, then the senders, the 401 retry and docs. Nothing runs a command until the third.
