@@ -488,14 +488,14 @@ describe("Codex WebSocket cooldown policy state", () => {
     expect(policy.begin(KEY("next"), start + 10).reason).toBe("normal");
   });
 
-  test("bounded map evicts idle expired records first and bypasses new keys when saturated by active leases", () => {
+  test("bounded map evicts an idle record and bypasses new keys when saturated by active leases", () => {
     let now = 0;
     const events: CodexWsCooldownEvent[] = [];
     const policy = new CodexWsCooldownPolicy({
       clock: () => now, maxEntries: 2, probeLeaseMs: 1_000_000,
       emit: event => events.push(event),
     });
-    // key1 is an expired idle record by the time key3 is inserted.
+    // key1 is idle, so it makes room for key3. Its failure is still inside the window.
     const k1 = KEY("one");
     const d1 = policy.begin(k1, now);
     policy.settle(d1, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
@@ -525,6 +525,18 @@ describe("Codex WebSocket cooldown policy state", () => {
     expect(bypass).toMatchObject({ transport: "wss", reason: "capacity", bypass: true });
     expect(policy.snapshot(now)).toMatchObject({ size: 2, activeLeases: 2 });
     expect(events.at(-1)).toEqual({ transport: "wss", reason: "capacity", stage: "decision", closeCode: null });
+  });
+
+  test("an expired idle record is evicted before a live one that was used longer ago", () => {
+    const policy = new CodexWsCooldownPolicy({ maxEntries: 2, emit: () => {} });
+    const fail = (key: string, now: number) => policy.settle(policy.begin(key, now), { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
+    const live = KEY("live"), expired = KEY("expired");
+    fail(live, 0);
+    policy.settle(policy.begin(expired, 100_000), { kind: "neutral", closeCode: null, stage: "cancelled" }, 100_000);
+    // The map is full. Going by last use alone would drop the live record and forget its failure.
+    policy.settle(policy.begin(KEY("new"), 200_000), { kind: "neutral", closeCode: null, stage: "cancelled" }, 200_000);
+    fail(live, 200_000);
+    expect(policy.begin(live, 200_000)).toEqual({ transport: "https", reason: "preference" });
   });
 
   test("settlement is idempotent and stale completion after replacement is ignored", () => {
