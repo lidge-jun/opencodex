@@ -129,7 +129,9 @@ describe("when it runs", () => {
   test("a list of installs that cannot be trusted stops it as well", async () => {
     writeFileSync(usageLogPath(), rows(0, 100));
     const path = join(home, "serving-runtimes.json");
-    for (const damage of [() => rmSync(path), () => writeFileSync(path, "{"), () => writeFileSync(path, JSON.stringify({ runtimes: [{ version: "2.100.30" }] }))]) {
+    const list = (record: object) => () => writeFileSync(path, JSON.stringify({ runtimes: [record] }));
+    const undated = { command: [process.execPath], version: "2.100.30", servedAt: "not-a-date" };
+    for (const damage of [() => rmSync(path), () => writeFileSync(path, "{"), list({ version: "2.100.30" }), list(undated)]) {
       damage();
       const { promise: warned, resolve } = Promise.withResolvers<string>();
       const warnings = spyOn(console, "warn").mockImplementation(message => { resolve(String(message)); });

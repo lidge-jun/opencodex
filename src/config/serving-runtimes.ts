@@ -117,7 +117,8 @@ function isValidRecord(value: unknown): value is ServedRuntimeRecord {
 export function readCompleteServingRuntimes(dir: string = getConfigDir()): ServedRuntimeRecord[] | null {
   try {
     const { runtimes } = JSON.parse(readFileSync(servingRuntimesPath(dir), "utf-8")) as { runtimes?: unknown };
-    return Array.isArray(runtimes) && runtimes.every(isValidRecord) ? runtimes : null;
+    return Array.isArray(runtimes) && runtimes.every((record): record is ServedRuntimeRecord =>
+      isValidRecord(record) && Number.isFinite(Date.parse(record.servedAt))) ? runtimes : null;
   } catch {
     return null;
   }

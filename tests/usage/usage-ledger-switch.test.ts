@@ -84,6 +84,24 @@ describe("the switch at the end of a restore", () => {
     expect(readFileSync(join(usageSegmentsDir(ledger), replaced), "utf8")).toBe(rows(500, 510));
     expect(waitingRowBytes(ledger)).toBe(rows(500, 510).length);
   });
+
+  test("deletes nothing when the restored file was changed before the next run, wherever the change is", async () => {
+    const all = Array.from({ length: 1000 }, (_, id) => JSON.stringify({ requestId: "r" + id, timestamp: id, note: "x".repeat(200) }) + "\n").join("");
+    writeFileSync(ledger, all);
+    await compact({ now: later });
+    await expect(restore({ onStep: at("restore-committed", () => { throw new Error("stopped"); }) })).rejects.toThrow("stopped");
+    const left = oldFiles();
+    expect(left.length).toBeGreaterThan(1);
+    // Same length and the same beginning, but one row far behind it is another one.
+    writeFileSync(ledger, all.replace('"r900"', '"q900"'));
+    await expect(restore()).rejects.toThrow("is not the restored file any more");
+    await expect(compact({ now: later })).rejects.toThrow("is not the restored file any more");
+    expect(oldFiles()).toEqual(left);
+    writeFileSync(ledger, all + row(1000));
+    await restore();
+    expect(readFileSync(ledger, "utf8")).toBe(all + row(1000));
+    expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
+  });
 });
 
 test("a late row is moved although another program appends the same row at that moment", async () => {

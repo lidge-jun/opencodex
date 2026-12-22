@@ -199,6 +199,8 @@ class Run {
   readonly pause: (bytes: number) => Promise<void>;
   readonly step: (step: CompactionStep) => void;
   readonly now: () => number;
+  /** The usage.jsonl in use is known to hold every restored row. */
+  restoredFileChecked = false;
   constructor(readonly options: CompactionOptions) {
     this.dir = usageSegmentsDir(options.ledgerPath);
     this.pause = options.pause ?? (async () => {});
@@ -258,6 +260,7 @@ class Run {
    * readers recognize a restored file by it if the manifest is lost. False when a file has to wait.
    */
   async deletePieces(plain: Record<string, number>): Promise<boolean> {
+    await this.checkRestoredFile();
     // A run that ended right after the switch may not have made it durable, and this deletes the originals.
     flushDirectoryToDisk(dirname(this.options.ledgerPath));
     await Bun.sleep(this.options.settleMs ?? RESTORE_SETTLE_MS);
@@ -287,6 +290,31 @@ class Run {
     removeIfPresent(join(this.dir, LEDGER_MANIFEST_NAME));
     try { rmdirSync(this.dir); } catch { /* it holds a file that is not ours */ }
     return true;
+  }
+
+  /** What the deletion of the originals rests on. Another program may have changed the file since a run was cut off. */
+  private async checkRestoredFile(): Promise<void> {
+    if (this.restoredFileChecked) return;
+    const { ledgerPath } = this.options;
+    const mark = readRestoreMark(ledgerPath);
+    const hash = createHash("sha256");
+    if (mark.state === "committed") {
+      const fd = openSync(ledgerPath, "r");
+      try {
+        const buffer = Buffer.allocUnsafe(CHUNK_BYTES);
+        for (let position = 0; position < mark.bytes;) {
+          const count = readSync(fd, buffer, 0, Math.min(buffer.length, mark.bytes - position), position);
+          if (count <= 0) break;
+          hash.update(buffer.subarray(0, count));
+          position += count;
+          await this.pause(count);
+        }
+      } finally { closeSync(fd); }
+    }
+    if (mark.state !== "committed" || hash.digest("hex") !== mark.sha256) {
+      throw new LedgerCompactionError(`usage.jsonl is not the restored file any more, another program changed it. The rows from before are kept in ${this.dir}. To keep the changed file instead, stop OpenCodex and move that folder to another place`);
+    }
+    this.restoredFileChecked = true;
   }
 
   /** Give the plain ledger its final name. The next append creates a new usage.jsonl. */
@@ -632,9 +660,11 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
       position += count;
       await run.pause(count);
     }
-    if (check.digest("hex") !== hash.copy().digest("hex")) throw new LedgerCompactionError("the restored file could not be read back");
+    const sha256 = hash.copy().digest("hex");
+    const written = fstatSync(output, { bigint: true });
+    if (check.digest("hex") !== sha256) throw new LedgerCompactionError("the restored file could not be read back");
     run.step("restore-written");
-    writeManifest(run.dir, layout.original, { start: layout.base, currentStart: layout.currentStart, restored: { ...restoredHead(output, bytes), plain: Object.fromEntries(plainSizes) } });
+    writeManifest(run.dir, layout.original, { start: layout.base, currentStart: layout.currentStart, restored: { ...restoredHead(output, bytes), sha256, plain: Object.fromEntries(plainSizes) } });
     run.step("restore-marked");
     // A second name keeps the replaced file until rows that still reach it have been moved.
     let second = "";
@@ -693,6 +723,9 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     }
     flushDirectoryToDisk(dirname(ledgerPath));
     run.step("restore-committed");
+    // Still the file that was read back above, so it needs no second look.
+    const used = statSync(ledgerPath, { bigint: true });
+    run.restoredFileChecked = used.dev === written.dev && used.ino === written.ino;
     await finish(() => run.deletePieces(readRestoredPlain(ledgerPath)));
     return { kind: "restored", bytes };
   } finally {

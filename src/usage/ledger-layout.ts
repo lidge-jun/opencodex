@@ -110,6 +110,8 @@ export interface LedgerManifest {
 export interface RestoredHead {
   bytes: number;
   headSha256: string;
+  /** Of all `bytes`. Compared before the originals are deleted, because the size and the head prove little. */
+  sha256?: string;
   /** How much of each renamed plain file the restored file holds, by file name. */
   plain?: Record<string, number>;
 }
@@ -142,10 +144,11 @@ function holdsRestoredRows(ledgerPath: string, expected: RestoredHead): boolean 
 }
 
 /** Whether a restore was announced, and whether it replaced usage.jsonl. Then the pieces are leftovers. */
-export function readRestoreMark(ledgerPath: string): { state: "none" | "open" } | { state: "committed"; plain: Record<string, number> } {
+export function readRestoreMark(ledgerPath: string): { state: "none" | "open" } | { state: "committed"; plain: Record<string, number>; bytes: number; sha256: string | undefined } {
   const restored = readManifest(usageSegmentsDir(ledgerPath))?.restored;
   if (!restored) return { state: "none" };
-  return holdsRestoredRows(ledgerPath, restored) ? { state: "committed", plain: restored.plain ?? {} } : { state: "open" };
+  const { plain = {}, bytes, sha256 } = restored;
+  return holdsRestoredRows(ledgerPath, restored) ? { state: "committed", plain, bytes, sha256 } : { state: "open" };
 }
 
 export function ledgerManifestText(identity: LedgerIdentity, { start, currentStart, restored }: LedgerManifest): string {
@@ -164,9 +167,9 @@ function readManifest(dir: string): StoredManifest | null {
       && [value.start, value.currentStart].every(offset => Number.isSafeInteger(offset) && offset! >= 0)
       && value.start! <= value.currentStart!;
     if (!valid) return null;
-    const { bytes, headSha256, plain } = value.restored ?? {};
+    const { bytes, headSha256, sha256: wholeSha256, plain } = value.restored ?? {};
     const restored = Number.isSafeInteger(bytes) && bytes! > 0 && typeof headSha256 === "string"
-      ? { bytes: bytes!, headSha256, plain: Object.fromEntries(Object.entries(plain ?? {}).filter(([, size]) => Number.isSafeInteger(size) && size >= 0)) } : undefined;
+      ? { bytes: bytes!, headSha256, sha256: wholeSha256, plain: Object.fromEntries(Object.entries(plain ?? {}).filter(([, size]) => Number.isSafeInteger(size) && size >= 0)) } : undefined;
     return { ledger: value.ledger!, start: value.start!, currentStart: value.currentStart!, ...(restored ? { restored } : {}) };
   } catch {
     return null;
