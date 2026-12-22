@@ -8,7 +8,8 @@ import {
   runCodexQuotaAutoRefresh,
 } from "../../src/codex/quota-auto-refresh";
 import { clearAccountQuota, type StoredAccountQuota } from "../../src/codex/quota";
-import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
+import { readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
+import { loadConfig, setPersistedConfigMutationBeforeCommitForTests } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 
 /**
@@ -63,6 +64,43 @@ afterEach(() => {
 });
 
 describe("quota auto-refresh retry evidence follows the credential", () => {
+  test.each(["after warmup", "before retry", "during retry", "ordinary refresh"])(
+    "completion and failed marker retry follow quota history (%s)", async phase => {
+      const cfg = config();
+      const before = readCodexAccountRecord("pool-a")!;
+      let attempts = 0;
+      let writes = 0;
+      await runCodexQuotaAutoRefresh(cfg, NOW, {
+        getQuota: quota, warmAccount: async () => {
+          attempts++;
+          if (phase === "after warmup") writePoolCredential("replacement");
+        },
+        persistCompleted: () => { writes++; return false; },
+      });
+      expect(writes).toBe(phase === "after warmup" ? 0 : 1);
+      if (phase === "before retry") writePoolCredential("replacement");
+      if (phase === "during retry") setPersistedConfigMutationBeforeCommitForTests(() => writePoolCredential("replacement"));
+      if (phase === "ordinary refresh") {
+        expect(saveCodexAccountCredentialIfGeneration("pool-a", before.generation, {
+          ...before.credential!, accessToken: "refreshed-token",
+        })).toBe(true);
+      }
+      try {
+        await runCodexQuotaAutoRefresh(cfg, NOW + 60_000, {
+          getQuota: quota, warmAccount: async () => { attempts++; return false as const; },
+        });
+      } finally {
+        setPersistedConfigMutationBeforeCommitForTests(null);
+      }
+      expect(readCodexAccountRecord("pool-a")!.generation).toBeGreaterThan(before.generation);
+      const same = phase === "ordinary refresh";
+      expect(attempts).toBe(same ? 1 : 2);
+      const saved = loadConfig().codexQuotaAutoRefresh?.["pool-a"];
+      expect(saved?.lastFiveHourResetAt).toBe(same ? NOW : undefined);
+      expect(saved?.lastWeeklyResetAt).toBe(same ? NOW : undefined);
+    },
+  );
+
   test("a replaced credential does not wait out its predecessor's backoff", async () => {
     const cfg = config();
     let attempts = 0;

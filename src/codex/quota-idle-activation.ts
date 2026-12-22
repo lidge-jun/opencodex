@@ -1,6 +1,6 @@
 import { mutatePersistedConfig } from "../config";
 import { adoptQuotaActivationBaseline } from "../config/live-reconcile";
-import { idleQuotaStartReserved, recordIdleQuotaStart, withIdleQuotaStartLock } from "../config/mutation-lock";
+import { idleQuotaStartReserved, matchesIdleQuotaStart, recordIdleQuotaStart, withIdleQuotaStartLock } from "../config/mutation-lock";
 import { normalizeResetAt } from "../providers/quota-wire";
 import type { OcxConfig } from "../types";
 import { poolQuotaHistoryIdentity } from "./account-store";
@@ -20,7 +20,7 @@ const PAIR_AGE = 15 * 60_000;
 const GAP = 60_000;
 
 /** Use only actual account windows, never a carried display field or another quota family. */
-function reading(sample: ReadonlyQuotaHistorySample, key: ActivationWindow) {
+export function activationReading(sample: ReadonlyQuotaHistorySample, key: ActivationWindow) {
   const window = sample.windows.find(w => w.family === "account"
     && w.window === (key === "weekly" ? "weekly" : "short"));
   if (!window?.resetAtMs || (key === "fiveHour" && window.windowSeconds !== 18_000)) return;
@@ -28,7 +28,7 @@ function reading(sample: ReadonlyQuotaHistorySample, key: ActivationWindow) {
 }
 
 function sliding(sample: ReadonlyQuotaHistorySample, key: ActivationWindow): boolean {
-  const row = reading(sample, key);
+  const row = activationReading(sample, key);
   return sample.source === "wham" && row?.used === 0
     && Math.abs(row.reset - sample.observedAt - span[key]) <= SKEW;
 }
@@ -53,8 +53,8 @@ export function observedActivation(
     || now - prior.observedAt > PAIR_AGE) return { start, anchored };
   for (const key of activationWindows) {
     const due = retained[key];
-    const current = reading(latest, key);
-    const previous = reading(prior, key);
+    const current = activationReading(latest, key);
+    const previous = activationReading(prior, key);
     if (!setting[key] || !due || !current || !previous || current.reset <= now
       || current.reset > latest.observedAt + span[key] + SKEW) continue;
     const weekly = key === "weekly";
@@ -203,13 +203,13 @@ export function preparePoolStart(
 /** A known refusal preserves regular activation at the original time. Lost responses keep the claim. */
 export function restoreRejectedStart(
   config: OcxConfig, id: string, early: CodexQuotaAutoRefreshWindows, prior: CodexQuotaAutoRefreshWindows,
-  expectedScope: string | undefined,
+  expectedScope: string | undefined, previous: ActivationSetting, now: number,
 ) {
   try {
     const result = mutatePersistedConfig(disk => {
       const next = disk.codexQuotaAutoRefresh?.[id];
-      const holds = disk.codexQuotaActivationHolds?.[id];
-      if (!next || !holds || !expectedScope || poolQuotaHistoryIdentity(id) !== expectedScope) {
+      const holds = { ...disk.codexQuotaActivationHolds?.[id] };
+      if (!next || !expectedScope || poolQuotaHistoryIdentity(id) !== expectedScope) {
         return { changed: false, value: null };
       }
       let changed = false;
@@ -217,12 +217,17 @@ export function restoreRejectedStart(
         const field = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
         const original = prior[key];
         const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
-        if (!original || !early[key] || !next[key] || next[field] !== early[key] || holds[key] !== early[key]
-          || next[last] !== config.codexQuotaAutoRefresh?.[id]?.[last]) continue;
+        const boundary = early[key];
+        // A legacy save can drop the holds map while preserving the strict schedule.
+        // Keep the SQLite veto against replay even after restoring the regular deadline.
+        if (!original || !boundary || !next[key] || next[field] !== boundary || next[last] !== previous[last]
+          || (holds[key] !== undefined && holds[key] !== boundary)
+          || !matchesIdleQuotaStart(expectedScope, key, boundary, now)) continue;
         holds[key] = next[field] = original;
         changed = true;
       }
-      return { changed, value: { next, holds } };
+      if (changed) disk.codexQuotaActivationHolds = { ...disk.codexQuotaActivationHolds, [id]: holds };
+      return { changed, value: changed ? { next, holds } : null };
     });
     if (result.status !== "unavailable" && result.value) {
       adoptActivationSchedule(config, id, result.value.next, result.value.holds);

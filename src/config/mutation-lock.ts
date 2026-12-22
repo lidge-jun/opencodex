@@ -196,6 +196,14 @@ export function idleQuotaStartReserved(
     WHERE scope = ? AND window_kind = ? AND expires_at > ?`).get(historyIdentity, window, now);
 }
 
+/** A missing JSON hold can only be recovered from this exact unexpired reservation. */
+export function matchesIdleQuotaStart(
+  historyIdentity: string, window: "weekly" | "fiveHour", until: number, now: number,
+): boolean {
+  return until > now && !!configMutationDatabase?.query(`SELECT 1 FROM codex_idle_quota_claims
+    WHERE scope = ? AND window_kind = ? AND expires_at = ?`).get(historyIdentity, window, until);
+}
+
 /** Called once for the winning reservation, never during speculative config rebases. */
 export function recordIdleQuotaStart(
   historyIdentity: string, window: "weekly" | "fiveHour", until: number, now: number,

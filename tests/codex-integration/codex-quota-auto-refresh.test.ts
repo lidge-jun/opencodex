@@ -13,7 +13,7 @@ import {
   type CodexQuotaAutoRefreshWindows,
 } from "../../src/codex/quota-auto-refresh";
 import { preparePoolStart } from "../../src/codex/quota-idle-activation";
-import { warmCodexAccount } from "../../src/codex/warmup";
+import { CodexWarmupError, warmCodexAccount } from "../../src/codex/warmup";
 import { recordIdleQuotaStart, withConfigMutationLockSync } from "../../src/config/mutation-lock";
 import {
   clearAccountQuota,
@@ -692,6 +692,34 @@ describe("Codex quota window auto refresh", () => {
     expect(calls.warm).toBe(1);
   });
 
+  test.each(["replace", "refresh"])("a successful idle response races a credential %s inside marker persistence", async mode => {
+    const { cfg, now, first, week, publish, zero, deps } = idleFixture();
+    const original = cfg.codexQuotaAutoRefresh!["pool-a"]!.lastWeeklyResetAt;
+    const before = readCodexAccountRecord("pool-a")!;
+    const confirmed = now + week - 60_000;
+    for (const at of [first, now]) publish(at, zero(at));
+    try {
+      await runCodexQuotaAutoRefresh(cfg, now, { ...deps, warmAccount: async () => {
+        publish(now + 1, { weeklyPercent: 1, weeklyResetAt: confirmed }, "response-header");
+        setPersistedConfigMutationBeforeCommitForTests(() => {
+          if (mode === "replace") writePoolCredential("new-login");
+          else saveCodexAccountCredentialIfGeneration("pool-a", before.generation, {
+            ...before.credential!, accessToken: "fresh-token",
+          });
+        });
+      } });
+    } finally {
+      setPersistedConfigMutationBeforeCommitForTests(null);
+    }
+    expect(readCodexAccountRecord("pool-a")!.generation).toBeGreaterThan(before.generation);
+    const disk = loadConfig();
+    const expected = mode === "refresh" ? confirmed : now + week;
+    expect(disk.codexQuotaAutoRefresh?.["pool-a"]).toMatchObject({
+      lastWeeklyResetAt: mode === "refresh" ? now : original, nextWeeklyResetAt: expected,
+    });
+    expect(disk.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBe(expected);
+  });
+
   test("a same-owner credential refresh cannot reopen the previous activation", async () => {
     const { cfg, now, first, publish, zero, calls, deps } = idleFixture();
     const at = now - 25 * 60_000;
@@ -783,6 +811,39 @@ describe("Codex quota window auto refresh", () => {
       lastWeeklyResetAt: now, lastFiveHourResetAt: now,
     });
   });
+
+  test.each(["exact", "missing", "different", "expired", "edited", "unknown"])(
+    "a legacy save drops the JSON hold during dispatch (%s)", async mode => {
+      const { cfg, first, now, retained, week, publish, zero, deps } = idleFixture();
+      for (const at of [first, now]) publish(at, zero(at));
+      let rejected = false;
+      await runCodexQuotaAutoRefresh(cfg, now, { ...deps, clock: () => rejected && mode === "expired" ? now + week : now,
+        warmAccount: async () => {
+          const disk = loadConfig();
+          delete disk.codexQuotaActivationHolds;
+          disk.showCodexCredits = true;
+          if (mode === "edited") disk.codexQuotaAutoRefresh!["pool-a"]!.nextWeeklyResetAt = now + week + 1;
+          writeFileSync(join(testHome, "config.json"), JSON.stringify(disk));
+          if (mode === "missing" || mode === "different") {
+            const db = new Database(join(testHome, "config-mutation.sqlite"));
+            try {
+              db.exec(mode === "missing" ? "DELETE FROM codex_idle_quota_claims"
+                : "UPDATE codex_idle_quota_claims SET expires_at = expires_at + 1");
+            } finally { db.close(); }
+          }
+          rejected = true;
+          if (mode === "unknown") throw new Error("response lost");
+          throw new CodexWarmupError("http_status", "fixture", { status: 429 });
+        },
+      });
+      expect(rejected).toBe(true);
+      const after = loadConfig();
+      expect(after.showCodexCredits).toBe(true);
+      expect(after.codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt)
+        .toBe(mode === "exact" ? retained : now + week + Number(mode === "edited"));
+      expect(after.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBe(mode === "exact" ? retained : undefined);
+    },
+  );
 
   test.each([true, false])("a rejected early start restores only its own quota history after rotation (%p)", async same => {
     const { cfg, first, now, retained, week, publish, zero } = idleFixture();
@@ -937,6 +998,42 @@ describe("Codex quota window auto refresh", () => {
     expect(result.fiveHour).toBeUndefined();
     expect(result.weekly).toBe(weekly);
   });
+
+  test.each(["refresh", "replacement", "pause", "credit", "activity"])(
+    "token preparation discards idle evidence and rechecks the due sibling (%s)", async mode => {
+      const { cfg, now, first, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+      const before = readCodexAccountRecord("pool-a")!;
+      const row = (at: number) => ({ ...zero(at), shortPercent: 20, shortWindowSeconds: 18_000, shortResetAt: now });
+      for (const at of [first, now]) publish(at, row(at));
+      let reads = 0;
+      await runCodexQuotaAutoRefresh(cfg, now, { ...deps, clock: () => {
+        if (++reads === 3) {
+          if (mode === "replacement") writePoolCredential("other-login");
+          else saveCodexAccountCredentialIfGeneration("pool-a", before.generation, {
+            ...before.credential!, accessToken: "refreshed-token",
+          });
+          if (mode === "pause") {
+            const disk = loadConfig();
+            disk.pausedCodexAccountIds = ["pool-a"];
+            writeFileSync(join(testHome, "config.json"), JSON.stringify(disk));
+          }
+          if (mode === "activity" || mode === "credit") {
+            const live = readCodexAccountRecord("pool-a")!;
+            const writer = capturePoolQuotaWriter("pool-a", { ...live.credential!, generation: live.generation })!;
+            const raw = { ...row(now), ...(mode === "credit" ? { weeklyPercent: 100 } : { shortResetAt: now + 18_000_000 }) };
+            setAccountQuotaFromParsed("pool-a", raw, undefined, undefined, raw,
+              { writer, observedAt: now + 1, source: "response-header", raw });
+          }
+        }
+        return reads >= 3 ? now + 2 : now;
+      } });
+      expect(readCodexAccountRecord("pool-a")!.generation).toBeGreaterThan(before.generation);
+      const disk = loadConfig();
+      expect(calls.warm).toBe(mode === "refresh" ? 1 : 0);
+      expect(disk.codexQuotaAutoRefresh?.["pool-a"]?.lastFiveHourResetAt).toBe(mode === "refresh" ? now : undefined);
+      expect(disk.codexQuotaActivationHolds).toBeUndefined();
+    },
+  );
 
   test("a due-only pool start sees a new active window during token preparation", async () => {
     const {cfg, now, week, publish, calls, deps} = idleFixture();

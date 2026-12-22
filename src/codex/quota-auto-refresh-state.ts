@@ -8,7 +8,11 @@ export type CodexQuotaAutoRefreshWindows = { fiveHour?: number; weekly?: number 
  */
 export type CodexQuotaRetry = { after: number; delay: number; generation: string };
 
-export const completedByAccount = new Map<string, CodexQuotaAutoRefreshWindows>();
+export const completedByAccount = new Map<string, {
+  windows: CodexQuotaAutoRefreshWindows;
+  historyOwner?: string;
+  rearmed?: CodexQuotaAutoRefreshWindows;
+}>();
 export const retryAfterByAccount = new Map<string, CodexQuotaRetry>();
 export const scheduledByAccount = new Map<string, CodexQuotaAutoRefreshWindows>();
 export const quotaRefreshAfterByAccount = new Map<string, CodexQuotaRetry>();
