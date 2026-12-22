@@ -34,6 +34,7 @@ import { dispatchedComboQuotaBinding } from "../../src/server/responses/core-com
 import * as comboModelDenial from "../../src/server/responses/combo-model-denial";
 import { clearComboRecallForTests, rememberComboForLane } from "../../src/server/responses/combo-session-recall";
 import { comboToolLoopRouteIdentity, toolLoopPinnedPick } from "../../src/server/responses/combo-tool-loop-pin";
+import { clearFallbackEventsForTests, recentFallbackEvents } from "../../src/routing/fallback-policy";
 import { readUsageEntries } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
 import { responsesSuccess } from "../helpers/combo-failover-upstream";
@@ -154,6 +155,7 @@ beforeEach(() => {
   clearAccountNeedsReauth(ACCOUNT_B);
   clearRequestLogsForTests();
   clearResponseStateForTests();
+  clearFallbackEventsForTests();
   saveAccount(ACCOUNT_A, "a");
   saveAccount(ACCOUNT_B, "b");
   hits = [];
@@ -812,6 +814,101 @@ describe("combo target Codex account namespace dispatch", () => {
 
   test("a held pick whose admitted account becomes unusable skips to a sibling target", async () => {
     const config = baseConfig();
+    config.fallback = { provider: false };
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    let unavailableThrown = 0;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A && unavailableThrown++ === 0) {
+            delete config.codexAccountNamespaces![NS_A];
+            throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          }
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config);
+      expect(response.status, text).toBe(200);
+      expect(unavailableThrown).toBe(1);
+      expect(hits).toEqual([{ account: "fixture-account-b", model: MODEL }]);
+    } finally {
+      denialSpy.mockRestore();
+    }
+  });
+
+  test("a held pick whose admitted account becomes unusable cannot bypass provider fallback policy", async () => {
+    const config = baseConfig({
+      combos: {
+        dual: {
+          strategy: "failover",
+          targets: [
+            { provider: NS_A, model: MODEL },
+            { provider: "backup", model: MODEL },
+          ],
+          cooldownMs: 60_000,
+        },
+      },
+      fallback: { provider: false },
+    });
+    config.providers.backup = {
+      adapter: "openai-responses",
+      baseUrl: "https://backup.example/v1",
+      authMode: "key",
+      apiKey: "fixture-backup",
+    };
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    let unavailableThrown = 0;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A && unavailableThrown++ === 0) {
+            throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          }
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config);
+      expect(response.status, text).toBe(503);
+      expect(response.headers.get("x-opencodex-fallback")).toBe("refused");
+      const body = JSON.parse(text) as { error: { code: string; fallback: Record<string, string> } };
+      expect(body.error.code).toBe("fallback_refused");
+      expect(body.error.fallback).toMatchObject({
+        kind: "provider",
+        from: `openai/${MODEL}`,
+        to: `backup/${MODEL}`,
+        trigger: "unavailable",
+      });
+      expect(unavailableThrown).toBe(1);
+      expect(hits).toEqual([]);
+    } finally {
+      denialSpy.mockRestore();
+    }
+  });
+
+  test("a quota-only combo skips a held pick whose admitted account becomes unusable", async () => {
+    const config = baseConfig({
+      combos: {
+        dual: {
+          strategy: "failover",
+          quotaOnlyFallback: true,
+          targets: [
+            { provider: NS_A, model: MODEL },
+            { provider: NS_B, model: MODEL },
+          ],
+          cooldownMs: 60_000,
+        },
+      },
+    });
     reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
     const originalDenial = comboModelDenial.comboDenialPolicy;
     let unavailableThrown = 0;
@@ -832,6 +929,63 @@ describe("combo target Codex account namespace dispatch", () => {
       expect(response.status, text).toBe(200);
       expect(unavailableThrown).toBe(1);
       expect(hits).toEqual([{ account: "fixture-account-b", model: MODEL }]);
+    } finally {
+      denialSpy.mockRestore();
+    }
+  });
+
+  test("a skipped replacement updates the proactive hop recorded for the first send", async () => {
+    const config = baseConfig();
+    config.providers.primary = {
+      adapter: "openai-responses",
+      baseUrl: "https://primary.example/v1",
+      authMode: "key",
+      apiKey: "fixture-primary",
+      disabled: true,
+    };
+    config.providers.backup = {
+      adapter: "openai-responses",
+      baseUrl: "https://backup.example/v1",
+      authMode: "key",
+      apiKey: "fixture-backup",
+    };
+    config.combos = {
+      dual: {
+        strategy: "failover",
+        targets: [
+          { provider: "primary", model: MODEL },
+          { provider: NS_A, model: MODEL },
+          { provider: "backup", model: MODEL },
+        ],
+        cooldownMs: 60_000,
+      },
+    };
+    reply = account => Response.json(responsesSuccess(`served-${account ?? "backup"}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    let unavailableThrown = 0;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A && unavailableThrown++ === 0) {
+            throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          }
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config);
+      expect(response.status, text).toBe(200);
+      expect(hits).toEqual([{ account: null, model: MODEL }]);
+      expect(recentFallbackEvents()).toMatchObject([{
+        outcome: "taken",
+        route: "combo/dual",
+        kind: "provider",
+        from: `primary/${MODEL}`,
+        to: `backup/${MODEL}`,
+      }]);
     } finally {
       denialSpy.mockRestore();
     }

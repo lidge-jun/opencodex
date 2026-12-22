@@ -207,6 +207,19 @@ export async function executeComboResponses(
   const admissionSnapshot = snapshotComboAdmission(config, comboId);
   const admittedBindings = captureComboTargetBindings(admissionSnapshot.codexAccountNamespaces, combo.targets);
   const selectionConfig = admittedBindingSelectionConfig(config, admittedBindings);
+  // Hop classification keeps an admitted namespace target's physical destination even after
+  // its live namespace binding disappears; the account failover itself is not a provider hop.
+  const resolvedAdmittedDestination = (target: { provider: string; model: string }): { provider: string; model: string } => {
+    const binding = admittedBindings.get(targetKey(target));
+    if (!binding) return resolvedComboDestination(config, target);
+    return resolvedComboDestination({
+      ...config,
+      codexAccountNamespaces: {
+        ...(config.codexAccountNamespaces ?? {}),
+        [binding.namespace]: binding.accountId,
+      },
+    }, target);
+  };
   // Every image probe and the child it admits plan with these request-start sidecar settings.
   const comboVisionSidecar = { settings: admissionSnapshot.vision };
   const liveConfig = advisorPlanRootConfig(config);
@@ -665,15 +678,19 @@ export async function executeComboResponses(
     ? recordedServingModel ?? resolvedComboDestination(config, modelLockTarget).model : undefined;
   // An allowed hop is recorded only once its dispatch is admitted below.
   let pendingHopCommit: (() => void) | undefined;
+  // A skip before the first send can replace the picked target; recheck the proactive hop
+  // against the replacement once it clears the loop's local admission checks.
+  let primaryHopRecheck = false;
   if (!toolLoopPin && (combo.strategy ?? "failover") === "failover" && primaryTarget
     && targetKey(primaryTarget) !== targetKey(pick.target)) {
     // A continuation's lock follows the model of the target its lane remembers, not the first target's.
     if (preservedModel !== undefined
-      && resolvedComboDestination(config, pick.target).model !== preservedModel) {
+      && resolvedAdmittedDestination(pick.target).model !== preservedModel) {
       return comboModelChangeRefused();
     }
     const proactive = comboPrimaryHop(config, comboId, requestedModel, primaryTarget, pick.target,
-      { quotaOnlyFallback: combo.quotaOnlyFallback, admission: options.admission }, initialNow);
+      { quotaOnlyFallback: combo.quotaOnlyFallback, admission: options.admission,
+        resolveDestination: resolvedAdmittedDestination }, initialNow);
     if (proactive && !proactive.ok) return proactive.response;
     pendingHopCommit = proactive?.commit;
   }
@@ -1002,12 +1019,14 @@ export async function executeComboResponses(
     // the destination is denied (recorded by `denial.route`); a denied pick is never dispatched.
     const targetResolvedProvider = resolveComboTargetProvider(config, pick.target);
     let targetRoute: ReturnType<typeof denial.route>;
+    let bindingUnavailable = false;
     try {
       targetRoute = denial.route(pick.target.provider, pick.target.model);
     } catch (error) {
       // An admitted namespace binding that became unusable is a skipped member, not a ladder failure.
       if (!(error instanceof ComboCodexAccountBindingUnavailableError)) throw error;
       targetRoute = null;
+      bindingUnavailable = true;
     }
     // Every child send rechecks live metered consent and the key's current scope; a member that
     // fails either is skipped and an eligible sibling may still run.
@@ -1016,7 +1035,7 @@ export async function executeComboResponses(
     if (targetRoute === null || !scopeAllowed || !maySpendOnTarget(pick.target, targetRoute)) {
       if (scopeAllowed && combo.quotaOnlyFallback) return comboMeteredConsentRefused();
       const skipped: ComboPick = pick;
-      pick = combo.quotaOnlyFallback ? null : await pickWithWait({
+      pick = combo.quotaOnlyFallback && !bindingUnavailable ? null : await pickWithWait({
         exclude: skipped.attempted,
         eligible: targetEligible,
         allowCooldownReprobe: false,
@@ -1034,6 +1053,7 @@ export async function executeComboResponses(
         if (lastFailure) return exhaustedFailure();
         return denial.response(comboMembers) ?? comboUnavailable(comboId);
       }
+      if (firstComboTarget) primaryHopRecheck = true;
       jevDecision = undefined;
       toolLoopTurnEffort = undefined;
       continue;
@@ -1041,6 +1061,17 @@ export async function executeComboResponses(
     if (preservedModel !== undefined && targetRoute.modelId !== preservedModel) {
       if (lastFailedChildLog) adoptFailedChildLog(lastFailedChildLog);
       return comboModelChangeRefused();
+    }
+    if (firstComboTarget && primaryHopRecheck) {
+      primaryHopRecheck = false;
+      if (!toolLoopPin && (combo.strategy ?? "failover") === "failover" && primaryTarget) {
+        const proactive = targetKey(primaryTarget) === targetKey(pick.target) ? undefined
+          : comboPrimaryHop(config, comboId, requestedModel, primaryTarget, pick.target,
+            { quotaOnlyFallback: combo.quotaOnlyFallback, admission: options.admission,
+              resolveDestination: resolvedAdmittedDestination }, Date.now());
+        if (proactive && !proactive.ok) return proactive.response;
+        pendingHopCommit = proactive?.commit;
+      }
     }
     // Selection-free hard-lock preflight grants no hop. Enforce this actual first destination
     // against the locked source, after aliases and redirects resolve.
