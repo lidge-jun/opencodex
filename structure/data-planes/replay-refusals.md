@@ -45,6 +45,10 @@ enabled, `upstream_reset_replay_refused` uses HTTP 502 and `x-should-retry: true
 response carries no explicit veto. The client can then retry a turn that may already have run.
 `upstream_response_refused` and an explicit veto on either code always use 429/false.
 An uncoded veto retains its error status. Refusal responses omit `Retry-After`.
+The 429 is a proxy replay-safety decision, not evidence of a provider rate limit. The
+directive does not force every client to stop: clients that ignore it or retry 429 can
+resend a request the upstream may have processed. A refusal's code and duration do not
+distinguish a reset from a dispatched response-header deadline.
 
 `src/server/responses/fetch-helpers.ts`, the Google and Kiro attempt wrappers, image-model
 physical sends and native Anthropic Messages passthrough give caller cancellation precedence.

@@ -341,11 +341,11 @@ validation, native and routed handlers, credential retention, portable summaries
 ## Ambiguous connection-reset replay boundary
 
 Three failures look alike from the outside — the turn may have executed and we cannot
-prove otherwise — and they are answered differently, because the status is an instruction
-to the client and the client obeys it. Codex builds its retry policy from
+prove otherwise — and they are answered differently to influence client retry policy. One
+Codex request retry policy uses
 `ApiRetryConfig { retry_429: false, retry_5xx: true, max_attempts: request_max_retries() }`
-with `DEFAULT_REQUEST_MAX_RETRIES = 4`. A 5xx is therefore an invitation to send the whole
-turn up to four more times, and a 429 is where the client stops.
+with `DEFAULT_REQUEST_MAX_RETRIES = 4`. Under that policy a 5xx invites up to four more
+sends and a 429 stops request retries. Other client versions or retry layers may still retry a 429; the proxy cannot guarantee the client obeys its no-retry directive.
 
 **A pre-header fetch rejection this proxy refuses to replay is a refusal this proxy made.**
 `src/lib/upstream-retry.ts` returns a marked refusal (HTTP 429 by default) carrying its own code,
@@ -355,7 +355,7 @@ existed — the same shape as `request_send_budget_exhausted`, and it takes the 
 for the same reason. An explicitly replay-safe operation retries instead, and a provider that
 opted into `retryOnReset` may spend the request's single replacement grant; once that grant is
 gone, or the leg has no send left, or a later attempt fails any other way, the leg settles as
-this same refusal. The default client policy suppresses another attempt. The exact own-deadline cause is terminal even under replay-safe reset policy; caller cancellation wins and GET/HEAD still throw. Coverage: `tests/server/fetch-header-timeout.test.ts` and the credential-free TCP proof `tests/server/native-remote-local-fallback.test.ts`. See [ambiguous-resend gate](#ambiguous-resend-gate).
+this same refusal. The exact own-deadline cause is terminal even under replay-safe reset policy; caller cancellation wins and GET/HEAD still throw. Coverage: `tests/server/fetch-header-timeout.test.ts` and the credential-free TCP proof `tests/server/native-remote-local-fallback.test.ts`. See [ambiguous-resend gate](#ambiguous-resend-gate).
 
 That includes what the replacement send itself answers. Once the grant is spent, the first send
 may already have run the turn, so `settleOperatorReplacement` sorts the replacement's answer, for
