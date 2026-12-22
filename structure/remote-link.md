@@ -409,7 +409,9 @@ Legacy `/api/stop` remains local.
 `src/client/machine-listener.ts` applies local caller admission, and `src/client/hub-relay.ts`
 sends allowed reads to the Hub's distinct `/api/hub-relay/read` prefix.
 `src/server/index/passive-management-read.ts` dispatches the verified target with the same
-passive context used for Remote Link. It constructs a new credential-free request, returns
+passive context used for Remote Link. A Remote Link request carries its cancellation signal
+into the filtered usage queue so a disconnected reader can relinquish its wait.
+The dispatcher constructs a new credential-free request, returns
 no-store responses, and suppresses the body for HEAD. Cold provider quota reads report held
 data without reaching upstreams. A Hub running older code rejects the dedicated read URL.
 

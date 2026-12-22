@@ -25,10 +25,11 @@ export async function dispatchPassiveManagementRead(
   sessionControl?: ManagementSessionControl,
   hubRelay?: { enrollment?: { keyId: string; stillAdmitted: () => boolean } },
   usageAccept: string | null = null,
+  signal?: AbortSignal,
 ): Promise<Response> {
   const local = new URL(target, "http://127.0.0.1");
   const accept = local.pathname === "/api/usage" ? relayUsageAppAccept(usageAccept) : "application/json";
-  const inner = new Request(local.href, { headers: { accept, host: "127.0.0.1" } });
+  const inner = new Request(local.href, { signal, headers: { accept, host: "127.0.0.1" } });
   const enrollment = hubRelay?.enrollment;
   const response = await runPassiveRead(async () => {
     if (hubRelay && local.pathname === "/api/providers/keys") {

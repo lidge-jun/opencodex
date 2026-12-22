@@ -23,6 +23,9 @@ import {
 import type { OcxConfig } from "../../src/types/config";
 import { resetUsageReadCacheForTests, usageLogRevisionKey, type PersistedUsageEntry, type UsageLogRevision } from "../../src/usage/log";
 import * as usageLedgerScannerModule from "../../src/usage/ledger-scanner";
+import * as usageFilterIndex from "../../src/usage/filter-index";
+import { runPassiveRead } from "../../src/lib/passive-read";
+import { trackHomeUsageFilterIndexWork } from "../../src/usage/filter-index-home-work";
 import * as usageSummaryModule from "../../src/usage/summary";
 import { getUsageSourceFacets, SourceFacetsBusyError } from "../../src/server/management/usage-source-facets";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
@@ -596,6 +599,72 @@ describe("retained usage aggregate cache", () => {
     } finally {
       releaseScans();
       scanSpy.mockRestore();
+    }
+  });
+
+  test("passive readers released by Home share bounded slots and reclaim expired waits", async () => {
+    writeFileSync(join(testDir, "usage.jsonl"), [0, 1, 2, 3]
+      .map(index => JSON.stringify({ ...entry(`row-${index}`), provider: `active-${index}` }) + "\n")
+      .join(""));
+    let release!: () => void;
+    let ready!: () => void;
+    const blocked = new Promise<void>(resolve => { release = resolve; });
+    const occupied = new Promise<void>(resolve => { ready = resolve; });
+    const originalRead = usageLedgerScannerModule.readUsageLedgerRowsAtOffsets;
+    let started = 0;
+    const scans = spyOn(usageLedgerScannerModule, "readUsageLedgerRowsAtOffsets")
+      .mockImplementation(async options => {
+        if (++started === 4) ready();
+        await blocked;
+        return originalRead(options);
+      });
+    const active = Array.from({ length: 4 }, (_, i) => getFilteredUsageAggregate({ provider: `active-${i}` }));
+    const passive = (provider: string, signal?: AbortSignal) =>
+      runPassiveRead(() => getFilteredUsageAggregate({ provider }, undefined, signal));
+    const busy = "too many concurrent filtered usage aggregates";
+    try {
+      await occupied;
+      const timers = spyOn(globalThis, "setTimeout");
+      const reads = spyOn(usageFilterIndex, "readUsageFilterCandidatesPassive");
+      try {
+        trackHomeUsageFilterIndexWork(null, Promise.resolve());
+        const queued = Array.from({ length: 29 }, (_, i) => passive(`queued-${i}`));
+        const shared = passive("queued-1");
+        const controller = new AbortController();
+        const duplicate = passive("queued-1", controller.signal);
+        const sole = passive("withdrawn", controller.signal);
+        await expect(passive("queued-1")).rejects.toThrow(busy);
+        const waits = timers.mock.calls.filter(([, delay]) => delay === 2_000);
+        expect(waits).toHaveLength(32);
+        const cancelled = Promise.allSettled([duplicate, sole]);
+        controller.abort(new Error("disconnected"));
+        expect((await cancelled).map(result => result.status === "rejected" && result.reason))
+          .toEqual([controller.signal.reason, controller.signal.reason]);
+        const expired = expect(queued[0]).rejects.toThrow(busy);
+        const expire: unknown = waits[0]![0];
+        if (typeof expire !== "function") throw new Error("missing slot expiry");
+        expire();
+        await expired;
+
+        trackHomeUsageFilterIndexWork(null, Promise.resolve());
+        const preCancelled = passive("already-gone", controller.signal);
+        const replacements = Array.from({ length: 3 }, (_, i) => passive(`replacement-${i}`));
+        await Promise.all([
+          expect(preCancelled).rejects.toThrow("disconnected"),
+          expect(passive("overflow")).rejects.toThrow(busy),
+        ]);
+        release();
+        const results = await Promise.all([...queued.slice(1), ...replacements, shared]);
+        expect(results.at(-1)).toBe(results[0]);
+        expect(reads).toHaveBeenCalledTimes(31);
+      } finally {
+        reads.mockRestore();
+        timers.mockRestore();
+      }
+    } finally {
+      release();
+      await Promise.allSettled(active);
+      scans.mockRestore();
     }
   });
 

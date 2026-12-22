@@ -195,7 +195,11 @@ anything. Before choosing, it waits for Home-owned refresh work on the projectio
 (`src/usage/filter-index-home-work.ts`): an active refresh in flight, or the maintenance loop in
 `src/server/usage-index-maintenance.ts`, which `inspectUsageFilterIndexHealth` and
 `refreshUsageFilterIndexForHome` let the Home run on its own timer after start and every five
-minutes. Concurrent folds of the same ledger range (full streaming fallbacks, or the suffix past one
+minutes. When all four filtered aggregate slots are occupied, readers that waited for Home
+can queue up to 32 callers, including duplicates, for up to two seconds each. Cancellation
+removes only that caller. The oldest remaining caller starts a passive read shared by all
+waiting callers with the same key. Overflow and expiry return the usual concurrency error.
+Concurrent folds of the same ledger range (full streaming fallbacks, or the suffix past one
 projection snapshot) join one shared pass (`src/usage/shared-ledger-scan.ts`). The passive read makes a single attempt and
 degrades to the streaming scan on any error; it does not retry. Only the active index read
 (`readUsageFilterCandidates`) retries contention on three short delays (85 ms, plus SQLite's

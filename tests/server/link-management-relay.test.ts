@@ -536,6 +536,25 @@ describe("Remote Link management relay on the Home", () => {
     expect((await handleLinkManagementRequest(new Request(url), url, config(), {}, undefined, undefined)).status).toBe(403);
   });
 
+  test("the filtered usage read follows the link request's cancellation signal", async () => {
+    const { handleLinkManagementRequest } = await import("../../src/server/index/link-management");
+    const aggregates = await import("../../src/server/management/usage-aggregate-cache");
+    const filtered = spyOn(aggregates, "getFilteredUsageAggregate");
+    try {
+      const controller = new AbortController();
+      const url = new URL("http://127.0.0.1/v1/link-management/api/usage?client=codex&device=key&apiKeyId=linked-key");
+      const request = new Request(url, { signal: controller.signal });
+      const response = await handleLinkManagementRequest(request, url, config(), {}, undefined, LINKED_ID);
+      expect(response.status).toBe(200);
+      const signal = filtered.mock.calls[0]?.[2];
+      expect(signal?.aborted).toBe(false);
+      controller.abort();
+      expect(signal?.aborted).toBe(true);
+    } finally {
+      filtered.mockRestore();
+    }
+  });
+
   test("admits allowlisted reads only with the link key", async () => {
     const base = await linkBase();
     for (const credential of [undefined, ENV_KEY, OTHER_KEY]) {
