@@ -290,7 +290,8 @@ first one does. opencodex makes at most one recovery for the whole request and r
 The ChatGPT credentials are not passed to any candidate, and a candidate that is skipped or refused by
 the fallback rules does not receive the task.
 
-Two limits apply. If the ChatGPT login expires before the next candidate is tried, that candidate is not
+Two limits apply to a candidate that cannot read the encrypted task itself, which is the usual case for
+a routed provider. If the ChatGPT login expires before the next candidate is tried, that candidate is not
 contacted and the client gets HTTP 400 `unreadable_encrypted_agent_task`. A task that comes only from the
 stored history of an earlier response can be recovered only for the first candidate.
 

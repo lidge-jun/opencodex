@@ -150,7 +150,7 @@ Esto no descifra localmente ni corrige el protocolo de Codex. Depende de comport
 
 Cuando un perfil de enrutamiento pasa al siguiente candidato, este recibe la tarea legible, igual que el primero. opencodex hace como máximo una recuperación por solicitud y recuerda si falló. Las credenciales de ChatGPT no se pasan a ningún candidato, y un candidato omitido o rechazado por las reglas de reserva no recibe la tarea.
 
-Hay dos límites. Si el inicio de sesión de ChatGPT caduca antes de probar el siguiente candidato, no se contacta con él y el cliente recibe HTTP 400 `unreadable_encrypted_agent_task`. Una tarea que procede solo del historial guardado de una respuesta anterior se puede recuperar únicamente para el primer candidato.
+Hay dos límites para un candidato que no puede leer por sí mismo la tarea cifrada, lo habitual en un proveedor enrutado. Si el inicio de sesión de ChatGPT caduca antes de probar el siguiente candidato, no se contacta con él y el cliente recibe HTTP 400 `unreadable_encrypted_agent_task`. Una tarea que procede solo del historial guardado de una respuesta anterior se puede recuperar únicamente para el primer candidato.
 
 La admisión y la conservación están limitadas deliberadamente:
 
