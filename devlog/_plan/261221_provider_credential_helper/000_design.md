@@ -67,7 +67,7 @@ My first try was to put the token on the provider like OAuth does. That fails, b
 
 Whoever sends the request has to wait for a token first: Responses, native Chat, compaction, embeddings, images, model discovery and the provider test. If pacing holds a request past the token's lifetime, it has to wait for a new one again.
 
-Blocked-model redirects need a small change too. `crossProviderRedirectTarget` skips a provider that has no key. It runs before anyone has fetched a token, so it should treat a provider with a helper as usable.
+Two checks turn away a provider with no key before anyone has fetched a token: `crossProviderRedirectTarget` for blocked-model redirects and `selectImagesProvider` for images. Both should treat a provider with a helper as usable.
 
 One annoying part is that reasoning replay, learned reasoning support and quota reports all hash the key to tell accounts apart. With a new token every few minutes they'd think it's a new account every time. So we hash the provider name, origin and command instead. The token doesn't tell us which login it came from, so if you switch logins the old state sticks around until you change the command. I've only read that code, not run it.
 
