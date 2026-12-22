@@ -400,7 +400,7 @@ The policy lives in `<configDir>/link/child-policy.json` on the Home, never in `
 
 This release stores `updates` but starts no automatic update yet; `notify` and `auto-when-idle` take effect when the automatic update sweep ships.
 
-`updates` defaults to keeping idle Children on the Home's version automatically. Automatic updates are not active in this release; the setting is stored now, so an opt-out with `ocx link policy --updates notify` or `--updates off` holds when they arrive. `idleAfterMs` is how long a Child must go without a relayed model request to count as idle; it also decides `activity.idle` in `ocx link status`.
+`updates` defaults to keeping idle Children on the Home's version automatically. A Windows Child is never updated automatically: a stored `auto-when-idle` counts as manual there, and its row in `ocx link status --json` says `update.mode: "manual"`. Automatic updates are not active in this release; the setting is stored now, so an opt-out with `ocx link policy --updates notify` or `--updates off` holds when they arrive. `idleAfterMs` is how long a Child must go without a relayed model request to count as idle; it also decides `activity.idle` in `ocx link status`.
 
 ```text
 ocx link policy                                    # read the policy

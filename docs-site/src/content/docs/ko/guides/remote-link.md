@@ -196,7 +196,7 @@ Home이 그 Child를 직접 업데이트할 수 없으면 행에 대신 무엇�
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10분) | 1~60분 |
 
-`updates`의 기본값은 유휴 Child를 자동으로 Home 버전에 맞추는 것입니다. 자동 업데이트는 이번 릴리스에서는 아직 동작하지 않습니다. 설정은 지금부터 저장되므로 `ocx link policy --updates notify` 또는 `--updates off`로 꺼 두면 자동 업데이트가 도입될 때도 그 선택이 유지됩니다. `idleAfterMs`는 중계된 모델 요청이 없는 시간이 얼마나 지나야 Child를 유휴로 볼지를 정하며, `ocx link status`의 `activity.idle`도 이 값으로 결정됩니다.
+`updates`의 기본값은 유휴 Child를 자동으로 Home 버전에 맞추는 것입니다. Windows Child는 자동으로 업데이트되지 않습니다. 저장된 `auto-when-idle`은 수동으로 처리되며, `ocx link status --json`의 해당 행에 `update.mode: "manual"`로 표시됩니다. 자동 업데이트는 이번 릴리스에서는 아직 동작하지 않습니다. 설정은 지금부터 저장되므로 `ocx link policy --updates notify` 또는 `--updates off`로 꺼 두면 자동 업데이트가 도입될 때도 그 선택이 유지됩니다. `idleAfterMs`는 중계된 모델 요청이 없는 시간이 얼마나 지나야 Child를 유휴로 볼지를 정하며, `ocx link status`의 `activity.idle`도 이 값으로 결정됩니다.
 
 ```text
 ocx link policy                                    # 정책 읽기

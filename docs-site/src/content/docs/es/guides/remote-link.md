@@ -464,7 +464,7 @@ La política está en `<configDir>/link/child-policy.json`, nunca en `config.jso
 | `updates` | `auto-when-idle` | `off`, `notify`, `auto-when-idle` |
 | `idleAfterMs` | `600000` (10 minutos) | 1 a 60 minutos |
 
-Las actualizaciones automáticas aún no están activas: `updates` se guarda ahora y `notify` o `auto-when-idle` se aplicarán cuando se publiquen. Puedes anticipar tu elección con `ocx link policy --updates notify` o `--updates off`. Este periodo también define `activity.idle`.
+Un Child de Windows nunca se actualiza automáticamente: allí, `auto-when-idle` cuenta como manual y su fila en `ocx link status --json` muestra `update.mode: "manual"`. Las actualizaciones automáticas aún no están activas: `updates` se guarda ahora y `notify` o `auto-when-idle` se aplicarán cuando se publiquen. Puedes anticipar tu elección con `ocx link policy --updates notify` o `--updates off`. Este periodo también define `activity.idle`.
 
 ```text
 ocx link policy                                    # read the policy
