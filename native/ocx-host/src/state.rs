@@ -157,6 +157,12 @@ struct UsageWriterShared {
     write_failures: AtomicU64,
 }
 
+impl UsageWriterShared {
+    fn queue(&self) -> std::sync::MutexGuard<'_, UsageWriterQueue> {
+        self.queue.lock().unwrap_or_else(|e| e.into_inner())
+    }
+}
+
 /// CR-R2#7: Bounded background usage.jsonl writer whose enqueue, flush barrier,
 /// and Drop cleanup all enforce strict wall-clock deadlines so a stalled
 /// filesystem can never hang `/api/logs`, `/api/usage`, or server shutdown.
@@ -239,10 +245,7 @@ impl UsageLogWriter {
                 let mut gap = GapState::Clean;
                 loop {
                     let item = {
-                        let mut q = worker_shared
-                            .queue
-                            .lock()
-                            .unwrap_or_else(|e| e.into_inner());
+                        let mut q = worker_shared.queue();
                         while q.lines.is_empty() && !q.shutdown {
                             q = worker_shared
                                 .work_cv
@@ -270,10 +273,7 @@ impl UsageLogWriter {
                         diagnostics::emit(msg);
                     }
                     drop(item);
-                    let mut q = worker_shared
-                        .queue
-                        .lock()
-                        .unwrap_or_else(|e| e.into_inner());
+                    let mut q = worker_shared.queue();
                     q.pending_bytes -= bytes;
                     // Rearm only after the queued marker finishes. An ordinary
                     // failure must not release a different marker's slot.
@@ -287,11 +287,7 @@ impl UsageLogWriter {
             Ok(h) => Some(h),
             Err(err) => {
                 shared.write_failures.fetch_add(1, Ordering::Relaxed);
-                shared
-                    .queue
-                    .lock()
-                    .unwrap_or_else(|e| e.into_inner())
-                    .worker_exited = true;
+                shared.queue().worker_exited = true;
                 diagnostics::emit(format!("failed to spawn usage.jsonl writer thread: {err}"));
                 None
             }
@@ -304,7 +300,7 @@ impl UsageLogWriter {
 
     fn set_home(&self, file: Option<fs::File>) {
         let previous = {
-            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let mut q = self.shared.queue();
             q.retired = file.is_none();
             std::mem::replace(&mut q.home, file.map(Arc::new))
         };
@@ -314,7 +310,7 @@ impl UsageLogWriter {
     pub fn enqueue_line(&self, request_id: String, line: String) {
         let bytes = request_id.capacity().saturating_add(line.capacity());
         {
-            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let mut q = self.shared.queue();
             let active = !q.shutdown && !q.retired && !q.worker_exited;
             let room = bytes <= MAX_PENDING_LOG_BYTES.saturating_sub(q.pending_bytes);
             if active && q.lines.len() < USAGE_WRITER_QUEUE_CAP && room {
@@ -353,7 +349,7 @@ impl UsageLogWriter {
 
     pub fn flush_bounded(&self, timeout: Duration) -> bool {
         let deadline = Instant::now() + timeout;
-        let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+        let mut q = self.shared.queue();
         let target = q.enqueued_seq;
         while q.completed_seq < target && !q.worker_exited {
             let Some(remaining) = deadline.checked_duration_since(Instant::now()) else {
@@ -381,7 +377,7 @@ impl Drop for UsageLogWriter {
         let deadline = Instant::now() + USAGE_DROP_TIMEOUT;
         let mut timed_out_unconfirmed = 0;
         let exited = {
-            let mut q = self.shared.queue.lock().unwrap_or_else(|e| e.into_inner());
+            let mut q = self.shared.queue();
             q.shutdown = true;
             self.shared.work_cv.notify_all();
             while !q.worker_exited {
@@ -489,6 +485,13 @@ impl HostState {
     /// Before switching from direct recording, stop producers, confirm a bounded
     /// flush and check write failures. A fresh state only recovers persisted rows.
     pub fn acquire_home_lock(&self) -> std::io::Result<()> {
+        // End standalone admission even if the first ownership attempt fails.
+        // A duplicate attempt must not retire a host that already owns the home.
+        {
+            let _store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+            let mut q = self.usage_writer.shared.queue();
+            q.retired = q.home.is_none();
+        }
         fs::create_dir_all(&self.home_dir)?;
         let file = OpenOptions::new()
             .create(true)
@@ -549,7 +552,7 @@ impl HostState {
             self.release_pending.store(true, Ordering::SeqCst);
             self.release_if_drained();
         } else {
-            self.usage_writer.set_home(None);
+            self.retire_home();
         }
     }
 
@@ -559,8 +562,13 @@ impl HostState {
         if self.turn_state.load(Ordering::SeqCst) == DRAINING_BIT
             && self.release_pending.swap(false, Ordering::SeqCst)
         {
-            self.usage_writer.set_home(None);
+            self.retire_home();
         }
+    }
+
+    fn retire_home(&self) {
+        let _store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        self.usage_writer.set_home(None);
     }
 
     /// Write the attestation secret for local verifiers once this process owns its
@@ -681,17 +689,20 @@ impl HostState {
         format!("req_{}_{}_{}", std::process::id(), millis, seq)
     }
 
-    /// Records one logical request into the bounded in-memory ring buffer and
-    /// enqueues a non-blocking append to `usage.jsonl` on the dedicated writer thread.
+    /// After an ownership attempt, including a failed bind, direct recording
+    /// requires the home lock. Serialize retirement with both accounting and enqueue.
     pub fn record_request(&self, entry: RequestLogEntry) {
         let req_id = entry.request_id.clone();
         let json_line = serde_json::to_string(&entry);
-        {
-            let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
-            store.has_local_records = true;
-            let bytes = json_line.as_ref().map_or(usize::MAX, String::len);
-            store.record(entry, unix_now_ms(), bytes, MAX_RETAINED_LOG_BYTES);
+        let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
+        if self.usage_writer.shared.queue().retired {
+            self.usage_writer.record_failure();
+            diagnostics::emit("usage rejected: acquire the home lock before recording".into());
+            return;
         }
+        store.has_local_records = true;
+        let bytes = json_line.as_ref().map_or(usize::MAX, String::len);
+        store.record(entry, unix_now_ms(), bytes, MAX_RETAINED_LOG_BYTES);
         match json_line {
             Ok(line) => self.usage_writer.enqueue_line(req_id, line),
             Err(err) => {
@@ -815,16 +826,15 @@ mod tests {
         assert_eq!(store.summary.total_tokens, 15);
     }
 
+    fn ledger_path(prefix: &str) -> PathBuf {
+        let pid = std::process::id();
+        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
+        std::env::temp_dir().join(format!("{prefix}-{pid}-{}.jsonl", now.as_nanos()))
+    }
+
     #[test]
     fn reloaded_rows_obey_the_same_byte_budget_and_keep_all_usage() {
-        let path = std::env::temp_dir().join(format!(
-            "reload-{}-{}.jsonl",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let path = ledger_path("reload");
         let mut file = fs::File::create_new(&path).unwrap();
         let mut last_len = 0;
         let case: serde_json::Value =
@@ -964,14 +974,7 @@ mod tests {
 
     #[test]
     fn append_budget_counts_the_newline_and_preserves_prior_rows() {
-        let path = std::env::temp_dir().join(format!(
-            "usage-budget-{}-{}.jsonl",
-            std::process::id(),
-            SystemTime::now()
-                .duration_since(UNIX_EPOCH)
-                .unwrap()
-                .as_nanos()
-        ));
+        let path = ledger_path("usage-budget");
         let open = || crate::usage_store::open_usage_log(&path).unwrap();
         fs::File::create_new(&path).unwrap();
         append_usage_line(&mut open(), "{}", 6).unwrap();

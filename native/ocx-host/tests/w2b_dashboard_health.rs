@@ -295,6 +295,46 @@ fn standalone_records_cannot_be_replaced_by_an_older_snapshot() {
     fresh.release_home_lock();
 }
 
+#[tokio::test]
+async fn failed_bind_rejects_direct_recording_until_the_home_is_reacquired() {
+    let home = TestHome::new("usage_failed_bind");
+    let make_state =
+        || ocx_host::HostState::new(HostConfig::default(), home.dir.clone(), "test".into(), 0);
+    let state = make_state();
+    let other = make_state();
+    let listener = std::net::TcpListener::bind(("127.0.0.1", 0)).unwrap();
+    let port = listener.local_addr().unwrap().port();
+    let result = ocx_host::start_server(state.clone(), "127.0.0.1", port).await;
+    assert!(matches!(result, Err(e) if e.kind() == std::io::ErrorKind::AddrInUse));
+
+    other.acquire_home_lock().unwrap();
+    let fresh = make_state();
+    assert!(fresh.acquire_home_lock().is_err());
+    fresh.record_request(entry("unowned", SystemTime::now(), 17));
+    assert_eq!(fresh.snapshot_logs().0, 0);
+    assert_eq!(fresh.usage_write_failures(), 1);
+    state.record_request(entry("retired", SystemTime::now(), 17));
+    assert!(state.acquire_home_lock().is_err());
+    state.record_request(entry("contended", SystemTime::now(), 23));
+    state.flush_usage_log_async().await;
+    assert_eq!(state.usage_write_failures(), 2);
+    assert_eq!(state.snapshot_logs().0, 0);
+    assert_eq!(state.summarize_usage().total_tokens, 0);
+    let path = home.dir.join("usage.jsonl");
+    assert!(!path.try_exists().unwrap());
+
+    other.release_home_lock();
+    state.acquire_home_lock().unwrap();
+    state.record_request(entry("accepted", SystemTime::now(), 31));
+    state.flush_usage_log_async().await;
+    assert_eq!(state.usage_write_failures(), 2);
+    assert_eq!(state.snapshot_logs().0, 1);
+    assert_eq!(state.summarize_usage().total_tokens, 31);
+    let saved: RequestLogEntry = serde_json::from_slice(&fs::read(path).unwrap()).unwrap();
+    assert_eq!(saved.request_id, "accepted");
+    state.release_home_lock();
+}
+
 #[test]
 fn usage_reload_waits_for_ownership_and_preserves_the_last_append() {
     let home = TestHome::new("usage_handoff");
