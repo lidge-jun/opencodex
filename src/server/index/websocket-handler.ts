@@ -28,6 +28,7 @@ import {
   buildWarmupCompletionFrames,
   buildWsErrorFrame,
   buildWsTurnForwardHeaders,
+  WsMetadataHeaderError,
   acpResumeConnectionForFrame,
   selectForwardHeaders,
   sendJsonFrame,
@@ -343,11 +344,27 @@ export function createWebsocketHandler(
         const previousModel = ws.data.lastModel;
         ws.data.hasDispatchedTurn = true;
         if (typeof frame.model === "string") ws.data.lastModel = frame.model;
-        const advisorAdmissionPolicy = captureAdmissionPolicy(config, ws.data.admission);
-        const finishActivity = ws.data.responsesActivity?.beginTurn(frame.input);
+        // A request that was never built is not a turn: the next one still gets what this one would have.
+        const restoreTurnState = () => {
+          ws.data.hasDispatchedTurn = isSubsequentTurn;
+          ws.data.lastModel = previousModel;
+        };
+        let advisorAdmissionPolicy: ReturnType<typeof captureAdmissionPolicy>;
+        let finishActivity: (() => void) | undefined;
+        try {
+          advisorAdmissionPolicy = captureAdmissionPolicy(config, ws.data.admission);
+          finishActivity = ws.data.responsesActivity?.beginTurn(frame.input);
+          turnAdmissionLease.bindAbortController(turnAbort);
+        } catch (error) {
+          // The turn never started, so its own cleanup below will not run.
+          finishActivity?.();
+          turnAdmissionLease.release();
+          restoreTurnState();
+          if (ws.data.cancel === cancelTurn) ws.data.cancel = undefined;
+          throw error;
+        }
         const payload: Record<string, unknown> = { ...frame };
         delete payload.type;
-        turnAdmissionLease.bindAbortController(turnAbort);
         // The frame runs with its own caller slot, which admission fills for turn-state handle binding.
         void runWithRequestPeer(ws.data.peerLocal === true ? LOCAL_PEER : undefined, () => runTurnStateCallerScope(async () => {
           const start = Date.now();
@@ -366,6 +383,7 @@ export function createWebsocketHandler(
             inboundProtocol: "responses",
           };
           let logged = false;
+          let requestBuilt = false;
           const finalizeLog = (
             status: number,
             meta?: Pick<RequestLogEntry, "terminalStatus" | "closeReason">,
@@ -374,24 +392,25 @@ export function createWebsocketHandler(
             logged = true;
             addFinalRequestLog(requestId, start, logCtx, status, meta);
           };
-          const fwd = buildWsTurnForwardHeaders(ws.data.headers ?? new Headers(), frame, {
-            isSubsequentTurn,
-            previousModel,
-          });
-          // A Remote Link socket hands the pipeline the create it parsed (#8600): serializing it into the request and
-          // parsing it back would hold two more request-sized copies for the turn. Local sockets keep the request body.
-          // turnBody is a shallow copy: preparation's in-place edits to nested input reach frame.input too, which the
-          // socket's activity book reads again later, for the array's identity and each result's type and ids only.
-          const turnBody = { ...payload, stream: true };
-          const linkSocket = ws.data.link !== undefined;
-          const req = new Request("http://localhost/v1/responses", {
-            method: "POST",
-            headers: fwd,
-            ...(linkSocket ? {} : { body: JSON.stringify(turnBody) }),
-          });
-          markInternalRequestBody(req);
-          if (linkSocket) attachParsedRequestBody(req, turnBody);
           try {
+            const fwd = buildWsTurnForwardHeaders(ws.data.headers ?? new Headers(), frame, {
+              isSubsequentTurn,
+              previousModel,
+            });
+            // A Remote Link socket hands the pipeline the create it parsed (#8600): serializing it into the request and
+            // parsing it back would hold two more request-sized copies for the turn. Local sockets keep the request body.
+            // turnBody is a shallow copy: preparation's in-place edits to nested input reach frame.input too, which the
+            // socket's activity book reads again later, for the array's identity and each result's type and ids only.
+            const turnBody = { ...payload, stream: true };
+            const linkSocket = ws.data.link !== undefined;
+            const req = new Request("http://localhost/v1/responses", {
+              method: "POST",
+              headers: fwd,
+              ...(linkSocket ? {} : { body: JSON.stringify(turnBody) }),
+            });
+            markInternalRequestBody(req);
+            if (linkSocket) attachParsedRequestBody(req, turnBody);
+            requestBuilt = true;
             // A socket can be the first ingress for a root. Admit every inference frame,
             // then keep its workflow lease with the turn until terminal output or cancellation.
             const workflow = admitHttpWorkflowTurn(req.headers);
@@ -468,6 +487,7 @@ export function createWebsocketHandler(
               finalizeLog(turnAbort.signal.aborted ? 499 : response.status);
             }
           } catch (err) {
+            if (!requestBuilt) restoreTurnState();
             if (!isCurrent()) return;
             try {
               if (err instanceof CodexAccountCooldownError) {
@@ -489,6 +509,11 @@ export function createWebsocketHandler(
                   type: "rate_limit_error",
                   message: cooldownErrorMessage(err, accountSelector),
                 }));
+                return;
+              }
+              if (err instanceof WsMetadataHeaderError) {
+                finalizeLog(400);
+                sendJsonFrame(ws, buildWsErrorFrame(400, { type: "invalid_request_error", code: "invalid_request", message: err.message }));
                 return;
               }
               // A local archive refusal happens before any send. Carry the same sanitized 503
