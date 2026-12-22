@@ -414,9 +414,9 @@ State-changing: no. JSON mode: `payload`.
 
 ### `ocx api policy`
 
-Usage: `ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>] [--rollout <switch>=<on|off>]... [--json]`
+Usage: `ocx api policy [--messages <on|off>] [--unrepresentable <legacy|reject>] [--forced-tool-choice <default|refuse|auto>] [--rollout <switch>=<on|off>]... [--json]`
 
-Read the protocol policy, or change the Messages surface, unrepresentable policy and rollout switches.
+Read the protocol policy, or change the Messages surface, unrepresentable policy, forced tool choice policy and rollout switches.
 
 State-changing: yes. JSON mode: `payload`.
 
@@ -429,6 +429,7 @@ State-changing: yes. JSON mode: `payload`.
 |---|---|---|
 | `--messages` | string | Open or close the Messages API: on or off. Off also turns the Claude integration off. |
 | `--unrepresentable` | string | legacy keeps today's behavior; reject refuses a request its path cannot carry. |
+| `--forced-tool-choice` | string | For Claude models that reject a forced tool_choice: refuse answers 400, auto sends auto instead, default refuses except for OpenCode 1.x. |
 | `--rollout` | string | One switch as name=on or name=off; repeatable. Every switch defaults off except antigravityDirect. |
 | `--json` | boolean | Emit the resulting GET /api/protocols body. |
 

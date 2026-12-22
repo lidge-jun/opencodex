@@ -73,8 +73,12 @@ export interface ProtocolRolloutSettings {
   shadowPlan: boolean;
 }
 
+/** `default`: no setting, so a forced choice is refused except for OpenCode 1.x. */
+export type ForcedToolChoicePolicy = "default" | "refuse" | "auto";
+
 export interface ProtocolSettings {
   unrepresentable: UnrepresentablePolicy;
+  forcedToolChoice: ForcedToolChoicePolicy;
   rollout: Readonly<ProtocolRolloutSettings>;
 }
 
@@ -101,6 +105,8 @@ export function resolveProtocolSettings(config: ProtocolConfig, providerName?: s
   const managedMessagesNative = nativeOn("managedMessagesNative");
   return Object.freeze({
     unrepresentable: protocols.unrepresentable === "reject" ? "reject" : "legacy",
+    forcedToolChoice: protocols.forcedToolChoice === "refuse" || protocols.forcedToolChoice === "auto"
+      ? protocols.forcedToolChoice : "default",
     rollout: Object.freeze({
       nativeChatCombos: on("nativeChatCombos"),
       managedMessagesNative,
@@ -138,6 +144,7 @@ export function protocolPolicyRevision(config: ProtocolConfig & Pick<OcxConfig, 
   const canonical = JSON.stringify({
     messages: [surfaces.messages.enabled, surfaces.messages.source],
     unrepresentable: settings.unrepresentable,
+    forcedToolChoice: settings.forcedToolChoice,
     nativeInputs: [
       container(rawProtocols), container(rawRollout),
       state(rawRollout, "managedMessagesNative"), state(rawRollout, "managedMessagesNativeOAuth"),

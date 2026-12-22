@@ -141,6 +141,7 @@ Per-vendor contracts and the adapter authority that constructs them.
 | [`adapters/compatibility-contracts.md`](adapters/compatibility-contracts.md) | Versioned provider compatibility claims and fixture-evidence boundaries. |
 | [`adapters/compatibility-lab.md`](adapters/compatibility-lab.md) | Optional Lab evidence, automation, and its core-runtime isolation boundary. |
 | [`agy-delegation.md`](agy-delegation.md) | Opt-in local task delegation over stdio MCP and ocx agy-task to agy acp --sandbox, separate from model routing. |
+| [`data-planes/forced-tool-choice.md`](data-planes/forced-tool-choice.md) | Refusal, the auto setting and the OpenCode 1.x exception for Claude models that reject a forced tool_choice. |
 
 ### Tier 5 — Surfaces and clients
 
@@ -488,6 +489,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/protocols/codecs/ollama.ts` | [`data-planes/ollama-inbound.md`](data-planes/ollama-inbound.md) |
 | `src/protocols/encoders/adapter-events.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/protocols/encoders/messages.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
+| `src/protocols/forced-tool-choice.ts` | [`data-planes/forced-tool-choice.md`](data-planes/forced-tool-choice.md) |
 | `src/providers/` | [`runtime.md`](runtime.md)<br>[`subagents.md`](subagents.md)<br>[`transports/inventory.md`](transports/inventory.md)<br>[`providers-and-adapters.md`](providers-and-adapters.md)<br>[`providers/anthropic-account-pool.md`](providers/anthropic-account-pool.md)<br>[`providers/xai-grok.md`](providers/xai-grok.md)<br>[`providers/lm-studio-chat.md`](providers/lm-studio-chat.md) |
 | `src/providers/account-quota-disk.ts` | [`quota-snapshots.md`](quota-snapshots.md) |
 | `src/providers/alibaba-region-startup.ts` | [`api-key-policies.md`](api-key-policies.md) |
@@ -658,6 +660,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/responses/history-slim.ts` | [`transports/upload-reduction.md`](transports/upload-reduction.md) |
 | `src/server/responses/image-context-recovery.ts` | [`data-planes/replay-refusals.md`](data-planes/replay-refusals.md)<br>[`providers/anthropic-cache-lifecycle.md`](providers/anthropic-cache-lifecycle.md) |
 | `src/server/responses/input-admission.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
+| `src/server/responses/mandatory-tool-choice.ts` | [`data-planes/forced-tool-choice.md`](data-planes/forced-tool-choice.md) |
 | `src/server/responses/native-terminal-replay.ts` | [`data-planes/replay-refusals.md`](data-planes/replay-refusals.md) |
 | `src/server/responses/non-replayable-error.ts` | [`data-planes/replay-refusals.md`](data-planes/replay-refusals.md) |
 | `src/server/responses/opengateway-completion-guard.ts` | [`providers/opengateway.md`](providers/opengateway.md) |

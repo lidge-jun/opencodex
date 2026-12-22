@@ -56,6 +56,11 @@ export interface OcxProtocolsConfig {
    * `legacy` (default) keeps today's behavior; `reject` refuses before any upstream send.
    */
   unrepresentable?: "legacy" | "reject";
+  /**
+   * A forced `tool_choice` on a Claude model that rejects one. `refuse` answers 400 before any
+   * upstream send; `auto` sends `auto` instead. Unset refuses, except for OpenCode 1.x.
+   */
+  forcedToolChoice?: "refuse" | "auto";
   /** Staged rollout switches. Every switch defaults off and changes no semantics while off. */
   rollout?: {
     /** Eligible Chat candidates inside combos and policy routes send natively. */

@@ -217,6 +217,7 @@
   "probe-timeout-env.test.ts": "server",
   "protocol-provider-summary.test.ts": "server",
   "protocol-routes.test.ts": "server",
+  "forced-tool-choice-refusal.test.ts": "server",
   "protocol-settings-route.test.ts": "server",
   "protocol-trace-suppression.test.ts": "server",
   "provider-account-quota-routes.test.ts": "server",

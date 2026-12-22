@@ -504,7 +504,8 @@ nothing has read for 30 days.
 An index is only removed while `usage.jsonl` still holds everything it was built
 from. Otherwise the old file is kept, renamed to for example
 `routing-history-v3.sqlite` when a new index is built. OpenCodex does not read
-that file again, so you can delete it.
+that file again, but it may hold the only copy of requests that are missing from
+`usage.jsonl`. Delete it only if you do not need them, or back it up first.
 
 ## Migration
 

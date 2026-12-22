@@ -1,14 +1,10 @@
 import { createHash } from "node:crypto";
-import { closeSync, fstatSync, openSync, readSync } from "node:fs";
+import { currentUsageLogRevision, openUsageLedger, type UsageLedgerFile, type UsageLogRevision } from "./ledger-file";
 import {
-  currentUsageLogRevision,
-  exactFileIdentity,
   normalizePersistedUsageRow,
   usageLogIdentityKey,
-  usageLogPath,
   usageLogRevisionKey,
   type PersistedUsageEntry,
-  type UsageLogRevision,
 } from "./log";
 
 export const USAGE_LEDGER_READ_CHUNK_BYTES = 1024 * 1024;
@@ -79,22 +75,6 @@ export class UsageLedgerRebuildRequiredError extends Error {
     super(`usage ledger rebuild required: ${reason}`);
     this.name = "UsageLedgerRebuildRequiredError";
   }
-}
-
-function revisionFromStat(
-  path: string,
-  fd: number,
-  stat: ReturnType<typeof fstatSync>,
-): UsageLogRevision {
-  if (!stat.isFile()) throw new Error("usage log is not a regular file");
-  return {
-    path,
-    ...exactFileIdentity(fd),
-    birthtimeMs: Number(stat.birthtimeMs),
-    size: Number(stat.size),
-    mtimeMs: Number(stat.mtimeMs),
-    ctimeMs: Number(stat.ctimeMs),
-  };
 }
 
 function throwIfAborted(signal: AbortSignal | undefined): void {
@@ -189,7 +169,7 @@ function rebuildRequired(reason: UsageLedgerRebuildReason): UsageLedgerRebuildRe
 }
 
 function captureRangeIntoWindow(
-  fd: number,
+  ledger: UsageLedgerFile,
   from: number,
   to: number,
   scratch: Buffer,
@@ -199,7 +179,7 @@ function captureRangeIntoWindow(
   for (let position = from; position < to;) {
     throwIfAborted(signal);
     const requested = Math.min(scratch.byteLength, to - position);
-    const read = readSync(fd, scratch, 0, requested, position);
+    const read = ledger.read(scratch, 0, requested, position);
     if (read === 0) throw rebuildRequired("shrink");
     window.append(scratch, 0, read);
     position += read;
@@ -207,7 +187,7 @@ function captureRangeIntoWindow(
 }
 
 async function digestRangeCooperatively(
-  fd: number,
+  ledger: UsageLedgerFile,
   from: number,
   to: number,
   buffer: Buffer,
@@ -217,7 +197,7 @@ async function digestRangeCooperatively(
   for (let position = from; position < to;) {
     throwIfAborted(signal);
     const requested = Math.min(buffer.byteLength, to - position);
-    const read = readSync(fd, buffer, 0, requested, position);
+    const read = ledger.read(buffer, 0, requested, position);
     if (read === 0) throw rebuildRequired("shrink");
     hash.update(buffer.subarray(0, read));
     position += read;
@@ -227,11 +207,11 @@ async function digestRangeCooperatively(
 }
 
 /** Synchronous digest of a short range; used to re-validate a 64 KiB boundary. */
-function digestRangeSync(fd: number, from: number, to: number, buffer: Buffer): string {
+function digestRangeSync(ledger: UsageLedgerFile, from: number, to: number, buffer: Buffer): string {
   const hash = createHash("sha256");
   for (let position = from; position < to;) {
     const requested = Math.min(buffer.byteLength, to - position);
-    const read = readSync(fd, buffer, 0, requested, position);
+    const read = ledger.read(buffer, 0, requested, position);
     if (read === 0) throw rebuildRequired("shrink");
     hash.update(buffer.subarray(0, read));
     position += read;
@@ -267,10 +247,9 @@ export async function scanUsageLedgerCooperatively(
   }
   throwIfAborted(options.signal);
 
-  const path = usageLogPath();
-  let fd: number;
+  let ledger: UsageLedgerFile;
   try {
-    fd = openSync(path, "r");
+    ledger = openUsageLedger();
   } catch (error) {
     if (isMissingFileError(error)) {
       if (startAtBytes > 0
@@ -311,7 +290,7 @@ export async function scanUsageLedgerCooperatively(
   let pendingLineBytes = 0;
 
   try {
-    const openedRevision = revisionFromStat(path, fd, fstatSync(fd));
+    const openedRevision = ledger.revision();
     const scanEnd = openedRevision.size;
     const openedIdentityKey = usageLogIdentityKey(openedRevision);
     if (options.expectedIdentityKey && options.expectedIdentityKey !== openedIdentityKey) {
@@ -320,13 +299,13 @@ export async function scanUsageLedgerCooperatively(
     if (scanEnd < startAtBytes) throw rebuildRequired("shrink");
     if (startAtBytes > 0) {
       const preceding = Buffer.allocUnsafe(1);
-      const read = readSync(fd, preceding, 0, 1, startAtBytes - 1);
+      const read = ledger.read(preceding, 0, 1, startAtBytes - 1);
       if (read !== 1) throw rebuildRequired("shrink");
       if (preceding[0] !== 0x0a) throw rebuildRequired("boundary_mismatch");
     }
     if (options.expectedProcessedThroughDigest !== undefined) {
       captureRangeIntoWindow(
-        fd,
+        ledger,
         Math.max(0, startAtBytes - USAGE_LEDGER_BOUNDARY_DIGEST_BYTES),
         startAtBytes,
         line,
@@ -362,7 +341,7 @@ export async function scanUsageLedgerCooperatively(
       throwIfAborted(options.signal);
       const chunkStart = position;
       const requested = Math.min(chunk.byteLength, scanEnd - position);
-      const read = readSync(fd, chunk, 0, requested, position);
+      const read = ledger.read(chunk, 0, requested, position);
       if (read === 0) throw rebuildRequired("shrink");
       position += read;
       bytesRead += read;
@@ -447,7 +426,7 @@ export async function scanUsageLedgerCooperatively(
     }
 
     throwIfAborted(options.signal);
-    const endingRevision = revisionFromStat(path, fd, fstatSync(fd));
+    const endingRevision = ledger.revision();
     if (usageLogIdentityKey(endingRevision) !== openedIdentityKey) {
       throw rebuildRequired("identity_mismatch");
     }
@@ -467,13 +446,13 @@ export async function scanUsageLedgerCooperatively(
     if (mutationObserved) {
       const capturedDigest = capturedHash.digest("hex");
       const verifiedDigest = await digestRangeCooperatively(
-        fd,
+        ledger,
         startAtBytes,
         scanEnd,
         line,
         options.signal,
       );
-      const verifiedFdRevision = revisionFromStat(path, fd, fstatSync(fd));
+      const verifiedFdRevision = ledger.revision();
       const verifiedPathRevision = currentUsageLogRevision();
       if (capturedDigest !== verifiedDigest) throw rebuildRequired("content_changed");
       if (!verifiedPathRevision
@@ -500,7 +479,7 @@ export async function scanUsageLedgerCooperatively(
       processedThroughDigest,
     };
   } finally {
-    closeSync(fd);
+    ledger.close();
   }
 }
 
@@ -552,10 +531,9 @@ export async function readUsageLedgerRowsAtOffsets(
   options: ReadUsageLedgerRowsOptions,
 ): Promise<UsageLedgerRowRead> {
   throwIfAborted(options.signal);
-  const path = usageLogPath();
-  let fd: number;
+  let ledger: UsageLedgerFile;
   try {
-    fd = openSync(path, "r");
+    ledger = openUsageLedger();
   } catch (error) {
     if (isMissingFileError(error)) {
       // An empty selection against a missing ledger is an empty installation. A non-empty
@@ -578,7 +556,7 @@ export async function readUsageLedgerRowsAtOffsets(
   let windowLength = 0;
 
   try {
-    const openedRevision = revisionFromStat(path, fd, fstatSync(fd));
+    const openedRevision = ledger.revision();
     if (usageLogIdentityKey(openedRevision) !== options.expectedIdentityKey) {
       throw rebuildRequired("identity_mismatch");
     }
@@ -608,7 +586,7 @@ export async function readUsageLedgerRowsAtOffsets(
       // the trailing digest cannot see one earlier than its 64 KiB window.
       if (physical === undefined || size <= physical) throw rebuildRequired("content_changed");
       const digest = digestRangeSync(
-        fd,
+        ledger,
         Math.max(0, boundary - USAGE_LEDGER_BOUNDARY_DIGEST_BYTES),
         boundary,
         row,
@@ -629,7 +607,7 @@ export async function readUsageLedgerRowsAtOffsets(
       }
       const requested = Math.min(window.byteLength, size - offset);
       if (requested <= 0) return null;
-      const read = readSync(fd, window, 0, requested, offset);
+      const read = ledger.read(window, 0, requested, offset);
       if (read <= 0) return null;
       windowStart = offset;
       windowLength = read;
@@ -641,7 +619,7 @@ export async function readUsageLedgerRowsAtOffsets(
       while (length <= USAGE_LEDGER_MAX_LINE_BYTES) {
         const want = Math.min(row.byteLength - length, size - offset - length);
         if (want <= 0) return null;
-        const more = readSync(fd, row, length, want, offset + length);
+        const more = ledger.read(row, length, want, offset + length);
         if (more <= 0) return null;
         const found = row.subarray(length, length + more).indexOf(0x0a);
         if (found >= 0) {
@@ -700,7 +678,7 @@ export async function readUsageLedgerRowsAtOffsets(
     const capturedDigest = captured.digest("hex");
 
     throwIfAborted(options.signal);
-    const endingRevision = revisionFromStat(path, fd, fstatSync(fd));
+    const endingRevision = ledger.revision();
     if (usageLogIdentityKey(endingRevision) !== options.expectedIdentityKey) {
       throw rebuildRequired("identity_mismatch");
     }
@@ -735,7 +713,7 @@ export async function readUsageLedgerRowsAtOffsets(
         || verified.digest("hex") !== capturedDigest) {
         throw rebuildRequired("content_changed");
       }
-      const verifiedFdRevision = revisionFromStat(path, fd, fstatSync(fd));
+      const verifiedFdRevision = ledger.revision();
       const verifiedPathRevision = currentUsageLogRevision();
       if (!verifiedPathRevision
         || usageLogIdentityKey(verifiedFdRevision) !== options.expectedIdentityKey
@@ -755,7 +733,7 @@ export async function readUsageLedgerRowsAtOffsets(
     throwIfAborted(options.signal);
     return { entries, unreadableOffsets };
   } finally {
-    closeSync(fd);
+    ledger.close();
   }
 }
 
