@@ -223,8 +223,9 @@ retrying usage must not require another credit. Reset-credit selection: a manual
 `codexQuotaAutoRefresh` defaults off. A minute sweep activates opted-in accounts at the retained reset.
 Added pool accounts can start early after two recent passive WHAM readings on one credential show 0% and a full moving interval.
 Each window is rechecked after token preparation. Both live and stored paid-credit policy apply to the shared request.
-Before a single early attempt the worker reserves its interval and advances the deadline. Only success records completion.
-An explicit refusal restores the schedule. Unknown delivery stays reserved across restart and credential refresh until reset.
+An early-only start reserves its interval and makes one attempt. A due sibling keeps its regular model fallback.
+Only success records completion. A definite local route refusal or known upstream rejection restores the schedule
+for the same history, even after token refresh. Unknown delivery stays reserved across restart and refresh until reset.
 Two matching observations, including a response header, retire a stale deadline regardless of the active window's age.
 The worker publishes completion headers under the captured credential and identity.
 Known deadlines suppress activation-owned WHAM queries, including after a restart. Discovery of missing windows

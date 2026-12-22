@@ -174,6 +174,12 @@ export function bumpGenerationForCooperatingConfigWrite(): void {
   bumpCurrentConfigGeneration(configMutationDatabase);
 }
 
+/** A nested lock can return before SQLite commits. It cannot grant permission to dispatch. */
+export function withIdleQuotaStartLock<T>(reserve: () => T): T | undefined {
+  if (configMutationLockDepth > 0) return;
+  return withConfigMutationLockSync(reserve);
+}
+
 /**
  * A pre-upgrade server can retain the next reset when it saves an unrelated
  * preference but drop a newer config section it never loaded. Preserve a
@@ -203,8 +209,9 @@ export function recordIdleQuotaStart(
     PRIMARY KEY (scope, window_kind)
   ) WITHOUT ROWID`);
   db.query("DELETE FROM codex_idle_quota_claims WHERE expires_at <= ?").run(now);
-  db.query("INSERT INTO codex_idle_quota_claims (scope, window_kind, expires_at) VALUES (?, ?, ?)")
+  const result = db.query("INSERT INTO codex_idle_quota_claims (scope, window_kind, expires_at) VALUES (?, ?, ?)")
     .run(historyIdentity, window, until);
+  if (result.changes !== 1) throw new Error("Idle quota reservation was not inserted");
 }
 
 export const readConfigGeneration: ReadConfigGeneration = () => {

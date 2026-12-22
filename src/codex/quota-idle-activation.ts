@@ -1,6 +1,6 @@
 import { mutatePersistedConfig } from "../config";
 import { adoptQuotaActivationBaseline } from "../config/live-reconcile";
-import { idleQuotaStartReserved, recordIdleQuotaStart, withConfigMutationLockSync } from "../config/mutation-lock";
+import { idleQuotaStartReserved, recordIdleQuotaStart, withIdleQuotaStartLock } from "../config/mutation-lock";
 import { normalizeResetAt } from "../providers/quota-wire";
 import type { OcxConfig } from "../types";
 import { poolQuotaHistoryIdentity } from "./account-store";
@@ -96,23 +96,60 @@ export function adoptActivationSchedule(
   });
 }
 
+/**
+ * JSON may already be visible when SQLite rejects the insert or COMMIT. Take a fresh
+ * lock after rollback. A competing reservation, completion or edit wins per window.
+ * This is only for a failed pre-dispatch transaction, never a lost response.
+ */
+function undoUncommittedStart(
+  id: string, scope: string, now: number, early: CodexQuotaAutoRefreshWindows,
+  previous: ActivationSetting, previousHolds: CodexQuotaAutoRefreshWindows,
+) {
+  mutatePersistedConfig(disk => {
+    const row = disk.codexQuotaAutoRefresh?.[id];
+    const holds = disk.codexQuotaActivationHolds?.[id];
+    if (!row || !holds || poolQuotaHistoryIdentity(id) !== scope) return { changed: false, value: null };
+    let changed = false;
+    for (const key of activationWindows) {
+      const saved = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";
+      const last = key === "weekly" ? "lastWeeklyResetAt" : "lastFiveHourResetAt";
+      if (!early[key] || row[saved] !== early[key] || holds[key] !== early[key]
+        || row[last] !== previous[last] || row[key] !== previous[key]
+        || idleQuotaStartReserved(scope, key, now)) continue;
+      if (previous[saved] === undefined) delete row[saved];
+      else row[saved] = previous[saved];
+      if (previousHolds[key] === undefined) delete holds[key];
+      else holds[key] = previousHolds[key];
+      changed = true;
+    }
+    if (changed && !holds.weekly && !holds.fiveHour) {
+      delete disk.codexQuotaActivationHolds![id];
+      if (!Object.keys(disk.codexQuotaActivationHolds!).length) delete disk.codexQuotaActivationHolds;
+    }
+    return { changed, value: null };
+  });
+}
+
 /** Recheck each window against the same policy snapshot. Only early starts need a reservation. */
 export function preparePoolStart(
   config: OcxConfig, id: string, due: CodexQuotaAutoRefreshWindows | null,
   start: CodexQuotaAutoRefreshWindows, now: number,
-  authorized: (candidate: OcxConfig) => boolean,
+  authorized: (candidate: OcxConfig) => boolean, expectedScope: string | undefined,
 ) {
   const expected = config.codexQuotaAutoRefresh?.[id];
   if (!expected) return;
+  let undo: (() => void) | undefined;
   try {
-    const scope = start.fiveHour || start.weekly ? poolQuotaHistoryIdentity(id) : undefined;
-    const select = () => mutatePersistedConfig(disk => {
+    const select = (scope?: string) => mutatePersistedConfig(disk => {
       const current = disk.codexQuotaAutoRefresh?.[id];
-      if (!current || !authorized(disk)) return { changed: false, value: null };
+      if (!current || !authorized(disk) || (scope && scope !== poolQuotaHistoryIdentity(id))) {
+        return { changed: false, value: null };
+      }
       const next = { ...current };
       const accepted: CodexQuotaAutoRefreshWindows = {};
       const early: CodexQuotaAutoRefreshWindows = {};
-      const holds = { ...disk.codexQuotaActivationHolds?.[id] };
+      const previousHolds = disk.codexQuotaActivationHolds?.[id] ?? {};
+      const holds = { ...previousHolds };
       const prior: CodexQuotaAutoRefreshWindows = {};
       for (const key of activationWindows) {
         if (!current[key] || !expected[key] || (holds[key] ?? 0) > now) continue;
@@ -136,24 +173,29 @@ export function preparePoolStart(
       const changed = !!(early.weekly || early.fiveHour);
       if (changed) disk.codexQuotaActivationHolds = { ...disk.codexQuotaActivationHolds, [id]: holds };
       disk.codexQuotaAutoRefresh![id] = next;
-      return { changed, value: { next, accepted, early, holds, prior } };
+      return { changed, value: { next, accepted, early, holds, prior, previous: current, previousHolds } };
     });
     // The config writer may run selection twice or rebase it. Only the final
     // published subset can record a claim. Commit SQLite before allowing I/O.
-    const outcome = !scope ? select() : withConfigMutationLockSync(() => {
-      const selected = select();
+    const outcome = !start.fiveHour && !start.weekly ? select() : withIdleQuotaStartLock(() => {
+      const scope = poolQuotaHistoryIdentity(id);
+      if (!scope || scope !== expectedScope) return;
+      const selected = select(scope);
       if (selected.status !== "committed" || !selected.value) return selected;
-      if (scope !== poolQuotaHistoryIdentity(id)) throw new Error("The quota history owner changed");
+      const { early, previous, previousHolds } = selected.value;
+      undo = () => undoUncommittedStart(id, scope, now, early, previous, previousHolds);
       for (const key of activationWindows) {
-        const boundary = selected.value.early[key];
+        const boundary = early[key];
         if (boundary) recordIdleQuotaStart(scope, key, boundary, now);
       }
       return selected;
     });
-    if (outcome.status === "unavailable" || !outcome.value) return;
+    undo = undefined;
+    if (!outcome || outcome.status === "unavailable" || !outcome.value) return;
     adoptActivationSchedule(config, id, outcome.value.next, outcome.value.holds);
     return outcome.value;
   } catch {
+    try { undo?.(); } catch { /* If recovery cannot establish ownership, keep the hold. */ }
     return;
   }
 }
@@ -161,12 +203,15 @@ export function preparePoolStart(
 /** A known refusal preserves regular activation at the original time. Lost responses keep the claim. */
 export function restoreRejectedStart(
   config: OcxConfig, id: string, early: CodexQuotaAutoRefreshWindows, prior: CodexQuotaAutoRefreshWindows,
+  expectedScope: string | undefined,
 ) {
   try {
     const result = mutatePersistedConfig(disk => {
       const next = disk.codexQuotaAutoRefresh?.[id];
       const holds = disk.codexQuotaActivationHolds?.[id];
-      if (!next || !holds) return { changed: false, value: null };
+      if (!next || !holds || !expectedScope || poolQuotaHistoryIdentity(id) !== expectedScope) {
+        return { changed: false, value: null };
+      }
       let changed = false;
       for (const key of activationWindows) {
         const field = key === "weekly" ? "nextWeeklyResetAt" : "nextFiveHourResetAt";

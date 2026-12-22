@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
+import { Database } from "bun:sqlite";
+import { bindCodexPoolRoutingConfigForTests, bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -11,6 +12,8 @@ import {
   runCodexQuotaAutoRefresh,
   type CodexQuotaAutoRefreshWindows,
 } from "../../src/codex/quota-auto-refresh";
+import { preparePoolStart } from "../../src/codex/quota-idle-activation";
+import { recordIdleQuotaStart, withConfigMutationLockSync } from "../../src/config/mutation-lock";
 import {
   clearAccountQuota,
   getAccountQuota,
@@ -452,6 +455,91 @@ describe("Codex quota window auto refresh", () => {
     expect(calls.warm).toBe(2);
   });
 
+  test.each(["before selection", "during confirmation"])("an owner replaced %s cannot inherit an idle decision", phase => {
+    const { cfg, now, week, retained } = idleFixture();
+    const owner = readCodexAccountRecord("pool-a")!.quotaHistoryIdentity!;
+    const replace = () => writePoolCredential("replacement-fixture");
+    if (phase === "before selection") replace();
+    else setPersistedConfigMutationBeforeCommitForTests(replace);
+    try {
+      // Isolate the history fence even if generation and policy predicates accept the replacement.
+      expect(preparePoolStart(cfg, "pool-a", null, { weekly: now + week }, now, () => true, owner)).toBeUndefined();
+    } finally {
+      setPersistedConfigMutationBeforeCommitForTests(null);
+    }
+    expect(readCodexAccountRecord("pool-a")!.quotaHistoryIdentity).not.toBe(owner);
+    const disk = loadConfig();
+    expect(disk.codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(retained);
+    expect(disk.codexQuotaActivationHolds).toBeUndefined();
+  });
+
+  test("a failed second SQLite insert restores both clocks and the prior hold before retry", async () => {
+    const { cfg, first, now, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    cfg.codexQuotaAutoRefresh!["pool-a"]!.nextFiveHourResetAt = now + 3_600_000;
+    cfg.codexQuotaActivationHolds = { "pool-a": { weekly: now - 1 }, "pool-b": { fiveHour: now + 60_000 } };
+    writeFileSync(join(testHome, "config.json"), JSON.stringify(cfg));
+    const original = structuredClone(cfg);
+    for (const at of [first, now]) {
+      publish(at, { ...zero(at), shortPercent: 0, shortWindowSeconds: 18_000, shortResetAt: at + 18_000_000 });
+    }
+    withConfigMutationLockSync(() => recordIdleQuotaStart("other-owner", "weekly", now + 60_000, now));
+    const db = new Database(join(testHome, "config-mutation.sqlite"));
+    try {
+      db.exec(`CREATE TRIGGER reject_weekly BEFORE INSERT ON codex_idle_quota_claims
+        WHEN NEW.window_kind = 'weekly' BEGIN SELECT RAISE(ABORT, 'fixture rejection'); END`);
+      await runCodexQuotaAutoRefresh(cfg, now, deps);
+      expect(calls.warm).toBe(0);
+      const disk = loadConfig();
+      expect(disk.codexQuotaAutoRefresh).toEqual(original.codexQuotaAutoRefresh);
+      expect(disk.codexQuotaActivationHolds).toEqual(original.codexQuotaActivationHolds);
+      expect(db.query("SELECT scope FROM codex_idle_quota_claims").all()).toEqual([{ scope: "other-owner" }]);
+      db.exec("DROP TRIGGER reject_weekly");
+      await runCodexQuotaAutoRefresh(cfg, now + 1, deps);
+      expect(calls.warm).toBe(1);
+    } finally {
+      db.close();
+    }
+  });
+
+  test.each([false, true])("rollback respects a concurrent edit and SQLite's durable result (committed: %p)", committed => {
+    const { cfg, now, week, retained } = idleFixture({ weekly: true, fiveHour: true });
+    const owner = readCodexAccountRecord("pool-a")!.quotaHistoryIdentity!;
+    const path = join(testHome, "config.json");
+    const early = { weekly: now + week, fiveHour: now + 18_000_000 };
+    const edited = early.fiveHour + 60_000;
+    const exec = Database.prototype.exec;
+    let failed = false;
+    const commit = spyOn(Database.prototype, "exec").mockImplementation(function (this: Database, ...args: Parameters<typeof exec>) {
+      if (!failed && args[0] === "COMMIT") {
+        const disk: OcxConfig = JSON.parse(readFileSync(path, "utf8"));
+        if (disk.codexQuotaActivationHolds?.["pool-a"]?.weekly === early.weekly) {
+          failed = true;
+          disk.showCodexCredits = true;
+          disk.codexQuotaAutoRefresh!["pool-a"]!.nextFiveHourResetAt = edited;
+          disk.codexQuotaActivationHolds["pool-a"].fiveHour = edited;
+          writeFileSync(path, JSON.stringify(disk));
+          if (committed) exec.apply(this, args); // Losing the acknowledgement cannot reopen the claim.
+          throw new Error("fixture commit failure");
+        }
+      }
+      return exec.apply(this, args);
+    });
+    try {
+      expect(preparePoolStart(cfg, "pool-a", null, early, now, () => true, owner)).toBeUndefined();
+    } finally {
+      commit.mockRestore();
+    }
+    expect(failed).toBe(true);
+    const after = loadConfig();
+    expect(after.showCodexCredits).toBe(true);
+    expect(after.codexQuotaAutoRefresh?.["pool-a"]).toMatchObject({
+      nextWeeklyResetAt: committed ? early.weekly : retained, nextFiveHourResetAt: edited,
+    });
+    expect(after.codexQuotaActivationHolds).toEqual({
+      "pool-a": { fiveHour: edited, ...(committed ? { weekly: early.weekly } : {}) },
+    });
+  });
+
   test("a revoked tentative reservation consumes neither a request nor the next opt-in", async () => {
     const { cfg, first, now, publish, zero, calls, deps } = idleFixture();
     publish(first, zero(first));
@@ -634,6 +722,66 @@ describe("Codex quota window auto refresh", () => {
     expect(loadConfig().codexQuotaActivationHolds).toBeUndefined();
     expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(now);
     await runCodexQuotaAutoRefresh(cfg, now + 60_000, deps);
+    expect(calls.warm).toBe(1);
+  });
+
+  test.each([400, 404])("an idle sibling preserves scheduled fallback after HTTP %i", async status => {
+    const { cfg, first, now, publish } = idleFixture({ weekly: true, fiveHour: true });
+    for (const at of [first, now]) publish(at, {
+      shortPercent: 0, shortWindowSeconds: 18_000, shortResetAt: at + 18_000_000,
+      weeklyResetAt: now, weeklyPercent: 1,
+    });
+    let sends = 0;
+    globalThis.fetch = Object.assign(async () => ++sends === 1
+      ? new Response("", { status }) : completedWithQuota((now + 18_000_000) / 1000),
+    { preconnect: previousFetch.preconnect });
+    await runCodexQuotaAutoRefresh(cfg, now);
+    expect(sends).toBe(2);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]).toMatchObject({
+      lastWeeklyResetAt: now, lastFiveHourResetAt: now,
+    });
+  });
+
+  test.each([true, false])("a rejected early start restores only its own quota history after rotation (%p)", async same => {
+    const { cfg, first, now, retained, week, publish, zero } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    const old = readCodexAccountRecord("pool-a")!;
+    let rotated = false;
+    globalThis.fetch = Object.assign(async () => {
+      rotated = saveCodexAccountCredentialIfGeneration("pool-a", old.generation, {
+        ...old.credential!, accessToken: "rotated-fixture",
+        chatgptAccountId: same ? old.credential!.chatgptAccountId : "other-workspace-fixture",
+      });
+      return new Response("", { status: 429 });
+    }, { preconnect: previousFetch.preconnect });
+    await runCodexQuotaAutoRefresh(cfg, now);
+    expect(rotated).toBe(true);
+    const after = loadConfig();
+    expect(after.codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(same ? retained : now + week);
+    expect(after.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBe(same ? retained : now + week);
+  });
+
+  test("a local egress refusal restores the original deadline without retrying early", async () => {
+    const { cfg, first, now, retained, publish, zero, deps, calls } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    let sends = 0;
+    globalThis.fetch = Object.assign(async () => {
+      sends++;
+      throw new Error("unexpected transport");
+    }, { preconnect: previousFetch.preconnect });
+    bindCodexPoolRoutingConfigForTests({ ...cfg, codexAccounts: [] });
+    await runCodexQuotaAutoRefresh(cfg, now);
+    expect(sends).toBe(0);
+    const after = loadConfig();
+    expect(after.codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(retained);
+    expect(after.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBe(retained);
+    bindStoredCodexPoolRoutingForTests();
+    resetCodexQuotaAutoRefreshForTests();
+    await runCodexQuotaAutoRefresh(after, now + 60_000, deps);
+    expect(calls.warm).toBe(0);
+    await runCodexQuotaAutoRefresh(after, retained, deps);
     expect(calls.warm).toBe(1);
   });
 

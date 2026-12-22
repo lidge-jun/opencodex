@@ -9,7 +9,7 @@ import { isCodexAccountHeldForCredits } from "./account-credit-use";
 import { reconcileMainCodexAccountRuntimeState } from "./account-lifecycle";
 import { isCodexAccountPaused } from "./account-pause";
 import { isAccountNeedsReauth, markAccountNeedsReauth } from "./account-runtime-state";
-import { capturePoolQuotaWriter, getValidCodexToken, isCodexAccountGenerationLive, readCodexAccountRecord } from "./account-store";
+import { capturePoolQuotaWriter, getValidCodexToken, isCodexAccountGenerationLive, poolQuotaHistoryIdentityOf, readCodexAccountRecord } from "./account-store";
 import { codexAccountLogLabel } from "./account-label";
 import { getMainAccountToken, getValidMainAccountToken, MAIN_CODEX_ACCOUNT_ID } from "./main-account";
 import { isMainAccountHardLocked } from "./main-account-hard-lock";
@@ -20,7 +20,7 @@ import { getMainQuotaCredentialGeneration, observeMainQuotaCredential } from "./
 import { applyAccountQuotaFromUpstreamHeaders, getAccountQuota, recentPoolActivationSamples, type StoredAccountQuota } from "./quota";
 import { activationWindows, adoptActivationSchedule, observedActivation, preparePoolStart, restoreRejectedStart } from "./quota-idle-activation";
 import { CodexWarmupError, codexWarmupFailureReason, warmCodexAccount } from "./warmup";
-import { codexAccountFetch } from "./account-egress-runtime";
+import { codexAccountFetch, CodexAccountRouteUnavailableError } from "./account-egress-runtime";
 import {
   completedByAccount, retryAfterByAccount, scheduledByAccount, quotaRefreshAfterByAccount,
   resetCodexQuotaAutoRefreshStateForTests,
@@ -407,6 +407,7 @@ export async function runCodexQuotaAutoRefresh(
         if (!eligible(accountId)) return;
         const current = quotaFor(accountId);
         const record = accountId === MAIN_CODEX_ACCOUNT_ID ? null : readCodexAccountRecord(accountId);
+        const historyOwner = poolQuotaHistoryIdentityOf(record);
         const setting = config.codexQuotaAutoRefresh![accountId]!;
         const evidence = record ? recentPoolActivationSamples(accountId, record) : [];
         const decisionAt = clock();
@@ -446,14 +447,16 @@ export async function runCodexQuotaAutoRefresh(
               if (start[key] && start[key] === check.start[key]) idle[key] = start[key];
             }
           }
-          const ready = preparePoolStart(config, accountId, due, idle, at, unchanged);
+          const ready = preparePoolStart(config, accountId, due, idle, at, unchanged, historyOwner);
           if (!ready) return false;
           due = ready.accepted.weekly || ready.accepted.fiveHour ? ready.accepted : null;
           windows = { ...due };
           early = ready.early;
           prior = ready.prior;
           for (const key of activationWindows) if (early[key]) windows[key] = at;
-          return early.fiveHour || early.weekly ? "idle" : due ? "due" : false;
+          // A scheduled activation keeps its normal model fallback. The idle
+          // sibling shares that request and never starts a second warmup.
+          return due ? "due" : early.fiveHour || early.weekly ? "idle" : false;
         };
         const verify = record ? beforeSend : undefined;
         try {
@@ -473,13 +476,14 @@ export async function runCodexQuotaAutoRefresh(
           persist(config, accountId, completed, rearmed);
           rememberWindows(config, accountId, after, rearmed);
         } catch (error) {
-          // A failure that raced a credential replacement describes the old credential; the next
-          // sweep evaluates the replacement on its own evidence.
-          if (credentialGeneration(accountId) !== generation) return;
+          // The reservation belongs to a quota history. A token refresh can keep that
+          // history even though backoff and authentication failures belong to the old token.
           if ((early.weekly || early.fiveHour) && error instanceof CodexWarmupError
-            && error.code === "http_status" && [400, 401, 403, 404, 429].includes(error.status ?? 0)) {
-            restoreRejectedStart(config, accountId, early, prior);
+            && ((error.code === "http_status" && [400, 401, 403, 404, 429].includes(error.status ?? 0))
+              || (error.code === "transport" && error.cause instanceof CodexAccountRouteUnavailableError))) {
+            restoreRejectedStart(config, accountId, early, prior, historyOwner);
           }
+          if (credentialGeneration(accountId) !== generation) return;
           // Only an attempted due activation owns the legacy account-wide retry timer.
           if (!due) {
             console.warn(`[codex-quota-auto-refresh] Idle start failed: ${codexWarmupFailureReason(error)}`);

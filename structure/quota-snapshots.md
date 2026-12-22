@@ -9,7 +9,10 @@ two added-account observations without pruning history. It requires the current 
 and does not change displayed usage, credit policy or the main account's evidence.
 The worker reserves an early start by quota-history identity and window in the config
 mutation transaction before sending. A stale writer that drops the JSON hold cannot
-repeat an early start. Ordinary due windows remain independent of this extra check.
+repeat an early start. The lock verifies the observer's history identity before advancing
+the deadline. If SQLite refuses the claim, recovery reacquires the lock and reverts
+only unchanged, unclaimed windows for the same owner. A committed claim survives a
+lost acknowledgement. Ordinary due windows remain independent of this extra check.
 Codex reset timestamps retain their seconds-or-milliseconds representation only when normalization
 lands inside JavaScript Date's supported range. Ingestion and hydration discard an unrepresentable
 reset as unknown while preserving the associated percentage and policy decision.
