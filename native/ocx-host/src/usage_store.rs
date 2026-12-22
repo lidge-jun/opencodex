@@ -111,10 +111,13 @@ impl GapState {
         if let Some((id, line, kind)) = request {
             if let Err(err) = sink(id, line, kind) {
                 if *self != Self::Persisted {
+                    // A failed append can be the last item before shutdown.
+                    // Attempt one marker while the row still owns the lock and
+                    // flush slot. Never retry the request or amplify a backlog
+                    // of accounting failures when the marker itself failed.
+                    let first_loss = *self == Self::Clean;
                     *self = Self::Pending;
-                    // A repaired sink may fit a marker but no zero-send row.
-                    // Try only the marker once per refusal until it sticks.
-                    if kind == UsageKind::ZeroSend
+                    if (first_loss || kind == UsageKind::ZeroSend)
                         && sink("gap", PERSISTENCE_GAP, UsageKind::Gap).is_ok()
                     {
                         *self = Self::Persisted;
@@ -575,6 +578,35 @@ mod tests {
     }
 
     #[test]
+    fn final_accounting_failure_warns_on_replay_without_another_request() {
+        use std::sync::mpsc;
+        use std::time::Duration;
+
+        let (sent, seen) = mpsc::channel();
+        let writer = crate::state::UsageLogWriter::spawn_with_typed_sink(move |id, line, kind| {
+            sent.send((id.to_owned(), line.to_owned())).unwrap();
+            if kind == super::UsageKind::Accounting {
+                return Err("temporary append failure".to_owned());
+            }
+            Ok(())
+        });
+        writer.enqueue_line("lost".into(), "{}".into());
+        assert!(writer.flush_bounded(Duration::from_secs(2)));
+        assert_eq!(writer.failures(), 1);
+        assert_eq!(seen.try_recv().unwrap().0, "lost");
+        let (id, marker) = seen.try_recv().unwrap();
+        assert_eq!(id, "gap");
+        assert_eq!(marker, super::PERSISTENCE_GAP);
+        drop(writer);
+        assert!(seen.try_recv().is_err());
+        let (replayed, skipped) = super::LogStore::default()
+            .read_history(marker.as_bytes(), 0, 4096)
+            .unwrap();
+        assert_eq!((replayed.total_count, skipped), (0, 0));
+        assert!(replayed.persistence_warning);
+    }
+
+    #[test]
     fn lost_request_marks_recovery_without_resending_or_duplicate_markers() {
         use std::sync::mpsc;
         use std::time::Duration;
@@ -593,7 +625,7 @@ mod tests {
         assert!(writer.flush_bounded(Duration::from_secs(2)));
         assert_eq!(writer.failures(), 1);
         let calls = seen.try_iter().collect::<Vec<_>>();
-        assert_eq!(calls, ["lost", "recovered", "gap", "next"]);
+        assert_eq!(calls, ["lost", "gap", "recovered", "next"]);
     }
 
     #[test]
