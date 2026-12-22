@@ -246,6 +246,7 @@ function decodeColdRosterFallback(
   config: Pick<OcxConfig, "modelDiscovery">,
   provName: string,
   prov: OcxProviderConfig,
+  modelId: string,
   decoded: string,
 ): string {
   for (const declared of [prov.retainModels ?? [], Object.keys(prov.modelDisplayNames ?? {})]) {
@@ -254,10 +255,13 @@ function decodeColdRosterFallback(
       return decodeRoutedModelId(decoded, declared);
     }
   }
+  const listed = lastListedModelIds(config, provName, prov.baseUrl);
+  // Self-namespaced native id: keep it whole, as the live roster does.
+  if (listed.includes(modelId)) return modelId;
   // A slug never keeps an inner slash, so this is already a native id.
   if (decoded.includes("/")) return decoded;
   // Two listed ids can share one slug. The live roster refuses that request, so this does too.
-  return decodeRoutedModelIdOrThrow(decoded, lastListedModelIds(config, provName, prov.baseUrl));
+  return decodeRoutedModelIdOrThrow(decoded, listed);
 }
 
 function warnCompactionDefaultProviderFallbackOnce(providerName: string): void {
@@ -633,7 +637,7 @@ function routeModelInternal(
           // both consulted only here so they never claim aliases or shadow known or retained ids.
           // Concrete policy/combo/redirect targets (bypassCombos) keep the exact model their
           // evaluator selected, so evidence and eligibility describe what is sent.
-          ?? (bypassCombos ? decoded : decodeColdRosterFallback(config, provName, prov, decoded));
+          ?? (bypassCombos ? decoded : decodeColdRosterFallback(config, provName, prov, modelId, decoded));
       return routeResult(
         config,
         provName,

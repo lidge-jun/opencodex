@@ -418,12 +418,21 @@ describe("routeModel decode (proxy layer)", () => {
       } finally { home.remove(); }
     });
 
-    test("an id the provider stopped listing does not claim its replacement's slug", () => {
+    test.each(["converge", "discovery"] as const)("an id the provider stopped listing does not claim a listed id's slug (%s)", mode => {
       const config = gateway();
-      discover(config, ["a/b"]);
-      discover(config, ["a-b"]);
+      discover(config, ["a-b", "a/b"], mode);
+      discover(config, ["a-b"], mode);
       expect(config.modelDiscovery!.knownModels!.gw!.ids).toEqual(["a-b", "a/b"]);
       expect(routeModel(config, "gw/a-b").modelId).toBe("a-b");
+    });
+
+    test("a saved id that starts with the provider's own name routes whole, as it does on a live list", () => {
+      const config = gateway();
+      discover(config, ["gw/auto"]);
+      expect(routeModel(config, "gw/auto").modelId).toBe("gw/auto");
+      expect(routeModel(config, "gw/gw-auto").modelId).toBe("gw/auto");
+      setCached("gw", [{ provider: "gw", id: "gw/auto" }]);
+      expect(routeModel(config, "gw/auto").modelId).toBe("gw/auto");
     });
 
     test("a list saved from another base URL is not used, before or after the new one is listed", () => {

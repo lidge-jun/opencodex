@@ -399,6 +399,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
       updatedAt: string;
       /** Digest of the base URL that listed these ids; absent on baselines older builds wrote. */
       endpoint?: string;
+      /** Active ids the last successful discovery at `endpoint` did not return. */
+      unlisted?: string[];
       /** Consecutive successful discoveries in which an active id was absent. */
       missing?: Record<string, number>;
       /** Saved under separate active and removed limits; absent on baselines older builds wrote. */

@@ -61,6 +61,7 @@ function baselineDiffers(prior: KnownModelBaseline | undefined, next: KnownModel
     a.length === b.length && a.every((value, index) => value === b[index]);
   if (prior.endpoint !== next.endpoint) return true;
   if (!sameList(prior.ids, next.ids) || !sameList(prior.removed, next.removed)) return true;
+  if (!sameList(prior.unlisted ?? [], next.unlisted ?? [])) return true;
   const priorMissing = prior.missing ?? {};
   const nextMissing = next.missing ?? {};
   const keys = new Set([...Object.keys(priorMissing), ...Object.keys(nextMissing)]);
@@ -204,7 +205,7 @@ function baselineForEndpoint(
 
 /**
  * Ids the provider's current base URL returned in its last successful discovery. This is what the
- * live roster held before a restart, so it leaves out ids that discovery had already missed.
+ * live roster held before a restart, so it leaves out ids still in `ids` only for removal grace.
  */
 export function lastListedModelIds(
   config: Pick<OcxConfig, "modelDiscovery">,
@@ -213,7 +214,8 @@ export function lastListedModelIds(
 ): string[] {
   const baseline = config.modelDiscovery?.knownModels?.[provider];
   if (!baseline?.endpoint || baseline.endpoint !== endpointDigest(baseUrl)) return [];
-  return baseline.ids.filter(id => baseline.missing?.[id] === undefined);
+  const unlisted = new Set(baseline.unlisted);
+  return baseline.ids.filter(id => !unlisted.has(id));
 }
 
 export function effectiveNewModelPolicy(config: OcxConfig, provider: string): NewModelPolicy {
@@ -290,7 +292,13 @@ export function reconcileSuccessfulModelDiscoveries(options: {
     });
     if (result.overflow) continue;
     const priorBaseline = known[provider];
-    const nextBaseline = { ...result.nextBaseline, ...(endpoint ? { endpoint } : {}) };
+    // `missing` cannot say this: a read keeps an id it did not see without starting its count.
+    const listed = new Set(discoveredIds);
+    const unlisted = result.nextBaseline.ids.filter(id => !listed.has(id));
+    const nextBaseline: KnownModelBaseline = {
+      ...result.nextBaseline,
+      ...(endpoint ? { endpoint, ...(unlisted.length ? { unlisted } : {}) } : {}),
+    };
     const baselineChanged = baselineDiffers(priorBaseline, nextBaseline);
     known[provider] = nextBaseline;
     // Keep the previous timestamp when nothing else moved, so a steady-state roster does not
