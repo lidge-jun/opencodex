@@ -24,6 +24,7 @@ import { decodeOverlayState } from "./shim-state-file";
 import { redactSecretString, redactUserPath } from "../lib/redact";
 import { SUBPROCESS_KILL_GRACE_MS, waitForSubprocessExit } from "../lib/bounded-subprocess";
 import { isPassiveRead } from "../lib/passive-read";
+import { initializeConfigOwnership } from "../lib/config-ownership";
 import { nativeCodexInstallCandidates, windowsInstallRoot } from "./runtime-install-candidates";
 
 export type CodexRuntimeSource =
@@ -442,7 +443,11 @@ function withSelectionWrite<T>(deps: ResolveCodexRuntimeDeps, commit: () => T, o
   if (!selectionWrite.entered) throw new CodexCliSelectionMutationBusyError();
   try {
     const dir = deps.configDir ?? getConfigDir();
-    if (!onMissingParent) mkdirSync(dir, { recursive: true, mode: 0o700 });
+    if (!onMissingParent) {
+      mkdirSync(dir, { recursive: true, mode: 0o700 });
+      // Ownership can only be claimed while the home is empty, and the lock below lives in it.
+      initializeConfigOwnership(dir);
+    }
     const result = withConfigWriteLock(codexRuntimeStatePath(dir), commit);
     if (result.ok) return result.value;
     if (result.error === "locked") throw new CodexCliSelectionMutationBusyError();
