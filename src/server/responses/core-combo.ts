@@ -719,7 +719,8 @@ export async function executeComboResponses(
     const choices = eligibleJevComboChoices(selectionConfig, comboId,
       target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets,
       bindingForTarget, target => jevFallback.recoveryAllowed(target));
-    const first = (admittedJevFallback ? choices.find(choice => !comboTargetRequiresConsent(config, choice.pick.target, true)) : undefined)
+    const first = (admittedJevFallback ? choices.find(choice => !comboTargetRequiresConsent(
+      config, choice.pick.target, true, boundComboTargetRoute(config, admittedBindings, choice.pick.target))) : undefined)
       ?? choices[0];
     if (!first) {
       return comboUnavailable(comboId, undefined, comboExclusion(config, comboId, target =>
