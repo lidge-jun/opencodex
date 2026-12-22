@@ -260,25 +260,40 @@ describe("places for background compression", () => {
     await Promise.all([second, fourth, fifth]);
   });
 
-  test("a failing and a hanging codec give their places back and leave the body uncompressed", async () => {
+  test("a failing codec gives its place back and leaves the body uncompressed", async () => {
     const gzips = holdGzip();
-    setUpstreamRequestCompressionForTests({ gzipTimeoutMs: 100 });
-    const failing = prepare("1"), hanging = prepare("2"), next = prepare("3"), last = prepare("4");
+    const failing = prepare("1"), second = prepare("2"), third = prepare("3");
     await gzips.started(2);
     gzips.jobs[0]!.fail();
     await gzips.started(3);
-    gzips.jobs[2]!.release();
-    await gzips.started(4);
-    gzips.jobs[3]!.release();
+    gzips.jobs[1]!.release(); gzips.jobs[2]!.release();
     expect((await failing).take("1" + LARGE)).toBeNull();
-    expect((await next).take("3" + LARGE)?.encoding).toBe("gzip");
-    expect((await last).take("4" + LARGE)?.encoding).toBe("gzip");
-    expect((await hanging).take("2" + LARGE)).toBeNull();
-    // Both places are free again.
+    expect((await second).take("2" + LARGE)?.encoding).toBe("gzip");
+    expect((await third).take("3" + LARGE)?.encoding).toBe("gzip");
+  });
+
+  test("an overdue codec keeps its place until it ends, and nobody waits when every place is overdue", async () => {
+    const gzips = holdGzip();
+    setUpstreamRequestCompressionForTests({ gzipTimeoutMs: 50 });
+    const first = prepare("1"), second = prepare("2"), queued = prepare("3");
+    // The two jobs and the request behind them all go on without compression.
+    for (const [mark, work] of [["1", first], ["2", second], ["3", queued]] as const) expect((await work).take(mark + LARGE)).toBeNull();
+    expect((await prepare("4")).take("4" + LARGE)).toBeNull();
+    expect(marks(gzips)).toBe("12");
+
+    // One late job ends, with a result nobody uses. Its place works again, but only that one.
     setUpstreamRequestCompressionForTests({ gzipTimeoutMs: null });
-    const after = [prepare("5"), prepare("6")];
-    await gzips.started(6);
-    gzips.jobs[4]!.release(); gzips.jobs[5]!.release();
-    await Promise.all(after);
+    gzips.jobs[0]!.release();
+    await Bun.sleep(5);
+    const fifth = prepare("5"), sixth = prepare("6");
+    await gzips.started(3);
+    await Bun.sleep(5);
+    expect(marks(gzips)).toBe("125");
+    gzips.jobs[1]!.fail();
+    await gzips.started(4);
+    expect(marks(gzips)).toBe("1256");
+    gzips.jobs[2]!.release(); gzips.jobs[3]!.release();
+    expect((await fifth).take("5" + LARGE)?.encoding).toBe("gzip");
+    expect((await sixth).take("6" + LARGE)?.encoding).toBe("gzip");
   });
 });

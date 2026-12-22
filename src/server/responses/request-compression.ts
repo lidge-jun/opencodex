@@ -42,7 +42,7 @@ const NANOGPT_CHAT_RESPONSES = /^https:\/\/(?:api\.)?nano-gpt\.com\/api\/v1\/(?:
 export const NANOGPT_AUTO_COMPRESSION_MIN_BYTES = 4 * 1024 * 1024;
 /** Each job holds the request text and its UTF-8 copy, so only a few may run at the same time. */
 const MAX_BACKGROUND_GZIPS = 2;
-/** Far above a normal run (well under a second). A job that hangs must give its place back. */
+/** Far above a normal run (well under a second). After it the request no longer waits for the job. */
 const BACKGROUND_GZIP_TIMEOUT_MS = 10_000;
 
 /** True for NanoGPT's Chat and Responses endpoints; their host limits large request bodies. */
@@ -161,33 +161,54 @@ export class PreparedUpstreamBody {
   }
 }
 
+interface WaitingGzip { start(): void; giveUp(reason: unknown): void }
+/** Jobs that have not ended, including overdue ones: a codec that was started cannot be stopped. */
 let runningGzips = 0;
-const waitingGzips: (() => void)[] = [];
+let overdueGzips = 0;
+const waitingGzips: WaitingGzip[] = [];
 
 function releaseGzipPlace(): void {
   const next = waitingGzips.shift();
-  if (next) next(); // The place passes on, so the count stays the same.
+  if (next) next.start(); // The place passes on, so the count stays the same.
   else runningGzips -= 1;
 }
 
 async function takeGzipPlace(signal: AbortSignal | undefined): Promise<void> {
   signal?.throwIfAborted();
   if (runningGzips < MAX_BACKGROUND_GZIPS) { runningGzips += 1; return; }
+  if (overdueGzips >= MAX_BACKGROUND_GZIPS) throw new Error("every gzip place is overdue");
   const turn = Promise.withResolvers<void>();
-  const start = (): void => { signal?.removeEventListener("abort", leave); turn.resolve(); };
-  const leave = (): void => { waitingGzips.splice(waitingGzips.indexOf(start), 1); turn.reject(signal!.reason); };
+  const leave = (): void => { waitingGzips.splice(waitingGzips.indexOf(waiting), 1); turn.reject(signal!.reason); };
+  const waiting: WaitingGzip = {
+    start: () => { signal?.removeEventListener("abort", leave); turn.resolve(); },
+    giveUp: reason => { signal?.removeEventListener("abort", leave); turn.reject(reason); },
+  };
   signal?.addEventListener("abort", leave, { once: true });
-  waitingGzips.push(start);
+  waitingGzips.push(waiting);
   await turn.promise;
 }
 
-/** Rejects as soon as the caller cancels. The job keeps its place until it ends or its time is up. */
+/**
+ * Rejects as soon as the caller cancels or the job is overdue. The job keeps its place until it really
+ * ends, so there are never more jobs than places. Once every place is overdue nobody waits for one.
+ */
 async function gzipInTurn(body: string, signal: AbortSignal | undefined): Promise<Uint8Array> {
   await takeGzipPlace(signal);
   const limit = Promise.withResolvers<never>();
-  const timer = setTimeout(() => limit.reject(new Error("gzip timed out")), gzipTimeoutMs);
-  const job = Promise.race([(async () => { signal?.throwIfAborted(); return backgroundGzip(body); })(), limit.promise])
-    .finally(() => { clearTimeout(timer); releaseGzipPlace(); });
+  let overdue = false;
+  const timer = setTimeout(() => {
+    overdue = true;
+    overdueGzips += 1;
+    const reason = new Error("gzip timed out");
+    limit.reject(reason);
+    if (overdueGzips >= MAX_BACKGROUND_GZIPS) for (const waiting of waitingGzips.splice(0)) waiting.giveUp(reason);
+  }, gzipTimeoutMs);
+  const codec = (async () => { signal?.throwIfAborted(); return backgroundGzip(body); })().finally(() => {
+    clearTimeout(timer);
+    if (overdue) overdueGzips -= 1;
+    releaseGzipPlace();
+  });
+  const job = Promise.race([codec, limit.promise]);
   if (!signal) return job;
   const cancelled = Promise.withResolvers<never>();
   const cancel = (): void => cancelled.reject(signal.reason);
@@ -202,7 +223,8 @@ async function gzipInTurn(body: string, signal: AbortSignal | undefined): Promis
  *
  * Call it before the admission and credential checks of the attempt: it waits, first for one of
  * {@link MAX_BACKGROUND_GZIPS} places and then for the codec. A cancelled caller gives up at once with
- * the signal's reason. A codec that fails or exceeds its time limit leaves the body uncompressed.
+ * the signal's reason. A codec that fails or exceeds its time limit leaves the body uncompressed, and so
+ * does a queue in which every place is overdue.
  * If a later step replaces the body, the final send compresses the new one synchronously.
  */
 export function prepareNanoGptRequestBody(
