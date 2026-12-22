@@ -521,8 +521,14 @@ test("a legacy split sheds duplicate raw input before dropping a child at the tu
   expect(getCapturedSessionTurn(child.id, "first")?.blocks[0]?.text).toBe(before.blocks[0]?.text);
   append("after-restart");
   expect(readFileSync(file("earlier"))).toEqual(data);
-  expect(deleteCapturedSession(child.id)).toBe(true);
+  const reduced = readFileSync(file(child.id));
+  // Deleting only this child would report success but recreate its turn on restart.
+  expect(deleteCapturedSession(child.id)).toBe(false);
+  expect(readFileSync(file(child.id))).toEqual(reduced);
   expect(readFileSync(file("earlier"))).toEqual(data);
+
+  // Separately simulate loss of the reduced file. The preserved parent still restores the raw input.
+  rmSync(file(child.id));
   resetSessionInspectorForTests();
   expect(getCapturedSessionTurn(child.id, "first")?.rawBodyJson).toBe(before.rawBodyJson);
 });
@@ -1397,3 +1403,54 @@ test.skipIf(!removal.supportsSnapshotRemoval())("disk-only destination with a se
   expect(existsSync(file("destination"))).toBe(false);
   expect(readFileSync(file("unrelated"))).toEqual(other);
 });
+
+for (const cutoff of ["count", "read", "live trim"]) {
+  test.skipIf(!removal.supportsSnapshotRemoval())(`a loaded destination checks predecessors beyond the startup window (${cutoff})`, async () => {
+    const unrelated = populate(4);
+    capture("source", "moving", "original", true);
+    if (cutoff !== "read") reduceCount();
+    const original = saved("source");
+    if (cutoff === "live trim") Reflect.deleteProperty(original.session.turns[0]!, "rawBodyJson");
+    const before = gzipSync(JSON.stringify(original));
+    capture("destination", "moving", "replacement");
+    finish("moving");
+    if (cutoff === "live trim") {
+      for (let i = 0; i < 10; i++) capture("destination", "later-" + i);
+    }
+    const stored = readFileSync(file("destination"));
+    writeFileSync(file("source"), before);
+    utimesSync(file("source"), 1_400_000_000, 1_400_000_000);
+    resetSessionInspectorForTests();
+    if (cutoff === "read") setSessionInspectorLoadLimitsForTests({ maxTotalDecompressedBytes: gunzipSync(stored).length });
+    expect(getCapturedSessionTurn("destination", "moving")?.status).toBe(200);
+    expect(getCapturedSessionDetail("source")).toBeNull();
+    setSessionInspectorLoadLimitsForTests(null);
+    if (cutoff === "live trim") {
+      updateSessionInspectorSettings({ maxTurnsPerSession: 10, persistToDisk: false });
+      expect(getCapturedSessionTurn("destination", "moving")).toBeNull();
+    }
+    const reply = await deleteRequest("destination");
+    expect(reply?.status).toBe(409);
+    expect(await reply?.json()).toEqual({ error: "session_delete_incomplete" });
+    expect(readFileSync(file("source"))).toEqual(before);
+    expect(readFileSync(file("destination"))).toEqual(stored);
+    expect(getCapturedSessionDetail("destination")).not.toBeNull();
+    expect(unrelated.filter(existsSync)).toEqual(unrelated);
+    if (cutoff === "count") {
+      const probe = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+      try {
+        expect((await deleteRequest("destination"))?.status).toBe(501);
+        expect(readFileSync(file("destination"))).toEqual(stored);
+        expect(readFileSync(file("source"))).toEqual(before);
+        expect(deleteCapturedSession("session-0")).toBe(true);
+      } finally { probe.mockRestore(); }
+      expect(existsSync(unrelated.shift()!)).toBe(false);
+    }
+    updateSessionInspectorSettings({ maxSessions: 10, maxTurnsPerSession: 20, persistToDisk: true });
+    resetSessionInspectorForTests();
+    expect(deleteCapturedSession("destination")).toBe(true);
+    resetSessionInspectorForTests();
+    expect(getCapturedSessionTurn("source", "moving")).toBeNull();
+    expect(unrelated.filter(existsSync)).toEqual(unrelated);
+  });
+}

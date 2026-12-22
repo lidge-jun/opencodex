@@ -897,6 +897,11 @@ export function setSessionInspectorRetentionHookForTests(hook?: (path: string) =
   beforeRetentionUnlink = hook;
 }
 
+function forgetRemovedSnapshot(id: string): void {
+  memoryDivergedDiskSessions.delete(id);
+  evictedReceipts.forget(safeSessionStem(id));
+}
+
 function removeSessionDiskFile(sessionId: string): boolean {
   let removed = true;
   for (const file of [sessionGzPath(sessionId), legacySessionJsonPath(sessionId)]) {
@@ -908,10 +913,7 @@ function removeSessionDiskFile(sessionId: string): boolean {
       if (existsSync(file)) removed = false;
     } catch { removed = false; }
   }
-  if (removed) {
-    memoryDivergedDiskSessions.delete(sessionId);
-    evictedReceipts.forget(safeSessionStem(sessionId));
-  }
+  if (removed) forgetRemovedSnapshot(sessionId);
   return removed;
 }
 
@@ -1895,18 +1897,19 @@ function deleteSavedSession(
 ): boolean {
   try {
     const storage = snapshotDirectory(sessionsDir());
-    if (!storage || !supportsSnapshotRemoval()) return false;
-    const stem = safeSessionStem(id);
+    if (!storage) return false;
+    const verify = (names: Iterable<string>) => verifiedRemovalNames(names, id, sessions,
+      name => readSnapshot(join(storage.dir, name), budget), onlyPath ? basename(onlyPath) : undefined);
+    if (!supportsSnapshotRemoval()) {
+      if (onlyPath || !sessions.has(id) || memoryDivergedDiskSessions.has(id)) return false;
+      return verify(readdirSync(storage.dir)).length > 0 && removeSessionDiskFile(id);
+    }
     const removed = storage.clear((names, remove) => {
-      const matches = verifiedRemovalNames(names, id, sessions,
-        name => readSnapshot(join(storage.dir, name), budget), onlyPath ? basename(onlyPath) : undefined);
+      const matches = verify(names);
       for (const name of matches) remove(name);
       return matches.length > 0;
     });
-    if (removed && !hasSavedFiles(id)) {
-      memoryDivergedDiskSessions.delete(id);
-      evictedReceipts.forget(stem);
-    }
+    if (removed && !hasSavedFiles(id)) forgetRemovedSnapshot(id);
     return removed;
   } catch { return false; }
 }
@@ -1929,9 +1932,9 @@ export function deleteCapturedSession(sessionId: string): boolean {
       .map(path => deserializeSession(readSavedPayload(path, sessionId, budget), false));
   }, retire)) return false;
   if (session && !settleMoves(session.turns, "delete", retire)) return false;
-  const independent = !session || (memoryDivergedDiskSessions.has(sessionId) && hasSavedFiles(sessionId));
-  const removed = independent ? deleteSavedSession(sessionId, undefined, budget) : removeSessionDiskFile(sessionId);
-  if (!removed) return false;
+  if (!session || hasSavedFiles(sessionId)) {
+    if (!deleteSavedSession(sessionId, undefined, budget)) return false;
+  } else forgetRemovedSnapshot(sessionId);
   if (session) discardSession(session, false);
   return true;
 }

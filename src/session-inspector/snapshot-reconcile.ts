@@ -402,7 +402,7 @@ export function savedRecord(payload: unknown): { id: string; turns: CapturedTurn
 }
 
 /**
- * A disk-only destination may never have obtained a verified cleanup claim.
+ * Even a loaded destination may have a predecessor outside the startup window.
  * Its tags can veto deletion but cannot authorize edits to another snapshot.
  * An internal single-file retirement already verified its destination and source.
  */
