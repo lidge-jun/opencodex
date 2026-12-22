@@ -1,3 +1,6 @@
+import { existsSync, readFileSync } from "node:fs";
+import { dirname, join, resolve } from "node:path";
+import { repoRoot } from "../helpers/repo-root";
 import { describe, expect, test } from "bun:test";
 import {
   MODEL_FEED_MAX_BYTES,
@@ -37,7 +40,7 @@ function parsed(payload: unknown): Extract<ModelFeedParseResult, { ok: true }> {
 }
 
 function ignored(result: Extract<ModelFeedParseResult, { ok: true }>, reason: ModelFeedIgnoredReason): number {
-  return result.ignored.get(reason) ?? 0;
+  return result.ignored[reason] ?? 0;
 }
 
 describe("model feed payload parser", () => {
@@ -69,8 +72,8 @@ describe("model feed payload parser", () => {
     expect(result.feed.models).toHaveLength(2);
     expect(result.feed.models[1]?.maxInputTokens).toBe(872_000);
     expect(result.feed.prices).toHaveLength(1);
-    expect(result.feed.modelsByKey.get("openai:gpt-6.4")?.id).toBe("gpt-6.4");
-    expect(result.feed.pricesByKey.get("anthropic:claude-opus-5-9:2027-02-10")?.usdPerMillion.output).toBe(20);
+    expect(result.feed.findModel("openai", "gpt-6.4")?.id).toBe("gpt-6.4");
+    expect(result.feed.pricesFor("anthropic", "claude-opus-5-9")[0]?.usdPerMillion.output).toBe(20);
   });
 
   test("refuses every whole-file failure", () => {
@@ -122,7 +125,7 @@ describe("model feed payload parser", () => {
         model({ contextWindow: MODEL_FEED_MAX_TOKEN_LIMIT + 1 }),
         model({ inputModalities: ["text", "telepathy"] }),
         model({ reasoningEfforts: ["low", "low"] }),
-        model({ defaultReasoningEffort: "high" }),
+        model({ defaultReasoningEffort: "unknown" }),
         model({ verifiedAt: "2027-02-29" }),
       ],
       prices: [
@@ -147,7 +150,7 @@ describe("model feed payload parser", () => {
     expect(ignored(result, "price-invalid-type")).toBe(1);
     expect(ignored(result, "price-invalid-number")).toBe(2);
     expect(ignored(result, "price-invalid-value")).toBe(2);
-    for (const key of result.ignored.keys()) expect(key).not.toContain("claude");
+    for (const key of Object.keys(result.ignored)) expect(key).not.toContain("claude");
   });
 
   test("validates model and price lists independently", () => {
@@ -200,7 +203,75 @@ describe("model feed payload parser", () => {
     expect(Object.isFrozen(result.feed.prices[0])).toBe(true);
     expect(Object.isFrozen(result.feed.prices[0]?.usdPerMillion)).toBe(true);
     expect(Object.isFrozen(result.ignored)).toBe(true);
-    expect(() => result.feed.modelsByKey.set("anthropic:mutated", result.feed.prices[0] as never)).toThrow();
-    expect(result.feed.modelsByKey.get("__proto__")).toBeUndefined();
+    expect(result.feed.findModel("anthropic", "__proto__")).toBeUndefined();
+    expect(Object.isFrozen(result.feed.pricesFor("anthropic", "claude-opus-5-9"))).toBe(true);
   });
+});
+
+describe("model feed review regressions", () => {
+  test("folds only case and dots for conflicts and lookups", () => {
+    const result = parsed({ ...base(), models: [
+      model({ id: "GPT-6.4" }), model({ id: "gpt-6-4" }),
+      model({ id: "one", aliases: ["SHARED.1"] }), model({ id: "two", aliases: ["shared-1"] }),
+      model({ id: "Self.1", aliases: ["SELF-1"] }), model({ id: "vendor/name" }),
+    ], prices: [price({ id: "GPT-6.4" }), price({ id: "gpt-6-4" }),
+      price({ id: "history.1", effectiveFrom: "2027-02-10" }), price({ id: "HISTORY-1", effectiveFrom: "2027-01-01" })] });
+    expect(result.feed.models.map(row => row.id)).toEqual(["Self.1", "vendor/name"]);
+    expect(result.feed.findModel("anthropic", "self-1")?.id).toBe("Self.1");
+    expect(result.feed.findModel("anthropic", "name")).toBeUndefined();
+    expect(result.feed.pricesFor("anthropic", "history.1").map(row => row.effectiveFrom)).toEqual(["2027-01-01", "2027-02-10"]);
+    expect(result.feed.pricesFor("anthropic", "gpt-6.4")).toEqual([]);
+    expect("modelsByKey" in result.feed).toBe(false);
+    expect("pricesByKey" in result.feed).toBe(false);
+    expect(Object.getPrototypeOf(result.ignored)).toBeNull();
+    expect(Object.isFrozen(result.ignored)).toBe(true);
+  });
+
+  test("refuses noncanonical JSON and literal negative zero", () => {
+    const canonical = JSON.stringify({ ...base(), models: [model({ contextWindow: 1, requestRules: { thinking: "both" } })], prices: [price()] });
+    const texts = [
+      canonical.replace('"revision":42', '"revision":42,"revision":42'),
+      canonical.replace('"contextWindow":1', '"contextWindow":1,"contextWindow":1'),
+      canonical.replace('"thinking":"both"', '"thinking":"both","thinking":"both"'),
+      `\ufeff${canonical}`, ` ${canonical}`, canonical.replace('"contextWindow":1', '"contextWindow":-0'),
+      canonical.replace('"input":4', '"input":-0'),
+    ];
+    for (const text of texts) expect(parseModelFeedPayload(new TextEncoder().encode(text))).toEqual({ ok: false, error: "noncanonical-json" });
+  });
+
+  test("allows a known default without a list, but checks it against a present list", () => {
+    const result = parsed({ ...base(), models: [model({ id: "a", defaultReasoningEffort: "high" }), model({ id: "b", defaultReasoningEffort: "bogus" }), model({ id: "c", reasoningEfforts: ["low"], defaultReasoningEffort: "high" })] });
+    expect(result.feed.models.map(row => row.id)).toEqual(["a"]);
+    expect(ignored(result, "model-invalid-value")).toBe(2);
+  });
+
+  test("ignores incomplete and zero prices and large unknown lists", () => {
+    const result = parsed({ ...base(), offers: Array(2001).fill(0), prices: [price({ usdPerMillion: { input: 0, output: 0, cacheRead: 1, cacheWrite: 1 } }), ...["input", "output", "cacheRead", "cacheWrite"].map(key => { const rates: Record<string, number> = { input: 1, output: 1, cacheRead: 1, cacheWrite: 1 }; delete rates[key]; return price({ usdPerMillion: rates }); })] });
+    expect(result.feed.prices).toEqual([]);
+    expect(ignored(result, "price-invalid-number")).toBe(1);
+    expect(ignored(result, "price-invalid-type")).toBe(4);
+    expect(ignored(result, "unknown-top-level-list")).toBe(1);
+  });
+});
+
+test("model feed runtime imports cannot reach the registry or generated data", () => {
+  const root = repoRoot();
+  const queue = [resolve(root, "src/model-feed/index.ts")];
+  const seen = new Set<string>();
+  const imports = /^\s*import\s+(?!type\b)[^;]*?from\s+["']([^"']+)["']|^\s*import\s+["']([^"']+)["']|^\s*export\s+(?!type\b)[^;]*?from\s+["']([^"']+)["']|\bimport\s*\(\s*["']([^"']+)["']\s*\)/gm;
+  while (queue.length) {
+    const current = queue.shift()!;
+    if (seen.has(current)) continue;
+    seen.add(current);
+    const relative = current.slice(root.length + 1).replaceAll("\\", "/");
+    expect(relative === "src/providers/registry.ts" || relative.startsWith("src/generated/")).toBe(false);
+    const source = readFileSync(current, "utf8");
+    for (const match of source.matchAll(imports)) {
+      const spec = match[1] ?? match[2] ?? match[3] ?? match[4];
+      if (!spec?.startsWith(".")) continue;
+      const basePath = resolve(dirname(current), spec);
+      const next = [`${basePath}.ts`, join(basePath, "index.ts"), `${basePath}.mts`, `${basePath}.mjs`].find(existsSync);
+      if (next) queue.push(next);
+    }
+  }
 });

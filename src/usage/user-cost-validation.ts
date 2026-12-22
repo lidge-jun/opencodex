@@ -1,6 +1,6 @@
 /** Pure model-cost validation shared by config, migration, and display lifting. */
 import type { ProviderCostOverlay, PromptLengthPricing } from "../types";
-import { MAX_COST4_RATE } from "./expected-prices";
+import { MAX_COST4_RATE } from "./cost-limits";
 
 /** Exact four fields accepted for a user-configured cost tuple. */
 export const COST4_RATE_KEYS = ["input", "output", "cacheRead", "cacheWrite"] as const;

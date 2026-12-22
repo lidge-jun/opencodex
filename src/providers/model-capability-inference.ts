@@ -1,3 +1,4 @@
+import { MODEL_CAPABILITY_VENDORS } from "../model-feed/vendors";
 import { listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../generated/model-metadata";
 import { modelRecordValue } from "../reasoning-effort";
 import type { OcxConfig } from "../types";
@@ -32,7 +33,7 @@ type Tier = Map<string, Candidate | null>;
 
 // Original vendors only: a hosting vendor or reseller entry is not evidence of the model's own
 // capability. Mirrors the vendor list of `src/codex/catalog/vendor-context.ts`.
-export const MODEL_CAPABILITY_VENDORS = Object.freeze(["anthropic", "openai", "google", "moonshot", "minimax", "deepseek", "xai", "zai", "mistral", "xiaomi"] as const);
+export { MODEL_CAPABILITY_VENDORS } from "../model-feed/vendors";
 const VENDORS = new Set<string>(MODEL_CAPABILITY_VENDORS);
 const AGGREGATORS = ["openrouter", "opencode-go"];
 const MULTI_VENDOR_HOSTS = new Set(["google-vertex", "google-antigravity"]);

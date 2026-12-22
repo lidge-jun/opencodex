@@ -1,5 +1,5 @@
-import { CODEX_REASONING_LEVELS } from "../reasoning-effort";
-import { MODEL_CAPABILITY_VENDORS } from "../providers/model-capability-inference";
+import { CODEX_REASONING_LEVELS } from "./reasoning-levels";
+import { MODEL_CAPABILITY_VENDORS } from "./vendors";
 import type { Cost4 } from "../usage/expected-prices";
 import { COST4_RATE_KEYS, validCost4 } from "../usage/user-cost-validation";
 
@@ -72,10 +72,8 @@ export interface ModelFeed {
   readonly issuedAt: string;
   readonly models: readonly ModelFeedModel[];
   readonly prices: readonly ModelFeedPrice[];
-  /** Model IDs and aliases use `vendor:id` keys. */
-  readonly modelsByKey: ReadonlyMap<string, ModelFeedModel>;
-  /** Price rows use `vendor:id:effectiveFrom` keys. */
-  readonly pricesByKey: ReadonlyMap<string, ModelFeedPrice>;
+  readonly findModel: (vendor: string, id: string) => ModelFeedModel | undefined;
+  readonly pricesFor: (vendor: string, id: string) => readonly ModelFeedPrice[];
 }
 
 export type ModelFeedIgnoredReason =
@@ -99,6 +97,7 @@ export type ModelFeedParseError =
   | "payload-too-large"
   | "invalid-utf8"
   | "invalid-json"
+  | "noncanonical-json"
   | "root-not-object"
   | "schema-unsupported"
   | "invalid-revision"
@@ -107,7 +106,7 @@ export type ModelFeedParseError =
   | "known-list-too-large";
 
 export type ModelFeedParseResult =
-  | { readonly ok: true; readonly feed: ModelFeed; readonly ignored: ReadonlyMap<ModelFeedIgnoredReason, number> }
+  | { readonly ok: true; readonly feed: ModelFeed; readonly ignored: Readonly<Partial<Record<ModelFeedIgnoredReason, number>>> }
   | { readonly ok: false; readonly error: ModelFeedParseError };
 
 const MODEL_FIELDS = new Set([
@@ -123,18 +122,6 @@ const SOURCES = new Set<string>(MODEL_FEED_SOURCES);
 const MODALITIES = new Set<string>(MODEL_FEED_INPUT_MODALITIES);
 const REASONING_EFFORTS = new Set<string>(CODEX_REASONING_LEVELS.map(level => level.effort));
 const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
-class FrozenMap<K, V> extends Map<K, V> {
-  constructor(entries: readonly (readonly [K, V])[]) {
-    super();
-    for (const [key, value] of entries) Map.prototype.set.call(this, key, value);
-    Object.freeze(this);
-  }
-
-  override set(_key: K, _value: V): this { throw new TypeError("model feed map is frozen"); }
-  override delete(_key: K): boolean { throw new TypeError("model feed map is frozen"); }
-  override clear(): void { throw new TypeError("model feed map is frozen"); }
-}
 
 function plainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
@@ -198,7 +185,7 @@ function parseModelRow(value: unknown): { row?: ModelFeedModel; reason?: ModelFe
   if (value.aliases !== undefined) {
     if (!Array.isArray(value.aliases) || !value.aliases.every(item => typeof item === "string")) return { reason: "model-invalid-type" };
     if (value.aliases.length > 16 || !value.aliases.every(validId)
-      || !isUniqueStrings(value.aliases) || value.aliases.includes(value.id)) return { reason: "model-invalid-value" };
+      || !isUniqueStrings(value.aliases)) return { reason: "model-invalid-value" };
   }
   if (value.successorOf !== undefined && typeof value.successorOf !== "string") return { reason: "model-invalid-type" };
   if (value.successorOf !== undefined && !validId(value.successorOf)) return { reason: "model-invalid-value" };
@@ -219,7 +206,7 @@ function parseModelRow(value: unknown): { row?: ModelFeedModel; reason?: ModelFe
   }
   if (value.defaultReasoningEffort !== undefined && typeof value.defaultReasoningEffort !== "string") return { reason: "model-invalid-type" };
   if (value.defaultReasoningEffort !== undefined
-    && (!Array.isArray(value.reasoningEfforts) || !value.reasoningEfforts.includes(value.defaultReasoningEffort))) return { reason: "model-invalid-value" };
+    && (!REASONING_EFFORTS.has(value.defaultReasoningEffort) || (Array.isArray(value.reasoningEfforts) && !value.reasoningEfforts.includes(value.defaultReasoningEffort)))) return { reason: "model-invalid-value" };
   let requestRules: ModelFeedRequestRules | undefined;
   if (value.requestRules !== undefined) {
     if (!plainObject(value.requestRules)) return { reason: "model-invalid-type" };
@@ -283,15 +270,15 @@ function parsePriceRow(value: unknown): { row?: ModelFeedPrice; reason?: ModelFe
   return { row };
 }
 
-function modelClaimKey(vendor: string, id: string): string { return `${vendor}:${id}`; }
+function modelClaimKey(vendor: string, id: string): string { return `${vendor}:${id.toLowerCase().replaceAll(".", "-")}`; }
 function priceKey(row: Pick<ModelFeedPrice, "vendor" | "id" | "effectiveFrom">): string {
-  return `${row.vendor}:${row.id}:${row.effectiveFrom}`;
+  return `${modelClaimKey(row.vendor, row.id)}:${row.effectiveFrom}`;
 }
 
 function settleModels(rows: readonly ModelFeedModel[], counts: Map<ModelFeedIgnoredReason, number>): ModelFeedModel[] {
   const claims = new Map<string, number[]>();
   rows.forEach((row, index) => {
-    for (const id of [row.id, ...(row.aliases ?? [])]) {
+    for (const id of new Set([row.id, ...(row.aliases ?? [])].map(id => id.toLowerCase().replaceAll(".", "-")))) {
       const indexes = claims.get(modelClaimKey(row.vendor, id)) ?? [];
       indexes.push(index);
       claims.set(modelClaimKey(row.vendor, id), indexes);
@@ -319,15 +306,24 @@ function settlePrices(rows: readonly ModelFeedPrice[], counts: Map<ModelFeedIgno
 function makeFeed(root: Record<string, unknown>, models: readonly ModelFeedModel[], prices: readonly ModelFeedPrice[]): ModelFeed {
   const modelEntries: Array<readonly [string, ModelFeedModel]> = [];
   for (const row of models) for (const id of [row.id, ...(row.aliases ?? [])]) modelEntries.push([modelClaimKey(row.vendor, id), row]);
-  const priceEntries = prices.map(row => [priceKey(row), row] as const);
+  const modelIndex = new Map(modelEntries);
+  const priceIndex = new Map<string, ModelFeedPrice[]>();
+  for (const row of prices) {
+    const key = modelClaimKey(row.vendor, row.id);
+    const entries = priceIndex.get(key) ?? [];
+    entries.push(row);
+    priceIndex.set(key, entries);
+  }
+  for (const entries of priceIndex.values()) { entries.sort((a, b) => a.effectiveFrom.localeCompare(b.effectiveFrom)); Object.freeze(entries); }
+  const emptyPrices: readonly ModelFeedPrice[] = Object.freeze([]);
   return Object.freeze({
     schema: MODEL_FEED_SCHEMA,
     revision: root.revision as number,
     issuedAt: root.issuedAt as string,
     models: Object.freeze([...models]),
     prices: Object.freeze([...prices]),
-    modelsByKey: new FrozenMap(modelEntries),
-    pricesByKey: new FrozenMap(priceEntries),
+    findModel: (vendor: string, id: string) => modelIndex.get(modelClaimKey(vendor, id)),
+    pricesFor: (vendor: string, id: string) => priceIndex.get(modelClaimKey(vendor, id)) ?? emptyPrices,
   });
 }
 
@@ -336,9 +332,11 @@ export function parseModelFeedPayload(bytes: Uint8Array): ModelFeedParseResult {
     if (!(bytes instanceof Uint8Array)) return { ok: false, error: "invalid-input" };
     if (bytes.byteLength > MODEL_FEED_MAX_BYTES) return { ok: false, error: "payload-too-large" };
     let text: string;
-    try { text = new TextDecoder("utf-8", { fatal: true }).decode(bytes); } catch { return { ok: false, error: "invalid-utf8" }; }
+    try { text = new TextDecoder("utf-8", { fatal: true, ignoreBOM: true }).decode(bytes); } catch { return { ok: false, error: "invalid-utf8" }; }
+    if (text.startsWith("\ufeff")) return { ok: false, error: "noncanonical-json" };
     let parsed: unknown;
     try { parsed = JSON.parse(text) as unknown; } catch { return { ok: false, error: "invalid-json" }; }
+    if (JSON.stringify(parsed) !== text) return { ok: false, error: "noncanonical-json" };
     if (!plainObject(parsed)) return { ok: false, error: "root-not-object" };
     if (parsed.schema !== MODEL_FEED_SCHEMA) return { ok: false, error: "schema-unsupported" };
     if (typeof parsed.revision !== "number" || !Number.isSafeInteger(parsed.revision) || parsed.revision <= 0) {
@@ -371,7 +369,7 @@ export function parseModelFeedPayload(bytes: Uint8Array): ModelFeedParseResult {
     return {
       ok: true,
       feed: makeFeed(parsed, settledModels, settledPrices),
-      ignored: new FrozenMap([...counts]),
+      ignored: Object.freeze(Object.assign(Object.create(null) as Partial<Record<ModelFeedIgnoredReason, number>>, Object.fromEntries(counts))),
     };
   } catch {
     return { ok: false, error: "invalid-input" };
