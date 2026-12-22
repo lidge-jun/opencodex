@@ -122,6 +122,8 @@ Les requêtes contenant plus de **20 000 objets et tableaux** partagent en plus 
 
 Une requête volumineuse qui ne tient pas à côté des autres est refusée par HTTP **503** avec `Retry-After: 5`. Aucun fournisseur n'est contacté et le refus ne compte pas comme un échec du fournisseur. Renvoyez la requête après le délai indiqué. Le corps de l'erreur suit l'API du client. La plupart des clients reçoivent le code d'erreur `server_busy`. Un client Gemini reçoit `error.code` 503 avec `error.status` `UNAVAILABLE`, et un client Ollama ne reçoit qu'un texte dans `error`. Un client WebSocket reçoit un message d'erreur avec le statut 503 et `server_busy`. Si le message refusé oriente ou poursuit un tour en cours, ce tour continue.
 
+Les messages volumineux qui orientent ou poursuivent un même tour s'additionnent jusqu'à la fin de ce tour. Un message suivant peut donc être refusé même si aucune autre requête n'est en cours. Attendre ne sert alors à rien, car la place n'est libérée qu'à la fin du tour.
+
 `GET /api/system/memory` indique dans `requestContainers` le total actuel, le total le plus élevé et le nombre de refus.
 
 ## Ce que mesure le budget

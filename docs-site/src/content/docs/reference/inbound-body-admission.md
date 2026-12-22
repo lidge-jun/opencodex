@@ -126,6 +126,10 @@ Gemini client gets `error.code` 503 with `error.status` `UNAVAILABLE`, and an Ol
 in `error`. A WebSocket client gets an error frame with status 503 and `server_busy`. If the refused frame
 steers or continues a running turn, that turn keeps running.
 
+Large frames that steer or continue the same running turn add up until that turn ends. A later one can
+therefore be refused even when no other request is running. Waiting does not help then, because the space is
+free only after the turn has ended.
+
 `GET /api/system/memory` shows the current total, the highest total and the number of refusals under
 `requestContainers`.
 

@@ -360,6 +360,27 @@ test("a large steering frame that does not fit is refused alone, and the running
   expect(sent.at(-1)).toMatchObject({ type: "response.completed", response: { id: "successor" } });
 });
 
+test("large steering frames of one turn add up until it ends, and a later one can be refused", async () => {
+  const { ws, socket, send, sent, id } = await begin();
+  const steer = { type: "response.steer", previous_response_id: id, input: largeInput() };
+  send(steer);
+  const one = charged();
+  expect(one).toBeGreaterThanOrEqual(30_000);
+  send(steer);
+  expect(charged()).toBe(2 * one);
+  const others = requestContainerBudget.tryCharge(MAX_ACTIVE_REQUEST_CONTAINERS - charged())!;
+  try { send(steer); } finally { others.release(); }
+  expect(sent.at(-1)).toMatchObject({ type: "error", status: 503, error: { code: "server_busy" } });
+  expect(socket.frames).toHaveLength(3);
+  expect(charged()).toBe(2 * one);
+  accept(socket, id); accept(socket, id, "s2");
+  socket.emit({ type: "response.incomplete", response: { id, status: "incomplete", output: [], incomplete_details: { reason: "steered" } } });
+  socket.emit({ type: "response.created", response: { id: "successor", previous_response_id: id, output: [] } });
+  expect(charged()).toBe(2 * one);
+  complete(socket, "successor");
+  await waitFor(() => !ws.data.nativeControl && charged() === 0);
+});
+
 test("a large steering frame that the channel rejects returns its charge at once", async () => {
   const { ws, send, sent } = await begin();
   send({ type: "response.steer", previous_response_id: "other", input: largeInput() });

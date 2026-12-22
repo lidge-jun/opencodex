@@ -123,6 +123,8 @@ Dizgelerin içindeki parantezler sayılmaz, bu yüzden uzun metinler ve görsell
 
 Diğerlerinin yanına sığmayan büyük bir istek HTTP **503** ve `Retry-After: 5` ile reddedilir. Hiçbir sağlayıcıya bağlanılmaz ve bu ret sağlayıcı hatası sayılmaz. Belirtilen süreden sonra isteği yeniden gönderin. Hata gövdesi istemcinin kullandığı API'ye uyar. Çoğu istemci `server_busy` hata kodunu alır. Gemini istemcisi `error.code` 503 ile `error.status` `UNAVAILABLE` alır, Ollama istemcisi ise yalnızca `error` alanında bir metin alır. WebSocket istemcisi 503 durumlu ve `server_busy` kodlu bir hata mesajı alır. Reddedilen mesaj çalışan bir turu yönlendiriyor veya sürdürüyorsa o tur çalışmaya devam eder.
 
+Aynı turu yönlendiren veya sürdüren büyük mesajlar, o tur bitene kadar toplanır. Bu yüzden başka hiçbir istek çalışmasa bile sonraki bir mesaj reddedilebilir. Bu durumda beklemek işe yaramaz, çünkü yer ancak tur bittiğinde açılır.
+
 `GET /api/system/memory`, `requestContainers` altında geçerli toplamı, en yüksek toplamı ve ret sayısını gösterir.
 
 ## Bütçe neyi ölçer?
