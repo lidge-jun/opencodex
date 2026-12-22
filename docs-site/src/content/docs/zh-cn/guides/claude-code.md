@@ -92,6 +92,8 @@ source hook，以自动加载该文件，但仅限 `PATH` 中存在可执行的 
 不存在或系统环境集成未启用时，启动过程和 `ocx ensure` 会移除 OpenCodex 自己写入的 hook。
 Claude Desktop 使用独立 profile，不会触发 shell hook 安装。
 
+未设置 Opus 和 Sonnet 槽位时，共享值跟随代理找到的 Claude Code 版本。如果新 shell 自己的 `claude` 早于 2.1.354，`claude-env.sh` 会把该 shell 切换为 `claude-opus-5-5[1m]` 和 `claude-sonnet-5-5[1m]`。它根据加载该文件时的 `PATH`，从已安装的文件中读取版本，不会启动 Claude Code。如果无法确定版本，则保留共享值。只从 `launchctl` 获取环境的应用始终使用共享值。如果这类应用运行较旧的 Claude Code，请在 OpenCodex 中设置这两个槽位，该选择会在所有位置生效。
+
 可以在配置中设置 `claudeCode.systemEnv: false`，或使用 GUI 开关来禁用。此功能仅适用于
 macOS；在其他平台上，请使用 `ocx claude`。
 

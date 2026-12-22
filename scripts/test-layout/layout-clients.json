@@ -1,4 +1,5 @@
 {
+  "opencode-interrupted-stream.test.ts": "clients",
   "link-codex-routing.test.ts": "clients",
   "link-override-routes.test.ts": "server",
   "link-codex-routing-home.test.ts": "server",

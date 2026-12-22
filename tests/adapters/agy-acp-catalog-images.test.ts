@@ -7,7 +7,7 @@ import { mkdtempSync, renameSync, writeFileSync } from "node:fs";
 import * as fsPromises from "node:fs/promises";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearKeptSessionsForTests, createAgyAcpAdapter } from "../../src/adapters/agy-acp/adapter";
+import { clearKeptSessionsForTests, createAgyAcpAdapter, keepSessionForTests, takeKeptSession } from "../../src/adapters/agy-acp/adapter";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { createTurnWorkspace } from "../../src/adapters/agy-acp/process";
 import { fixedProxyErrorMessage } from "../../src/lib/client-error-body";
@@ -156,6 +156,32 @@ describe("automatic code-mode catalogs over the tool cap", () => {
     expect(JSON.stringify(result)).toContain("cannot force a tool call");
     expect(JSON.stringify(result)).toContain("invalid_request_error");
     expect(prompted).toBe(false);
+  });
+
+  test("a refused forced tool choice leaves the kept session for the retry (#10028)", async () => {
+    const owner = { key: "forced-choice-owner", signal: new AbortController().signal };
+    let removed = false;
+    const workspace = { dir: "/tmp/ocx-forced", tmp: "/tmp/ocx-forced/.tmp", remove: async () => { removed = true; } };
+    const prefix = [{ role: "user" as const, content: "hi" }];
+    keepSessionForTests(owner, "call_forced", "s-forced", workspace, "gemini-3.8-flash", prefix);
+    const followUp = (toolChoice: OcxParsedRequest["options"]["toolChoice"]) => {
+      const request = parsed({
+        _acpResumeOwner: owner,
+        context: { messages: [
+          ...prefix,
+          { role: "assistant", content: [{ type: "toolCall", id: "call_forced", name: "fixture_0", arguments: {} }] },
+          { role: "toolResult", toolCallId: "call_forced", toolName: "fixture_0", content: "ok", isError: false },
+        ] },
+      });
+      request.context.tools = fixtures(1);
+      request.options.toolChoice = toolChoice;
+      return request;
+    };
+    const result = await run(script(), { parsed: followUp("required") });
+    expect(errorCode(result)).toBe("agy_acp_tool_catalog");
+    expect(removed).toBe(false);
+    const retry = followUp("auto");
+    expect(takeKeptSession(retry, "gemini-3.8-flash")?.sessionId).toBe("s-forced");
   });
 
   test("runTurn returns the actionable catalog error before starting a prompt", async () => {

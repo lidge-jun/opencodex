@@ -5,7 +5,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createResponsesPassthroughAdapter } from "../../src/adapters/openai-responses/passthrough";
 import { CHECKPOINT_CONTINUATION_NOTE, COMPACT_PROMPT, SUMMARY_PREFIX, encodeCompactionSummary } from "../../src/responses/compaction";
-import { frameCompactionHistory, HISTORICAL_REQUEST_START, HISTORICAL_REQUEST_END } from "../../src/responses/compaction-history-framing";
+import { frameCompactionHistory, HISTORICAL_REQUEST_START, HISTORICAL_REQUEST_END, HISTORICAL_REQUEST_START_SHORT, HISTORICAL_REQUEST_END_SHORT } from "../../src/responses/compaction-history-framing";
 import { parseRequest } from "../../src/responses/parser";
 import { clearResponseStateForTests, expandPreviousResponseInput, previousResponseReplayPrefixLength, rememberResponseState } from "../../src/responses/state";
 import { handleOwnedResponses as handleResponses } from "../helpers/response-replay-owner";
@@ -44,11 +44,13 @@ describe("plaintext checkpoint historical framing", () => {
     expect(JSON.stringify(body)).toBe(before);
     expect(JSON.stringify(body)).not.toContain(HISTORICAL_REQUEST_START);
     expect(after.input).toHaveLength(body.input.length);
-    for (const index of [0, 1]) {
+    // Only the last retained request before the checkpoint carries the full guidance.
+    for (const [index, start, end] of [[0, HISTORICAL_REQUEST_START_SHORT, HISTORICAL_REQUEST_END_SHORT],
+      [1, HISTORICAL_REQUEST_START, HISTORICAL_REQUEST_END]] as const) {
       expect(after.input[index]!.content).toEqual([
-        { type: "input_text", text: HISTORICAL_REQUEST_START },
+        { type: "input_text", text: start },
         ...body.input[index]!.content,
-        { type: "input_text", text: HISTORICAL_REQUEST_END },
+        { type: "input_text", text: end },
       ]);
     }
     expect(JSON.stringify(after)).toContain("zebra_42"); // Deliberately omitted from the summary.
@@ -114,8 +116,9 @@ describe("plaintext checkpoint historical framing", () => {
     expect(parsed._rawBody).toBe(body);
     expect(parsed.context.messages).toHaveLength(body.input.length);
     const old = JSON.stringify(parsed.context.messages[0]);
-    expect(old).toContain(HISTORICAL_REQUEST_START);
+    expect(old).toContain(HISTORICAL_REQUEST_START_SHORT);
     expect(old).toContain(completed);
+    expect(JSON.stringify(parsed.context.messages[1])).toContain(HISTORICAL_REQUEST_START);
     expect(JSON.stringify(parsed.context.messages[1])).toContain("zebra_42");
     expect(JSON.stringify(parsed.context.messages.at(-1))).not.toContain(HISTORICAL_REQUEST_START);
     expect(parsed.context.systemPrompt).toContain(CHECKPOINT_CONTINUATION_NOTE);

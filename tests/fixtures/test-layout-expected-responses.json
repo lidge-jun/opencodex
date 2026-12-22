@@ -63,6 +63,7 @@
   "compaction-continuation-note.test.ts": "responses",
   "compaction-continuation-wire.test.ts": "responses",
   "compaction-event-ownership.test.ts": "responses",
+  "compaction-history-frame-overhead.test.ts": "responses",
   "compaction-history-framing.test.ts": "responses",
   "compaction-overflow-shrink.test.ts": "responses",
   "compaction-portable-history.test.ts": "responses",

@@ -14,15 +14,18 @@ import type { ShimFileState } from "./shim-state-file";
 
 const CODEX_SHIM_INSTALL_PROBE_TIMEOUT_MS = 5_000;
 const CODEX_SHIM_INSTALL_PROBE_EXIT_TIMEOUT_MS = 1_000;
+// How long an exiting launcher may stay undecided before it counts as background descendants (#10032).
+const CODEX_SHIM_INSTALL_PROBE_SETTLE_MS = 250;
 
 const CODEX_SHIM_INSTALL_PROBE_SCRIPT = `
 const { spawn } = require("node:child_process");
 const { readFileSync, writeFileSync } = require("node:fs");
-const [markerPath, reentryPath, groupPath, stderrPath, launcherShellPath, wrapperPath, timeoutRaw, stderrLimitRaw, stderrDrainRaw, observationRaw] = process.argv.slice(1);
+const [markerPath, reentryPath, groupPath, stderrPath, launcherShellPath, wrapperPath, timeoutRaw, stderrLimitRaw, stderrDrainRaw, observationRaw, settleRaw] = process.argv.slice(1);
 const timeoutMs = Number.parseInt(timeoutRaw, 10);
 const stderrLimit = Number.parseInt(stderrLimitRaw, 10);
 const stderrDrainMs = Number.parseInt(stderrDrainRaw, 10);
 const observationMs = Number.parseInt(observationRaw, 10);
+const settleMs = Number.parseInt(settleRaw, 10);
 const probeStartedAt = Date.now();
 const stderrChunks = [];
 let stderrBytes = 0;
@@ -47,14 +50,34 @@ function appendStderr(value) {
   stderrBytes += retained.byteLength;
 }
 
-function groupAlive() {
-  if (!launcher || !launcher.pid) return false;
+// macOS answers EPERM for a group whose last member is still exiting, so only a
+// successful signal proves a live process; every other refusal is undecided.
+function groupState() {
+  if (!launcher || !launcher.pid) return "gone";
   try {
     process.kill(-launcher.pid, 0);
-    return true;
+    return "alive";
   } catch (error) {
-    return error && error.code !== "ESRCH";
+    return error && error.code === "ESRCH" ? "gone" : "undecided";
   }
+}
+
+function groupAlive() {
+  return groupState() !== "gone";
+}
+
+// Check again for a bounded time while the answer is undecided; decide() fails closed after that.
+function whenSettled(undecided, decide) {
+  const deadline = Date.now() + settleMs;
+  const check = () => {
+    if (finished) return;
+    if (undecided() && Date.now() < deadline) {
+      setTimeout(check, 10);
+      return;
+    }
+    decide();
+  };
+  check();
 }
 
 function killGroup() {
@@ -110,8 +133,11 @@ function finishAfterStderr(status) {
   let stderrEnded = launcher.stderr.readableEnded;
   let leaseEnded = probeLease.readableEnded;
   let observationElapsed = false;
+  let settling = false;
   const finishWhenReady = () => {
-    if (stderrEnded && leaseEnded && observationElapsed) finish(status);
+    if (settling || !stderrEnded || !leaseEnded || !observationElapsed) return;
+    settling = true;
+    whenSettled(() => groupState() === "undecided", () => finish(status));
   };
   launcher.stderr.once("end", () => {
     stderrEnded = true;
@@ -123,24 +149,29 @@ function finishAfterStderr(status) {
   });
   stderrDrainTimer = setTimeout(() => {
     stderrEnded = true;
-    if (!marker && groupAlive()) {
-      setMarker("descendants");
-      killGroup();
-      finish(125);
-      return;
-    }
-    finishWhenReady();
+    whenSettled(() => groupState() === "undecided", () => {
+      if (!marker && groupAlive()) {
+        setMarker("descendants");
+        killGroup();
+        finish(125);
+        return;
+      }
+      finishWhenReady();
+    });
   }, stderrDrainMs);
   const remainingObservationMs = Math.max(0, observationMs - (Date.now() - probeStartedAt));
   observationTimer = setTimeout(() => {
     observationElapsed = true;
-    if (!leaseEnded) {
-      setMarker(groupAlive() ? "descendants" : "timeout");
-      killGroup();
-      finish(marker === "descendants" ? 125 : 124);
-      return;
-    }
-    finishWhenReady();
+    // The lease closes with the last holder, but its end event can arrive after this timer.
+    whenSettled(() => !leaseEnded && groupState() !== "alive", () => {
+      if (!leaseEnded) {
+        setMarker(groupAlive() ? "descendants" : "timeout");
+        killGroup();
+        finish(marker === "descendants" ? 125 : 124);
+        return;
+      }
+      finishWhenReady();
+    });
   }, remainingObservationMs);
   finishWhenReady();
 }
@@ -282,6 +313,7 @@ function probeUnixShimInstall(wrapperPath: string, childEnv?: NodeJS.ProcessEnv)
       String(MAX_DIAGNOSTIC_VALUE_BYTES),
       String(CODEX_SHIM_INSTALL_PROBE_EXIT_TIMEOUT_MS),
       String(codexShimProbeObservationMs),
+      String(CODEX_SHIM_INSTALL_PROBE_SETTLE_MS),
     ], {
       encoding: "utf8",
       env,
@@ -301,7 +333,7 @@ function probeUnixShimInstall(wrapperPath: string, childEnv?: NodeJS.ProcessEnv)
     if (groupText === null) return shimProbeCleanup("group", result.error, probeStatus, probeSignal);
     if (launcherStderr === null) return shimProbeCleanup("stderr", result.error, probeStatus, probeSignal);
     if (!Number.isInteger(groupId) || groupId <= 0) return shimProbeCleanup("group-id", result.error, probeStatus, probeSignal);
-    const groupSurvived = unixProcessGroupAlive(groupId);
+    const groupSurvived = unixProcessGroupSurvived(groupId);
     if (timedOut || marker || reentryMarker || groupSurvived) {
       try {
         terminateUnixProcessGroup(groupId);
@@ -339,13 +371,28 @@ function probeUnixShimFiles(files: readonly ShimFileState[], childEnv?: NodeJS.P
     .find(result => result !== null) ?? null;
 }
 
-function unixProcessGroupAlive(groupId: number): boolean {
+function unixProcessGroupState(groupId: number): "alive" | "gone" | "undecided" {
   try {
     process.kill(-groupId, 0);
-    return true;
+    return "alive";
   } catch (error) {
-    return (error as NodeJS.ErrnoException).code !== "ESRCH";
+    return (error as NodeJS.ErrnoException).code === "ESRCH" ? "gone" : "undecided";
   }
+}
+
+function unixProcessGroupAlive(groupId: number): boolean {
+  return unixProcessGroupState(groupId) !== "gone";
+}
+
+/** Same rule as the probe's own group check: only an undecided answer is checked again, for a bounded time. */
+function unixProcessGroupSurvived(groupId: number): boolean {
+  const deadline = Date.now() + CODEX_SHIM_INSTALL_PROBE_SETTLE_MS;
+  let state = unixProcessGroupState(groupId);
+  while (state === "undecided" && Date.now() < deadline) {
+    Bun.sleepSync(10);
+    state = unixProcessGroupState(groupId);
+  }
+  return state !== "gone";
 }
 
 function terminateUnixProcessGroup(groupId: number): void {

@@ -33,7 +33,8 @@ test("Routing page wires profile CRUD, dry-run, and analytics against management
   expect(page).toContain('method: "DELETE"');
   expect(page).toContain("routingProfilePutBody");
   expect(page).toContain("<form");
-  expect(page).toContain("/api/routing-analytics");
+  expect(page).toContain("<RoutingAnalyticsPanel apiBase={apiBase}");
+  expect(readFileSync(join(guiRoot, "components", "RoutingAnalyticsPanel.tsx"), "utf8")).toContain("/api/routing-analytics");
   expect(page).toContain("/api/routing-profiles/dry-run");
   expect(page).toContain("if (!response.ok)");
   expect(page).toContain('data-page="routing"');

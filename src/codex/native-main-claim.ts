@@ -8,6 +8,8 @@ import {
   openStableLockFile,
   type StableLockFile,
 } from "./native-main-lock-file";
+import type { AclFailureDiagnostics } from "../lib/windows-secret-acl";
+import { openWithSecretRepair, type SecretRepairOutcome } from "../lib/windows-secret-repair";
 import { nativeMainOwnerFilesystemSupported } from "./native-main-owner";
 import type { NativeProfileContext } from "./native-profile-store";
 import { NativeProfileError } from "./native-profile-types";
@@ -56,18 +58,59 @@ function busyClaimError(message: string): NativeProfileError {
   return new NativeProfileError("NATIVE_MAIN_CLAIM_BUSY", message, 503, true);
 }
 
-function unavailableClaimError(): NativeProfileError {
+/** Outcomes that leave the file without usable permissions; "not-needed" means something else is wrong. */
+const UNREPAIRED: ReadonlySet<SecretRepairOutcome> = new Set(
+  ["failed", "unknown-state", "other-owner", "administrators-owner", "not-regular"],
+);
+
+function unavailableClaimError(repair?: SecretRepairOutcome): NativeProfileError {
   return new NativeProfileError(
     "NATIVE_MAIN_CLAIM_UNAVAILABLE",
-    "The native-main cross-process claim is unavailable.",
+    repair && UNREPAIRED.has(repair)
+      ? "Windows refuses access to the lock file OpenCodex keeps in the Codex home, and it could not be repaired automatically. Run 'ocx doctor' to see how to fix it."
+      : "The native-main cross-process claim is unavailable.",
     503,
     true,
   );
 }
 
-function mapClaimSetupError(error: unknown, busyMessage: string): NativeProfileError {
+type ClaimSetupStep = "open" | "permissions" | "identity" | "database" | "lock";
+const CLAIM_FAILURE_REPEAT_MS = 60_000;
+let lastClaimFailure: { line: string; at: number } | undefined;
+
+/**
+ * One line with the cause that NATIVE_MAIN_CLAIM_UNAVAILABLE replaces.
+ *
+ * The public error is the same for a permission, file or SQLite failure, so without this line
+ * service.log cannot tell them apart. It carries fixed literals, numbers and bounded codes only:
+ * never a message, path, account or stack. A caller that keeps retrying logs the same cause once
+ * a minute.
+ */
+function noteClaimFailure(error: unknown, step: ClaimSetupStep, startedAt: number, repair?: SecretRepairOutcome): void {
+  const bounded = (value: unknown) => typeof value === "string" && /^[A-Za-z0-9._-]{1,64}$/.test(value) ? value : "none";
+  const acl = error && typeof error === "object" && "aclFailure" in error
+    ? (error as { aclFailure?: AclFailureDiagnostics }).aclFailure
+    : undefined;
+  const cause = `step=${step} error=${bounded(error instanceof Error ? error.name : undefined)} code=${bounded(errorCode(error))}`
+    + (acl ? ` acl=${acl.step.replaceAll(" ", "+")} stage=${acl.stage} exit=${acl.exitCode ?? "none"} timedOut=${acl.timedOut}` : "")
+    + (repair ? ` repair=${repair}` : "");
+  const now = Date.now();
+  if (lastClaimFailure?.line === cause && now - lastClaimFailure.at < CLAIM_FAILURE_REPEAT_MS) return;
+  lastClaimFailure = { line: cause, at: now };
+  console.warn(`[codex] native main claim unavailable: ${cause}${acl ? ` aclMs=${Math.round(acl.elapsedMs)}` : ""} elapsedMs=${now - startedAt}`);
+}
+
+function mapClaimSetupError(
+  error: unknown,
+  busyMessage: string,
+  step: ClaimSetupStep,
+  startedAt: number,
+  repair?: SecretRepairOutcome,
+): NativeProfileError {
   if (error instanceof NativeProfileError) return error;
-  return isBusy(error) ? busyClaimError(busyMessage) : unavailableClaimError();
+  if (isBusy(error)) return busyClaimError(busyMessage);
+  noteClaimFailure(error, step, startedAt, repair);
+  return unavailableClaimError(repair);
 }
 
 async function openClaimDatabase(
@@ -84,12 +127,18 @@ async function openClaimDatabase(
     );
   }
   const path = nativeMainClaimPath(context);
+  const startedAt = Date.now();
+  let step: ClaimSetupStep = "open";
   let file: StableLockFile | undefined;
   let database: Database | undefined;
+  let repair: SecretRepairOutcome | undefined;
+  const noteRepair = (outcome: SecretRepairOutcome) => { repair = outcome; };
   try {
-    file = openStableLockFile(path, platform);
+    // A claim file without any permission entry is refused before the step below could restore it.
+    file = await openWithSecretRepair(path, () => openStableLockFile(path, platform), noteRepair);
     const identity = `${file.dev}:${file.ino}`;
     if (hardenedIdentities.get(path) !== identity) {
+      step = "permissions";
       // The resolved platform is threaded into the DEFAULT hardener, not left to
       // `hardenStableLockFile`'s own `process.platform` read. Otherwise a test
       // that forces `platform` here still exercises the host's branch, and the
@@ -97,22 +146,25 @@ async function openClaimDatabase(
       // database — stays unproved. An audit deleted this call entirely and 89
       // tests stayed green, because nearly every claim test injects `hardenPath`.
       await (options.hardenPath ?? ((target: string) => hardenStableLockFile(target, platform)))(path);
+      step = "identity";
       assertStableLockFile(path, file);
       rememberHardenedIdentity(path, identity);
     }
-    database = new Database(path, { create: true });
+    step = "database";
+    database = await openWithSecretRepair(path, () => new Database(path, { create: true }), noteRepair);
     // Journal-mode negotiation itself may need a database lock. Disable
     // SQLite's synchronous busy wait first so a contender never blocks Bun's
     // event loop while the current shared holder is waiting for JS to release.
     database.exec("PRAGMA busy_timeout = 0; PRAGMA locking_mode = NORMAL");
     const mode = database.query<{ journal_mode: string }, []>("PRAGMA journal_mode = DELETE").get()?.journal_mode;
     if (mode?.toLowerCase() !== "delete") throw new Error("native-main claim database is not in rollback-journal mode");
+    step = "identity";
     assertStableLockFile(path, file);
     return { database, file };
   } catch (error) {
     try { database?.close(); } catch { /* mapped below */ }
     try { file?.close(); } catch { /* mapped below */ }
-    throw mapClaimSetupError(error, "Native-main credentials are changing.");
+    throw mapClaimSetupError(error, "Native-main credentials are changing.", step, startedAt, repair);
   }
 }
 
@@ -146,6 +198,7 @@ export async function withNativeMainSharedClaim<T>(
 ): Promise<T> {
   let database: Database | undefined;
   let file: StableLockFile | undefined;
+  const startedAt = Date.now();
   try {
     ({ database, file } = await openClaimDatabase(context, options));
     database.exec("BEGIN");
@@ -155,7 +208,7 @@ export async function withNativeMainSharedClaim<T>(
     assertStableLockFile(nativeMainClaimPath(context), file);
   } catch (error) {
     releaseClaim(database, file);
-    throw mapClaimSetupError(error, "Native-main credentials are changing.");
+    throw mapClaimSetupError(error, "Native-main credentials are changing.", "lock", startedAt);
   }
   try {
     return await operation();
@@ -176,6 +229,7 @@ export async function withNativeMainExclusiveClaim<T>(
     if (signal?.aborted) throw signal.reason;
     let database: Database | undefined;
     let file: StableLockFile | undefined;
+    const startedAt = Date.now();
     try {
       ({ database, file } = await openClaimDatabase(context, options));
       database.exec("BEGIN EXCLUSIVE");
@@ -183,7 +237,7 @@ export async function withNativeMainExclusiveClaim<T>(
     } catch (error) {
       releaseClaim(database, file);
       if (signal?.aborted) throw signal.reason;
-      const mapped = mapClaimSetupError(error, "Native-main credentials are in use.");
+      const mapped = mapClaimSetupError(error, "Native-main credentials are in use.", "lock", startedAt);
       if (mapped.code === "NATIVE_MAIN_CLAIM_BUSY" && Date.now() < deadline) {
         await waitForClaimRetry(Math.min(pollMs, Math.max(1, deadline - Date.now())), signal);
         continue;

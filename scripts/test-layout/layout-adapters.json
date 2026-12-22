@@ -73,6 +73,7 @@
   "google-retry-structured.test.ts": "adapters/google",
   "google-finish-fidelity.test.ts": "adapters/google",
   "google-request-fidelity.test.ts": "adapters/google",
+  "detached-json.test.ts": "lib",
   "json-byte-size.test.ts": "lib",
   "zai-input.test.ts": "adapters/openai",
   "openai-reasoning-sampling.test.ts": "adapters/openai",
