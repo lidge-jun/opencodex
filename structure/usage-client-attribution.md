@@ -198,7 +198,8 @@ anything. Before choosing, it waits for Home-owned refresh work on the projectio
 minutes. When all four filtered aggregate slots are occupied, readers that waited for Home
 can queue up to 32 callers, including duplicates, for up to two seconds each. Cancellation
 removes only that caller. The oldest remaining caller starts a passive read shared by all
-waiting callers with the same key. Overflow and expiry return the usual concurrency error.
+waiting callers with the same key. Admission uses each caller's monotonic deadline, even
+when a slot opens before an overdue timer runs. Overflow and expiry return the usual concurrency error.
 Concurrent folds of the same ledger range (full streaming fallbacks, or the suffix past one
 projection snapshot) join one shared pass (`src/usage/shared-ledger-scan.ts`). The passive read makes a single attempt and
 degrades to the streaming scan on any error; it does not retry. Only the active index read

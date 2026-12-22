@@ -602,7 +602,11 @@ describe("retained usage aggregate cache", () => {
     }
   });
 
-  test("passive readers released by Home share bounded slots and reclaim expired waits", async () => {
+  const passive = (provider: string, signal?: AbortSignal) =>
+    runPassiveRead(() => getFilteredUsageAggregate({ provider }, undefined, signal));
+  const busy = "too many concurrent filtered usage aggregates";
+
+  async function withOccupiedFilteredSlots(check: (release: () => void) => Promise<void>) {
     writeFileSync(join(testDir, "usage.jsonl"), [0, 1, 2, 3]
       .map(index => JSON.stringify({ ...entry(`row-${index}`), provider: `active-${index}` }) + "\n")
       .join(""));
@@ -619,11 +623,18 @@ describe("retained usage aggregate cache", () => {
         return originalRead(options);
       });
     const active = Array.from({ length: 4 }, (_, i) => getFilteredUsageAggregate({ provider: `active-${i}` }));
-    const passive = (provider: string, signal?: AbortSignal) =>
-      runPassiveRead(() => getFilteredUsageAggregate({ provider }, undefined, signal));
-    const busy = "too many concurrent filtered usage aggregates";
     try {
       await occupied;
+      await check(release);
+    } finally {
+      release();
+      await Promise.allSettled(active);
+      scans.mockRestore();
+    }
+  }
+
+  test("passive readers released by Home share bounded slots and reclaim expired waits", async () => {
+    await withOccupiedFilteredSlots(async release => {
       const timers = spyOn(globalThis, "setTimeout");
       const reads = spyOn(usageFilterIndex, "readUsageFilterCandidatesPassive");
       try {
@@ -661,11 +672,33 @@ describe("retained usage aggregate cache", () => {
         reads.mockRestore();
         timers.mockRestore();
       }
-    } finally {
-      release();
-      await Promise.allSettled(active);
-      scans.mockRestore();
-    }
+    });
+  });
+
+  test("a slot handoff skips expired readers before their timers fire", async () => {
+    await withOccupiedFilteredSlots(async release => {
+      const clock = spyOn(performance, "now").mockReturnValue(1);
+      const reads = spyOn(usageFilterIndex, "readUsageFilterCandidatesPassive");
+      try {
+        trackHomeUsageFilterIndexWork(null, Promise.resolve());
+        const late = Promise.allSettled([passive("expired"), passive("shared")]);
+        await Bun.sleep(0);
+        clock.mockReturnValue(2_000);
+        trackHomeUsageFilterIndexWork(null, Promise.resolve());
+        const fresh = Promise.all([passive("shared"), passive("shared")]);
+        await Bun.sleep(0);
+        clock.mockReturnValue(2_001);
+        release();
+        const [first, second] = await fresh;
+        expect(first).toBe(second);
+        expect((await late).map(result => result.status === "rejected" && result.reason.message))
+          .toEqual([busy, busy]);
+        expect(reads).toHaveBeenCalledTimes(1);
+      } finally {
+        reads.mockRestore();
+        clock.mockRestore();
+      }
+    });
   });
 
   test("filtered retention invalidates when pricing inputs change", async () => {

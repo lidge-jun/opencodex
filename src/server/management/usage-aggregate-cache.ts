@@ -128,10 +128,22 @@ const MAX_WAITING_FILTERED_AGGREGATES = 32;
 const FILTERED_SLOT_WAIT_MS = 2_000;
 interface FilteredWaiter {
   key: string;
+  deadline: number;
   start: () => Promise<UsageAggregateResult>;
   finish: (flight?: Promise<UsageAggregateResult>) => void;
 }
 const filteredWaiters = new Set<FilteredWaiter>();
+
+// Timers may run after a scan's completion microtask. Equal timeouts keep the
+// set in deadline order, including callers waiting for the same filter.
+function expireFilteredWaiters(): void {
+  const now = performance.now();
+  for (const waiter of filteredWaiters) {
+    if (waiter.deadline > now) break;
+    waiter.finish();
+  }
+}
+
 const retainedJevStatsAggregates = new Map<string, RetainedJevStatsAggregate>();
 const jevStatsFlights = new Map<string, Promise<JevStatsAggregateResult>>();
 export const MAX_RETAINED_JEV_STATS_AGGREGATES = 32;
@@ -377,9 +389,11 @@ export async function getFilteredUsageAggregate(
 
   // Bound callers, including duplicates. Only attach a caller to a flight once it starts.
   const busy = () => new Error("too many concurrent filtered usage aggregates");
-  if (!waitedForHome || filteredWaiters.size >= MAX_WAITING_FILTERED_AGGREGATES) throw busy();
+  if (!waitedForHome) throw busy();
+  if (filteredWaiters.size >= MAX_WAITING_FILTERED_AGGREGATES) expireFilteredWaiters();
+  if (filteredWaiters.size >= MAX_WAITING_FILTERED_AGGREGATES) throw busy();
   return new Promise<UsageAggregateResult>((resolve, reject) => {
-    const waiter: FilteredWaiter = { key, start, finish };
+    const waiter: FilteredWaiter = { key, start, finish, deadline: performance.now() + FILTERED_SLOT_WAIT_MS };
     const abort = () => finish();
     const timer = setTimeout(abort, FILTERED_SLOT_WAIT_MS);
     function finish(flight?: Promise<UsageAggregateResult>): void {
@@ -404,12 +418,14 @@ async function runFilteredFlight(
   } finally {
     if (filteredFlights.get(key) === flight) {
       filteredFlights.delete(key);
+      expireFilteredWaiters();
       const next = filteredWaiters.values().next().value;
       if (next) {
         // The slot may have been released by an active dashboard read.
         const shared = runPassiveRead(next.start);
+        next.finish(shared);
         for (const waiter of filteredWaiters) {
-          if (waiter.key === next.key) waiter.finish(shared);
+          if (waiter.key === next.key) waiter.finish(waiter.deadline > performance.now() ? shared : undefined);
         }
       }
     }
