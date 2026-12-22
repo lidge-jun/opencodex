@@ -244,9 +244,7 @@ const compactionFallbackWarnings = new Set<string>();
 export function coldRosterIds(provName: string, prov: OcxProviderConfig): readonly string[] {
   if (prov.liveModels === false
     || getRoutingCached(provName, () => routedCatalogAuthority(provName, prov)) !== null) return [];
-  return rememberedLiveModelIds(provName, () => liveRosterDestination(provName, {
-    baseUrl: prov.baseUrl, authMode: routedProviderConfig(provName, prov).authMode,
-  }));
+  return rememberedLiveModelIds(provName, () => liveRosterDestination(provName, prov));
 }
 
 /**

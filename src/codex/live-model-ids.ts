@@ -6,6 +6,7 @@ import { getConfigDir } from "../config/paths";
 import { assertNotRealHomeUnderTest } from "../lib/test-home-guard";
 import { oauthCredentialSlot } from "../oauth/credential-siblings";
 import { peekAuthStore } from "../oauth/store";
+import { routedProviderConfig } from "../providers/routed-config";
 import { encodeRoutedModelId } from "../providers/slug-codec";
 import type { OcxProviderConfig } from "../types";
 
@@ -33,12 +34,19 @@ type Store = Map<string, Entry>;
 
 const stores = new Map<string, Store>();
 
-/** What a saved list belongs to. Undefined when a sign-in provider has no active account. */
-export function liveRosterDestination(provider: string, prov: Pick<OcxProviderConfig, "baseUrl" | "authMode">): string | undefined {
-  const baseUrl = prov.baseUrl.trim().replace(/\/+$/, "");
-  const account = prov.authMode === "oauth" ? peekAuthStore()[oauthCredentialSlot(provider)]?.activeAccountId : null;
-  if (account === undefined) return undefined;
-  return createHash("sha256").update(JSON.stringify([baseUrl, account])).digest("hex");
+/**
+ * What a saved list belongs to. Undefined when that cannot be told: a sign-in provider without an
+ * active account, or an account file that cannot be read. Saving and reading must agree, so the
+ * sign-in mode is resolved here for both, including for a built-in provider whose row leaves it out.
+ */
+export function liveRosterDestination(provider: string, prov: OcxProviderConfig): string | undefined {
+  try {
+    const signIn = routedProviderConfig(provider, prov).authMode === "oauth";
+    const account = signIn ? peekAuthStore()[oauthCredentialSlot(provider)]?.activeAccountId : null;
+    if (account === undefined) return undefined;
+    const baseUrl = prov.baseUrl.trim().replace(/\/+$/, "");
+    return createHash("sha256").update(JSON.stringify([baseUrl, account])).digest("hex");
+  } catch { return undefined; }
 }
 
 const isId = (value: unknown): value is string =>

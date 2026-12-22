@@ -8,6 +8,7 @@ import type { CatalogModel } from "../../src/codex/catalog";
 import { getConfigPath, loadConfig } from "../../src/config";
 import { coldRosterIds, knownModelIdsForProvider, routeModel } from "../../src/router";
 import { parseSyntheticRowId } from "../../src/server/fast-row";
+import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { fetchAllModels } from "../../src/server/management/shared";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -21,8 +22,8 @@ let home: string;
 let previousHome: string | undefined;
 const file = () => join(home, "live-model-ids.json");
 const save = (name: string, baseUrl: string, ids: string[], dir?: string) =>
-  rememberLiveModelIds(name, liveRosterDestination(name, { baseUrl }), ids, dir);
-const saved = (name: string, baseUrl: string) => rememberedLiveModelIds(name, () => liveRosterDestination(name, { baseUrl }));
+  rememberLiveModelIds(name, liveRosterDestination(name, { adapter: "openai-chat", baseUrl }), ids, dir);
+const saved = (name: string, baseUrl: string) => rememberedLiveModelIds(name, () => liveRosterDestination(name, { adapter: "openai-chat", baseUrl }));
 
 function config(provider: Partial<OcxProviderConfig> = {}, extra: Partial<OcxConfig> = {}, name = PROVIDER): OcxConfig {
   return {
@@ -124,7 +125,7 @@ describe("remembered ids are only a last resort for decoding", () => {
         id, credential: { access: `fixture-${id}`, refresh: "fixture", expires: Date.now() + 3_600_000 },
       })) },
     } : {}));
-    const oauth = { baseUrl: URL_A, authMode: "oauth" as const };
+    const oauth = { adapter: "openai-chat", baseUrl: URL_A, authMode: "oauth" as const };
     const decoded = () => coldRosterIds(PROVIDER, config({ authMode: "oauth", apiKey: undefined }).providers[PROVIDER]!);
     signIn("a");
     expect(decoded()).toEqual([]);
@@ -136,6 +137,35 @@ describe("remembered ids are only a last resort for decoding", () => {
     signIn();
     expect(liveRosterDestination(PROVIDER, oauth)).toBeUndefined();
     expect(decoded()).toEqual([]);
+  });
+
+  test("a built-in sign-in provider matches its saved ids when its row leaves the sign-in mode out", async () => {
+    const name = "command-code";
+    const entry = PROVIDER_REGISTRY.find(row => row.id === name)!;
+    expect(entry.authKind).toBe("oauth");
+    const row = { adapter: entry.adapter, baseUrl: entry.baseUrl };
+    writeFileSync(join(home, "auth.json"), JSON.stringify({ [name]: { activeAccountId: "a", accounts: [
+      { id: "a", credential: { access: "fixture", refresh: "fixture", expires: Date.now() + 3_600_000 } },
+    ] } }));
+    const cfg = { port: 10100, defaultProvider: name, providers: { [name]: row } } as OcxConfig;
+    try {
+      await discover(cfg, [NEW_ID], name);
+      restart(name);
+      expect(routeModel(cfg, `${name}/${ENCODED}`).modelId).toBe(NEW_ID);
+      expect(coldRosterIds(name, { ...row, authMode: "oauth" })).toEqual([NEW_ID]);
+    } finally { clearModelCache(name); }
+  });
+
+  test("an account file that cannot be read never fails a request or a discovery", async () => {
+    mkdirSync(join(home, "auth.json"));
+    const oauth = config({ authMode: "oauth", apiKey: undefined });
+    save(PROVIDER, URL_A, [NEW_ID]);
+    expect(liveRosterDestination(PROVIDER, oauth.providers[PROVIDER]!)).toBeUndefined();
+    expect(coldRosterIds(PROVIDER, oauth.providers[PROVIDER]!)).toEqual([]);
+    expect(routed(oauth, ENCODED)).toBe(ENCODED);
+    await discover(config(), [NEW_ID]);
+    restart();
+    expect(routed(config(), ENCODED)).toBe(NEW_ID);
   });
 
   test("after an API key change the request keeps its server and key, and only the spelling comes from the old list", () => {
