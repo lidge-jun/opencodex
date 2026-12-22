@@ -224,7 +224,7 @@ test("gh environment disables autolaunch only for headless Linux", () => {
   const missing = () => false, present = () => true;
   expect(ghEnvironment({}, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
   expect(ghEnvironment({ DBUS_SESSION_BUS_ADDRESS: "autolaunch:" }, "linux", missing).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
-  expect(ghEnvironment({ XDG_RUNTIME_DIR: "/run/user/1" }, "linux", present).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/run/user/1/bus");
+  expect(ghEnvironment({ XDG_RUNTIME_DIR: "/run/user/1" }, "linux", present, 1).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/run/user/1/bus");
   // A bus under a nondefault runtime directory is passed explicitly, since gh may only probe /run/user/<uid>.
   const customBus = (path: string) => path === "/tmp/rt/bus";
   expect(ghEnvironment({ XDG_RUNTIME_DIR: "/tmp/rt" }, "linux", customBus, 1000).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/tmp/rt/bus");
@@ -242,6 +242,10 @@ test("gh environment disables autolaunch only for headless Linux", () => {
   expect(ghEnvironment({ XDG_RUNTIME_DIR: "/tmp/empty" }, "linux", defaultBus, 1000).DBUS_SESSION_BUS_ADDRESS).toBe("unix:path=/run/user/1000/bus");
   expect(ghEnvironment({}, "linux", defaultBus, 1001).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
   expect(ghEnvironment({}, "linux", missing, undefined).DBUS_SESSION_BUS_ADDRESS).toBe("disabled:");
+  // When both sockets exist, the default bus that gh itself discovers keeps precedence.
+  const bothBuses = (path: string) => path === "/run/user/1000/bus" || path === "/tmp/rt/bus";
+  expect(ghEnvironment({ XDG_RUNTIME_DIR: "/tmp/rt" }, "linux", bothBuses, 1000).DBUS_SESSION_BUS_ADDRESS)
+    .toBe("unix:path=/run/user/1000/bus");
 });
 
 test("dashboard gh spawn receives its scoped environment", async () => {

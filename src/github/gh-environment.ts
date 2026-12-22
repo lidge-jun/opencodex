@@ -10,10 +10,11 @@ export function ghEnvironment(
 ): NodeJS.ProcessEnv {
   const address = env.DBUS_SESSION_BUS_ADDRESS;
   if (platform !== "linux" || (address && address !== "autolaunch:")) return { ...env };
-  // An existing session bus is handed to gh explicitly. gh's D-Bus library may only look at
-  // /run/user/<uid>/bus, so a bus under another XDG_RUNTIME_DIR would otherwise be missed and
-  // autolaunched again; SSH sessions often lack XDG_RUNTIME_DIR but still have the default socket.
-  const runtimeDirs = [env.XDG_RUNTIME_DIR, uid === undefined ? undefined : `/run/user/${uid}`];
+  // An existing session bus is handed to gh explicitly. gh's D-Bus library discovers only
+  // /run/user/<uid>/bus, so that default bus keeps precedence (SSH sessions often lack
+  // XDG_RUNTIME_DIR but still have it). A bus under another XDG_RUNTIME_DIR is used only when the
+  // default socket is absent, where gh would otherwise have autolaunched a new bus.
+  const runtimeDirs = [uid === undefined ? undefined : `/run/user/${uid}`, env.XDG_RUNTIME_DIR];
   for (const dir of runtimeDirs) {
     const bus = dir ? posix.join(dir, "bus") : undefined;
     if (bus && exists(bus)) return { ...env, DBUS_SESSION_BUS_ADDRESS: `unix:path=${escapeDbusAddressValue(bus)}` };
