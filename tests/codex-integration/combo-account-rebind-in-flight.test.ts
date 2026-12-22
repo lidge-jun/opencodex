@@ -8,7 +8,7 @@ import { noteSubagentModelFailure, resetSubagentModelFallbackStateForTests } fro
 import { clearResponseStateForTests, flushResponseState } from "../../src/responses/state";
 import { handleResponses } from "../../src/server/responses";
 import * as admission from "../../src/server/responses/combo-admission-snapshot";
-import { clearRequestLogsForTests } from "../../src/server/request-log";
+import { clearRequestLogsForTests, type RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { responsesSuccess } from "../helpers/combo-failover-upstream";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
@@ -22,7 +22,7 @@ import { createTempHome, type TempHome } from "../helpers/temp-home";
  *
  * A Combo fixes its accounts when it takes its admission snapshot. A move after that may refuse the
  * request but never lets the new account serve it. A subagent fallback has no snapshot and fixes the
- * account with its route.
+ * account with its route, which the request log records in the same step.
  */
 const MODEL = "gpt-5.6-sol";
 const FIRST = { provider: "team-a", model: MODEL };
@@ -107,12 +107,23 @@ function watch(value: OcxConfig, moveAt: number) {
   let turnOfLastRead = -1;
   let scheduled = false;
   const points: number[] = [];
-  let admittedAt = Infinity;
+  let fixedAt = Infinity;
   const takeSnapshot = admission.snapshotComboAdmission;
   const snapshot = spyOn(admission, "snapshotComboAdmission").mockImplementation((...args) => {
     const taken = takeSnapshot(...args);
-    admittedAt = Math.min(admittedAt, reads);
+    fixedAt = Math.min(fixedAt, reads);
     return taken;
+  });
+  const log: RequestLogContext = { model: "", provider: "" };
+  let decision: RequestLogContext["routeDecision"];
+  Object.defineProperty(log, "routeDecision", {
+    configurable: true, enumerable: true,
+    get: () => decision,
+    set(value: RequestLogContext["routeDecision"]) {
+      decision = value;
+      // Earlier decisions are for the model the client named, before the fallback replaced it.
+      if ("subagentModelFallbackTo" in log) fixedAt = Math.min(fixedAt, reads);
+    },
   });
   const onRead = (key: PropertyKey): void => {
     if (key !== "codexAccountNamespaces") return;
@@ -130,15 +141,18 @@ function watch(value: OcxConfig, moveAt: number) {
     // The admission snapshot reads data properties through their descriptors.
     getOwnPropertyDescriptor(target, key) { onRead(key); return Reflect.getOwnPropertyDescriptor(target, key); },
   });
-  return { watched, points, snapshot, admitted: () => moveAt > admittedAt };
+  return { watched, points, snapshot, log, fixed: () => moveAt > fixedAt };
 }
 
-function send(value: OcxConfig, model: string, input: unknown, headers: Record<string, string>): Promise<Response> {
+function send(
+  value: OcxConfig, model: string, input: unknown, headers: Record<string, string>,
+  log: RequestLogContext = { model: "", provider: "" },
+): Promise<Response> {
   return handleResponses(new Request("http://localhost/v1/responses", {
     method: "POST",
     headers: { "content-type": "application/json", "thread-id": "fixture-lane", ...headers },
     body: JSON.stringify({ model, input, stream: false }),
-  }), value, { model: "", provider: "" }, { admission: { kind: "loopback", source: "loopback" } });
+  }), value, log, { admission: { kind: "loopback", source: "loopback" } });
 }
 
 const SUBAGENT = { "x-openai-subagent": "collab_spawn" };
@@ -167,11 +181,11 @@ test.each([
       sends = [];
     }
     reply = scenario.reply ?? served;
-    const { watched, points, snapshot, admitted } = watch(value, moveAt);
+    const { watched, points, snapshot, log, fixed } = watch(value, moveAt);
     try {
-      const response = await send(watched, model, scenario.continues ? TOOL_OUTPUT : "hello", headers);
+      const response = await send(watched, model, scenario.continues ? TOOL_OUTPUT : "hello", headers, log);
       await response.text();
-      return { accounts: sends.join(","), status: response.status, points, admitted: admitted() };
+      return { accounts: sends.join(","), status: response.status, points, fixed: fixed() };
     } finally {
       snapshot.mockRestore();
     }
@@ -182,14 +196,14 @@ test.each([
   expect(unmoved.points.length).toBeGreaterThan(1);
   let started = false;
   for (const point of unmoved.points) {
-    const { accounts, status, admitted } = await run(point);
+    const { accounts, status, fixed } = await run(point);
     if (accounts === "") {
       expect(status, `point ${point}`).toBeGreaterThanOrEqual(400);
     } else if (accounts === scenario.stays) {
       started = true;
     } else {
       // The new account may only serve a request whose account was not fixed yet.
-      expect({ point, accounts, fixed: started || admitted })
+      expect({ point, accounts, fixed: started || fixed })
         .toEqual({ point, accounts: scenario.moves ?? "none, because the turn belongs to account a", fixed: false });
     }
   }
