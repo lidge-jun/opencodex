@@ -600,7 +600,7 @@ export async function restoreSharedClientStateAfterStop(
     return { historyOnly, historyDeferred, other: true };
   }
   try {
-    const result = await restoreNativeCodexAsync({ withWriteGuard: guard.run });
+    const result = await restoreNativeCodexAsync({ stopping: true, withWriteGuard: guard.run });
     if (guard.boundary() !== "restore") throw new Error("stop_restore_ownership_changed");
     if (result.success) {
       console.log(`↩️  ${result.message}`);

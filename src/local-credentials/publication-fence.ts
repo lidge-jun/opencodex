@@ -50,24 +50,36 @@ export function withCredentialPublicationFence<T>(home: string, fn: () => T, wai
   try { return fn(); } finally { release(); }
 }
 
+/** The clock and sleep the bounded async wait runs on; tests pass their own instead of replacing globals. */
+export interface CredentialFenceWait {
+  now(): number;
+  sleep(ms: number): Promise<void>;
+}
+const systemWait: CredentialFenceWait = {
+  now: () => performance.now(),
+  sleep: ms => new Promise<void>(resolve => setTimeout(resolve, ms)),
+};
+
 /**
  * Await a peer without using SQLite's blocking busy handler on the serving thread. Unlike that
  * handler, a failed attempt does not keep SQLite's PENDING lock, so a continuous stream of shared
  * readers can hold a writer off until its deadline; the writer then fails closed with SQLITE_BUSY.
  */
-export async function withCredentialPublicationFenceAsync<T>(home: string, fn: () => Promise<T>): Promise<T> {
-  const deadline = performance.now() + CREDENTIAL_FENCE_WRITER_WAIT_MS;
+export async function withCredentialPublicationFenceAsync<T>(
+  home: string, fn: () => Promise<T>, wait: CredentialFenceWait = systemWait,
+): Promise<T> {
+  const deadline = wait.now() + CREDENTIAL_FENCE_WRITER_WAIT_MS;
   let retryDelayMs = 25;
   let release: () => void;
   for (;;) {
     try { release = acquire(home, 0); break; }
     catch (error) {
-      const remaining = deadline - performance.now();
+      const remaining = deadline - wait.now();
       if (!String((error as { code?: unknown })?.code ?? "").startsWith("SQLITE_BUSY") || remaining <= 0) throw error;
       // A native SQLite busy wait blocks every HTTP request in this process.
       // Keep the same total budget while letting the serving event loop run.
       // The loop tries once more after the last sleep, as SQLite's own busy handler would.
-      await new Promise<void>(resolve => setTimeout(resolve, Math.min(retryDelayMs, remaining)));
+      await wait.sleep(Math.min(retryDelayMs, remaining));
       retryDelayMs = Math.min(retryDelayMs * 2, 100);
     }
   }

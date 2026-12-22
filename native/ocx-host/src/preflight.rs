@@ -168,6 +168,23 @@ impl PreflightAcc {
                 continue;
             }
 
+            // Combo preflight treats a named frame without data as ambiguous output,
+            // although the shared SSE decoder correctly emits no event for it.
+            let lines = sse_frame.block.split(|b| *b == b'\n' || *b == b'\r');
+            let mut named = false;
+            let mut has_data = false;
+            for line in lines {
+                let field = line.split(|b| *b == b':').next().unwrap_or_default();
+                named |= field == b"event";
+                has_data |= field == b"data";
+            }
+            if named && !has_data {
+                coord.seal_non_replayable();
+                committed_now = true;
+                self.held_frames.push(raw);
+                continue;
+            }
+
             let Ok(records) = self.decoder.feed(&raw) else {
                 committed_now = true;
                 self.held_frames.push(raw);
@@ -379,5 +396,30 @@ pub async fn preflight_sse_stream(
                 }
             }
         }
+    }
+}
+
+#[cfg(test)]
+mod named_frame_tests {
+    use super::*;
+
+    #[test]
+    fn named_frame_without_data_seals_replay() {
+        let mut acc = PreflightAcc::new();
+        let mut coord = TurnCoordinatorState::new();
+        let frames = acc.boundary.feed(b"event: response.created\n\nevent: error\ndata: {\"type\":\"error\",\"code\":\"server_is_overloaded\"}\n\n").unwrap();
+        assert!(acc.process_batch(frames, &mut coord).unwrap());
+        assert!(!coord.can_replay());
+        assert_eq!(&acc.held_frames[0][..], b"event: response.created\n\n");
+        assert_eq!(acc.held_frames.len(), 2);
+    }
+
+    #[test]
+    fn comment_only_frame_does_not_seal_replay() {
+        let mut acc = PreflightAcc::new();
+        let mut coord = TurnCoordinatorState::new();
+        let frames = acc.boundary.feed(b": ping\n\n").unwrap();
+        assert!(!acc.process_batch(frames, &mut coord).unwrap());
+        assert!(coord.can_replay());
     }
 }

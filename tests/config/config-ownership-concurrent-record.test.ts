@@ -606,7 +606,7 @@ describe("interrupted metadata writes (#8093)", () => {
   }));
 
   test("creation writes the manifest before the owner marker", () => {
-    const source = readFileSync(modulePath, "utf8");
+    const source = readFileSync(repoPath("src/lib/config-ownership-create.mjs"), "utf8");
     const create = source.slice(source.indexOf("function createOwnership"), source.indexOf("function createOwnership") + 2_000);
     expect(create.indexOf("CONFIG_UNINSTALL_MANIFEST")).toBeLessThan(create.indexOf("CONFIG_OWNER_FILE"));
   });

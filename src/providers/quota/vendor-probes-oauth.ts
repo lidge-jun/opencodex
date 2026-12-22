@@ -1,3 +1,5 @@
+import { codexAccountRecordFromSnapshot, peekCodexAccountRecordStore } from "../../codex/account-store";
+import { getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence } from "../../codex/quota";
 import { markAnthropicFamilyEnumeration } from "./anthropic-family-headers";
 import { effectiveCodexAuthAccountId, fetchMainAccountInfoSnapshot, listCodexAuthAccountsSnapshot } from "../../codex/auth-api";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../codex/main-account";
@@ -79,9 +81,22 @@ export async function fetchChatGptForwardQuota(
   const snapshot = await (prefetchedSnapshot ?? listCodexAuthAccountsSnapshot(config, forceRefresh));
   const accounts = snapshot.accounts;
   const activeId = effectiveCodexAuthAccountId(config);
+  // Recheck all captured pool proofs against one current, read-only store snapshot.
+  let records: ReturnType<typeof peekCodexAccountRecordStore> | undefined;
+  if (accounts.some(account => !account.isMain && account.quota?.shortWindowAbsent)) {
+    try { records = peekCodexAccountRecordStore(); } catch { /* Unknown evidence is not an exemption. */ }
+  }
   const capacityAccounts = accounts.map(account => ({
     ...account,
     active: account.id === activeId,
+    // A newer accepted Main observation retracts the stored proof, so a captured Main exemption
+    // must still be present in the current store when the report is assembled.
+    shortWindowAbsent: account.quota?.shortWindowAbsent && (account.isMain
+      ? hasCurrentMainShortWindowAbsence()
+      : (() => {
+      const current = getAccountQuota(account.id);
+      return !!current && !!records && hasCurrentPoolShortWindowAbsence(current, codexAccountRecordFromSnapshot(records, account.id));
+    })()) ? true as const : undefined,
     quota: providerQuotaFromCodexQuota(account.quota),
   }));
   const active = capacityAccounts.find(account => account.active)

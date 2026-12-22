@@ -527,7 +527,8 @@ reasoning replay across a Chat boundary has exactly one exception: Anthropic thi
 signatures carried in `reasoning_details` (#7429), documented in
 [chat-reasoning-details.md](chat-reasoning-details.md).
 `presence_penalty` and `frequency_penalty` are carried too; per-model
-`noPenaltyModels` opt-outs still apply at the adapter.
+`noPenaltyModels` opt-outs still apply at the adapter. The canonical ChatGPT
+forward route removes both fields for every model.
 
 ## Explicit reasoning disable on the Chat ingress
 

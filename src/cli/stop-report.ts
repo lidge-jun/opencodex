@@ -124,6 +124,11 @@ export interface StopSummaryJson {
   portHeldByForeign?: boolean;
   /** Additive (#9273): Windows stop settlement evidence; omitted when the stop path did not record it. */
   settlement?: StopSettlement;
+  /**
+   * Additive (#9674), on `history-incomplete` only: whether any teardown obligation, quarantined
+   * receipts included, is still in the home. An update may continue only past a proven `false`.
+   */
+  teardownOutstanding?: boolean;
 }
 
 /** What handleStop returns: the pre-existing boolean plus the structured twin. */
@@ -226,6 +231,8 @@ export function summarizeStopRun(record: StopRunRecord, signals: StopRunSignals)
     message: stopMessage(record, signals, outcome),
     ...stopReasonFields(record),
     ...(settlement ? { settlement } : {}),
+    ...(outcome === "history-incomplete" && typeof record.teardownObligationsRemain === "boolean"
+      ? { teardownOutstanding: record.teardownObligationsRemain } : {}),
   };
 }
 

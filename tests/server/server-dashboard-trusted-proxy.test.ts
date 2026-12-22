@@ -4,7 +4,7 @@
  * browser's host and scheme come only from the headers the operator trusts, and any forwarded
  * value that contradicts the configured origin is refused.
  */
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -190,6 +190,29 @@ describe("configuration", () => {
 });
 
 describe("the real listener", () => {
+  test("dispatches authenticated link status on a loopback alias with an alias peer", async () => {
+    saveConfig({ ...remoteConfig(), hostname: "127.0.0.2" });
+    // Use the portable loopback bind for transport; exercise the real dispatcher with the
+    // configured alias and a kernel peer fixture, without requiring host network changes.
+    const serve = Bun.serve.bind(Bun);
+    const bind = spyOn(Bun, "serve").mockImplementation(options =>
+      "unix" in options ? serve(options) : serve({ ...options, hostname: "127.0.0.1" } as Parameters<typeof Bun.serve>[0]));
+    const server = (() => { try { return startServer(0); } finally { bind.mockRestore(); } })();
+    const peer = spyOn(server, "requestIP").mockReturnValue({ address: "127.0.2.55", family: "IPv4", port: 50123 });
+    try {
+      const url = new URL("/api/link/status", server.url);
+      const headers = { "X-OpenCodex-API-Key": "ocx_admin_fixture" };
+      expect((await fetch(url, { headers })).status).toBe(200);
+      for (const name of ["via", "x-forwarded-prefix", "tailscale-user-profile-pic"]) {
+        expect((await fetch(url, { headers: { ...headers, [name]: "fixture" } })).status).toBe(403);
+      }
+      const claude = new URL("/api/claude-intercept/start", server.url);
+      const refusal = await fetch(claude, { method: "POST", headers });
+      expect(refusal.status).toBe(403);
+      expect(await refusal.json()).toMatchObject({ code: "intercept_start_forbidden" });
+    } finally { peer.mockRestore(); await server.stop(true); }
+  });
+
   async function rememberThroughListener(proxyAddresses: string[]) {
     saveConfig(withProxy({ proxyAddresses }));
     const server = startServer(0);

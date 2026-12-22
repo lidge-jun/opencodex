@@ -17,3 +17,8 @@ export function isCanonicalOpenAiForwardProvider(provider: { adapter?: string; a
     && provider.baseUrl !== undefined
     && normalizedBaseUrl(provider.baseUrl) === CODEX_FORWARD_BASE_URL;
 }
+
+/** Account namespace routes use the built-in OpenAI row's forward default. */
+export function isCanonicalOpenAiAccountProvider(provider: { adapter?: string; authMode?: string; baseUrl?: string }): boolean {
+  return isCanonicalOpenAiForwardProvider(provider.authMode === undefined ? { ...provider, authMode: "forward" } : provider);
+}

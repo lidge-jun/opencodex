@@ -255,8 +255,9 @@ async function handleCustomAdd(args: string[], deps: ModelsCommandDeps): Promise
   const displayNameValue = consumeFlagValue(rest, "--display-name");
   const contextWindowValue = consumeFlagValue(rest, "--context-window");
   const modalitiesValue = consumeFlagValue(rest, "--modalities");
-  const reasoningEffortsValue = consumeFlagValue(rest, "--reasoning-efforts");
+  let reasoningEffortsValue = consumeFlagValue(rest, "--reasoning-efforts");
   const defaultEffortValue = consumeFlagValue(rest, "--default-reasoning-effort");
+  if (reasoningEffortsValue === undefined && consumeFlag(rest, "--reasoning-efforts=")) reasoningEffortsValue = "";
   rejectUnexpectedArgs(rest, ADD_USAGE);
 
   if (!provider || !modelId) fail("provider and modelId are required", ADD_USAGE);

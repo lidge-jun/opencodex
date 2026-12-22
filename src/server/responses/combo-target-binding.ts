@@ -1,0 +1,74 @@
+import type { OcxConfig } from "../../types";
+import type { NormalizedComboTarget } from "../../combos/types";
+import { targetKey } from "../../combos";
+import { copyComboPickQuotaBinding } from "../../combos/resolve";
+import { routeComboTargetModel, type RouteResult } from "../../router";
+import { comboCodexAccountBindingForTarget, type ComboCodexAccountBinding } from "../../combos/target-provider";
+
+/** Freeze each target's request-start Codex account namespace binding. */
+export function captureComboTargetBindings(
+  namespaces: OcxConfig["codexAccountNamespaces"],
+  targets: readonly Pick<NormalizedComboTarget, "provider" | "model">[],
+): ReadonlyMap<string, ComboCodexAccountBinding> {
+  const bindings = new Map<string, ComboCodexAccountBinding>();
+  for (const target of targets) {
+    const binding = comboCodexAccountBindingForTarget(namespaces, target.provider);
+    if (binding) bindings.set(targetKey(target), binding);
+  }
+  return bindings;
+}
+
+type BindableComboPick = {
+  target: Pick<NormalizedComboTarget, "provider" | "model">;
+  codexAccountBinding?: ComboCodexAccountBinding;
+};
+
+/** Attach the admitted binding to a pick; strings from quota-only pins pass through unchanged. */
+export function withComboTargetBinding<
+  T extends BindableComboPick | "quota-exhausted" | null | undefined
+>(bindings: ReadonlyMap<string, ComboCodexAccountBinding>, pick: T): T {
+  if (pick === null || pick === undefined || typeof pick === "string") return pick;
+  const bindable = pick as BindableComboPick;
+  const binding = bindable.codexAccountBinding ?? bindings.get(targetKey(bindable.target));
+  if (!binding) return pick;
+  const decorated = { ...bindable, codexAccountBinding: binding };
+  copyComboPickQuotaBinding(bindable, decorated);
+  return decorated as T;
+}
+
+/** Selection view that keeps admitted accounts while still seeing live namespace existence. */
+export function admittedBindingSelectionConfig(
+  config: OcxConfig,
+  bindings: ReadonlyMap<string, ComboCodexAccountBinding>,
+): OcxConfig {
+  if (bindings.size === 0) return config;
+  const admitted = new Map<string, string>();
+  for (const binding of bindings.values()) admitted.set(binding.namespace, binding.accountId);
+  return new Proxy(config, {
+    get(target, property, receiver) {
+      if (property !== "codexAccountNamespaces") return Reflect.get(target, property, receiver);
+      const live = target.codexAccountNamespaces;
+      return live && Object.fromEntries(Object.entries(live).map(([namespace, accountId]) => [
+        namespace, admitted.get(namespace) ?? accountId,
+      ]));
+    },
+  });
+}
+
+export function routeAdmittedComboTarget(
+  config: OcxConfig,
+  bindings: ReadonlyMap<string, ComboCodexAccountBinding>,
+  target: Pick<NormalizedComboTarget, "provider" | "model">,
+): RouteResult {
+  return routeComboTargetModel(config, target, bindings.get(targetKey(target)));
+}
+
+export function boundComboTargetRoute(
+  config: OcxConfig,
+  bindings: ReadonlyMap<string, ComboCodexAccountBinding>,
+  target: Pick<NormalizedComboTarget, "provider" | "model">,
+): RouteResult | undefined {
+  const binding = bindings.get(targetKey(target));
+  if (!binding) return undefined;
+  try { return routeComboTargetModel(config, target, binding); } catch { return undefined; }
+}

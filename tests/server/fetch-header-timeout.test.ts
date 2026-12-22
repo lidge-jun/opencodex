@@ -1,6 +1,6 @@
 import { afterEach, describe, expect, jest, spyOn, test } from "bun:test";
 import { fetchWithHeaderTimeout } from "../../src/server/responses";
-import { isNonReplayableResponse, isReplayRefusalResponse } from "../../src/lib/upstream-retry";
+import { isNonReplayableResponse, isReplayRefusalResponse, replayRefusalDetail } from "../../src/lib/upstream-retry";
 import { fetchVertexWithRetry } from "../../src/adapters/google-http";
 import { createTurnReplayState, runInTurnReplayScope, turnReplayRefusal } from "../../src/lib/turn-replay-gate";
 import type { OcxProviderConfig } from "../../src/types";
@@ -68,6 +68,7 @@ test("a dispatched POST's own header deadline refuses replay without claiming qu
     expect(response.headers.get("retry-after")).toBeNull();
     expect(isNonReplayableResponse(response)).toBe(true);
     expect(isReplayRefusalResponse(response)).toBe(true);
+    expect(replayRefusalDetail(response)).toEqual({ code: "header_timeout", value: 300 });
     expect(await response.json()).toMatchObject({ error: {
       code: "upstream_reset_replay_refused", message: expect.stringContaining("may already have been processed"),
     } });

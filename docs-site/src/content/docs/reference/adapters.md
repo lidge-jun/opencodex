@@ -528,10 +528,14 @@ a JEV combo's `decisionProvider` (see [Combos](/guides/combos/)).
   maps reasoning effort to a budget (minimal 1024 … max 32000), then computes a safe `max_tokens` with
   output headroom, and **drops `temperature`/`top_p`** when thinking is enabled (Anthropic forbids
   them there).
+- **Models without a thinking off switch:** Claude Opus 5.6 and Sonnet 5.6 reject both `thinking: disabled`
+  and `between_tools`, so reasoning effort `none` is sent as `output_config.effort: "low"`. They also reject a
+  forced `tool_choice`, like Opus 5.5, Sonnet 5.5 and Fable 5.1. The adapter sends `auto` and, for a named tool, offers
+  only that tool, but the model may still answer without calling it.
 - **Adaptive thinking display:** adaptive-thinking models (Opus 4.7+, Sonnet 5, Fable) are asked
   for `thinking.display: "summarized"`, so a long think reaches Chat and Responses clients as
   reasoning deltas instead of minutes of heartbeats. A request that hides the reasoning summary
-  (`reasoning.summary: "none"`) keeps the provider default. Native Opus 5.5 on `api.anthropic.com`
+  (`reasoning.summary: "none"`) keeps the provider default. Native Opus 5.5 and later on `api.anthropic.com`
   defaults to `display: "updates"`; explicit `reasoning.summary: "concise"` or `"detailed"`
   selects `"summarized"` without the updates beta. See [Opus 5.5 progress updates](/guides/providers/#claude-opus-55-progress-updates).
   The provider or exact-model `thinkingDisplay` setting overrides that default:
@@ -1184,6 +1188,9 @@ Protocol v1 (newline-delimited JSON-RPC on stdio).
   code-mode catalog (one freeform `exec` that advertises `ALL_TOOLS`, and no separate shell tool): only `exec` (and
   `wait`) is listed for the model, which calls the other helpers inside `exec`. Any other oversized catalog fails
   with an error that names the tool count and the limit.
+- ACP has no way to force a tool call, so a forced `tool_choice` (a named tool, `"required"`, or allowed tools in
+  required mode) is refused with `invalid_request_error` before the turn starts: HTTP 400, or an error event when
+  the response is streamed. Send `"auto"` or omit it.
 - Each ACP prompt accepts at most 100 inline image parts. Retained images over the per-image (4 MiB) or total (6 MiB)
   encoded limits are re-encoded smaller before the prompt is sent, oldest first; a valid image that still cannot fit is
   replaced by a short text note instead of failing the turn. An oversized image that cannot be decoded still fails the

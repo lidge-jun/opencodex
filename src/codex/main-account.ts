@@ -1,7 +1,7 @@
 import { publishCredentialSync } from "../local-credentials/generation";
 import { beginJwtPlanAttempt, jwtPlanAttemptAlreadyMade, storedMainAccountPlan, storeJwtMainAccountPlan } from "./main-account-plan";
 export { setMainAccountPlan } from "./main-account-plan";
-import { captureMainAccountIdentityGeneration, getMainQuotaCredentialGeneration, isMainAccountIdentityGenerationLive, isMainQuotaWriterLive, matchesMainQuotaCredential, observeMainDecisionCredentialUsable, type MainQuotaWriter } from "./main-account-cache";
+import { captureMainAccountIdentityGeneration, getMainQuotaCredentialGeneration, isMainAccountIdentityGenerationLive, isMainQuotaWriterLive, matchesMainQuotaCredential, noteCommittedMainRefresh, observeMainDecisionCredentialUsable, type MainQuotaWriter } from "./main-account-cache";
 import { observeMainCodexAccountIdentity } from "./account-lifecycle";
 import { classifyChatgptRefreshFailure, noteChatgptRefreshFailure } from "./chatgpt-refresh-failure";
 import { readBoundedResponseBody } from "../lib/bounded-body";
@@ -415,7 +415,7 @@ function persistRefreshedMainAuthJson(
     expected,
     JSON.stringify({ ...expected.root, tokens }, null, 2) + "\n",
   ));
-  advanceCodexCredentialMutationEpoch();
+  noteCommittedMainRefresh(expected.accessToken, expected.chatgptAccountId, accessToken, chatgptAccountId);
   return { accessToken, chatgptAccountId };
 }
 
