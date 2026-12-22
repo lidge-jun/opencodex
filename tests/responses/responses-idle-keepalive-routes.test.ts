@@ -1,12 +1,14 @@
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
+import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import type { OcxConfig } from "../../src/types";
 import { fakeChatGptJwt } from "../helpers/fake-chatgpt-jwt";
 import { installIsolatedCodexHome } from "../helpers/isolated-codex-home";
 import { createServerTracker } from "../helpers/leftover-servers";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 // Real-server coverage for #9973: whatever serves POST /v1/responses, a client with an idle timeout
 // must keep receiving bytes while the upstream is silent, and the stall deadline must still end it.
@@ -32,7 +34,8 @@ afterEach(async () => {
   await stopLeftoverServers();
   codexHome.restore();
   if (oldHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldHome;
-  rmSync(dir, { recursive: true, force: true });
+  await flushConfigDirHardeningForTests();
+  removeTreeWithRetry(dir);
 });
 
 /** A 200 SSE head, optionally one event, then nothing. */
