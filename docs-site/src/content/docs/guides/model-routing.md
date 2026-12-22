@@ -50,7 +50,7 @@ policy selector fails instead of falling through to provider or default routing.
    The picker writes slashes inside a model id as dashes, so `openrouter/openai-gpt-5.6-sol` also
    routes to `openai/gpt-5.6-sol`. After a restart, OpenCodex reads those names from the last model
    list the provider's current base URL returned, until it can fetch a new one. A name that fits two
-   listed models is refused, so use the full id with its slashes instead.
+   listed models is refused.
 
 4. **Bare native OpenAI-family id** — an id such as `gpt-*`, `o1-*`, `o3-*`, or `o4-*` uses the
    canonical enabled `openai` provider and its configured Pool or Direct account mode.

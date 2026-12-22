@@ -19,7 +19,7 @@ import { knownModelIdsForProvider, routeModel } from "../../src/router";
 import { buildCatalogEntries, resetCatalogRuntimeStateForTests } from "../../src/codex/catalog";
 import { clearModelCache, setCached } from "../../src/codex/model-cache";
 import { loadConfig, saveConfig } from "../../src/config";
-import { reconcileSuccessfulModelDiscoveries } from "../../src/providers/new-model-policy";
+import { MAX_KNOWN_MODELS_PER_PROVIDER, reconcileSuccessfulModelDiscoveries } from "../../src/providers/new-model-policy";
 import { NEUTRAL_IDENTITY_LINE } from "../../src/adapters/identity";
 import { getModelMetadata } from "../../src/generated/model-metadata";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
@@ -453,6 +453,15 @@ describe("routeModel decode (proxy layer)", () => {
       expect(discover(config, ["a/b"])).toBe(true);
       expect(routeModel(config, "gw/a-b").modelId).toBe("a/b");
       expect(discover(config, ["a/b"])).toBe(false);
+    });
+
+    test("a list too long to save ends use of the one saved before it", () => {
+      const config = gateway();
+      discover(config, ["a/b"]);
+      const tooMany = Array.from({ length: MAX_KNOWN_MODELS_PER_PROVIDER + 1 }, (_, index) => `m${index}`);
+      expect(discover(config, tooMany, "discovery")).toBe(true);
+      expect(routeModel(config, "gw/a-b").modelId).toBe("a-b");
+      expect(discover(config, tooMany, "discovery")).toBe(false);
     });
 
     test("two saved ids that share a slug are refused the way the live list refuses them", () => {

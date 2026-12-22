@@ -290,7 +290,15 @@ export function reconcileSuccessfulModelDiscoveries(options: {
       now: options.now,
       mode: options.mode,
     });
-    if (result.overflow) continue;
+    if (result.overflow) {
+      // The new list is too long to save, so the saved one no longer says what was listed last.
+      const outdated = known[provider];
+      if (outdated?.endpoint) {
+        known[provider] = { ...outdated, endpoint: undefined, unlisted: undefined };
+        changed = true;
+      }
+      continue;
+    }
     const priorBaseline = known[provider];
     // `missing` cannot say this: a read keeps an id it did not see without starting its count.
     const listed = new Set(discoveredIds);
