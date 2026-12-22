@@ -146,6 +146,12 @@ export const MODEL_RENAMES: readonly ModelRename[] = [
       },
     },
   },
+  {
+    provider: "google",
+    from: "gemini-4-argon",
+    to: "gemini-4-carbon",
+    reason: "Google deprecated Gemini 4 Argon for AI Studio on 2026-12-15 and routes existing-project requests to Gemini 4 Carbon",
+  },
   // Antigravity Flash generations. Google takes the previous Flash model off Cloud Code
   // Assist almost immediately when the next ships, so a saved 3.6 (or older 3.5) id is a
   // dead selection rather than a merely outdated one. Routing already redirects these ids

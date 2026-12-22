@@ -432,7 +432,7 @@ describe("POST /api/keys", () => {
   });
 
   test("the POST handler no longer reads provider API keys", async () => {
-    const source = readFileSync(new URL("../../src/server/management/oauth-account-routes.ts", import.meta.url), "utf-8");
+    const source = readFileSync(new URL("../../src/server/management/provider-key-routes.ts", import.meta.url), "utf-8");
     const start = source.indexOf('url.pathname === "/api/keys" && req.method === "POST"');
     const end = source.indexOf('url.pathname === "/api/keys" && req.method === "PATCH"');
     expect(start).toBeGreaterThan(-1);

@@ -289,7 +289,7 @@ held increments, and keep their keys' budgets `unavailable` until they land.
 
 ## Surfaces
 
-- `POST`/`PATCH /api/keys` (`src/server/management/oauth-account-routes.ts`) accept the policy fields
+- `POST`/`PATCH /api/keys` (`src/server/management/provider-key-routes.ts`) accept the policy fields
   through `applyApiKeyPolicyInput`; a field not sent is untouched and `null` clears it. `POST` writes
   the policy with the key in its first save. Responses use `apiKeyPolicyView`
   (`src/server/api-key-budgets/view.ts`). `budgets` replaces the whole list, `[]` or `null`

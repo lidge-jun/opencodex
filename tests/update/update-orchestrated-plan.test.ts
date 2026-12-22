@@ -102,6 +102,21 @@ test.each(["bun", "npm"] as const)("%s driver retains verified install when its 
   } finally { rmSync(home, { recursive: true, force: true }); }
 });
 
+test("Windows Node apply launches with an absent runtime", async () => {
+  const home = realpathSync.native(mkdtempSync(join(tmpdir(), "ocx-win-absent-")));
+  try {
+    const plan = buildOrchestratedPlan({ ...base, cliRoot: home });
+    let started = false;
+    const result = await (await import("../../src/update/orchestrated-node-driver.mjs")).applyNodeOrchestratedUpdate({ ok: true, mode: "apply" }, {
+      platform: "win32", installer: "npm", currentVersion: "2.0.0", cliRoot: home, home, launcher: join(home, "bin/ocx.mjs"),
+      resolveBun: () => ({ path: "bun" }), plan: () => ({ status: 0, stdout: JSON.stringify(plan) }), identity: () => ({ kind: "absent" }),
+      spawn: () => { started = true; throw new Error("stop after admission"); },
+    });
+    expect(started).toBe(true);
+    expect(result.result.error).not.toBe("plan-changed");
+  } finally { rmSync(home, { recursive: true, force: true }); }
+});
+
 test("apply admission binds the observed plan and deadline before any update driver runs", () => {
   const plan = buildOrchestratedPlan(base);
   const request = { ok: true, mode: "apply" } as const;

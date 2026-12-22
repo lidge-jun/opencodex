@@ -616,6 +616,8 @@ visible fields, incomplete-coverage meaning, and routing boundary.
 
 ## Starring is yours to decide, not an agent's
 
+On headless Linux without a session bus, the star check does not launch a new D-Bus session. If `gh` needs a desktop keyring to authenticate, the button can appear signed out; use an existing session bus or open the repository in a browser.
+
 The sidebar's star button — and the one-time question `ocx start` asks in an interactive
 terminal — goes through **your own `gh` login**. opencodex holds no GitHub token, and the
 only thing it learns is your yes or no.

@@ -67,6 +67,7 @@
       "src/router.ts",
       "src/cli/alias.ts",
       "src/providers/default-aliases.ts",
+      "src/server/index/serve-models-route.ts",
       "src/server/index/serve-options.ts"
     ]
   }

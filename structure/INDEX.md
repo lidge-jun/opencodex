@@ -585,6 +585,7 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/index/ollama-routes.ts` | [`data-planes/ollama-inbound.md`](data-planes/ollama-inbound.md) |
 | `src/server/index/optional-listeners.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/server/index/passive-management-read.ts` | [`remote-link.md`](remote-link.md) |
+| `src/server/index/serve-models-route.ts` | [`routing-policy.md`](routing-policy.md) |
 | `src/server/index/serve-options.ts` | [`routing-policy.md`](routing-policy.md)<br>[`providers/codex-installation-identity.md`](providers/codex-installation-identity.md) |
 | `src/server/index/startup-warnings.ts` | [`data-planes/error-detail.md`](data-planes/error-detail.md) |
 | `src/server/index/websocket-handler.ts` | [`providers/codex-installation-identity.md`](providers/codex-installation-identity.md)<br>[`api-key-policies.md`](api-key-policies.md) |
@@ -608,8 +609,8 @@ A source area can be described by more than one doc, because these docs are orga
 | `src/server/management/logs-usage-routes.ts` | [`usage-client-attribution.md`](usage-client-attribution.md) |
 | `src/server/management/model-routes.ts` | [`pricing.md`](pricing.md) |
 | `src/server/management/model-row-price.ts` | [`pricing.md`](pricing.md) |
-| `src/server/management/oauth-account-routes.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/server/management/provider-credential-release.ts` | [`providers/oauth-credential-siblings.md`](providers/oauth-credential-siblings.md) |
+| `src/server/management/provider-key-routes.ts` | [`api-key-policies.md`](api-key-policies.md) |
 | `src/server/management/provider-overwrite-carry.ts` | [`providers/hosted-tool-denials.md`](providers/hosted-tool-denials.md) |
 | `src/server/management/quota-pool-routes.ts` | [`quota-pool.md`](quota-pool.md) |
 | `src/server/management/session-inspector-routes.ts` | [`session-inspector.md`](session-inspector.md) |

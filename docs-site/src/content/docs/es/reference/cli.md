@@ -241,3 +241,5 @@ Cuando la configuración guardada no es válida o ilegible, `ocx config`, `ocx c
 
 
 `ocx alias template set <provider> <template>`, `ocx alias template rm <provider>` y `ocx alias template show [<provider>]` administran plantillas opcionales por proveedor; consulta [plantillas de alias](/es/guides/model-routing/#model-alias-templates). La pestaña **Codex → Codex CLI** usa el mismo plan y trabajo de actualización: [guía del dashboard](/es/guides/web-dashboard/#applying-a-codex-cli-update-from-the-dashboard).
+
+Para los permisos de actualización en Windows, la reparación sin supervisión y las advertencias de PATH, consulta [solución de problemas de actualización](/es/troubleshooting/update-failed/).

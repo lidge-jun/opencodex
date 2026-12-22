@@ -117,7 +117,7 @@
       "src/server/index/chat-listener-admission-policy.ts",
       "src/types/admission-policy.ts",
       "src/server/management/codex-role-auto-assign.ts",
-      "src/server/management/oauth-account-routes.ts",
+      "src/server/management/provider-key-routes.ts",
       "src/cli/access.ts",
       "gui/src/components/apikeys-workspace/",
       "gui/src/api-access-models.ts"

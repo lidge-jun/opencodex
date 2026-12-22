@@ -598,7 +598,7 @@ El PATCH de proveedores también acepta `openRouterRouting` (un objeto, o `null`
 
 #### Sonda de capacidades
 
-`POST /api/providers/probe-capabilities` envía unas pocas solicitudes en vivo muy pequeñas a un modelo de un proveedor configurado. Reutiliza el diagnóstico explícito de finalización (solo los protocolos `openai-chat` y `openai-responses`, límite de salida de 32 tokens, plazo de 20 segundos por solicitud, sin reintentos) y solo cambia el cuerpo de la solicitud. Primero se envía un prompt simple como referencia; una sonda añade una imagen PNG de 1x1 junto al prompt, y una sonda por esfuerzo de razonamiento añade `reasoning_effort` (Chat) o `reasoning.effort` (Responses).
+`POST /api/providers/probe-capabilities` envía unas pocas solicitudes en vivo muy pequeñas a un modelo de un proveedor configurado. Reutiliza el diagnóstico explícito de finalización (solo los protocolos `openai-chat` y `openai-responses`; un protocolo efectivo `anthropic` responde `unsupported_adapter`, mientras que los modelos servidos mediante relays `openai-chat` u `openai-responses` sí pueden superar esta puerta y las comprobaciones previas de deshabilitado/OAuth/autenticación reenviada pueden rechazar antes; límite de salida de 32 tokens, plazo de 20 segundos por solicitud, sin reintentos) y solo cambia el cuerpo de la solicitud. Primero se envía un prompt simple como referencia; una sonda añade una imagen PNG de 1x1 junto al prompt, y una sonda por esfuerzo de razonamiento añade `reasoning_effort` (Chat) o `reasoning.effort` (Responses).
 
 Cuerpo de la solicitud:
 

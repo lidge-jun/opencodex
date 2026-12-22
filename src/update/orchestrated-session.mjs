@@ -237,6 +237,12 @@ export function createOrchestratedChildSession({ home, resultPath, resultCapabil
       marker("failed");
       mutex.release(); mutex = undefined; state = "finished"; closeResult();
     },
+    refuse(error) {
+      if (state !== "preflight") return;
+      marker("refused");
+      result({ phase: "refused", error });
+      mutex.release(); mutex = undefined; state = "refused"; closeResult();
+    },
     async enterMutation() {
       if (state !== "preflight") throw new Error("orchestrated session is not in preflight");
       state = "entering";
