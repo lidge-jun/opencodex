@@ -17,7 +17,7 @@ import { acquireSyncGuard, staleUpdateMarkerHint } from "../src/update/sync-upda
 import { desktopCliRecordPath } from "../src/lib/desktop-cli-record.mjs";
 import { STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../src/update/stop-contract.mjs";
 import { probeProxyEndpoint, probeProxyLiveness } from "../src/update/proxy-liveness-probe.mjs";
-import { decidePostStopUpdate, stopFailedWithProxyDown, stoppedProxyGuidance } from "../src/update/stop-decision.mjs";
+import { decidePostStopUpdate, readStopSettlement, canRecoverServiceAfterStop, stopFailedWithProxyDown, stoppedProxyGuidance } from "../src/update/stop-decision.mjs";
 import { createUpdateServiceHomePolicy, isUpdateHomeProbe, parseUpdateWorkerHome, UPDATE_HOME_LAUNCHER_PROTOCOL, UPDATE_PACKAGE_ONLY_EXIT_CODE, UPDATE_PACKAGE_ONLY_PROTOCOL_VERSION } from "../src/update/service-home-policy.mjs";
 import { probeUpdateServiceHome, supportsUpdateHomeProbe, updateHomeProbeEnvironment } from "../src/update/service-home-probe.mjs";
 import {
@@ -45,6 +45,8 @@ import { isRealBunBinary } from "../src/lib/bun-binary-validator.mjs";
 import { scopeTranspilerCacheToRuntime } from "../src/lib/bun-transpiler-cache-scope.mjs";
 import { findDesktopCli, findPathBun } from "../src/lib/bun-path-runtime.mjs";
 import { npmInvocation } from "../src/update/npm-invocation.mjs";
+import { probeInstallDirectoryWritable } from "../src/update/install-dir-access.mjs";
+import { detectWindowsPathShadowing } from "../src/update/windows-path-shadow.mjs";
 import { appendOwnPackageManagerPath, ownPackageManagerDirs } from "../src/update/own-tool-path.mjs";
 import { runNpmInstall, runWindowsInstallerSync } from "../src/update/npm-install.mjs";
 import { runPosixInstallerSync } from "../src/update/posix-install-supervisor.mjs";
@@ -191,7 +193,7 @@ function repairCodexShimIfNeeded(launcherPath, authorizeMutation) {
   if (!shouldRepairCodexShim()) return;
   if (!authorizeMutation("shim")) return false;
   const res = guardedSpawnSync(authorizeMutation, "shim", process.execPath, [launcherPath, "codex-shim", "install"], {
-    stdio: "inherit",
+    stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
     windowsHide: true,
   });
   if (res.status !== 0) {
@@ -359,6 +361,10 @@ async function runPackageManagerSelfUpdate(manager, child) {
   const latest = child?.version ?? (latestResult.status === 0 && typeof latestResult.stdout === "string" ? latestResult.stdout.trim() : "");
 
   console.log(`opencodex v${current} (installed via ${manager}, tag ${tag})`);
+  if (process.platform === "win32") {
+    const shadow = detectWindowsPathShadowing({ env: process.env, currentPath: process.argv[1] });
+    if (shadow.shadowed && shadow.warning) console.warn(`opencodex: WARNING — ${shadow.warning}`);
+  }
   if (latest && latest === current) {
     console.log(`Already on the latest ${tag} version (v${latest}).`);
     process.exit(0);
@@ -394,6 +400,12 @@ async function runPackageManagerSelfUpdate(manager, child) {
       process.exit(1);
     }
     npmCachePath = npmCache.path;
+    const installAccess = probeInstallDirectoryWritable(dirname(resolve(here, "..")));
+    if (!installAccess.ok) {
+      console.error(`opencodex: ${installAccess.message}`);
+      session?.refuse("install-dir-not-writable");
+      process.exit(1);
+    }
   }
 
   // Remember whether a background service manages the proxy BEFORE stopping — `ocx stop`
@@ -698,10 +710,13 @@ async function runPackageManagerSelfUpdate(manager, child) {
     }
     const prevBake = process.env.OCX_BAKE_PORT;
     process.env.OCX_BAKE_PORT = String(bakePort);
+    const refreshStdio = process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"];
+    const refreshBaseEnv = mutationChildEnvironment();
+    const refreshEnv = refreshBaseEnv;
     try {
       if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
       let svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
-        stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+        stdio: refreshStdio, windowsHide: true, env: refreshEnv,
       });
       if (!homePolicy.authorizeMutation("runtime")) return "refused";
       if (!homePolicy.serviceAllowed) return [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
@@ -723,9 +738,12 @@ async function runPackageManagerSelfUpdate(manager, child) {
         const serviceInstallArgsForSpawn = serviceInstallArgs();
         if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(startProxyDirectly()) ? undefined : "refused";
         svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceInstallArgsForSpawn, {
-          stdio: "inherit", windowsHide: true, env: mutationChildEnvironment(),
+          stdio: refreshStdio, windowsHide: true, env: refreshEnv,
         });
         if (!homePolicy.authorizeMutation("runtime")) return "refused";
+      }
+      if (svc.status !== 0 && process.platform === "win32" && (process.env.OCX_UPDATE_NO_UAC === "1" || process.env.CI || process.env.SSH_CONNECTION !== undefined || process.env.SSH_CLIENT !== undefined || process.env.SSH_TTY !== undefined)) {
+        console.warn("Service refresh failed without UAC. Run 'ocx service repair' from an elevated terminal (Run as administrator).");
       }
       let fallbackReason = "service refresh failed";
       if (svc.status === 0) {
@@ -918,6 +936,71 @@ async function runPackageManagerSelfUpdate(manager, child) {
       return recovery;
     }
 
+    /**
+     * Restore the previous background service after a certified failed stop (#9273).
+     * Only one service repair runs, and success requires healthy/version-matched status;
+     * failures are reported without starting a second or direct proxy.
+     */
+    function restoreCertifiedStoppedService() {
+      const fail = reason => ({ ok: false, reason });
+      try {
+        if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return fail("runtime-authority-refused");
+        const owner = readOwnership();
+        if (ownershipIdentity(owner) !== stoppedOwnershipIdentity
+          || !planUpdateRuntimeHandling({ ...owner, serviceInstalled: true, supervision: observeSupervision() }).mayRestoreService) {
+          return fail("runtime-ownership-changed");
+        }
+        releaseUpdateLease();
+        if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return fail("runtime-authority-refused");
+        const currentOwner = readOwnership();
+        if (ownershipIdentity(currentOwner) !== stoppedOwnershipIdentity
+          || !planUpdateRuntimeHandling({ ...currentOwner, serviceInstalled: true, supervision: observeSupervision() }).mayRestoreService) {
+          return fail("runtime-ownership-changed");
+        }
+        if (!postUpdateLauncherUsable || !existsSync(postUpdateLauncher)) return fail("launcher-unavailable");
+        if (!homePolicy.authorizeMutation("service")) return fail("service-authority-refused");
+        // Recheck the endpoint is still dead immediately before the only service mutation.
+        // Foreign and unreadable listeners are not absence: leave repair to manual recovery.
+        if (probeProxyEndpoint(bakePort, bakeHostname) !== "dead") return fail("endpoint-reappeared");
+        const prevBake = process.env.OCX_BAKE_PORT;
+        process.env.OCX_BAKE_PORT = String(bakePort);
+        try {
+          const service = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, serviceRefreshArgs(), {
+            stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
+            windowsHide: true,
+            env: mutationChildEnvironment(),
+          });
+          if (service.status !== 0) return fail("service-restore-failed");
+          if (!homePolicy.authorizeMutation("runtime") || !homePolicy.serviceAllowed) return fail("runtime-authority-refused");
+          const expected = currentPackageVersion();
+          if (typeof expected !== "string" || expected === "?" || expected === "unknown" || expected === "0.0.0") {
+            return fail("version-unverified");
+          }
+          const status = probeSpawnSync(process.execPath, [postUpdateLauncher, "status", "--json"], {
+            encoding: "utf8", timeout: UPDATED_STATUS_PROBE_MS, windowsHide: true,
+          });
+          if (status.status !== 0 || typeof status.stdout !== "string" || !status.stdout.trim()) return fail("health-unverified");
+          const parsed = JSON.parse(status.stdout);
+          const live = parsed?.proxy?.running === true && parsed?.proxy?.health?.ok === true;
+          const version = parsed?.versionSkew?.proxyVersion;
+          const normalizeHost = host => !host || host === "0.0.0.0" || host === "*" ? "127.0.0.1"
+            : host === "::" ? "::1" : host.startsWith("[") && host.endsWith("]") ? host.slice(1, -1) : host;
+          const endpointMatches = parsed?.listen?.port === bakePort
+            && normalizeHost(parsed?.listen?.hostname ?? bakeHostname) === normalizeHost(bakeHostname);
+          const serviceOwned = parsed?.startup?.serviceInstalled === true
+            && parsed?.startup?.serviceRunning === true
+            && parsed?.startup?.serviceViable === true;
+          if (!live || version !== expected || !endpointMatches || !serviceOwned) return fail("health-unverified");
+          return { ok: true, version };
+        } finally {
+          if (prevBake === undefined) delete process.env.OCX_BAKE_PORT;
+          else process.env.OCX_BAKE_PORT = prevBake;
+        }
+      } catch {
+        return fail("recovery-error");
+      }
+    }
+
     // An outstanding pending-teardown receipt is a fourth reason to run the stop. After a
     // parent crashed mid-deferral the service, pid and runtime records can all be absent
     // while the shared client config still points at a proxy that is gone; installing over
@@ -956,11 +1039,12 @@ async function runPackageManagerSelfUpdate(manager, child) {
       stopAttempted = true;
       console.log("⏹  Stopping the running proxy before updating...");
       if (!homePolicy.authorizeMutation(serviceWasInstalled ? "service" : "runtime")) { releaseUpdateLease(); process.exit(1); }
-      const stopArgs = dashboardStopToken ? [launcher, "stop", "--json"] : [launcher, "stop"];
+      const stopArgs = [launcher, "stop"];
+      stopArgs.push("--json");
       const stopEnv = mutationChildEnvironment();
       if (process.platform === "win32") stopEnv.OCX_WINDOWS_UPDATE_STOP = "1";
       const stopRes = guardedSpawnSync(homePolicy.authorizeMutation, serviceWasInstalled ? "service" : "runtime", process.execPath, stopArgs, {
-        stdio: dashboardStopToken ? ["inherit", "pipe", "inherit"] : "inherit", encoding: "utf8",
+        stdio: ["inherit", "pipe", "inherit"], encoding: "utf8",
         windowsHide: true, env: stopEnv,
       });
       const stillHasRuntimeState =
@@ -973,19 +1057,33 @@ async function runPackageManagerSelfUpdate(manager, child) {
       // The same decision the Bun updater makes, from the same module (#3008). Absent PID and
       // runtime files are weak evidence, so the captured endpoint is asked; "unknown" aborts
       // because a silent listener is exactly the state where replacing files is dangerous.
-      const postStopLiveness = probeProxyLiveness(bakePort, bakeHostname);
+      let postStopLiveness = probeProxyLiveness(bakePort, bakeHostname);
+      // Re-checked AFTER the stop: a quarantined receipt lets the stop itself succeed
+      // (there is nothing left to stop), so a pre-stop check alone let the retry install
+      // over a teardown that never ran.
+      const teardownOutstanding = hasPendingTeardownIn(readdirSync, configDir());
       const decision = decidePostStopUpdate({
         status: stopRes.status,
         hasRuntimeState: stillHasRuntimeState,
-        // Re-checked AFTER the stop: a quarantined receipt lets the stop itself succeed
-        // (there is nothing left to stop), so a pre-stop check alone let the retry install
-        // over a teardown that never ran.
-        teardownOutstanding: hasPendingTeardownIn(readdirSync, configDir()),
+        teardownOutstanding,
         liveness: postStopLiveness,
       });
+      const settlement = readStopSettlement(stopRes.stdout, stopRes.status);
       const historyOnlyStop = decision.reason === "history-only";
       if (!decision.proceed) {
         if (trayBeforeUpdate.restoreOnFailure && homePolicy.authorizeMutation("own-tray")) runTrayLifecycle(launcher, "start", homePolicy.authorizeMutation);
+        if (canRecoverServiceAfterStop(decision, postStopLiveness, settlement, serviceWasInstalled, teardownOutstanding)) {
+          const restored = restoreCertifiedStoppedService();
+          if (restored.ok) {
+            console.warn(`opencodex: update stopped before replacing the package, but the previous background service was restored and is healthy on ${bakeHostname}:${bakePort} (version ${restored.version}).`);
+            const restoredMarker = dashboardStopMarker(dashboardStopToken, stopRes, null, "service");
+            if (restoredMarker) console.log("\n" + restoredMarker);
+            releaseUpdateLease();
+            process.exit(1);
+          }
+          console.error(`opencodex: the previous background service could not be restored and verified (${restored.reason}).`);
+          postStopLiveness = probeProxyLiveness(bakePort, bakeHostname);
+        }
         if (decision.reason === "teardown-outstanding") {
           console.error("opencodex: a shared teardown from an earlier stop is still outstanding and needs manual review; aborting the update.");
           console.error("opencodex: confirm no proxy is running, run 'ocx restore', then remove the pending-teardown file in the opencodex home.");
@@ -1223,7 +1321,7 @@ async function runPackageManagerSelfUpdate(manager, child) {
         process.exit(1);
       }
       const tray = guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayBeforeUpdate.installArgs], {
-        stdio: "inherit",
+        stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
         windowsHide: true,
       });
       if (tray.status !== 0) {

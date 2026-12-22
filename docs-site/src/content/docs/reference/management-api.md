@@ -293,6 +293,11 @@ See [Codex prompt layers](/guides/codex-prompt/) for the layer model and the key
 
 ### Logs, usage, and storage
 
+In `GET /api/request-history` and `ocx logs history --json`, compare `index.indexedOffset`
+with `index.sourceSize` to check how many bytes of the ledger snapshot the index processed.
+An unterminated final line leaves the offset below the snapshot size. Equal values mean the
+index reached the end of the snapshot. Invalid rows may still have been skipped.
+
 Request logs retain `servedModel` when the upstream identifies the model that answered, and
 `wireModel` when the model sent upstream differs from the client-facing model. The dashboard
 shows `wire → served` when those identities differ; its tooltip preserves both values. Missing
@@ -325,8 +330,13 @@ Refusal precedence is unchanged.
 This diagnostic mapping adds no automatic replay or retry.
 
 `GET /api/logs` accepts an optional opaque `cursor` from its previous response. The envelope preserves
-`logs`, `total`, `generatedAt` and `timeZone`, and adds `cursor` and `reset`. Without a cursor it returns
-the full filtered window. A valid unchanged prefix returns only appended rows; `reset: true` replaces
+`logs`, `total`, `generatedAt` and `timeZone`, and adds `cursor`, `reset` and `active`. `active` is a bounded
+read-time list of in-flight translated Claude Messages progress snapshots (stream preference, delivery mode,
+enqueued text counters, upstream generation counters and timestamps; no message text, headers or credentials);
+`requestId` filters both the completed rows and the active snapshots; queries narrowed by another
+row selector (`provider`, `model`, `account`, `conversation`, `status` or `protocolMode`) omit
+`active` entries rather than widening past their filter. Without a cursor it returns the full
+filtered window. A valid unchanged prefix returns only appended rows; `reset: true` replaces
 the client window after edits, eviction, query changes or restart. Invalid cursors return HTTP 400 with
 `error.code: "invalid_cursor"`. Authentication is unchanged. The dashboard falls back to full snapshots
 for older servers. This reduces response bytes for stable windows; server projection remains bounded
@@ -587,6 +597,11 @@ the index: a filtered response reports what a full scan would report. The index 
 rebuildable — delete the file and the next filtered query rebuilds it from `usage.jsonl`, which stays
 the only authority and is never truncated or rewritten. A replaced, truncated or rewritten ledger
 rebuilds the index rather than extending stale rows.
+A running proxy also keeps the index current by itself, shortly after it starts and every five
+minutes. It rebuilds an index left behind by an upgrade that changed the index format, catches up an
+index more than 16 MiB behind the ledger, and creates a missing index on a hub or on a Home with
+Remote Links once the ledger is larger than 16 MiB. Usage reads relayed for a Remote Link Child wait
+for that work instead of scanning the whole ledger once per Child.
 
 The index is created private to your user, and a file at that path that is not this index is left
 alone. If the index cannot be used — an unwritable home, a full disk, another process holding it, or
@@ -929,8 +944,11 @@ the preference shape.
 
 `POST /api/providers/probe-capabilities` sends a few tiny live requests to one model on one
 configured provider. It reuses the explicit completion diagnostic (`openai-chat` and
-`openai-responses` wires only, 32-token output cap, 20-second deadline per request, no retries),
-changing only the request body. A plain prompt is sent first as a baseline; one probe adds a 1x1 PNG image beside the prompt, and one probe
+`openai-responses` wires only; an effective `anthropic` wire answers `unsupported_adapter`, while
+models served through `openai-chat` or `openai-responses` relays can pass this gate and earlier
+disabled/OAuth/forward-auth checks may refuse first; 32-token output cap, 20-second deadline per
+request, no retries), changing only the request body. A plain prompt is sent first as a baseline;
+one probe adds a 1x1 PNG image beside the prompt, and one probe
 per reasoning effort adds `reasoning_effort` (Chat) or `reasoning.effort` (Responses).
 
 Request body:
@@ -1394,6 +1412,16 @@ Anthropic OAuth only; `{ provider: "anthropic", accountId, threshold }` accepts 
 Account-list DTOs include `autoSwitchThresholdOverride` (integer/null), `autoSwitchThreshold` (pool default), and `effectiveAutoSwitchThreshold`. 0 disables usage-driven switching only; it never disables pause or 429 recovery.
 
 HTTP: 400 invalid/unsupported; 404 missing account; `oauth_mutation_busy` on lock contention.
+
+## Anthropic account selection order
+
+`PUT /api/oauth/accounts/priority`
+
+Anthropic OAuth only; `{ provider: "anthropic", accountId, priority }` accepts an integer -100–100 (higher is used earlier) or null to reset to the default 0. It is the same value contract as `PUT /api/codex-auth/accounts/priority`. The response is `{ ok, provider, accountId, priority }` with the stored value. The order survives restart and is removed with the account.
+
+Account-list DTOs include the normalized `priority`. A new session or a recovery pick uses the highest order tier that still has an account under its usage threshold; the pool strategy chooses inside that tier. Sessions already bound to an account, a manual selection, a strict model route, and a disabled pool are unaffected.
+
+HTTP: 400 invalid/unsupported; 404 missing account.
 
 ### Forced Claude Code subagent model
 

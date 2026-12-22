@@ -1,6 +1,14 @@
 import { beforeEach, describe, expect, test } from "bun:test";
 import { EventEmitter } from "node:events";
-import { existsSync, readFileSync, statSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { claudeTranscriptCapacity, createTranscriptAdmission, projectHasTranscriptCapacity } from "../../src/adapters/claude-cli/transcript-capacity";
+import {
+  claimClaudeSession, clearClaudeCliSessionsForTests, getClaudeContinuityHistory, getClaudeSessionHistory,
+  keepClaudeFallbackHistory, keepClaudeSession,
+} from "../../src/adapters/claude-cli/session-pool";
 import { Readable, Writable } from "node:stream";
 import type { ChildProcess } from "node:child_process";
 import {
@@ -13,6 +21,7 @@ import {
 } from "../../src/adapters/claude-cli/adapter";
 import { CLAUDE_REPLAY_SYSTEM_PROMPT } from "../../src/adapters/claude-cli/stable-replay";
 import { satisfiesOpenAiStrictSchema } from "../../src/adapters/anthropic-output-schema";
+import { CLAUDE_STRUCTURED_OUTPUT_LIMITS } from "../../src/adapters/claude-cli/structured-output";
 import { baseScopedEnv } from "../../src/adapters/coding-agent/turn";
 import { CLAUDE_CLI_PROFILE, clearClaudeCliBinaryCache } from "../../src/adapters/claude-cli/profiles";
 import { effectiveAdapterContract, getAdapterDefinition } from "../../src/adapters/registry";
@@ -424,6 +433,219 @@ describe("claude-cli runTurn fails closed before any spawn", () => {
     expect(args).toContain("--strict-mcp-config");
     expect(events.some(event => event.type === "error")).toBe(false);
     expect(events.some(event => event.type === "done")).toBe(true);
+  });
+});
+
+describe("claude-cli transcript storage", () => {
+  test("a late stateless write cannot displace a peer after the new session is claimed", async () => {
+    const signal = new AbortController().signal;
+    const owner = { key: "thread", signal }, peer = { key: "peer", signal };
+    const options = { maxKeptSessions: 1 };
+    const fingerprint = { modelId: "test", effort: "", thinkingKey: "", systemKey: "", toolsKey: "", envKey: "" };
+    const old = { fingerprint, expectedHashes: ["old"] };
+    const checkpoint = { fingerprint, expectedHashes: ["peer"] };
+    try {
+      keepClaudeSession(owner, {
+        sessionId: "updated", fingerprint, expectedHashes: [],
+        workspace: { dir: "unused", promptFile: "unused", remove: async () => {} },
+      }, options);
+      const latest = getClaudeSessionHistory(owner);
+      expect(claimClaudeSession(owner, fingerprint, [{ role: "user", content: "go", timestamp: 1 }])).toBeDefined();
+      keepClaudeFallbackHistory(peer, checkpoint, options, { observedSession: undefined });
+      keepClaudeFallbackHistory(owner, old, options, { observedSession: old });
+      expect(getClaudeContinuityHistory(peer)).toBe(checkpoint);
+      expect(getClaudeContinuityHistory(owner)).toBe(latest);
+      // A new stateless turn that actually observed the detached prefix can still commit.
+      const next = { fingerprint, expectedHashes: ["next"] };
+      keepClaudeFallbackHistory(owner, next, options, { observedSession: latest });
+      expect(getClaudeContinuityHistory(owner)).toBe(next);
+    } finally {
+      await clearClaudeCliSessionsForTests();
+    }
+  });
+
+  test("an evicted prefix keeps the original deadline and never acquires a second timer", async () => {
+    const owner = { key: "original", signal: new AbortController().signal };
+    const other = { key: "replacement", signal: new AbortController().signal };
+    const timers = new Map<object, () => void>();
+    const options = {
+      maxKeptSessions: 1,
+      setTimeout: ((fire: () => void) => {
+        const ticket = {};
+        timers.set(ticket, fire);
+        return ticket;
+      }) as unknown as typeof setTimeout,
+      clearTimeout: ((ticket: object) => timers.delete(ticket)) as unknown as typeof clearTimeout,
+    };
+    const session = {
+      sessionId: "test",
+      fingerprint: { modelId: "test", effort: "", thinkingKey: "", systemKey: "", toolsKey: "", envKey: "" },
+      expectedHashes: ["prefix"],
+      workspace: { dir: "unused", promptFile: "unused", remove: async () => {} },
+    };
+    try {
+      keepClaudeSession(owner, session, options);
+      const original = getClaudeSessionHistory(owner);
+      const [timer, expire] = [...timers][0]!;
+      keepClaudeSession(other, session, options);
+      expect(getClaudeSessionHistory(owner)).toBeUndefined();
+      expect(getClaudeContinuityHistory(owner)).toBe(original);
+      expect(timers.size).toBe(2);
+      expect(timers.delete(timer)).toBe(true);
+      expire();
+      expect(getClaudeContinuityHistory(owner)).toBeUndefined();
+      expect(getClaudeSessionHistory(other)).toBeDefined();
+    } finally {
+      await clearClaudeCliSessionsForTests();
+    }
+    expect(timers.size).toBe(0);
+  });
+
+  test("a busy inventory keeps timed-out slots until drain and admits a later retry", async () => {
+    let release!: (value: boolean) => void;
+    const stalled = new Promise<boolean>(resolve => { release = resolve; });
+    const checked: string[] = [];
+    const admit = createTranscriptAdmission(async path => {
+      checked.push(path);
+      return path === "next" ? true : stalled;
+    }, 10);
+    const pending = ["one", "two", "three", "four"].map(path => admit(path));
+    try {
+      expect(await admit("next")).toBe("busy");
+      expect(await Promise.all(pending)).toEqual([false, false, false, false]);
+      expect(admit("one")).toBe(pending[0]!);
+      expect(await admit("next")).toBe("busy");
+      expect(checked).toHaveLength(4);
+    } finally {
+      release(true);
+    }
+    await new Promise(resolve => setTimeout(resolve, 0));
+    expect(await admit("next")).toBe(true);
+    expect(checked).toHaveLength(5);
+  });
+
+  test("a stalled inventory expires once and does not queue replacement work before draining", async () => {
+    let release!: (value: boolean) => void;
+    const stalled = new Promise<boolean>(resolve => { release = resolve; });
+    const probes: AbortSignal[] = [];
+    const admit = createTranscriptAdmission(async (_path, signal) => {
+      probes.push(signal);
+      return probes.length === 1 ? stalled : true;
+    }, 10);
+    const first = admit("fixture");
+    expect(admit("fixture")).toBe(first);
+    expect(await first).toBe(false);
+    expect(probes[0]?.aborted).toBe(true);
+    expect(admit("fixture")).toBe(first);
+    expect(probes).toHaveLength(1);
+    release(true);
+    await new Promise<void>(resolve => setTimeout(resolve, 0));
+    expect(await first).toBe(false);
+    expect(await admit("fixture")).toBe(true);
+    expect(probes).toHaveLength(2);
+  });
+
+  test("aborting one owner releases its wait without starting a runner or cancelling a peer", async () => {
+    let started!: () => void;
+    let finish!: (allowed: boolean) => void;
+    const waiting = new Promise<void>(resolve => { started = resolve; });
+    const pending = new Promise<boolean>(resolve => { finish = resolve; });
+    let checks = 0;
+    const admit = createTranscriptAdmission(async () => { checks++; started(); return pending; });
+    const controller = new AbortController();
+    const owner = new AbortController();
+    let launches = 0;
+    const adapter = createClaudeCliAdapter(provider(), {
+      usageAdmission: async () => ({ state: "ok" }),
+      transcriptCapacity: () => admit("fixture"),
+      which: () => { launches++; return undefined; },
+    });
+    const events: AdapterEvent[] = [];
+    const turn = adapter.runTurn!(parsed({ _acpResumeOwner: { key: "storage", signal: owner.signal } }),
+      incoming(controller.signal), e => events.push(e));
+    await waiting;
+    const peer = admit("fixture");
+    controller.abort();
+    await turn;
+    expect(events).toEqual([expect.objectContaining({ type: "error", retryable: false })]);
+    expect(launches).toBe(0);
+    finish(true);
+    expect(await peer).toBe(true);
+    expect(checks).toBe(1);
+    owner.abort();
+  });
+
+  test("coalesces only overlapping checks and respects the child configuration root", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-cli-project-"));
+    const previous = process.env.CLAUDE_CONFIG_DIR;
+    try {
+      process.env.CLAUDE_CONFIG_DIR = root;
+      const first = claudeTranscriptCapacity();
+      const project = process.cwd().replace(/[^a-zA-Z0-9]/g, "-");
+      if (project.length <= 200) expect(claudeTranscriptCapacity()).toBe(first);
+      expect(await first).toBe(project.length <= 200);
+      if (project.length <= 200) {
+        const directory = join(root, "projects", project);
+        mkdirSync(directory, { recursive: true });
+        mkdirSync(join(directory, "invalid.jsonl"));
+        expect(await claudeTranscriptCapacity()).toBe(false);
+        process.env.CLAUDE_CONFIG_DIR = join(root, "other");
+        expect(await claudeTranscriptCapacity()).toBe(true);
+      }
+    } finally {
+      if (previous === undefined) delete process.env.CLAUDE_CONFIG_DIR;
+      else process.env.CLAUDE_CONFIG_DIR = previous;
+      removeTreeWithRetry(root);
+    }
+  });
+
+  test("bounds the project check by bytes and directory entries without touching other history", async () => {
+    const root = mkdtempSync(join(tmpdir(), "ocx-cli-capacity-"));
+    try {
+      const project = join(root, "project");
+      const limits = { bytes: 17, entries: 20 };
+      expect(await projectHasTranscriptCapacity(project, limits)).toBe(true);
+      mkdirSync(project);
+      writeFileSync(join(root, "other.jsonl"), "other history outside this project");
+      for (let n = 0; n < 16; n++) writeFileSync(join(project, n + ".jsonl"), "x");
+      expect(await projectHasTranscriptCapacity(project, limits)).toBe(true);
+      writeFileSync(join(project, "last.jsonl"), "y");
+      expect(await projectHasTranscriptCapacity(project, limits)).toBe(false);
+      expect(await projectHasTranscriptCapacity(project, { bytes: 18, entries: 17 })).toBe(false);
+      expect(await projectHasTranscriptCapacity(project, { bytes: 18, entries: 18 })).toBe(true);
+      expect(await projectHasTranscriptCapacity(join(project, "last.jsonl"))).toBe(false);
+      mkdirSync(join(project, "not-a-file.jsonl"));
+      expect(await projectHasTranscriptCapacity(project)).toBe(false);
+      expect(readFileSync(join(project, "last.jsonl"), "utf8")).toBe("y");
+      expect(readFileSync(join(root, "other.jsonl"), "utf8")).toBe("other history outside this project");
+    } finally {
+      removeTreeWithRetry(root);
+    }
+  });
+
+  test("an owned turn replays once without persistence when storage is full", async () => {
+    const launches: string[][] = [];
+    const terminal = enc.encode('{"type":"result","subtype":"success","is_error":false,"result":"ok"}\n');
+    const adapter = createClaudeCliAdapter(provider(), {
+      which: () => "/usr/bin/claude",
+      usageAdmission: async () => ({ state: "ok" }),
+      transcriptCapacity: async () => false,
+      spawn: (_command, args) => {
+        launches.push([...args]);
+        return fakeChild([terminal]) as unknown as ChildProcess;
+      },
+    });
+    const controller = new AbortController();
+    try {
+      const events = await run(adapter, parsed({ _acpResumeOwner: { key: "storage-test", signal: controller.signal } }));
+      expect(launches).toHaveLength(1);
+      expect(launches[0]).toContain("--no-session-persistence");
+      expect(launches[0]!.some(flag => /^--(session-id|resume)=/.test(flag))).toBe(false);
+      expect(events.filter(e => e.type === "done")).toHaveLength(1);
+      expect(events.some(e => e.type === "error")).toBe(false);
+    } finally {
+      controller.abort();
+    }
   });
 });
 
@@ -858,7 +1080,7 @@ describe("claude-cli missing/duplicate/unknown result IDs in tool calls (offline
 });
 
 /**
- * The observed offline contract for this route, as established by the source and by the tests
+ * The structured-output contract for this route, as established by the source and by the tests
  * below.
  *
  * SUPPORTED:
@@ -868,21 +1090,18 @@ describe("claude-cli missing/duplicate/unknown result IDs in tool calls (offline
  *   - a declared tool catalog reaches the CLI as the isolated capture-only MCP catalog
  *     (--allowedTools + --mcp-config) and its call intent is returned to the client —
  *     asserted by tests/providers/claude-cli-tool-capture.test.ts;
- *   - the completion is represented as text deltas plus a terminal done, and usage comes from
- *     the result frame;
- *   - invalid or truncated final JSON is reported as protocol_error without discarding the tool
- *     calls captured before it.
+ *   - a supported `text.format` schema is staged as guidance in the private system prompt (never
+ *     argv or replay input), final text is buffered until completion, and Core-subset JSON or
+ *     json_object output is parsed and validated against the original caller contract;
+ *   - invalid or truncated final JSON is reported explicitly: unsupported schemas refuse before
+ *     spawn, and non-conforming final output ends with `structured_output_not_conforming`;
+ *   - tool-call events stream immediately and a tool-use turn is never validated as a final
+ *     answer; the matching caller-owned result turn continues under the same schema.
  *
- * UNSUPPORTED: the requested output schema has no consumer on this route. options.textFormat is
- * parsed off the Responses API request and consumed by the anthropic, google, openai-chat,
- * ollama-native and cursor adapters; the claude-cli adapter reads neither it nor any schema
- * flag, so a json_schema or json_object request is served as an ordinary text turn with the
- * schema silently not applied.
- *
- * NOT ESTABLISHED, and deliberately left open: whether the Claude Code CLI itself accepts any
- * structured-output flag at the version this proxy drives. Nothing in this repository records
- * such a flag, and no live CLI was exercised to find one, so this suite makes no claim either
- * way. The transport/dependency decision stays with @lidge-jun.
+ * NOT ESTABLISHED, and deliberately left open: whether the Claude Code CLI itself enforces JSON
+ * Schema through a native flag at the version this proxy drives. The CLI still receives only
+ * prompt guidance; OpenCodex validates the returned JSON itself. The transport/dependency
+ * decision stays with @lidge-jun.
  */
 describe("claude-cli schema propagation and completion contract (offline)", () => {
   // A distinctive marker so a leaked schema would be visible in argv, in the staged prompt
@@ -901,10 +1120,10 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
     event: { type: "content_block_delta", delta: { type: "text_delta", text } },
   }) + "\n";
 
-  test("the requested schema reaches neither the argument builder nor the staged input", async () => {
+  test("the requested schema is staged as guidance, not argv or replay input", async () => {
     // Source trace: `buildArgs` (src/adapters/claude-cli/adapter.ts) reads parsed.modelId and
-    // parsed.options.reasoning. options.textFormat has no consumer on this route, so the
-    // schema is dropped before argv is built — argv is byte-identical with and without it.
+    // parsed.options.reasoning. options.textFormat is guidance in the private system prompt only,
+    // so argv remains byte-identical with and without it.
     const plain = buildArgs(CLAUDE_CLI_PROFILE, parsed(), provider());
     const withSchema = buildArgs(CLAUDE_CLI_PROFILE, schemaRequest(), provider());
     expect(withSchema).toEqual(plain);
@@ -913,10 +1132,13 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
     expect(withSchema).not.toContain("--schema");
     expect(JSON.stringify(withSchema)).not.toContain("ocx_schema_probe_marker");
 
-    // The other two inputs this route builds are the staged system-prompt file and the
-    // replayed stream-json stdin frame. The schema reaches neither of them either.
+    // The staged system-prompt file carries the normalized schema guidance; the replayed
+    // stream-json stdin frame does not.
     let promptText = "";
-    const child = fakeChild([enc.encode('{"type":"result","subtype":"success"}\n')]);
+    const child = fakeChild([
+      enc.encode(textDelta('{"ocx_schema_probe_marker":"ok"}')),
+      enc.encode('{"type":"result","subtype":"success","is_error":false}\n'),
+    ]);
     const adapter = createClaudeCliAdapter(provider(), {
       which: () => "/opt/homebrew/bin/claude",
       spawn: (_command, args) => {
@@ -927,11 +1149,13 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
     });
     const events = await run(adapter, schemaRequest());
     expect(events.some(e => e.type === "error")).toBe(false);
-    expect(promptText).not.toContain("ocx_schema_probe_marker");
+    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect(promptText).toContain("[Structured output contract]");
+    expect(promptText).toContain(JSON.stringify(SCHEMA));
     expect(child.written.join("")).not.toContain("ocx_schema_probe_marker");
   });
 
-  test("a structured payload is surfaced as plain text and is never validated against the requested schema", async () => {
+  test("schema-violating final output becomes structured_output_not_conforming without releasing text", async () => {
     const payload = '{"answer":"42"}';
     const stdout = [
       enc.encode('{"type":"system","subtype":"init"}\n'),
@@ -944,19 +1168,18 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
       killGraceMs: 20,
     });
     const events = await run(adapter, schemaRequest());
-    // The payload deliberately VIOLATES the requested schema — it has no
-    // `ocx_schema_probe_marker` — so this case is only meaningful if the route does not
-    // enforce what it asked for.
     expect(payload).not.toContain("ocx_schema_probe_marker");
-    // How this route represents a final structured response: as ordinary text deltas plus a
-    // terminal done. There is no schema validation, no parse, and no conformance signal —
-    // the requested schema never reached the CLI, so the CLI could not have honoured it.
-    expect(events.map(e => e.type)).toEqual(["text_delta", "done"]);
-    expect((events[0] as { text: string }).text).toBe(payload);
-    expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "stop", usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 } });
+    expect(events.filter(e => e.type === "text_delta")).toEqual([]);
+    expect(events.some(e => e.type === "done" || e.type === "error")).toBe(false);
+    expect(events.at(-1)).toMatchObject({
+      type: "incomplete",
+      reason: "structured_output_not_conforming",
+      retryable: false,
+      usage: { inputTokens: 4, outputTokens: 2, totalTokens: 6 },
+    });
   });
 
-  test("a streamed completion emits one text_delta per CLI delta, not one coalesced frame", async () => {
+  test("a streamed completion emits one text_delta per CLI delta after validation", async () => {
     const stdout = [
       enc.encode('{"type":"system","subtype":"init"}\n'),
       enc.encode(textDelta('{"answer":')),
@@ -979,13 +1202,17 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
       which: () => "/opt/homebrew/bin/claude",
       killGraceMs: 20,
     });
-    const events = await run(adapter, schemaRequest());
+    const events = await run(adapter, parsed({
+      options: { textFormat: { type: "json_schema", name: "answer", schema: {
+        type: "object", properties: { answer: { type: "string" } }, required: ["answer"],
+      } } },
+    }));
     // The streamed path is the primary one; the complete-assistant fallback only runs when no
     // partial delta was seen. Two CLI deltas therefore mean two client-visible deltas, and
     // the fallback frame does not add a third copy of the same text.
     const deltas = events.filter(e => e.type === "text_delta");
     expect(deltas.map(e => (e as { text: string }).text)).toEqual(['{"answer":', '"42"}']);
-    expect(events.map(e => e.type)).toEqual(["text_delta", "text_delta", "done"]);
+    expect(events.map(e => e.type)).toEqual(["heartbeat", "heartbeat", "text_delta", "text_delta", "done"]);
   });
 
   test("tool-call events captured before a truncated final frame remain intact", async () => {
@@ -1021,6 +1248,7 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
     let promptText = "";
     const child = fakeChild([
       enc.encode('{"type":"system","subtype":"init","mcp_servers":[{"name":"opencodex","status":"connected"}]}\n'),
+      enc.encode(textDelta('{"ocx_schema_probe_marker":"staged"}')),
       enc.encode('{"type":"result","subtype":"success","is_error":false}\n'),
     ]);
     const adapter = createClaudeCliAdapter(provider(), {
@@ -1048,14 +1276,18 @@ describe("claude-cli schema propagation and completion contract (offline)", () =
     expect(capturedArgs).toContain("--strict-mcp-config");
     expect(capturedArgs).toContain("--allowedTools");
     expect(capturedArgs).toContain("--mcp-config");
-    // ...and the schema still reaches neither the argv nor either input the route builds, even
-    // when the replayed history carries the call and the executed result.
+    // ...and the schema reaches only the staged system prompt: never argv or the replayed stdin
+    // frame, even when the history carries the call and the executed result. The guidance sits
+    // after the replay contract and before the tool-bridge block.
     expect(JSON.stringify(capturedArgs)).not.toContain("ocx_schema_probe_marker");
-    expect(promptText).not.toContain("ocx_schema_probe_marker");
+    expect(promptText).toContain(JSON.stringify(SCHEMA));
+    expect(promptText.indexOf(CLAUDE_REPLAY_SYSTEM_PROMPT)).toBeLessThan(promptText.indexOf("[Structured output contract]"));
+    expect(promptText.indexOf("[Structured output contract]")).toBeLessThan(promptText.indexOf("Your built-in tools and user-configured MCP servers are disabled."));
     const written = child.written.join("");
     expect(written).not.toContain("ocx_schema_probe_marker");
     expect(written).toContain("TOOL RESULT (call_id: call_1)");
     expect(events.some(e => e.type === "error")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "stop" });
   });
 
   test("the shared capture-only MCP flow tells the CLI that built-in tools and user MCP servers are disabled", async () => {
@@ -1176,7 +1408,7 @@ describe("Issue #6469 — offline fixtures", () => {
     expect(err).toMatchObject({ code: "protocol_error" });
   });
 
-  test("5. unsupported schema: schema stays out of CLI inputs, payload surfaced as plain text", async () => {
+  test("5. supported schema validates a plain JSON object payload", async () => {
     const schemaRequest = parsed({ options: { textFormat: { type: "json_schema", name: "probe", schema: { type: "object" } } } });
     const stdout = [
       systemInit,
@@ -1188,7 +1420,7 @@ describe("Issue #6469 — offline fixtures", () => {
     expect(events.some(e => e.type === "done")).toBe(true);
   });
 
-  test("5b. invalid model JSON remains plain text for unsupported schema", async () => {
+  test("5b. invalid model JSON ends structured output as structured_output_not_conforming", async () => {
     const schemaRequest = parsed({ options: { textFormat: { type: "json_schema", name: "probe", schema: { type: "object" } } } });
     const invalidModelText = "not-json";
     const stdout = [
@@ -1197,8 +1429,9 @@ describe("Issue #6469 — offline fixtures", () => {
       enc.encode('{"type":"result","subtype":"success","is_error":false}\n'),
     ];
     const events = await run(adapterWith(stdout), schemaRequest);
-    expect(events.filter(e => e.type === "text_delta").map(e => (e as { text: string }).text).join("")).toBe(invalidModelText);
-    expect(events.at(-1)).toMatchObject({ type: "done" });
+    expect(events.filter(e => e.type === "text_delta")).toEqual([]);
+    expect(events.some(e => e.type === "done" || e.type === "error")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "incomplete", reason: "structured_output_not_conforming", retryable: false });
   });
 
   test("6a. call-ID negative: orphaned tool-result ID is replayed by adapter", async () => {
@@ -1338,7 +1571,7 @@ describe("Issue #6469 — offline fixtures", () => {
     expect(existsSync(promptFile)).toBe(false);
   });
 
-  test("8a. valid Core JSON instance surfaced as plain text, not validated against schema", async () => {
+  test("8a. valid Core JSON instance is validated then surfaced as text", async () => {
     const schemaRequest = parsed({ options: { textFormat: { type: "json_schema", name: "probe", schema } } });
     const validInstance = JSON.stringify({ ocx_schema_probe_marker: "present" });
     const stdout = [
@@ -1354,7 +1587,7 @@ describe("Issue #6469 — offline fixtures", () => {
     expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "stop" });
   });
 
-  test("9. enum/const constraints ignored — output violating them still passed as plain text", async () => {
+  test("9. enum/const constraints reject violating output as structured_output_not_conforming", async () => {
     const enumSchema = {
       type: "object",
       properties: {
@@ -1371,12 +1604,12 @@ describe("Issue #6469 — offline fixtures", () => {
       enc.encode('{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":4,"output_tokens":2}}\n'),
     ];
     const events = await run(adapterWith(stdout), schemaRequest);
-    const text = events.filter(e => e.type === "text_delta").map(e => (e as { text: string }).text).join("");
-    expect(text).toBe(violating);
-    expect(events.some(e => e.type === "error")).toBe(false);
+    expect(events.filter(e => e.type === "text_delta")).toEqual([]);
+    expect(events.some(e => e.type === "done" || e.type === "error")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "incomplete", reason: "structured_output_not_conforming", retryable: false });
   });
 
-  test("10. additionalProperties:false ignored — extra properties still passed as plain text", async () => {
+  test("10. additionalProperties:false rejects extra properties", async () => {
     const strictSchema = {
       type: "object",
       properties: { answer: { type: "string" } },
@@ -1391,26 +1624,29 @@ describe("Issue #6469 — offline fixtures", () => {
       enc.encode('{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":4,"output_tokens":2}}\n'),
     ];
     const events = await run(adapterWith(stdout), schemaRequest);
-    const text = events.filter(e => e.type === "text_delta").map(e => (e as { text: string }).text).join("");
-    expect(text).toBe(withExtra);
-    expect(events.some(e => e.type === "error")).toBe(false);
+    expect(events.filter(e => e.type === "text_delta")).toEqual([]);
+    expect(events.some(e => e.type === "done" || e.type === "error")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "incomplete", reason: "structured_output_not_conforming", retryable: false });
   });
 
-  test("11. missing schema field — textFormat.json_schema without schema treated as plain text", async () => {
+  test("11. missing schema field is refused before CLI spawn", async () => {
     const noSchema = parsed({ options: { textFormat: { type: "json_schema", name: "probe" } } });
-    const stdout = [
-      systemInit,
-      enc.encode(textDelta("plain output")),
-      enc.encode('{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":4,"output_tokens":2}}\n'),
-    ];
-    const events = await run(adapterWith(stdout), noSchema);
-    const text = events.filter(e => e.type === "text_delta").map(e => (e as { text: string }).text).join("");
-    expect(text).toBe("plain output");
-    expect(events.some(e => e.type === "error")).toBe(false);
-    expect(events.at(-1)).toMatchObject({ type: "done", stopReason: "stop" });
+    let spawns = 0;
+    const adapter = createClaudeCliAdapter(provider(), {
+      spawn: () => { spawns++; return fakeChild([]) as unknown as ChildProcess; },
+      which: () => "/opt/homebrew/bin/claude",
+      killGraceMs: 20,
+    });
+    const events = await run(adapter, noSchema);
+    expect(spawns).toBe(0);
+    expect(events).toEqual([expect.objectContaining({
+      type: "error", status: 400, errorType: "invalid_request_error",
+      code: "structured_output_schema_invalid", retryable: false,
+    })]);
+    expect((events[0] as { message: string }).message).toContain("requires a schema object");
   });
 
-  test("12. metadata/title-only schema does not certify unconstrained shape — still plain text", async () => {
+  test("12. metadata/title-only schema still enforces its declared root type", async () => {
     const titleOnly = {
       type: "object",
       title: "Probe",
@@ -1424,12 +1660,12 @@ describe("Issue #6469 — offline fixtures", () => {
       enc.encode('{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":4,"output_tokens":2}}\n'),
     ];
     const events = await run(adapterWith(stdout), schemaRequest);
-    const text = events.filter(e => e.type === "text_delta").map(e => (e as { text: string }).text).join("");
-    expect(text).toBe(unconstrained);
-    expect(events.some(e => e.type === "error")).toBe(false);
+    expect(events.filter(e => e.type === "text_delta")).toEqual([]);
+    expect(events.some(e => e.type === "done" || e.type === "error")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "incomplete", reason: "structured_output_not_conforming", retryable: false });
   });
 
-  test("13. unsupported/out-of-subset keywords ignored — schema not applied", async () => {
+  test("13. unsupported/out-of-subset keywords are refused before CLI spawn", async () => {
     const weirdSchema = {
       type: "object",
       properties: { answer: { type: "string" } },
@@ -1438,18 +1674,22 @@ describe("Issue #6469 — offline fixtures", () => {
       then: { properties: { answer: { const: "b" } } },
     };
     const schemaRequest = parsed({ options: { textFormat: { type: "json_schema", name: "probe", schema: weirdSchema } } });
-    const stdout = [
-      systemInit,
-      enc.encode(textDelta('{"answer":"a"}')),
-      enc.encode('{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":4,"output_tokens":2}}\n'),
-    ];
-    const events = await run(adapterWith(stdout), schemaRequest);
-    const text = events.filter(e => e.type === "text_delta").map(e => (e as { text: string }).text).join("");
-    expect(text).toBe('{"answer":"a"}');
-    expect(events.some(e => e.type === "error")).toBe(false);
+    let spawns = 0;
+    const adapter = createClaudeCliAdapter(provider(), {
+      spawn: () => { spawns++; return fakeChild([]) as unknown as ChildProcess; },
+      which: () => "/opt/homebrew/bin/claude",
+      killGraceMs: 20,
+    });
+    const events = await run(adapter, schemaRequest);
+    expect(spawns).toBe(0);
+    expect(events).toEqual([expect.objectContaining({
+      type: "error", status: 400, errorType: "invalid_request_error",
+      code: "structured_output_schema_invalid", retryable: false,
+    })]);
+    expect((events[0] as { message: string }).message).toContain("unsupported keyword");
   });
 
-  test("14. strict:true on uncertifiable schema ignored — no enforcement", async () => {
+  test("14. strict:true on an uncertifiable schema is refused before CLI spawn", async () => {
     const uncertifiable = {
       type: "object",
       properties: { answer: { type: "string" } },
@@ -1457,33 +1697,36 @@ describe("Issue #6469 — offline fixtures", () => {
     };
     expect(satisfiesOpenAiStrictSchema(uncertifiable)).toBe(false);
     const schemaRequest = parsed({ options: { textFormat: { type: "json_schema", name: "probe", schema: uncertifiable, strict: true } } });
-    const stdout = [
-      systemInit,
-      enc.encode(textDelta('{"answer":42}')),
-      enc.encode('{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":4,"output_tokens":2}}\n'),
-    ];
-    const events = await run(adapterWith(stdout), schemaRequest);
-    const text = events.filter(e => e.type === "text_delta").map(e => (e as { text: string }).text).join("");
-    expect(text).toBe('{"answer":42}');
-    expect(events.some(e => e.type === "error")).toBe(false);
+    let spawns = 0;
+    const adapter = createClaudeCliAdapter(provider(), {
+      spawn: () => { spawns++; return fakeChild([]) as unknown as ChildProcess; },
+      which: () => "/opt/homebrew/bin/claude",
+      killGraceMs: 20,
+    });
+    const events = await run(adapter, schemaRequest);
+    expect(spawns).toBe(0);
+    expect(events).toEqual([expect.objectContaining({
+      type: "error", status: 400, errorType: "invalid_request_error",
+      code: "structured_output_schema_invalid", retryable: false,
+    })]);
+    expect((events[0] as { message: string }).message).toContain("strict mode");
   });
 
-  test("15. oversized output surfaced as plain text without truncation", async () => {
+  test("15. oversized output ends as structured_output_not_conforming", async () => {
     const schemaRequest = parsed({ options: { textFormat: { type: "json_schema", name: "probe", schema } } });
-    const big = "x".repeat(50_000);
+    const big = JSON.stringify({ ocx_schema_probe_marker: "x".repeat(CLAUDE_STRUCTURED_OUTPUT_LIMITS.outputBytes) });
     const stdout = [
       systemInit,
       enc.encode(textDelta(big)),
       enc.encode('{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":4,"output_tokens":2}}\n'),
     ];
     const events = await run(adapterWith(stdout), schemaRequest);
-    const text = events.filter(e => e.type === "text_delta").map(e => (e as { text: string }).text).join("");
-    expect(text).toBe(big);
-    expect(text.length).toBe(50_000);
-    expect(events.some(e => e.type === "error")).toBe(false);
+    expect(events.filter(e => e.type === "text_delta")).toEqual([]);
+    expect(events.some(e => e.type === "done" || e.type === "error")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "incomplete", reason: "structured_output_not_conforming", retryable: false });
   });
 
-  test("16. deeply nested JSON output surfaced as plain text without depth limits", async () => {
+  test("16. deeply nested JSON output ends as structured_output_not_conforming", async () => {
     const schemaRequest = parsed({ options: { textFormat: { type: "json_schema", name: "probe", schema } } });
     let nested: any = { value: "leaf" };
     for (let i = 0; i < 200; i++) nested = { wrapper: nested };
@@ -1494,9 +1737,9 @@ describe("Issue #6469 — offline fixtures", () => {
       enc.encode('{"type":"result","subtype":"success","is_error":false,"usage":{"input_tokens":4,"output_tokens":2}}\n'),
     ];
     const events = await run(adapterWith(stdout), schemaRequest);
-    const text = events.filter(e => e.type === "text_delta").map(e => (e as { text: string }).text).join("");
-    expect(text).toBe(deep);
-    expect(events.some(e => e.type === "error")).toBe(false);
+    expect(events.filter(e => e.type === "text_delta")).toEqual([]);
+    expect(events.some(e => e.type === "done" || e.type === "error")).toBe(false);
+    expect(events.at(-1)).toMatchObject({ type: "incomplete", reason: "structured_output_not_conforming", retryable: false });
   });
 
   test("17. tool turn with no final text — done with stopReason tool_use, no text_delta", async () => {

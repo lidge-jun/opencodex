@@ -1,5 +1,5 @@
 import { markProxyError } from "../lib/client-error-body";
-import type { OcxConfig, OcxClaudeCodeConfig } from "../types";
+import type { OcxConfig, OcxClaudeCodeConfig, OcxRequestOptions } from "../types";
 import { isAnthropicOutputSchema, satisfiesOpenAiStrictSchema } from "../adapters/anthropic-output-schema";
 import { resolveAlias } from "./alias";
 import { configuredClassifierRoute } from "./classifier-routing";
@@ -67,8 +67,10 @@ export function effortForThinkingBudget(budget: number): string {
  * `thinking:{type:"adaptive"}` + `output_config:{effort:"..."}` (verified by local
  * capture of claude 2.1.207 and CLIProxyAPI#1540). Forward the level verbatim when it
  * is a known Responses effort; unknown strings are dropped so downstream defaults win.
+ * `persistent` reaches here only through the generated-agent effort directive; the route's
+ * Persistent capability decides its wire value downstream.
  */
-const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra"]);
+const OUTPUT_CONFIG_EFFORTS = new Set(["minimal", "low", "medium", "high", "xhigh", "max", "ultra", "persistent"]);
 export function effortFromOutputConfig(outputConfig: unknown): string | undefined {
   if (!isRec(outputConfig)) return undefined;
   const effort = outputConfig.effort;
@@ -107,6 +109,22 @@ export function formatFromOutputConfig(outputConfig: unknown, resolvedModel?: st
 }
 
 /**
+ * The raw Messages `json_schema` format when the shared translator cannot represent its schema.
+ * Kept out of the translated body for other destinations; the Claude CLI adapter receives it
+ * process-locally and refuses the request before usage admission or spawn.
+ */
+export function rawMessagesJsonSchemaFormat(outputConfig: unknown): OcxRequestOptions["textFormat"] | undefined {
+  if (!isRec(outputConfig) || !isRec(outputConfig.format)) return undefined;
+  const format = outputConfig.format;
+  if (format.type !== "json_schema") return undefined;
+  return {
+    type: "json_schema",
+    name: "response",
+    ...(isRec(format.schema) ? { schema: format.schema } : {}),
+  };
+}
+
+/**
  * ocx-route directive (devlog 072): injected agent-definition bodies carry
  * `<!-- ocx-route: <model> -->` because Claude Code 2.1.207 ignores custom
  * gateway ids in agent frontmatter (live-proven fallback to sonnet). The body
@@ -114,7 +132,7 @@ export function formatFromOutputConfig(outputConfig: unknown, resolvedModel?: st
  * FIRST directive wins; the scan is bounded to the system field.
  */
 const OCX_ROUTE_RE = /<!--\s*ocx-route:\s*([^\s]+)\s*-->/;
-const OCX_EFFORT_RE = /<!--\s*ocx-effort:\s*(low|medium|high|xhigh|max)\s*-->/;
+const OCX_EFFORT_RE = /<!--\s*ocx-effort:\s*(low|medium|high|xhigh|max|persistent)\s*-->/;
 
 function systemText(body: unknown): string | null {
   if (!isRec(body)) return null;

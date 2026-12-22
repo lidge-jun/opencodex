@@ -428,6 +428,9 @@ export async function dispatchNativeComboChild(input: {
   const { plan, logCtx, childLog, attempt, startedAt, callbacks } = input;
   const inbound = input.source.inbound;
   childLog.providerAdapter = plan.route.provider.adapter;
+  // Match the bridge child's physical identity so the combo merge never records the
+  // configured selector as the wire or resolved model.
+  childLog.model = plan.route.modelId;
   markAttemptProtocolPath(attempt, {
     mode: deliveryModeForLane(inbound, "native", inbound),
     requestPath: requestPathForLane(inbound, "native", inbound),

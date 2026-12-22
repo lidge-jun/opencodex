@@ -11,6 +11,7 @@ import {
   updateSessionInspectorSettings,
 } from "../../session-inspector/store";
 import type { SessionInspectorSettings } from "../../session-inspector/types";
+import { SnapshotRemovalUnsupported } from "../../session-inspector/snapshot-removal";
 import { jsonResponse } from "../auth-cors";
 import { readManagementJsonBody, rethrowManagementBodyTooLarge } from "./body";
 import type { ManagementContext } from "./context";
@@ -78,7 +79,15 @@ export async function handleSessionInspectorRoutes(ctx: ManagementContext): Prom
   }
 
   if (url.pathname === "/api/session-inspector/clear" && req.method === "POST") {
-    const cleared = clearCapturedSessions();
+    let cleared: number;
+    try {
+      cleared = clearCapturedSessions();
+    } catch (error) {
+      if (error instanceof SnapshotRemovalUnsupported) {
+        return jsonResponse({ error: "session_clear_unsupported" }, 501, req, config);
+      }
+      return jsonResponse({ error: "session_clear_failed" }, 500, req, config);
+    }
     return jsonResponse({ ok: true, cleared, settings: getSessionInspectorSettingsState() }, 200, req, config);
   }
 

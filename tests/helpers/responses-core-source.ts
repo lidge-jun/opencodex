@@ -8,6 +8,8 @@ import { repoPath } from "./repo-root";
 export const RESPONSES_CORE_MODULES = [
   "core.ts",
   "core-pipeline.ts",
+  // Reached from core-pipeline.ts and adapter-dispatch.ts: the routed compact readable-history guard (#9893).
+  "compact-readable-guard.ts",
   "hosted-advisor-spend.ts",
   "image-context-recovery.ts",
   "compaction-retention.ts",
@@ -122,6 +124,7 @@ export const RESPONSES_CORE_MODULES = [
   "attempt-wire-marks.ts",
   "reset-replay.ts",
   "passthrough-delivery.ts",
+  "passthrough-plaintext-sse.ts",
   // Reached from passthrough-delivery.ts: buffered combo children must honor a required tool_choice (#7456).
   "combo-required-tool-contract.ts",
   // Reached from passthrough-delivery.ts: streaming combo children enforce the caller's required tool (#7456).

@@ -29,19 +29,14 @@ import {
 import { admissionMayUseMeteredComboTargets, admissionModelDeniedResponse, AdmissionModelDeniedError, intersectAdmissionModelScopes, projectAdmissionModelDeniedLog, resolveAdmissionModelScope, routeAllowedByScope } from "../admission-model-scope";
 import { recordAttemptRequestedEffort } from "../request-log";
 import { bindLinkTurnChild, failLinkTurnExpansion, markLinkTurnMissing, observeLinkTurnExpansion } from "../link-turn";
-import {
-  CODEX_TEXT_GUARDED_BUDGET_POLICY,
-  isRequestExecutionBudget,
-} from "../../lib/request-execution-budget";
-import type {
-  RequestExecutionBudgetPolicy,
-  RequestExecutionBudget,
-} from "../../lib/request-execution-budget";
+import { isRequestExecutionBudget } from "../../lib/request-execution-budget";
 import { deriveSendBudgetScope } from "./combo-send-budget-scope";
 // The wrapper this PR extracted used to export `deriveSendBudgetScope` from this module;
 // the re-export keeps every existing named import of it working while internal calls
 // read the extracted implementation (#9163 review: preserve public exports).
 export { deriveSendBudgetScope } from "./combo-send-budget-scope";
+import { comboExecutionBudgetPolicy, comboTargetSendBudget } from "./combo-send-budget-scope";
+export { COMBO_TARGET_BASE_SENDS, comboExecutionBudgetPolicy, comboTargetSendBudget } from "./combo-send-budget-scope";
 import type { OcxComboDefaultEffort, OcxConfig, OcxUsage } from "../../types";
 import type { RequestLogContext } from "../request-log";
 import type { HandleResponsesOptions, ResponsesDispatchers, ConsumedComboFailure } from "./core-options";
@@ -93,6 +88,7 @@ import {
 import { memoryModelRouteReason } from "./memory-models";
 import { poolAccountProviderLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
 import type { AgentTaskRecoveryFailureReason } from "./agent-task-recovery";
 import {
   agentTaskRecoveryConfig,
@@ -101,6 +97,7 @@ import {
 } from "./agent-task-recovery";
 import { isThreadSpawnRequest, supportedLadderFor } from "../effort-policy";
 import { jevChoiceEfforts } from "./jev-combo-choice";
+import { eligibleJevComboChoices, type JevComboChoice } from "./jev-combo-choice";
 import { applyDroidResponsesReasoningDefault } from "../droid-reasoning-default";
 import { isPlainObject } from "../../lib/plain-data";
 import {
@@ -175,118 +172,6 @@ import { createJevModelInvoker } from "./jev-model-invoke";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
 import { clientWireOf } from "../inference/client-wire";
 import { resolveContextPrincipal } from "../auth-cors";
-
-/**
- * Sends one combo target may run on its own before the ladder moves on. A target is a whole
- * request as far as its own provider is concerned, so this is the guarded profile's base
- * allowance rather than a separate number to keep in sync.
- */
-export const COMBO_TARGET_BASE_SENDS = CODEX_TEXT_GUARDED_BUDGET_POLICY.baseSendAllowance;
-
-/**
- * A combo's execution policy is DECLARED by the combo, not inherited from the single-target
- * profile.
- *
- * `maxTargetTransitions: 1` and `maxAlternateTargetSends: 1` describe an account move, and
- * applying them to a combo would refuse the second hop of a three-target combo -- which is why
- * combo was left off `reserveDispatch` when the per-request split landed. The transitions a
- * combo may make are exactly the targets it declares minus the one it starts on. What stays
- * capped is the TOTAL: the first target's full ladder, one send for every further declared
- * target, and the one shared final-recovery reserve. A one-target combo reduces to the guarded
- * profile exactly, and a three-target combo whose every target fails hard reaches upstream six
- * times instead of the twelve #4546 measured.
- */
-export function comboExecutionBudgetPolicy(declaredTargets: number): RequestExecutionBudgetPolicy {
-  const targets = Math.max(1, Math.trunc(declaredTargets));
-  const hops = targets - 1;
-  const reserve = CODEX_TEXT_GUARDED_BUDGET_POLICY.finalRecoveryAllowance;
-  const total = COMBO_TARGET_BASE_SENDS + hops + reserve;
-  return {
-    maxTotalModelSends: total,
-    baseSendAllowance: total - reserve,
-    finalRecoveryAllowance: reserve,
-    maxAlternateTargetSends: Math.max(1, hops),
-    maxTargetTransitions: Math.max(1, hops),
-  };
-}
-
-
-/**
- * The ladder one combo target may run, expressed as an allowance on the request-wide counter.
- *
- * `used + COMBO_TARGET_BASE_SENDS` gives this target its own ladder from wherever the request
- * already stands, and the clamp holds back one send for each target still declared after it: a
- * first target that 5xx-streaks must not eat the send the last declared target is entitled to.
- * That guarantee is the difference between a per-target policy and a shared pool the first
- * target drains.
- */
-export function comboTargetSendBudget(
-  comboScope: RequestExecutionBudget,
-  targetsDeclaredAfterThisOne: number,
-): RequestExecutionBudget {
-  const policy = comboScope.policy;
-  const heldForLaterTargets = Math.max(0, targetsDeclaredAfterThisOne);
-  const ceiling = Math.max(1, policy.maxTotalModelSends - heldForLaterTargets);
-  return deriveSendBudgetScope(comboScope, {
-    maxTotalModelSends: policy.maxTotalModelSends,
-    baseSendAllowance: Math.min(ceiling, comboScope.used + COMBO_TARGET_BASE_SENDS),
-    finalRecoveryAllowance: policy.finalRecoveryAllowance,
-    // Within one target the account-move shape is unchanged: three same-account sends plus one
-    // alternate is the recovery live traffic depends on, and a combo does not widen it.
-    maxAlternateTargetSends: CODEX_TEXT_GUARDED_BUDGET_POLICY.maxAlternateTargetSends,
-    maxTargetTransitions: CODEX_TEXT_GUARDED_BUDGET_POLICY.maxTargetTransitions,
-  });
-}
-
-interface JevComboChoice {
-  pick: ComboPick;
-  candidate: JevCandidate;
-}
-
-/** Enumerate this request's eligible targets without reserving another recovery pass. */
-function eligibleJevComboChoices(
-  config: OcxConfig,
-  comboId: string,
-  eligible: (target: NonNullable<ReturnType<typeof getCombo>>["targets"][number]) => boolean,
-  now: number,
-  cooldownReprobeTargets?: ComboPick["cooldownReprobeTargets"],
-): JevComboChoice[] {
-  const combo = getCombo(config, comboId);
-  if (!combo) return [];
-  const excluded = new Set<string>();
-  const choices: JevComboChoice[] = [];
-  const reserved = cooldownReprobeTargets ? Object.entries(cooldownReprobeTargets) : undefined;
-  while (excluded.size < combo.targets.length) {
-    const pick = pickComboTarget(config, comboId, {
-      exclude: excluded, eligible, now, allowCooldownReprobe: false, cooldownReprobeTargets: reserved,
-    });
-    if (!pick) break;
-    const key = targetKey(pick.target);
-    excluded.add(key);
-    // The TypeSafe row owns a decision credential, not an inference transport.
-    if (pick.target.provider === JEV_PROVIDER_ID) continue;
-    const identity = jevChoiceEfforts(config, pick.target, combo.decisionQuotaSignals === true);
-    if (!identity) continue;
-    choices.push({
-      pick: { ...pick, attempted: [key] },
-      candidate: {
-        key,
-        provider: pick.target.provider,
-        model: pick.target.model,
-        ...identity,
-        modelProfile: pick.target.modelProfile,
-      },
-    });
-  }
-  // #5691: the synchronous pick above does not defer emergency-only targets, so apply the
-  // same rule here — withhold them from JEV while any normal target is offered, never when
-  // they are all that remains.
-  if (combo.cooldownWaitPolicy === "before-last-resort" && choices.some(choice => !choice.pick.target.lastResort)) {
-    return choices.filter(choice => !choice.pick.target.lastResort);
-  }
-  return choices;
-}
-
 
 /** Dispatch a Responses combo within its shared send budget and preserve terminal child failures. */
 export async function executeComboResponses(
@@ -1599,9 +1484,11 @@ export async function executeComboResponses(
       // A hosted web-search stream settles only when the loop reports a completed response.
       if (!isNativePassthroughSseResponse(response) && !hostedWebSearchStream) settleServingSuccess();
       carryProxyErrorContext(childLog, logCtx);
+      const servingWireModel = childLog.wireModel ?? childLog.model;
       Object.assign(logCtx, childLog, {
         client: logCtx.client,
         requestedModel: responseModel,
+        requestedAlias: logCtx.requestedAlias,
         model: responseModel,
         provider: "combo",
         comboId,
@@ -1612,6 +1499,7 @@ export async function executeComboResponses(
         attempts: logCtx.attempts,
         activeAttempt: attempt,
         activeAttemptStartedAt: segmentStartedAt(),
+        wireModel: servingWireModel && servingWireModel !== responseModel ? servingWireModel : undefined,
         resolvedModel: childLog.resolvedModel ?? childLog.model,
       });
       carryLocalFailureState(childLog, logCtx);
@@ -1701,8 +1589,10 @@ export async function executeComboResponses(
     lastFailedChildLog = childLog;
     // The failed child's resolved destination, so the next hop compares physical targets.
     const failedRoute = childRoute.route ?? targetRoute;
-    // The returned failure can belong to an earlier child. Keep its provider with its log.
+    // The returned failure can belong to an earlier child. Keep its provider and route with its log.
     childLog.comboFailureProvider = failedRoute.providerName;
+    childLog.comboFailureRoute = childLog.requestedAlias
+      ?? `${pick.target.provider}/${pick.target.model}`;
     lastFailedTarget = { provider: failedRoute.providerName, model: failedRoute.modelId };
     lastFailedRetryAfter = failure.retryAfter;
     // A replacement that answers 200 is unmarked, and its zero-output failure only exists once
@@ -1719,7 +1609,12 @@ export async function executeComboResponses(
     // A non-replayable failure can come from a committed provider terminal or a send whose
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
-    const confirmedExhaustion = combo.quotaOnlyFallback && confirmedComboExhaustion(failure);
+    // The request-local budget verdict belongs to the canonical OpenRouter destination that
+    // priced this request. Another configured upstream echoing the wording earns no exception.
+    const budgetRefusal = failure.openRouterWeightExceedsBudget === true
+      && isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl);
+    const confirmedExhaustion = combo.quotaOnlyFallback
+      && confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) });
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"
@@ -1818,6 +1713,8 @@ export async function executeComboResponses(
       unofferedToolCallRefusal: failure.unofferedToolCallRefusal,
       undeclaredToolCallRefusal: failure.undeclaredToolCallRefusal,
       providerModerationRefusal: failure.providerModerationRefusal,
+      openRouterWeightExceedsBudget: budgetRefusal || undefined,
+      budgetVerdictAuthoritative: failure.upstreamCompleteMessage !== undefined,
     });
     const failedTargetKey = targetKey(pick.target);
     let failedTargetCooldownRecorded = false;
@@ -1835,10 +1732,10 @@ export async function executeComboResponses(
       : cooledPoolAccountLabel(config, pick.target.provider, pick.target.model, poolAccountLabel)
       ?? (failure.response.status === 429 && failureCooldownScope === "target"
       ? cooledGenericOAuthAccountLabel(config, pick.target.provider, pick.target.model, childLog.accountLogLabel, failure.retryAfter,
-        confirmedComboExhaustion(failure))
+        confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) }))
       : undefined);
     if (combo.quotaOnlyFallback
-      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth)) {
+      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth, budgetRefusal)) {
       adoptFailedChildLog(childLog);
       return lastFailure;
     }

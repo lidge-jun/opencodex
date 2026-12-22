@@ -493,27 +493,27 @@ describe("validated PATH Bun policy", () => {
   });
   test("threshold changes derive from the package pin", () => {
     expect(pathProbeFixture("linux", "1.4.0").find({ PATH: "/bin" }, "1.5.2")).toBeNull();
-    expect(pathProbeFixture("linux", "1.4.2").find({ PATH: "/bin" }, "1.4.4")).toBeNull();
-    expect(pathProbeFixture("linux", "1.4.4").find({ PATH: "/bin" }, "1.4.4")?.version).toBe("1.4.4");
+    expect(pathProbeFixture("linux", "1.4.2").find({ PATH: "/bin" }, "1.5.0")).toBeNull();
+    expect(pathProbeFixture("linux", "1.5.0").find({ PATH: "/bin" }, "1.5.0")?.version).toBe("1.5.0");
     expect(pathProbeFixture("linux", "2.0.0").find({ PATH: "/bin" }, "2.0.9")).toBeNull();
     expect(pathProbeFixture("linux", "2.0.9").find({ PATH: "/bin" }, "2.0.9")?.version).toBe("2.0.9");
     expect(pathProbeFixture("linux", "2.1.0").find({ PATH: "/bin" }, "2.0.9")?.version).toBe("2.1.0");
   });
 
-  // Pin 1.4.4 is the shipped security floor: below-pin patch releases are refused.
-  test.each(["1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.3+build.1"])("pin 1.4.4 rejects below-floor %s", version => {
-    expect(pathProbeFixture("linux", version).find({ PATH: "/trusted/bin" }, "1.4.4")).toBeNull();
+  // Pin 1.5.0 is the shipped security floor: below-pin patch releases are refused.
+  test.each(["1.4.0", "1.4.1", "1.4.2", "1.4.3", "1.4.4", "1.4.4+build.1"])("pin 1.5.0 rejects below-floor %s", version => {
+    expect(pathProbeFixture("linux", version).find({ PATH: "/trusted/bin" }, "1.5.0")).toBeNull();
   });
-  test.each(["1.4.4", "1.4.4+build.1", "1.5.0"])("pin 1.4.4 accepts at-or-above %s", version => {
-    expect(pathProbeFixture("linux", version).find({ PATH: "/trusted/bin" }, "1.4.4")?.version).toBe(version);
+  test.each(["1.5.0", "1.5.0+build.1", "1.6.0"])("pin 1.5.0 accepts at-or-above %s", version => {
+    expect(pathProbeFixture("linux", version).find({ PATH: "/trusted/bin" }, "1.5.0")?.version).toBe(version);
   });
-  test("pin 1.4.4 skips a below-floor first PATH entry and selects the next", () => {
+  test("pin 1.5.0 skips a below-floor first PATH entry and selects the next", () => {
     const fixture = pathProbeFixture();
     fixture.io.spawnSync = (path, args, options) => {
       fixture.calls.push({ path, args, timeout: options.timeout, shell: options.shell, maxBuffer: options.maxBuffer });
-      return { status: 0, stdout: path === "/old/bun" ? "1.4.2" : "1.4.4" };
+      return { status: 0, stdout: path === "/old/bun" ? "1.4.4" : "1.5.0" };
     };
-    expect(fixture.find({ PATH: "/old:/new" }, "1.4.4")).toEqual({ path: "/new/bun", version: "1.4.4" });
+    expect(fixture.find({ PATH: "/old:/new" }, "1.5.0")).toEqual({ path: "/new/bun", version: "1.5.0" });
     expect(fixture.calls.map(call => call.path)).toEqual(["/old/bun", "/new/bun", "/new/bun"]);
   });
 });

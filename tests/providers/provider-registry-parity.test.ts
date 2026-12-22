@@ -501,14 +501,14 @@ describe("provider registry parity", () => {
     });
 
     const minimaxModels = [
-      "MiniMax-M3.1-Flash", "MiniMax-M4",
+      "MiniMax-M3.1-Flash", "DeepSeek-Flash", "MiniMax-M4",
       "MiniMax-M3",
       "MiniMax-M2.7", "MiniMax-M2.7-highspeed",
       "MiniMax-M2.5", "MiniMax-M2.5-highspeed",
       "MiniMax-M2.1", "MiniMax-M2.1-highspeed",
       "MiniMax-M2",
     ];
-    const splitModels = minimaxModels.slice(2);
+    const splitModels = minimaxModels.slice(3);
     for (const providerId of ["minimax", "minimax-cn"]) {
       const entry = PROVIDER_REGISTRY.find(provider => provider.id === providerId);
       expect(entry?.adapter).toBe("openai-chat");
@@ -527,7 +527,7 @@ describe("provider registry parity", () => {
       expect(entry?.reasoningSplitModels).toEqual(splitModels);
       expect(entry?.reasoningDetailsModels).toEqual(splitModels);
       expect(entry?.thinkingToggleModels).toEqual(["MiniMax-M3"]);
-      for (const modelId of minimaxModels.slice(3)) {
+      for (const modelId of minimaxModels.slice(4)) {
         expect(entry?.modelContextWindows?.[modelId]).toBe(204_800);
       }
     }

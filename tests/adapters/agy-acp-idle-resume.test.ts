@@ -308,4 +308,82 @@ describe("Prompt-cache stability and Issue #9344 long-conversation verification"
     // Direct buildAcpPrompt matches exact budget invariant too.
     expect(buildAcpPrompt(longRequest, false)).toContain("TURN_2_SHORT_FOLLOWUP_QUESTION");
   });
+
+  test("Issue #9344: prompt-delivery diagnostic records a resumed delta below budget without clipping", async () => {
+    const { setDebugSettings, clearDebugSettings } = await import("../../src/lib/debug-settings");
+    const { getDebugLogEntries, resetDebugLogBufferForTests } = await import("../../src/lib/debug-log-buffer");
+    clearKeptSessionsForTests();
+    setDebugSettings({ debug: true });
+    resetDebugLogBufferForTests();
+    try {
+      const owner = { key: "prompt-delivery-resume-9344", signal: new AbortController().signal };
+      const firstRun = await run(script(undefined, { resume: true }), {
+        parsed: parsed({
+          _acpResumeOwner: owner,
+          context: { messages: [{ role: "user", content: "FIRST_TURN_CONTENT" }] },
+        }),
+      });
+      expect(terminal(firstRun)).toEqual([{ type: "done" }]);
+      const firstDeliveryLine = getDebugLogEntries().find(e => e.line.includes(":prompt-delivery]"));
+      expect(firstDeliveryLine).toBeDefined();
+      expect(JSON.parse(firstDeliveryLine!.line.split("] ")[1]!)).toMatchObject({
+        mode: "full-replay",
+        blocksTotal: 1,
+        blocksKept: 1,
+        blocksDropped: 0,
+        blocksClipped: 0,
+        latestUserPreserved: true,
+        latestUserClipped: false,
+        images: 0,
+      });
+
+      resetDebugLogBufferForTests();
+      const followUp = "FOLLOW_UP_SENTINEL_9344";
+      const secondRun = await run(script(undefined, { resume: true }), {
+        parsed: parsed({
+          _acpResumeOwner: owner,
+          context: {
+            messages: [
+              { role: "user", content: "FIRST_TURN_CONTENT" },
+              { role: "assistant", content: [{ type: "text", text: "hello" }] },
+              { role: "user", content: followUp },
+            ],
+          },
+        }),
+      });
+      expect(terminal(secondRun)).toEqual([{ type: "done" }]);
+      const sentPrompts = firstRun.sent.filter(frame => frame.method === "session/prompt");
+      expect(sentPrompts).toHaveLength(2);
+      const resumedPrompt = (sentPrompts[1]!.params.prompt as Array<{ text?: string }>).map(block => block.text ?? "").join("");
+      expect(resumedPrompt).toContain(followUp);
+      expect(resumedPrompt).not.toContain("FIRST_TURN_CONTENT");
+
+      const lines = getDebugLogEntries().filter(e => e.line.startsWith("[ocx:agy-acp:"));
+      const deliveries = lines.filter(e => e.line.includes(":prompt-delivery]"));
+      expect(deliveries).toHaveLength(1);
+      const delivery = JSON.parse(deliveries[0]!.line.split("] ")[1]!);
+      expect(delivery).toEqual({
+        mode: "resume-delta",
+        ingressBytes: expect.any(Number),
+        promptBytes: expect.any(Number),
+        budgetBytes: MAX_ACP_PROMPT_BYTES,
+        blocksTotal: 1,
+        blocksKept: 1,
+        blocksDropped: 0,
+        blocksClipped: 0,
+        latestUserPreserved: true,
+        latestUserClipped: false,
+        images: 0,
+      });
+      expect(delivery.ingressBytes).toBeGreaterThan(0);
+      expect(delivery.promptBytes).toBe(delivery.ingressBytes);
+      expect(delivery.promptBytes).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+      expect(lines.some(e => e.line.includes(":prompt-budget]"))).toBe(false);
+      expect(JSON.stringify(lines)).not.toContain(followUp);
+      expect(JSON.stringify(lines)).not.toContain("FIRST_TURN_CONTENT");
+    } finally {
+      clearDebugSettings();
+      resetDebugLogBufferForTests();
+    }
+  });
 });

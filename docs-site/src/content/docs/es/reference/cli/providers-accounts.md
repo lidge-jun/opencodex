@@ -9,11 +9,21 @@ Estos comandos configuran proveedores ascendentes, autentican cuentas, administr
 
 ## Procesamiento diferido de texto con OpenAI Batch
 
-`ocx batch submit` envía solicitudes de texto independientes a la API asíncrona Batch de OpenAI con la clave activa del proveedor oficial `openai-apikey`. El coste se factura al proyecto de la API, no a la suscripción de ChatGPT. Batch está desactivado de forma predeterminada. Para activarlo, añade esto a `config.json`:
+Batch está desactivado de forma predeterminada. Para consultar trabajos existentes, usa esta opción en `config.json`.
+
+```json
+{ "openaiBatchAccess": "read-only" }
+```
+
+La CLI local de Batch permite usar `list`, `status` y `results`. La revisión y las simulaciones siguen funcionando sin conexión. Los dos comandos de pago se detienen antes de obtener la clave o subir archivos. Usa una [clave de proyecto con los permisos de lectura necesarios](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform). Esta opción local no limita a otros programas que dispongan de la clave.
+
+En el entorno separado del operador, usa la siguiente configuración para permitir envíos de pago. Elige una sola forma. No combines `openaiBatchAccess` con `openaiBatch`, aunque `enabled` sea `false`. Las versiones anteriores de la CLI conservan `openaiBatchAccess` al exportar, pero no habilitan las consultas. Antes de cambiar de modo, actualiza y reinicia cualquier proxy anterior que comparta el archivo para que no sobrescriba el cambio al guardar otros ajustes.
 
 ```json
 { "openaiBatch": { "enabled": true } }
 ```
+
+El operador ejecuta `ocx batch submit` con la clave activa del proveedor oficial `openai-apikey`. Las solicitudes de texto independientes se procesan de forma asíncrona y el coste se factura al proyecto de la API por separado de la suscripción de ChatGPT.
 
 Elige un modelo nativo [compatible con Batch](https://platform.openai.com/docs/guides/batch). Empieza por la vista previa, que no necesita configuración, clave ni red:
 
@@ -21,7 +31,13 @@ Elige un modelo nativo [compatible con Batch](https://platform.openai.com/docs/g
 ocx batch submit --model gpt-4.1-mini --prompt "Summarize in three lines" --file one.txt --file two.txt --dry-run
 ```
 
-La vista previa muestra los nombres y el número de solicitudes sin subir archivos. El envío es una acción de pago que ejecutas tú: quita `--dry-run` en tu propia terminal y el comando envía una sola vez y devuelve un identificador `batch_…`. Rechaza los envíos iniciados por un agente de programación o un ejecutor de CI, así que Codex puede preparar la vista previa y leer resultados, pero no gastar el crédito. Sin archivos se envía una sola instrucción. Cada archivo de texto UTF-8 indicado se procesa por separado: se envían su contenido, el nombre abreviado y la instrucción común. No se incluyen el historial del chat ni el directorio. OpenAI dispone de 24 horas para procesar el lote; si caduca, puede haber resultados parciales. Después del envío puedes cerrar Codex o apagar el equipo. El lote no ejecuta herramientas interactivas ni turnos de seguimiento.
+Para compartir la entrada exacta del lote, añade `--output FILE` al comando de vista previa. `--output` solo se admite con `--dry-run`. La CLI escribe los bytes exactos del JSONL en UTF-8 en un archivo privado nuevo en la ruta que indiques, se niega a sobrescribir un archivo existente e informa de la suma SHA-256 de esos bytes. Si vas a usar el archivo exportado para un envío por separado, revisa su contenido, verifica su suma y confirma por tu cuenta el proyecto de la API que vas a usar. La vista previa con `--json` también incluye `creation` con `endpoint`, `completion_window` y `metadata.source`. Usa esos valores en la solicitud de creación para que el lote pueda aparecer en `ocx batch list` para ese proyecto.
+
+La exportación requiere un sistema de archivos que admita enlaces duros. Elige un directorio de destino existente donde solo tu cuenta y los administradores del sistema puedan escribir. OpenCodex comprueba el directorio y sus directorios superiores antes de crear archivos temporales. Justo antes de guardar, vuelve a verificar el destino y sus permisos. Si falla la comprobación, revisa los permisos hasta la raíz del volumen o elige un directorio de confianza en otro volumen.
+
+Para los archivos temporales, OpenCodex prueba primero el directorio de destino, luego tu directorio personal y por último el directorio de trabajo actual. Usa el primer directorio de confianza del mismo sistema de archivos en el que pueda escribir. Solo cambia la ubicación de los archivos temporales. Para obtener una vista previa sin guardar el archivo, conserva `--dry-run` y omite `--output FILE`.
+
+La vista previa muestra los nombres y el número de solicitudes sin subir archivos. Para enviar un lote de pago a partir de las entradas originales, ejecuta el comando en tu propia terminal sin `--dry-run` ni `--output FILE`. El comando envía una sola vez y devuelve un identificador `batch_…`. Rechaza los envíos iniciados por un agente de programación o un ejecutor de CI, así que Codex puede preparar la vista previa y leer resultados, pero no gastar el crédito. Sin archivos se envía una sola instrucción. Cada archivo de texto UTF-8 indicado se procesa por separado: se envían su contenido, el nombre abreviado y la instrucción común. No se incluyen el historial del chat ni el directorio. OpenAI dispone de 24 horas para procesar el lote; si caduca, puede haber resultados parciales. Después del envío puedes cerrar Codex o apagar el equipo. El lote no ejecuta herramientas interactivas ni turnos de seguimiento.
 
 Si el texto de la instrucción empieza literalmente por `--`, usa la forma `--prompt=TEXT`:
 
@@ -29,9 +45,11 @@ Si el texto de la instrucción empieza literalmente por `--`, usa la forma `--pr
 ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --file one.txt --dry-run
 ```
 
+Sin `--dry-run`, comprueba el modelo, el número de solicitudes, el tamaño en bytes y el resumen SHA-256 en la terminal. Elige **Yes** para cobrar el trabajo al proyecto de la clave de API activa. La opción predeterminada es **No**. La entrada estándar y la salida de error deben ser terminales incluso con `--json`. Puedes redirigir la salida estándar para guardar el resultado JSON. Para especificar el proyecto, usa `batch review` y `batch approve`.
+
 Conserva la salida del envío: incluye el identificador del lote, su estado y el identificador del archivo de entrada. Añade `--json > batch-receipt.json` para guardar un comprobante JSON con `job.id` y `job.input_file_id`.
 
-Cada entrada enviada aparece en el registro de uso de OpenCodex como una solicitud `ocx-batch` de `openai-apikey` con uso no informado. OpenAI solo informa de los tokens cuando el lote termina, así que consulta el coste final en la página de uso del proyecto de la API.
+Solo la instalación de OpenCodex que envía el lote registra una solicitud `ocx-batch` de `openai-apikey` por cada elemento. Al principio, el uso figura como no informado. Si envías el lote desde otra herramienta o instalación con los metadatos de la vista previa, `ocx batch list`, `status` y `results` consultan los datos del proyecto sin añadir entradas al registro de uso local. Consulta el coste final en la página de uso del proyecto de la API.
 
 Los comandos que contactan con OpenAI se conectan directamente a `api.openai.com`. Si a ese host se le aplica un proxy del proveedor, el `proxy` global o una variable `HTTPS_PROXY`/`ALL_PROXY`, esos comandos se rechazan antes de leer la clave. Para permitir la conexión directa, configura el `proxy` del proveedor `openai-apikey` como `"direct"` o añade `api.openai.com` a `noProxy`.
 
@@ -159,7 +177,7 @@ ocx provider test my-relay --model my-model --yes --json
 
 Esta prueba puede incurrir en cargos del proveedor. Un terminal interactivo pide confirmación; `--yes` acepta la advertencia de cargo. El uso no interactivo y `--json` requieren `--yes`. Usar `--yes` sin `--model` es un error de uso. Rechazar la confirmación no envía ninguna solicitud y sale con 1. El comando usa la API de gestión del proxy en ejecución.
 
-La prueba de finalización envía el mensaje fijo `Reply exactly OK.`, solicita un límite de salida de 32 tokens, se detiene después de 20 segundos o 64 KiB y nunca reintenta ni hace conmutación por error. Es compatible con proveedores de OpenAI Chat y Responses con autenticación por clave o locales, incluidas las anulaciones de cable por modelo. Las configuraciones deshabilitadas, de OAuth, de autenticación reenviada y de adaptador o transporte no soportados devuelven una razón de aplicabilidad sin enviar una finalización. Los perfiles TLS, las fijaciones de versión HTTP, la limitación de ritmo de solicitudes habilitada y los ejecutores personalizados con una anulación de proxy de proveedor no son compatibles actualmente.
+La prueba de finalización envía el mensaje fijo `Reply exactly OK.`, solicita un límite de salida de 32 tokens, se detiene después de 20 segundos o 64 KiB y nunca reintenta ni hace conmutación por error. Es compatible con proveedores de OpenAI Chat, Responses y Anthropic con autenticación por clave, y con filas locales o de clave opcional en los cables OpenAI, incluidas las anulaciones de cable por modelo. Las sondas Anthropic requieren una clave no vacía y envían a `/v1/messages` con la versión predeterminada `anthropic-version: 2023-06-01`; una cabecera `anthropic-version` configurada la reemplaza. Envían la clave como `x-api-key` o como token `Bearer` según `apiKeyTransport`. Las configuraciones deshabilitadas, de OAuth, de autenticación reenviada y de adaptador o transporte no soportados devuelven una razón de aplicabilidad sin enviar una finalización. Los perfiles TLS, las fijaciones de versión HTTP, la limitación de ritmo de solicitudes habilitada y los ejecutores personalizados con una anulación de proxy de proveedor no son compatibles actualmente.
 
 Los resultados incluyen el tiempo hasta el primer delta de texto (TTFT), la latencia total, los identificadores de modelo solicitados y de cable, los metadatos saneados del modelo ascendente y una comparación distinta de coincidencia, discrepancia o desconocido. Los metadatos ausentes o conflictivos son desconocidos. La comparación usa el id ascendente antes del enmascaramiento, frente al id realmente enviado tras el manejo de alias y sufijos. Los metadatos informados por el proveedor no pueden verificar la identidad del modelo: `identityVerified` es siempre `false`. No se devuelve el texto generado. Una finalización fallida sale con 1; el éxito y un resultado no aplicable salen con 0.
 
@@ -341,7 +359,7 @@ ocx account pool openai --json
 ocx account pool anthropic --json
 ```
 
-Estas son las lecturas de gestión en vivo. La respuesta incluye `provider`, `kind`, `supported`, la política almacenada nullable, `enabledEffective` y opcional `inert`. Sólo los campos nombrados por `supported` se pueden escribir; nulo no es falso, y una política inerte no es agrupación activa. Los umbrales cero y `enabled:false` son independientes. Utilice `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100` y `--quota-window` solo donde sea compatible. OpenAI no admite escrituras de agrupación/ventana habilitadas; `reset-first` es para OpenAI y grupos OAuth genéricos (nunca Anthropic), `reset-near-weighted` solo para los grupos de Codex y Anthropic, `least-loaded` solo para Kiro, y las ventanas de Anthropic son `five-hour`, `weekly`, `max-utilization`. Los campos omitidos permanecen sin cambios. Los campos de lectura DTO como rutas, concurrencia por cuenta o Anthropic `nativeMessages` no implican un setter en este comando; use solo las opciones CLI enumeradas. Un guardado que devuelve `warning: "config_bookkeeping_failed"` se persistió, pero necesita una lectura nueva para confirmar el estado en vivo.
+Estas son las lecturas de gestión en vivo. La respuesta incluye `provider`, `kind`, `supported`, la política almacenada nullable, `enabledEffective` y opcional `inert`. Sólo los campos nombrados por `supported` se pueden escribir; nulo no es falso, y una política inerte no es agrupación activa. Los umbrales cero y `enabled:false` son independientes. Utilice `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100` y `--quota-window` solo donde sea compatible. OpenAI no admite escrituras de agrupación/ventana habilitadas; `reset-first` es para OpenAI y grupos OAuth genéricos (nunca Anthropic), `reset-near-weighted` solo para los grupos de Codex y Anthropic, `preserve-long-quota` solo para Codex, `least-loaded` solo para Kiro, y las ventanas de Anthropic son `five-hour`, `weekly`, `max-utilization`. Los campos omitidos permanecen sin cambios. Los campos de lectura DTO como rutas, concurrencia por cuenta o Anthropic `nativeMessages` no implican un setter en este comando; use solo las opciones CLI enumeradas. Un guardado que devuelve `warning: "config_bookkeeping_failed"` se persistió, pero necesita una lectura nueva para confirmar el estado en vivo.
 
 Para activar la [rotación ponderada por la próxima renovación](/es/reference/configuration/providers/#reset-near-weighted), ejecuta `ocx account pool openai --strategy reset-near-weighted` o `ocx account pool anthropic --strategy reset-near-weighted`.
 
@@ -450,7 +468,7 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first>]  Pool placement strategy; least-loaded is Kiro-only.
+strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota>]  Pool placement strategy; least-loaded is Kiro-only.
 sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
@@ -671,7 +689,7 @@ Para **Nunca use esta identidad a través del grupo.**, use `ocx account pause o
 
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
-Lee o establece el orden de selección de una cuenta del grupo Codex: **un valor más alto se usa antes**, el predeterminado es `0` y el rango va de `-100` a `100`. Solo se ordena el grupo Codex `openai`, por lo que otros proveedores salen con 1. `main` apunta al inicio de sesión de Codex Desktop, que se ordena como cualquier otra cuenta del grupo. `ocx account priority openai main last` solo baja esa entrada; use `preserve-signed-in` (arriba) para reservar también sus entradas ordinarias correspondientes del grupo.
+Lee o establece el orden de selección de una cuenta del grupo Codex: **un valor más alto se usa antes**, el predeterminado es `0` y el rango va de `-100` a `100`. Se ordenan el grupo Codex `openai` y los grupos OAuth de Anthropic (`anthropic`, `anthropic2`); otros proveedores salen con 1. Los párrafos siguientes describen el grupo Codex. En un grupo de Anthropic el comando acepta un id de cuenta o un alias, y, mientras el grupo está activado, el orden se aplica a las sesiones nuevas y a la recuperación: una sesión ya vinculada a una cuenta, una selección manual y una ruta de modelo estricta no se ven afectadas, y no se libera ningún pin. `main` apunta al inicio de sesión de Codex Desktop, que se ordena como cualquier otra cuenta del grupo. `ocx account priority openai main last` solo baja esa entrada; use `preserve-signed-in` (arriba) para reservar también sus entradas ordinarias correspondientes del grupo.
 
 Las palabras preestablecidas representan números enteros pequeños: `first` es `+2`, `earlier` es `+1`, `normal` es `0`, `later` es `-1` y `last` es `-2`. `reset` devuelve la cuenta al valor predeterminado y elimina su entrada almacenada. **Omitir el valor leído** el orden actual en lugar de escribir uno.
 

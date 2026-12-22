@@ -262,7 +262,7 @@ State-changing: yes. JSON mode: `envelope`.
 
 ### `ocx account strategy`
 
-Usage: `ocx account strategy <provider> [quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first] [--json]`
+Usage: `ocx account strategy <provider> [quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota] [--json]`
 
 Show or set how an account pool picks the next account.
 
@@ -492,7 +492,7 @@ State-changing: yes. JSON mode: `envelope`.
 
 Usage: `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
-Read or change Codex account selection order.
+Read or change Codex or Anthropic OAuth account selection order.
 
 State-changing: yes. JSON mode: `envelope`.
 
@@ -501,12 +501,14 @@ State-changing: yes. JSON mode: `envelope`.
 | GET | `/api/codex-auth/accounts` |
 | GET | `/api/codex-auth/active` |
 | PUT | `/api/codex-auth/accounts/priority` |
+| GET | `/api/oauth/accounts` |
+| PUT | `/api/oauth/accounts/priority` |
 
 | Flag | Value | Meaning |
 |---|---|---|
 | `--json` | boolean | Emit the normalized priority and named preset. |
 
-- Only Codex pools support selection order. Omitting the value reads; reset sends null. Every write releases any manual pin, even if the value is unchanged; running threads retain their account until drained.
+- Codex and Anthropic OAuth pools support selection order. Omitting the value reads; reset sends null. Every Codex write releases any manual pin, even if the value is unchanged; running threads retain their account until drained.
 
 ### `ocx account clear-cooldown`
 
@@ -871,7 +873,7 @@ State-changing: yes. JSON mode: `envelope`.
 |---|---|---|
 | `--enabled` | string | Stored pool preference; unsupported for Codex. Not equivalent to threshold0. |
 | `--threshold` | number | Auto-switch threshold0–100. |
-| `--strategy` | string | Use a strategy supported by this provider kind; reset-first is Codex or generic OAuth, reset-near-weighted is Codex or Anthropic, and least-loaded is Kiro. |
+| `--strategy` | string | Use a strategy supported by this provider kind; preserve-long-quota is Codex only, reset-first is Codex or generic OAuth, reset-near-weighted is Codex or Anthropic, and least-loaded is Kiro. |
 | `--sticky` | number | Sticky limit1–100. |
 | `--quota-window` | string | Anthropic only: five-hour, weekly or max-utilization. |
 | `--json` | boolean | Emit the validated task result as one JSON document. |

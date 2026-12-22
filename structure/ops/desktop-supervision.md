@@ -119,11 +119,17 @@ A value that would not be positive is not set. It is an environment variable and
 variable, so mixed versions keep today's behavior. The drain's `runtime_stop::DEADLINE` is 75
 seconds on Windows, where a registered service's checked stop does not fit in the 30 seconds other
 platforms keep. The summary's additive `serviceStopReason` (`access-denied`,
-`evidence-unreadable`, `unbound-wrapper`, `unverified-budget`; an unknown string is kept and
-shown as it is) and `portHeldByForeign` are optional in `StopSummary`, change no verdict, and only
-append an actionable sentence to the stop's description — an elevated terminal, a retry from a
-terminal, a wrapper started outside the service, unreadable process state, or another program on
-the port. No `Outcome` or `Proxy` value was added, and an older CLI's document reads as before.
+`evidence-unreadable`, `unbound-wrapper`, `unverified-budget`; an unknown string stays in the local
+diagnostic) and `portHeldByForeign` are optional in `StopSummary`, change no verdict, and append an
+actionable sentence to the stop's description — an elevated terminal, a retry from a terminal, a
+wrapper started outside the service, unreadable process state, or another program on the port. The
+Desktop updater maps those fields to the closed `StopFailureCategory` set (`AccessDenied`,
+`UnverifiedBudget`, `UnboundWrapper`, `EvidenceUnreadable`, `ForeignPortHolder`, `Unknown`) from
+`drain_current` through `RestartReadiness::DrainFailed` into `InstallFailure` and the tray retry
+reason: each recognized reason has one fixed actionable sentence, unknown output is the generic
+`Unknown` message, raw diagnostics never reach the page, and the installer refusal and recovery
+step stay unchanged. No `Outcome` or `Proxy` value was added, and an older CLI's document reads as
+before.
 
 Live supervision is a third independent fact, alongside liveness and durable ownership.
 On macOS and Linux, the read-only probe verifies that the runtime's direct parent is
@@ -350,7 +356,8 @@ serving pid or exits 1) is the owner path it names; an unproven service owner is
 connected-client runtime under the app answers 409 `restart_supervised_desktop` instead; only when `inspectDesktopSupervision` proves this
 installation's `opencodex-desktop.exe` supervises exactly that pid does `drain.ts` run the installed
 `ocx stop --json` with `OCX_STOP_DEADLINE_MS`, as the app's own update drain does, accepting the
-`ocx-stop/1` result only when it and the exit code agree the runtime is down (or exit 79); the
+`ocx-stop/1` result only when it and the exit code agree the runtime is down (or exits 79/80,
+Codex history only); the app itself also needs its child's exit and a refusing port, and for 79 `teardownOutstanding: false` (`update_drain.rs`, #9674). The
 app's supervisor then starts its sibling `ocx.exe` after its backoff. Success is a different pid in
 this home's attested runtime record, on the replaced runtime's port, answering `/healthz` with the
 target version within 240 seconds; a proxy found on the configured port without this home's record

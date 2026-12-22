@@ -682,8 +682,9 @@ boundedPickerTest("h2 decoded header overflow resets only that stream and leaves
     rejected.stream.once("close", () => reset.resolve());
     await wait(reset.promise);
     expect(requests).toBe(0);
-    expect(rejected.stream.rstCode).toBe(h2Constants.NGHTTP2_ENHANCE_YOUR_CALM);
-    expect(f.logs).toEqual(["picker session h2"]);
+    // Bun 1.5.0 refuses the block (REFUSED_STREAM) before its server reports the session; 1.4.4 sends ENHANCE_YOUR_CALM after.
+    expect([h2Constants.NGHTTP2_ENHANCE_YOUR_CALM, h2Constants.NGHTTP2_REFUSED_STREAM]).toContain(rejected.stream.rstCode);
+    expect(f.logs.filter(line => line !== "picker session h2")).toEqual([]);
     const received = await wait(h2Exchange(session, "/next").complete);
     expect(received.status).toBe(200);
     expect(received.body.toString()).toBe("next stream succeeds");

@@ -623,10 +623,15 @@ mod tests {
         DesktopUpdateState, InstallClaim, UiProjection,
     };
     use crate::exit::{DrainVerdict, ExitCoordinator, ExitDecision, ExitReason};
+    use crate::runtime_stop::StopFailureCategory;
     use crate::tray_availability::TrayAvailability;
     use std::sync::atomic::{AtomicBool, Ordering};
     use std::sync::{mpsc, Arc};
     use tauri_utils::config::BundleType;
+
+    fn drain_failed() -> super::RestartReadiness {
+        super::RestartReadiness::DrainFailed(StopFailureCategory::Unknown)
+    }
 
     #[test]
     fn install_failures_publish_only_the_stage_and_download_advice() {
@@ -695,7 +700,7 @@ mod tests {
         // A drain that failed left the runtime serving: back to running, nothing to start.
         let coordinator = ExitCoordinator::new();
         coordinator.claim_drain(ExitReason::CoordinatedRestart);
-        coordinator.finish_drain(DrainVerdict::Failed);
+        coordinator.finish_drain(DrainVerdict::Failed(StopFailureCategory::Unknown));
         assert!(!after_install_failure(&coordinator));
         assert!(coordinator.supervision_allowed());
 
@@ -742,7 +747,6 @@ mod tests {
         assert_eq!(value["phase"], "available");
         assert_eq!(value.as_object().unwrap().len(), 6);
     }
-
     #[test]
     fn wake_preserves_a_snapshot_published_during_notification() {
         let state = DesktopUpdateState::new("2.61.0".into());
@@ -755,7 +759,6 @@ mod tests {
         assert_eq!(snapshot.latest_version.as_deref(), Some("2.62.0"));
         assert_eq!(snapshot.checked_at_ms, Some(123));
     }
-
     #[test]
     fn wake_notifies_without_changing_the_snapshot() {
         let state = DesktopUpdateState::new("2.61.0".into());
@@ -766,7 +769,6 @@ mod tests {
         let after = serde_json::to_value(receiver.borrow_and_update().clone()).unwrap();
         assert_eq!(after, before);
     }
-
     #[test]
     fn a_delayed_older_none_cannot_clear_a_newer_pending_update() {
         let checks = CheckGeneration::default();
@@ -807,7 +809,6 @@ mod tests {
         );
         assert_eq!(pending, None);
     }
-
     #[test]
     fn checking_publication_rechecks_install_claim_inside_the_gate() {
         let checks = CheckGeneration::default();
@@ -825,7 +826,6 @@ mod tests {
         );
         assert!(!published);
     }
-
     #[test]
     fn install_claim_has_one_winner_and_can_retry_after_failure() {
         let gate = CheckGeneration::default();
@@ -1065,7 +1065,7 @@ mod tests {
         // #9674: the page used to stop at "the runtime did not stop", and a retry met the runtime
         // the supervisor had brought back. The tray retry keeps its short reason; the page adds the
         // one step the app offers, and no manual installer (the runtime may still be serving).
-        let failure = super::InstallFailure::restart(super::RestartReadiness::DrainFailed, true);
+        let failure = super::InstallFailure::restart(drain_failed(), true);
         assert_eq!(failure.retry_reason, "the runtime did not stop");
         assert!(!failure.manual_download);
         let page = serde_json::to_value(failure).unwrap();
@@ -1073,7 +1073,7 @@ mod tests {
         assert_eq!(page["manualDownload"], false);
         assert_eq!(page.as_object().unwrap().len(), 2);
         // A session without a tray keeps the plain refusal: there is no Stop item to name.
-        let trayless = super::InstallFailure::restart(super::RestartReadiness::DrainFailed, false);
+        let trayless = super::InstallFailure::restart(drain_failed(), false);
         assert_eq!(serde_json::to_value(trayless).unwrap()["message"], "The update was downloaded and verified, but the runtime did not stop. Installation has not started.");
         // The step names controls that exist: the tray's Stop item and the page's install button.
         assert!(include_str!("tray.rs").contains(r#""stop-proxy", "Stop proxy""#));
@@ -1084,7 +1084,7 @@ mod tests {
     fn rediscovering_the_failed_version_keeps_its_reason_until_retry() {
         let gate = CheckGeneration::default();
         let installing = AtomicBool::new(false);
-        let failure = super::InstallFailure::restart(super::RestartReadiness::DrainFailed, true);
+        let failure = super::InstallFailure::restart(drain_failed(), true);
         assert_eq!(failure.retry_reason, "the runtime did not stop");
         assert!(!failure.manual_download);
         gate.inspect(|| gate.queue_ui(UiProjection::Retry("2.66.0".into(), failure.retry_reason)));

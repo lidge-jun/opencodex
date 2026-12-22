@@ -128,7 +128,13 @@ all later stop steps. A read that finishes without a usable process list (neithe
 ordinary CLI stops and HTTP stops retain their normal budgets.
 Windows access refusal, a helper timeout, and an unreadable process table have separate messages.
 Opening bind-time watches and the other authorization calls have no individual cap. Authorization
-before terminating a wrapper spends time from the shared 3 s terminate-and-wait window. Part A has no
+before terminating a wrapper normally spends time from the shared 3 s terminate-and-wait window.
+For a Task Scheduler restart, the task proof and registration recheck can use up to 10 s after
+reserving every later step. If less than 2 s remains for the proof, the helper does not start.
+After any WinSW work, the restart reserves the final manager checks and later stop steps
+again against the original deadline. Only wrapper rechecks can use the remaining slack. Actual
+termination and waiting still share 3 s across all wrappers. If a recheck exhausts the
+window, the restart preserves earlier changes without reporting a new termination. Part A has no
 overall cap either, so a caller with a tighter bound than the sum of the caps (the `/api/stop`
 route's 4 s sweep and 6 s Part A in 030) needs an outer race or smaller caps.
 
@@ -222,7 +228,16 @@ read as another program holding the port.
 admission, a reused bind snapshot, the updater's authorizer, a hard cap for the route),
 `confirmWindowsServiceStop` (Part B), the mapping onto `ServiceStopOutcome` (absent, stopped;
 survived, denied and unverified-budget are failed; unknown is state-unknown), the additive
-`serviceStopReason` and the receipt record. The deadline lives in
+`serviceStopReason` and the receipt record. It also records the additive `ocx-stop/1` `settlement`
+evidence (`src/cli/stop-windows-checked.ts`): a refused Part A reports unknown ownership and an
+unsettled manager; Part B reports manager settled and endpoint `dead` only for `freed`, manager
+settled and endpoint `foreign` for a foreign listener, and fails closed on survived or unknown
+outcomes; a survivor reads endpoint `live` only when Part B identified this installation's listener,
+and `unknown` when only a late wrapper was found (`partBSettlementEvidence`). `src/cli/stop-report.ts`
+certifies teardown only when shared restoration completed with no inherited or unremoved receipt and
+no teardown obligation, quarantined receipts included, is left in the home after the stop; it omits
+the field when Windows evidence was not recorded.
+The deadline lives in
 `src/service/windows-stop-deadline.ts`, and its origin depends on who is stopping. `ocx stop`
 takes `--deadline-ms <n>`, else `OCX_STOP_DEADLINE_MS` (empty or invalid counts as absent), else
 60 s, or 75 s (`WINDOWS_UPDATE_STOP_DEADLINE_MS`) for the stop child a package update marks with
@@ -277,12 +292,13 @@ stop instead of sliding forward.
   asynchronous authorization. A completed late result retains known mutation and termination
   records while reporting the cap refusal instead of success.
 - `ocx service restart` on Task Scheduler writes that record too (#9270): each of its receipt-backed
-  stops (`stopProxyForServiceRestart`, `windowsPartA`) rechecks Desktop supervision, service
-  ownership and the registration, then runs Part A under a full stop deadline of its own
+  stops (`stopProxyForServiceRestart`, `windowsPartA`) rechecks Desktop supervision, environment,
+  service ownership and registration at entry, before each service change and before claiming a receipt.
+  A refusal aborts the restart and preserves evidence of any partial stop. Part A uses its own full deadline
   (`OCX_STOP_DEADLINE_MS` or 60 s from that stop, no Part B or orphan discovery in its budget, since the
   restart verifies the respawn window itself), so a slow host no longer meets the route's 6 s cap.
-  A Part A that failed having changed nothing keeps the record-less receipt, and the route's own
-  capped Part A decides as before; one that changed the service and failed sends no stop.
+  An inconclusive Part A with no changes may use the route's capped stop after revalidation.
+  A failed Part A that already changed the service sends no proxy stop.
 - `ocx service stop` (`src/service/cli-windows-stop.ts`) refuses on a Part A other than stopped or
   absent, claims a teardown receipt before the deferred tracked-proxy stop when this home owns the
   shared teardown (a failed claim sends no child stop), runs Part B, and clears the receipt only

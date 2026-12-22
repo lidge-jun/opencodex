@@ -52,7 +52,7 @@ install-scripts ... blocked because they are not covered by allowScripts`),
 which leaves the bundled Bun runtime unprepared. After trying permitted bundled-runtime
 recovery, the launcher can use an executable Bun from an absolute PATH directory if its
 stable version has the pinned major and a version at least the pinned version. With the current
-1.4.4 dependency, that means 1.4.4 or newer within major 1. Bounded version-policy and identity
+1.5.0 dependency, that means 1.5.0 or newer within major 1. Bounded version-policy and identity
 checks require `bun --version` to match `bun -e`'s `Bun.version`. On POSIX, the launcher checks
 the whole candidate path, including ancestor directories and components reached through
 symlinks. Each traversed directory and symlink, and the resolved executable, must be owned by
@@ -181,3 +181,5 @@ opencodex preserves your Codex configuration. On the owning standalone instance,
 
 Continue to the [Quickstart](/getting-started/quickstart/) to configure your first provider,
 or read [How It Works](/getting-started/how-it-works/) for the architecture.
+
+For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).
