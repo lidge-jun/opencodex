@@ -1,5 +1,7 @@
 import { expect, test } from "bun:test";
 import { detachJson } from "../../src/lib/detached-json";
+import { repoPath } from "../helpers/repo-root";
+import { SPAWN_BUDGET_MS } from "../helpers/test-budget";
 
 const roundTrip = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
 
@@ -30,26 +32,30 @@ test("mutating either side leaves the other unchanged, including a container use
   expect(detached.tools.length).toBe(2);
 });
 
-test("admission covers the memory of many small containers, not their JSON size", () => {
+// Heap growth is only meaningful in a process that holds nothing else, so each shape gets its own.
+test.each([
+  ["empty arrays", "() => []"],
+  ["empty objects", "() => ({})"],
+  ["objects with unique keys", "(_, index) => ({ ['key' + index]: 1 })"],
+])("admission covers the memory of many %s, not their JSON size", (_name, element) => {
   const count = 100_000;
-  const shapes: Array<() => unknown[]> = [
-    () => Array.from({ length: count }, () => []),
-    () => Array.from({ length: count }, () => ({})),
-    () => Array.from({ length: count }, (_, index) => ({ [`key${index}`]: 1 })),
-  ];
-  for (const shape of shapes) {
-    const source = shape();
+  const child = Bun.spawnSync([process.execPath, "-e", `
+    const { detachJson } = await import("./src/lib/detached-json");
+    const source = Array.from({ length: ${count} }, ${element});
     let admitted = 0;
     Bun.gc(true);
     const before = process.memoryUsage().heapUsed;
     const detached = detachJson(source, bytes => { admitted += bytes; });
     Bun.gc(true);
     const grown = process.memoryUsage().heapUsed - before;
-    expect(detached.length).toBe(source.length);
-    expect(grown).toBeGreaterThan(count * 40);
-    expect(admitted).toBeGreaterThanOrEqual(grown);
-  }
-});
+    console.log(JSON.stringify({ admitted, grown, copied: detached.length, kept: source.length }));
+  `], { cwd: repoPath(), timeout: SPAWN_BUDGET_MS });
+  expect(child.exitCode, child.stderr.toString()).toBe(0);
+  const { admitted, grown, copied, kept } = JSON.parse(child.stdout.toString()) as Record<string, number>;
+  expect([copied, kept]).toEqual([count, count]);
+  expect(grown).toBeGreaterThan(count * 40);
+  expect(admitted).toBeGreaterThanOrEqual(grown!);
+}, SPAWN_BUDGET_MS);
 
 test("admission runs before each container is copied", () => {
   const refusal = new Error("refused");

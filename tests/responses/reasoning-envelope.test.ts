@@ -8,6 +8,7 @@ import { createTranslatorBudget, TranslatorBudgetExceededError, translatorObserv
 import { jsonUtf8Bytes } from "../../src/lib/json-byte-size";
 import * as budgets from "../../src/lib/translator-budget";
 import { detachJson } from "../../src/lib/detached-json";
+import * as internalRequests from "../../src/server/claude-internal-request";
 import * as requestBodies from "../../src/server/request-decompress";
 
 describe("reasoning and tool/result envelopes", () => {
@@ -743,7 +744,7 @@ describe("reasoning allocation admission", () => {
     } finally { factory.mockRestore(); attach.mockRestore(); upstream.mockRestore(); charge.mockRestore(); budget.dispose(); }
   });
 
-  test("the internal request carries an unserialized copy whose memory is charged on top of the translated body", async () => {
+  test("the internal request carries a separate, unserialized copy charged on top of the translated body", async () => {
     const { handleClaudeMessages } = await import("../../src/server/claude-messages");
     const examples = Array.from({ length: 20_000 }, () => []);
     const request = new Request("http://localhost/v1/messages", {
@@ -755,6 +756,7 @@ describe("reasoning allocation admission", () => {
     const factory = spyOn(budgets, "createTranslatorBudget").mockReturnValue(budget);
     const stringify = spyOn(JSON, "stringify");
     let handoff: { body: unknown; charged: number; serialized: boolean } | undefined;
+    const create = spyOn(internalRequests, "createTranslatedMessagesRequest");
     const originalAttach = requestBodies.attachParsedRequestBody;
     const attach = spyOn(requestBodies, "attachParsedRequestBody").mockImplementation((target, body) => {
       handoff = { body, charged: budget.snapshot().currentBytes,
@@ -767,16 +769,19 @@ describe("reasoning allocation admission", () => {
       await response.text();
       expect(attach).toHaveBeenCalledTimes(1);
       expect(handoff!.serialized).toBe(false);
-      Bun.gc(true);
-      const before = process.memoryUsage().heapUsed;
-      const sameCopy = detachJson(handoff!.body, () => {});
-      Bun.gc(true);
-      const copyBytes = process.memoryUsage().heapUsed - before;
-      expect(sameCopy).toEqual(handoff!.body);
-      expect(copyBytes).toBeGreaterThan(examples.length * 40);
-      expect(handoff!.charged).toBeGreaterThanOrEqual(jsonUtf8Bytes(handoff!.body) + copyBytes);
+      const translated = create.mock.calls[0]![1];
+      expect(handoff!.body).toEqual(translated);
+      const containers = (value: unknown): object[] => value && typeof value === "object"
+        ? [value, ...Object.values(value).flatMap(containers)] : [];
+      const source = new Set(containers(translated));
+      expect(source.size).toBeGreaterThan(examples.length);
+      expect(containers(handoff!.body).filter(container => source.has(container))).toHaveLength(0);
+      // tests/lib/detached-json.test.ts holds this charge to the measured memory of a copy.
+      let copyCharge = 0;
+      detachJson(translated, bytes => { copyCharge += bytes; });
+      expect(handoff!.charged).toBeGreaterThanOrEqual(jsonUtf8Bytes(translated) + copyCharge);
       expect(budget.snapshot().currentBytes).toBe(0);
-    } finally { stringify.mockRestore(); factory.mockRestore(); attach.mockRestore(); budget.dispose(); }
+    } finally { stringify.mockRestore(); factory.mockRestore(); create.mockRestore(); attach.mockRestore(); budget.dispose(); }
   });
 
   for (const event of [
