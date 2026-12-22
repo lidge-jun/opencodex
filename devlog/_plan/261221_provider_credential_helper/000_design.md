@@ -1,19 +1,10 @@
-# 000: Credential helper for custom providers (#9970), design
+# Credential helper for custom providers (#9970)
 
-Status: proposed. Nothing is implemented. Base: `fbf1827ee`.
+Not built yet. I read the code at `fbf1827ee`.
 
-## Problem
+Some gateways only take Bearer tokens that last a few minutes. Today you have to restart OpenCodex to pick up a new one or run a second proxy that adds it. #9970 wants us to run a local command that prints a token.
 
-Some OpenAI-compatible gateways only accept Bearer tokens that live for minutes. OpenCodex reads a custom provider's key from the config, the environment or the OS keychain, so a renewed token needs a restart or a second local proxy. #9970 asks for a trusted local command that prints a fresh token.
-
-The 2026-12-22 triage on #9970 set the minimum: a hand-edited `config.json` is the only way to configure it, bounded execution without a shell, single-flight refresh, a 401 that never replays a started stream and redaction.
-
-## Proposal in short
-
-- A top-level `credentialHelpers` block, not a field on the provider row.
-- One guard in `persistConfigUnlocked` keeps that block as it is on disk, so no save path can add, change or drop it.
-- Each helper names the origin its token may go to.
-- Requests await a token first. The existing synchronous key lookup then reads it from memory.
+## Config
 
 ```json
 {
@@ -29,150 +20,75 @@ The 2026-12-22 triage on #9970 set the minimum: a hand-edited `config.json` is t
 }
 ```
 
-The key is the provider name. The provider row stays an ordinary `authMode: "key"` row without an `apiKey`.
+`example` is the provider name. The provider itself stays a normal `authMode: "key"` row with no `apiKey`. If it does have a key, a key pool or OAuth, that wins and we warn that the helper is ignored.
 
-## 1. Who may set it
+This only works for custom `openai-chat` and `openai-responses` providers to start with. No images, no custom header names and nothing in the dashboard.
 
-`POST`, `PUT` and `PATCH /api/providers`, `ocx config set` and `import`, presets and link sync all write provider rows. With a field on the row, each of them needs its own strip and so does every writer added later.
+## Why not a field on the provider
 
-They already meet in one place. `saveConfig`, `saveConfigPreservingClaudeCode` and `mutatePersistedConfig` all write through `persistConfigUnlocked`, which reads the raw file just before replacing it. Telemetry consent is already file-owned in a similar way (`carryPersistedTelemetry`). The guard copies the raw on-disk `credentialHelpers` into the outgoing config or removes the key when the file has none.
+The triage comment has it as a provider field that every route strips. That's the management routes, `ocx config set`, `ocx config import`, presets and link sync, plus whatever we add next year. Miss one and it can set a command we'll run.
 
-A throwaway probe against a temporary home:
+All of those save through `persistConfigUnlocked`, which already reads the old file before it writes. So we can copy `credentialHelpers` from the old file there and ignore whatever the caller passed. Telemetry consent does nearly the same thing in `carryPersistedTelemetry`.
 
-| Write | `dev` | With the guard |
-|---|---|---|
-| `saveConfig` adds a block | written | dropped |
-| `saveConfig` replaces a hand-written block | replaced | hand-written block kept |
-| `saveConfig` from a snapshot without it | erased | kept |
-| live save adds a block | written | dropped |
-| hand edit while running, then an unrelated live save | erased | kept |
-| `mutatePersistedConfig` adds a block | written | dropped |
-| first config creation adds a block | written | **still written** |
+I patched that in and tried it. `saveConfig`, the live save and `mutatePersistedConfig` could no longer add or change the block. It also helps with hand edits. On `dev`, if you edit the block while the proxy is running, the next dashboard save wipes it. With the patch it stays. First-time creation still let the block through, because `initializePersistedConfigIfMissing` writes the file itself. That one has to drop it separately.
 
-`initializePersistedConfigIfMissing` publishes the file itself, so it needs its own delete, as telemetry has there.
+There's still a tiny gap. If you save the file between our read and our write, your edit is lost. We can read the block again right before writing to make that less likely, but an editor doesn't take our lock so we can't rule it out. The docs should say to stop the proxy first if you want to be sure.
 
-On top of the guard:
+We still want a real error when someone tries, otherwise the value just disappears. So the provider routes return 400, `ocx config set` refuses and `ocx config import` skips the block with a warning. `GET /api/config` only says a helper exists, not what it runs.
 
-- The runtime reads the block from the file when it needs a token, never from the live config object. A value placed in memory does nothing.
-- `ocx config set` and `unset` refuse `credentialHelpers`. `ocx config import` ignores it with a warning. Provider routes answer 400 to a `credentialHelper` or `credentialHelpers` field. Without these the guard would drop the value without telling anyone.
-- `GET /api/config` never returns the command, its arguments or the origin. The row gets `hasCredentialHelper: true` so the dashboard doesn't report a missing key.
-- A malformed entry disables that helper with a warning. It never resets the rest of the config.
+When we need a token we read the command from the file, not from the config in memory.
 
-Not covered: a process running as the user can edit `config.json`. It can already run commands as that user.
+I also looked at a separate file. It works, but then there are two files to back up and move.
 
-### Where the token may go
+## Running it
 
-A helper mints tokens for one gateway, so its entry says which one. The token is used only when the effective base URL has the helper's `origin`. That is checked before the helper runs and again at the key lookup. A mismatch fails the request and names both origins.
+No shell, absolute path and stdin closed. On Windows that means `.exe` only, since `.cmd` and `.bat` need a shell. The helper gets `baseScopedEnv()`, `USER`, `LOGNAME` and anything listed in `env`. Nothing from the request goes in.
 
-`origin` must be `https`. `http` is allowed for loopback when no proxy applies to the request.
+It gets 5 seconds by default and 30 at most. We read up to 16 KiB of stdout and throw stderr away. The output has to be one line that's a valid Bearer token.
 
-A row that also has `apiKey`, `apiKeyPool`, OAuth or forward auth keeps its current behavior. The helper is ignored with a warning.
+Two things bit me here:
 
-## 2. Running the command
+- Killing just the helper on timeout isn't enough. Mine had started a child that kept the pipe open, so a 1 second timeout took 6. Killing the process group fixed it. Windows would need `killWindowsProcessTreeAsync`, which I haven't tried.
+- We have to wait for the process to exit, not for stdout to close. A helper that leaves something running in the background would otherwise always time out. Once it exits we kill whatever is left in its group, on success too. That worked on macOS.
 
-| Limit | Value |
-|---|---|
-| Command | argv array, no shell, absolute path to a regular file |
-| Windows | `.exe` only. `.cmd` and `.bat` need a shell, so they are refused |
-| Input | stdin closed, nothing from the request in argv or the environment |
-| Environment | `baseScopedEnv()` plus `USER`, `LOGNAME` and the variables named in `env` |
-| Time | 5 s by default, 30 s at most |
-| Output | 16 KiB of stdout. stderr is discarded |
-| Token | exit 0 and one line of RFC 9110 `token68` characters |
-| Lifetime | `ttlSeconds`, required, 30 s to 24 h |
+## Keeping the token
 
-`token68` also keeps a printed value from being read as a `$ENV`, `keychain:` or `gcp-sa:` reference later on.
+In memory only. We refresh when there's under a minute left (under 20% for short TTLs). If a refresh is already running, other requests wait for it. If it fails they all get that error and we don't try again for 10 seconds.
 
-Two details came out of a probe on macOS:
+The token is only sent when the provider's base URL matches `origin`, which has to be https unless it's loopback.
 
-- The timeout has to kill the process group. With a 1 s limit and a helper that had started a 6 s child, killing only the helper returned after 6.1 s. Killing the group returned after 1.0 s. Windows would use `killWindowsProcessTreeAsync`.
-- Completion has to follow the process exit, not the closing of stdout. A helper that printed its token and left a child running finished in 6 ms on exit and hit the 3 s limit on close.
+My first try was to put the token on the provider like OAuth does. That fails, because `providerApiKeySelectionIsCurrent` looks the key up again before sending and doesn't find it. What worked was letting `routedProviderConfig` fall back to the cached token when there's no key. With that, chat completions, Responses and Messages all picked up a new token without a restart. I put the tokens in memory by hand for this, so a real helper hasn't been through it yet.
 
-## 3. Cache and refresh
+Whoever sends the request has to wait for a token first: Responses, native Chat, compaction, embeddings, model discovery and the provider test. If pacing holds a request past the token's lifetime, it has to wait for a new one again.
 
-Tokens live in a process-local map keyed by provider, with a generation number. They are never written to disk.
+Blocked-model redirects need a small change too. `crossProviderRedirectTarget` skips a provider that has no key. It runs before anyone has fetched a token, so it should treat a provider with a helper as usable.
 
-- A token is renewed once less than 60 s or 20% of its lifetime is left, whichever is smaller.
-- One run per provider. Concurrent requests join it. A client that disconnects stops waiting and leaves the run alone.
-- A failure is shared by everyone waiting and held for 10 s, so a broken helper can't become a process storm.
-- A changed or removed entry takes effect at the next refresh. A restart applies it at once.
+One annoying part is that reasoning replay, learned reasoning support and quota reports all hash the key to tell accounts apart. With a new token every few minutes they'd think it's a new account every time. I'd hash the provider name, origin and command instead. I've only read that code, not run it.
 
-### Getting the token into a request
+## 401s
 
-Putting the token into the routed provider, as OAuth does, doesn't work for `authMode: "key"`. `providerApiKeySelectionIsCurrent` derives the key from config again before each send and rejects a key it can't find there. The probe got `false`.
+If we get a 401 before anything has gone to the client, refresh once and send once more, like OAuth does today. If the helper prints the same token again, just return the 401. Once a stream has started we never resend, we only drop the token so the next request gets a new one.
 
-Instead each sender awaits `ensureHelperToken(name, provider)` and `routedProviderConfig`, which already has the provider name, falls back to the cached token when the row has no key. The other `resolveProviderApiKey` callers don't change: a helper provider simply has no static key there.
+Two edge cases: a late 401 for an old token shouldn't throw away the new one. And a gateway that always says 401 shouldn't make us start a process per request, so at most one of these refreshes every 30 seconds.
 
-A prototype of that fallback, with the token placed in memory by hand and a local gateway that accepts one token at a time:
+Native Chat and compaction have their own send loops, so they need this too.
 
-| Case | `/v1/chat/completions` | `/v1/responses` | `/v1/messages` |
-|---|---|---|---|
-| valid token | 200 | 200 | 200 |
-| token rotated, no restart | 200, new token sent | 200, new token sent | 200, new token sent |
-| gateway rejects the token | 401, one send | 401, one send | 401, one send |
-| no token | 400, nothing sent | 400, nothing sent | 400, nothing sent |
+## Logs
 
-Senders that need the await: Responses (`request-transport.ts`), native Chat, compaction, embeddings, model discovery (`resolveModelsAuthToken`) and the provider test route. A request held by pacing past the token's lifetime has to await again before it sends.
+We never log what the helper printed, even when it fails. The error has the provider, what went wrong and the exit code, something like:
 
-### Identity must not follow the token
+`Credential helper for provider "example" exited with code 1. Run it in a terminal to sign in, then retry.`
 
-Several features hash the key to recognize an account: reasoning replay (`routeReasoningReplayIdentity`), learned reasoning support (`reasoning-metadata.ts`) and quota reports. From reading the code, each refresh would look like a new account and drop that state every few minutes. Helper providers should hash the provider name, origin and command instead.
+Tokens we've sent are already covered by `outbound-credential-registry.ts`. One we've fetched but not sent yet isn't, so it has to be added in `configured-credentials.ts`.
 
-The cost is that OpenCodex won't notice the helper switching to another login.
+`ocx config export` will still show the command, so the docs should say not to put secrets in it.
 
-## 4. When the gateway answers 401
+## Order
 
-Same contract as the OAuth replay in `adapter-dispatch.ts` and `passthrough-dispatch.ts`:
+I'd do this in three PRs: the config block and a test for every way of writing it, then the runner and cache with real processes on all three platforms, then the senders, the 401 retry and docs. Nothing runs a command until the third.
 
-- Only a 401 response status, before anything reached the client. A 403 or an error inside a started stream never triggers it.
-- The cached token is dropped only if it is still the one that was rejected, so a late 401 can't discard a newer token.
-- One refresh and one replay per request, inside the existing send budget. If the helper prints the same token again, the 401 is returned without a replay.
-- At most one 401-triggered run per provider every 30 s, so a gateway that always answers 401 can't start a process for every request.
-- Native Chat and compaction have their own send loops, so each needs the same rule.
-- A 401 inside a started stream drops the token for the next request and replays nothing.
+## Questions
 
-## 5. Redaction and errors
-
-- Helper output never reaches a log, a usage record or an error, on success or failure.
-- Tokens that were sent are already recorded by `outbound-credential-registry.ts`. `configured-credentials.ts` reads `config.json` and the auth store, so a cached token that hasn't been sent yet has to be added there.
-- Errors carry the provider, a code and the exit code: `helper_not_found`, `helper_timeout`, `helper_failed`, `helper_output_invalid`, `helper_origin_mismatch`. For example: `Credential helper for provider "example" exited with code 1. Run it in a terminal to sign in, then retry.`
-- `ocx config export` still contains the command. The docs should say to keep secrets out of its arguments.
-
-## Options considered
-
-| Option | Why not |
-|---|---|
-| `credentialHelper` on the provider row, stripped by every writer | Safe only while every current and future writer remembers to strip it |
-| A separate `credential-helpers.json` | Also has no writers, but adds a second file to back up, move and document |
-| `apiKey: "helper:<name>"` | Any writer of `apiKey` could set it. Every key reader would have to know the prefix |
-| A background refresh timer | Runs the command while nobody is using the provider |
-
-## Out of scope for the first version
-
-Built-in providers, adapters other than `openai-chat` and `openai-responses`, image requests, key pools, custom header names, JSON output with an explicit expiry and any dashboard editing. #9970 says a printed token with a TTL covers the basic case.
-
-## Slices
-
-1. Ownership: schema, the save guard, the first-creation delete, the refusals and a test per write path. Nothing runs yet.
-2. Runner and cache: limits, single flight and failure hold, tested with real child processes on macOS, Linux and Windows. No callers yet.
-3. Wiring: the senders above, the 401 replay, stable identity, redaction and docs.
-
-## Acceptance
-
-- Every write path in section 1 leaves the on-disk block unchanged, including link sync and a dashboard save during a hand edit.
-- Three simultaneous requests after expiry cause one helper run and all three use the new token.
-- A changed `baseUrl` or a redirect to another origin never receives the token.
-- A 401 before the stream causes one replay. A failure after the first streamed byte causes none.
-- A gateway that echoes the token in an error body leaves no trace of it in the response, request log or usage record.
-- Timeout, oversized output, a leftover child, a missing binary and a non-zero exit each return their own error within the limit.
-
-## Decisions requested
-
-1. A top-level file-owned block instead of a row field (recommended).
-2. One replay on a pre-stream 401 (recommended). The alternative is to drop the token and return the 401.
-3. A stable identity across refreshes (recommended). The alternative is a new one with every token.
-4. The first-version scope above.
-
-## What the probes did not cover
-
-They ran on macOS with Bun 1.4.4, not the pinned 1.5.0. No helper process was connected to a live request. Windows process handling, the 401 replay and the identity change have not been run.
+1. Is the separate block okay? Or do you want the provider field?
+2. Are you fine with the one retry on a 401? We could also just return it and use a new token next time.
+3. If we don't hash the token, we won't notice when the helper switches to another login. I think that's fine for a first version. Do you?
