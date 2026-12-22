@@ -2,8 +2,10 @@ import { afterAll, beforeAll, describe, expect, test } from "bun:test";
 import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { forcesClientMessagesTool, forcesClientTool, isOpenCode1UserAgent } from "../../src/protocols/forced-tool-choice";
+import { forcesClientMessagesTool, forcesClientTool, isOpenCode1UserAgent, withAutoMessagesToolChoice } from "../../src/protocols/forced-tool-choice";
+import { activeMessagesTools } from "../../src/claude/active-tools";
 import { protocolTraceForRequest } from "../../src/protocols/trace";
+import { closeRequestHistoryIndex } from "../../src/routing/history/indexer";
 import { handleChatCompletions } from "../../src/server/chat-completions";
 import { handleClaudeMessages } from "../../src/server/claude-messages";
 import { nativeMessagesDeclineReason } from "../../src/server/messages-native-eligibility";
@@ -31,6 +33,7 @@ beforeAll(() => {
 });
 afterAll(() => {
   releaseSpend?.();
+  closeRequestHistoryIndex();
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
   removeTreeWithRetry(home);
@@ -181,7 +184,7 @@ describe("a forced tool_choice on a Claude model that rejects it", () => {
 });
 
 describe("Messages forwarded with the caller's own Anthropic credential", () => {
-  const forward = async (options: { setting?: Setting; userAgent?: string; model?: string; tool_choice?: unknown; tools?: unknown[] }) => {
+  const forward = async (options: { setting?: Setting; userAgent?: string; model?: string; tool_choice?: unknown; tools?: unknown[]; messages?: unknown[] }) => {
     const wires: Record<string, any>[] = [];
     const realFetch = globalThis.fetch;
     globalThis.fetch = (async (_input: unknown, init?: RequestInit) => {
@@ -193,7 +196,7 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
       const response = await handleClaudeMessages(new Request("http://localhost/v1/messages", {
         method: "POST",
         headers: { "content-type": "application/json", "x-api-key": "sk-ant-fixture", ...(options.userAgent ? { "user-agent": options.userAgent } : {}) },
-        body: JSON.stringify({ model: options.model ?? OPUS, max_tokens: 64, messages: [{ role: "user", content: "hi" }],
+        body: JSON.stringify({ model: options.model ?? OPUS, max_tokens: 64, messages: options.messages ?? [{ role: "user", content: "hi" }],
           tools: options.tools ?? [{ name: "todo", input_schema: { type: "object" } }, { name: "other", input_schema: { type: "object" } }],
           tool_choice: options.tool_choice ?? { type: "tool", name: "todo", disable_parallel_tool_use: true } }),
       }), { port: 0, defaultProvider: "anth", claudeCode: {}, providers: {}, ...(options.setting ? { protocols: { forcedToolChoice: options.setting } } : {}) } as unknown as OcxConfig, logCtx);
@@ -215,6 +218,17 @@ describe("Messages forwarded with the caller's own Anthropic credential", () => 
       expect(wires[0].tools.map((tool: { name: string }) => tool.name)).toEqual(["todo"]);
       expect(trace?.reasonCodes).toContain(`forced-tool-choice-auto-${reason}`);
     }
+  });
+  test("automatic selection offers only the named inline tool with the caller's own credential", async () => {
+    const chosen = { name: "todo", input_schema: { type: "object" } };
+    const include = { type: "tool_addition", tool: { type: "tool_definition", definition: chosen } };
+    const messages = [{ role: "user", content: "hi" }, { role: "system", content: [include] }];
+    const { response, wires } = await forward({ setting: "auto", messages, tools: [{ name: "size", input_schema: { type: "object" } }], tool_choice: { type: "tool", name: "todo" } });
+    expect(response.status).toBe(200);
+    expect(wires).toHaveLength(1);
+    expect(wires[0].tool_choice).toEqual({ type: "auto" });
+    expect(wires[0].tools).toEqual([]);
+    expect(wires[0].messages).toEqual(messages);
   });
   test("everything else is forwarded as sent", async () => {
     const choice = { type: "tool", name: "todo", disable_parallel_tool_use: true };
@@ -244,6 +258,56 @@ describe("Anthropic-defined tools beside a client tool", () => {
     const auto = await send("messages", { native: true, userAgent: OPENCODE_1, override });
     expect(auto.wires[0]!.body.tool_choice).toEqual({ type: "auto" });
     expect(auto.wires[0]!.body.tools).toEqual([bash]);
+  });
+});
+
+describe("a named Messages choice with automatic selection", () => {
+  const definition = (name: string, version: number) => ({ name, description: String(version), input_schema: { type: "object" } });
+  const add = (name: string, version = 1) => ({ type: "tool_addition", tool: { type: "tool_definition", definition: definition(name, version) } });
+  const ref = (type: string, name: string) => ({ type, tool: { type: "tool_reference", name } });
+  const user = { role: "user", content: "hi" };
+  const note = { type: "text", text: "Keep the note" };
+  const system = (...content: unknown[]) => ({ role: "system", content });
+  const select = (name: string) => ({ type: "tool", name, disable_parallel_tool_use: true });
+
+  for (const combo of [undefined, [{ provider: "anth", model: OPUS }]]) {
+    test(`the native ${combo ? "combo" : "direct"} route keeps the named option where it was declared`, async () => {
+      for (const inline of [false, true]) {
+        const tools = [definition("size", 1), ...(inline ? [] : [definition("todo", 1)])];
+        const messages = [user, system(add(inline ? "todo" : "color"), note, add("width")), system(add("shape"))];
+        const { response, wires, trace } = await send("messages", {
+          native: true, combo, userAgent: OPENCODE_1, override: { tools, messages, tool_choice: select("todo") },
+        });
+        expect(response.status).toBe(200);
+        expect(wires).toHaveLength(1);
+        const body = wires[0]!.body;
+        expect(body.tool_choice).toEqual({ type: "auto", disable_parallel_tool_use: true });
+        expect(activeMessagesTools(body).map(t => t.name)).toEqual(["todo"]);
+        expect(body.messages).toEqual([user, inline ? system(add("todo"), note) : system(note)]);
+        expect(trace?.reasonCodes).toContain("forced-tool-choice-auto-for-opencode-1");
+      }
+    });
+  }
+
+  test("replacements, withdrawals and references keep their order without rewriting history", () => {
+    const history = { role: "assistant", content: [{ type: "text", text: "Previously selected size" }] };
+    const remove = ref("tool_removal", "color"), restore = ref("tool_addition", "color");
+    const mixed = { ...system(add("size"), add("color", 2), ref("tool_removal", "size"), remove, note), clear_at: "never" };
+    const body = {
+      tools: [definition("color", 1), definition("size", 1)],
+      messages: [user, history, mixed, system(restore, ref("tool_addition", "size"))],
+      tool_choice: select("color"),
+    };
+    const original = structuredClone(body);
+    const copy = withAutoMessagesToolChoice(body);
+    expect(copy.messages).toEqual([user, history, { ...system(add("color", 2), remove, note), clear_at: "never" }, system(restore)]);
+    expect(activeMessagesTools(copy)).toEqual([definition("color", 2)]);
+    expect(activeMessagesTools(withAutoMessagesToolChoice({ ...body, messages: [user, mixed] }))).toEqual([]);
+    expect(activeMessagesTools(withAutoMessagesToolChoice({ ...body, tool_choice: select("missing") }))).toEqual([]);
+    const any = withAutoMessagesToolChoice({ ...body, tool_choice: { type: "any" } });
+    expect(any.messages).toBe(body.messages);
+    expect(any.tools).toBe(body.tools);
+    expect(body).toEqual(original);
   });
 });
 
