@@ -230,6 +230,20 @@ describe("rows that arrive after the rename", () => {
 });
 
 describe("a ledger that is not whole", () => {
+  test("another spelling of the folder leads to the same ledger", async () => {
+    writeFileSync(usageLogPath(), lines(0, 5));
+    await compress(renameLedger());
+    writeFileSync(usageLogPath(), lines(10, 11));
+    // Windows ignores case and accepts either slash. Elsewhere a path can still take a detour.
+    const spelling = process.platform === "win32" ? home.toUpperCase().replaceAll("\\", "/") : home + "/usage-segments/..";
+    const [known, other] = [usageLogPath(), spelling + "/usage.jsonl"].map(path => {
+      const file = openUsageLedger(path);
+      try { return { revision: { ...file.revision(), path: "" }, rows: file.stat().size, pieces: readLedgerLayout(path)!.pieces.length }; } finally { file.close(); }
+    });
+    expect(other).toEqual(known!);
+    expect(known!.pieces).toBe(2);
+  });
+
   test("a missing, foreign or damaged piece is reported, never skipped", async () => {
     writeFileSync(usageLogPath(), lines(0, 50));
     const parts = await compress(renameLedger());
