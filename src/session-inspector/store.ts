@@ -24,7 +24,7 @@ import {
   unlinkSync,
   writeFileSync,
 } from "node:fs";
-import { join } from "node:path";
+import { basename, join } from "node:path";
 import { gunzipSync } from "node:zlib";
 import { isBodyNonPersistable } from "../responses/state/body-policy";
 import { getConfigDir } from "../config";
@@ -39,7 +39,8 @@ import {
   abandonMove, abandonMoves, automaticCountPolicy, EvictedMoveReceipts, fingerprint, hasSnapshotSlot, lostRawInput,
   markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom, newestSessionFiles, planSavedEdit, prepareSplit, reconcileLoadedCopies,
   rememberLoadedMove, safeSessionStem, savedFilesPastLimit, savedRecord, savedTurnsCovered, settleMoves, snapshotBytes,
-  snapshotStem, snapshotStorage, splitLoadedTurns, takeOldestSession, type Move, type MoveProtection, type MovingTurn, type SavedEdit,
+  snapshotStem, snapshotStorage, splitLoadedTurns, takeOldestSession, verifiedRemovalNames,
+  type Move, type MoveProtection, type MovingTurn, type SavedEdit,
 } from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
@@ -1889,21 +1890,16 @@ export function getCapturedSessionTurn(sessionId: string, turnId: string): Captu
   return session.turns.find(t => t.id === turnId) ?? null;
 }
 
-function deleteSavedSession(id: string, onlyPath?: string): boolean {
+function deleteSavedSession(
+  id: string, onlyPath?: string, budget: ReadBudget = { remaining: loadLimits.maxTotalDecompressedBytes },
+): boolean {
   try {
     const storage = snapshotDirectory(sessionsDir());
     if (!storage || !supportsSnapshotRemoval()) return false;
     const stem = safeSessionStem(id);
-    const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
     const removed = storage.clear((names, remove) => {
-      const matches: string[] = [];
-      for (const name of names) {
-        if (snapshotStem(name) !== stem) continue;
-        const path = join(storage.dir, name);
-        if (onlyPath && path !== onlyPath) continue;
-        if (!readSavedPayload(path, id, budget)) return false;
-        matches.push(name);
-      }
+      const matches = verifiedRemovalNames(names, id, sessions,
+        name => readSnapshot(join(storage.dir, name), budget), onlyPath ? basename(onlyPath) : undefined);
       for (const name of matches) remove(name);
       return matches.length > 0;
     });
@@ -1932,9 +1928,11 @@ export function deleteCapturedSession(sessionId: string): boolean {
     return [sessionGzPath(sessionId), legacySessionJsonPath(sessionId)].filter(existsSync)
       .map(path => deserializeSession(readSavedPayload(path, sessionId, budget), false));
   }, retire)) return false;
-  if (!session) return deleteSavedSession(sessionId);
-  if (!settleMoves(session.turns, "delete", retire) || !removeSessionDiskFile(sessionId)) return false;
-  discardSession(session, false);
+  if (session && !settleMoves(session.turns, "delete", retire)) return false;
+  const independent = !session || (memoryDivergedDiskSessions.has(sessionId) && hasSavedFiles(sessionId));
+  const removed = independent ? deleteSavedSession(sessionId, undefined, budget) : removeSessionDiskFile(sessionId);
+  if (!removed) return false;
+  if (session) discardSession(session, false);
   return true;
 }
 

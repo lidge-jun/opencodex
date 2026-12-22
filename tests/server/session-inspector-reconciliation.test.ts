@@ -1313,3 +1313,87 @@ for (const encoding of ["gzip", "legacy"]) {
     expect(getCapturedSessionTurn("A", "sibling")?.blocks[0]?.text).toBe("intact".repeat(5_000));
   });
 }
+
+for (const legacy of [false, true]) {
+  for (const rejectSource of [false, true]) {
+    test.skipIf(!removal.supportsSnapshotRemoval())(`disk-only destination refuses unresolved move (legacy ${legacy}, source rejected ${rejectSource})`, async () => {
+      capture("source", "sibling", rejectSource ? "keep".repeat(6_000) : "keep");
+      finish("sibling");
+      capture("source", "moved", "fallback", true);
+      const original = readFileSync(file("source"));
+      capture("destination", "moved", "replacement");
+      finish("moved");
+      capture("destination", "other", "large".repeat(6_000));
+      finish("other");
+      writeFileSync(file("source"), original);
+      const path = legacy ? join(home, "session-inspector", "sessions", "destination.json") : file("destination");
+      if (legacy) {
+        const turns = ["moved", "other"].map(id => getCapturedSessionTurn("destination", id));
+        writeFileSync(path, JSON.stringify({ ...saved("destination").session, turns }));
+        rmSync(file("destination"));
+      }
+      const bytes = readFileSync(path);
+      resetSessionInspectorForTests();
+      setSessionInspectorMemoryLimitsForTests({ maxSessionBytes: 12_000 });
+      expect(getCapturedSessionDetail("destination")).toBeNull();
+      expect(!!getCapturedSessionDetail("source")).toBe(!rejectSource);
+      const reply = await deleteRequest("destination");
+      expect(reply?.status).toBe(409);
+      expect(await reply?.json()).toEqual({ error: "session_delete_incomplete" });
+      expect(readFileSync(file("source"))).toEqual(original);
+      expect(readFileSync(path)).toEqual(bytes);
+
+      // Once the two copies load, exact reconciliation may retire only the verified predecessor.
+      resetSessionInspectorForTests();
+      expect(getCapturedSessionTurn("destination", "moved")?.status).toBe(200);
+      expect(getCapturedSessionTurn("source", "moved")).toBeNull();
+      expect(deleteCapturedSession("destination")).toBe(true);
+      resetSessionInspectorForTests();
+      expect(getCapturedSessionTurn("source", "moved")).toBeNull();
+      expect(getCapturedSessionTurn("source", "sibling")?.status).toBe(200);
+    });
+  }
+}
+
+test.skipIf(!removal.supportsSnapshotRemoval())("a new live turn cannot mask a disk-only destination during deletion", async () => {
+  capture("source", "moved", "fallback", true);
+  const original = readFileSync(file("source"));
+  capture("destination", "moved", "replacement");
+  finish("moved");
+  capture("destination", "other", "large".repeat(6_000));
+  finish("other");
+  const stored = readFileSync(file("destination"));
+  writeFileSync(file("source"), original);
+  resetSessionInspectorForTests();
+  setSessionInspectorMemoryLimitsForTests({ maxSessionBytes: 12_000 });
+  expect(getCapturedSessionDetail("destination")).toBeNull();
+  capture("destination", "fresh");
+  expect(getCapturedSessionTurn("destination", "fresh")?.id).toBe("fresh");
+  expect((await deleteRequest("destination"))?.status).toBe(409);
+  expect(readFileSync(file("destination"))).toEqual(stored);
+  expect(readFileSync(file("source"))).toEqual(original);
+  expect(getCapturedSessionTurn("destination", "fresh")?.id).toBe("fresh");
+  expect(deleteCapturedSession("source")).toBe(true);
+  expect(deleteCapturedSession("destination")).toBe(true);
+  expect(getCapturedSessionDetail("destination")).toBeNull();
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("disk-only destination with a settled move can retry a bounded check", async () => {
+  capture("source", "moved", "fallback", true);
+  capture("destination", "moved", "replacement");
+  finish("moved");
+  expect(existsSync(file("source"))).toBe(false);
+  capture("unrelated", "unrelated");
+  const other = readFileSync(file("unrelated"));
+  const bytes = readFileSync(file("destination"));
+  resetSessionInspectorForTests();
+  setSessionInspectorMemoryLimitsForTests({ maxSessionBytes: 128 });
+  expect(listCapturedSessions()).toHaveLength(0);
+  setSessionInspectorLoadLimitsForTests({ maxTotalDecompressedBytes: gunzipSync(bytes).length });
+  expect((await deleteRequest("destination"))?.status).toBe(409);
+  expect(readFileSync(file("destination"))).toEqual(bytes);
+  setSessionInspectorLoadLimitsForTests(null);
+  expect((await deleteRequest("destination"))?.status).toBe(200);
+  expect(existsSync(file("destination"))).toBe(false);
+  expect(readFileSync(file("unrelated"))).toEqual(other);
+});

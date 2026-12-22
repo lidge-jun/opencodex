@@ -401,6 +401,53 @@ export function savedRecord(payload: unknown): { id: string; turns: CapturedTurn
   return { id: record.id, turns: record.turns };
 }
 
+/**
+ * A disk-only destination may never have obtained a verified cleanup claim.
+ * Its tags can veto deletion but cannot authorize edits to another snapshot.
+ * An internal single-file retirement already verified its destination and source.
+ */
+export function verifiedRemovalNames(
+  names: Iterable<string>, id: string, live: ReadonlyMap<string, MovingSession>,
+  read: (name: string) => unknown, onlyName?: string,
+): string[] {
+  const stem = safeSessionStem(id);
+  const matches: string[] = [];
+  const other: string[] = [];
+  const tags = new Set<string>();
+  const ids = new Set<string>();
+  for (const name of names) {
+    if (onlyName && name !== onlyName) continue;
+    const key = snapshotStem(name);
+    if (!key) continue;
+    if (key !== stem) {
+      if (other.length <= 1024) other.push(name);
+      continue;
+    }
+    const target = savedRecord(read(name));
+    if (!target || target.id !== id) return [];
+    matches.push(name);
+    if (!onlyName) for (const turn of target.turns) {
+      for (const tag of history(turn)) {
+        tags.add(tag);
+        ids.add(turn.id);
+        if (tags.size > 1024 || ids.size > 1024) return [];
+      }
+    }
+  }
+  if (!tags.size) return matches;
+  if (other.length > 1024) return [];
+  const hasOrigin = (s: MovingSession) => s.turns.some(t =>
+    ids.has(t.id) && tags.has(fingerprint(s.id, t)));
+  for (const session of live.values()) {
+    if (session.id !== id && hasOrigin(session)) return [];
+  }
+  for (const name of other) {
+    const saved = savedRecord(read(name));
+    if (!saved || safeSessionStem(saved.id) !== snapshotStem(name) || hasOrigin(saved)) return [];
+  }
+  return matches;
+}
+
 /** Only a fully covered source can lend its own disk slot to the new destination. */
 export function hasSnapshotSlot(
   dir: string, names: string[], limit: number, destination: MovingSession, source: string | undefined,
