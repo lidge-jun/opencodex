@@ -623,15 +623,20 @@ There is no dashboard control for this yet; set it in `config.json` or with
 
 ## Catalog auto-refresh (`catalogAutoRefresh`)
 
-Enabled by default when OpenCodex manages your local Codex client or runs as a hub:
-the section or `enabled` may be absent. Refresh runs every 60 minutes, with one initial refresh
-about three minutes after startup. A hub without a managed local client discovers native models
-using its stored ChatGPT Pool accounts, without reading the host's native Codex login, probing
-its runtime, or writing its local client catalog/config by default. Explicit `"enabled": true`
-keeps the existing local catalog convergence after discovery. Hub catalog downloads include discovered
-models without writing the host catalog, so connected clients receive them on their next sync. Other instances with the Codex integration
-turned off, or instances beside another live proxy, retain opt-in refresh (`"enabled": true`)
-without reading Codex sources.
+Provider model discovery is enabled by default when OpenCodex manages your local Codex client,
+runs as a hub, or is a standalone instance whose Codex integration is turned off. The section or
+`enabled` may be absent. Refresh runs every 60 minutes, with one initial refresh about three minutes
+after startup. A standalone instance in that last group refreshes its OpenCodex provider roster
+through the same path as `/api/models`. It never starts Codex or refreshes a Codex sign-in, and it
+never writes to or creates `CODEX_HOME`. When a combo needs native models, it can read existing model
+metadata from `CODEX_HOME` and check which stored Codex account a cached model list belongs to.
+Explicit `"enabled": true` updates the local Codex catalog as well.
+A hub without a managed local client discovers native models using
+its stored ChatGPT Pool accounts, without reading the host's native Codex login, probing its runtime,
+or writing its local client catalog/config by default. Hub catalog downloads include discovered models
+without writing the host catalog, so connected clients receive them on their next sync. When their
+Codex integration is off, instances beside another live proxy and connected clients do nothing unless
+you set `"enabled": true`.
 
 Catalog downloads still require an existing persisted catalog; without one, the endpoint returns 404. Automatic discovery does not bootstrap a complete client catalog.
 
@@ -661,7 +666,13 @@ Codex app-servers are running, the proxy logs a restart hint and records `reload
 in its auto-refresh status. Run `ocx sync --restart-codex` when ready to restart those sessions.
 Automatic refresh never restarts them.
 
-When a background refresh changes the served set, OpenCodex also updates client integrations
+Only a background refresh that updates the local Codex catalog also updates client integrations. With
+the Codex integration turned off, the default refresh of a standalone instance or a hub leaves client
+settings as they are. To update them, run `ocx system sync` while the proxy is running. It updates
+every client whose integration is turned on and leaves Codex files unchanged. You can also set
+`"enabled": true`.
+
+When such a refresh changes the served set, OpenCodex also updates client integrations
 it has already written: an existing Grok Build block, the Claude Desktop gateway profile it
 applied (only while that profile is still selected and unedited, keeping its static, hybrid or
 discovery mode), and the owned blocks of file integrations such as OpenCode, Kilo, Pi, omo and
@@ -788,6 +799,7 @@ modes, the preview, and the per-request trace.
 | Key | Type | Default | Description |
 | --- | --- | --- | --- |
 | `protocols.unrepresentable?` | `"legacy" \| "reject"` | `"legacy"` | `legacy` sends a request whose path drops a feature and records the loss in the trace. `reject` refuses it with HTTP 400 before any send, naming only the feature keys. |
+| `protocols.forcedToolChoice?` | `"refuse" \| "auto"` | not set | For Claude models that reject a forced `tool_choice`, when the choice forces a tool the client runs. `refuse` answers HTTP 400 before any send; `auto` sends `auto` instead and records it in the trace. Not set refuses, except for OpenCode 1.x. See [Forced tool choice on Claude models](/guides/protocol-paths/#forced-tool-choice-on-claude-models). |
 | `protocols.rollout.nativeChatCombos?` | `boolean` | `false` | Send an eligible Chat candidate inside a combo natively from its own copy of the client body. |
 | `protocols.rollout.managedMessagesNative?` | `boolean` | `false` | Send Messages natively to an eligible direct Anthropic provider or a key-auth Anthropic-compatible or first-party Anthropic child in a strict failover combo without a default effort. Other combo strategies, policy routes and bridge-only rewrites retain the bridge. |
 | `protocols.rollout.managedMessagesNativeOAuth?` | `boolean` | `false` | Native Messages for the `anthropic` OAuth provider on `api.anthropic.com`, including stored account pools. Requires `managedMessagesNative`. For the settled `anthropic` provider, an enabled pool supplies true for absent native flags when `anthropicAccountPool.nativeMessages` is absent or true. Explicit false/malformed flags and a false/malformed pool preference remain off. Other providers and pool-off keep explicit rollout behavior. Eligible pooled requests retain shared selection, affinity and bounded pre-output recovery. Recognized JSON-string `metadata.user_id` account UUIDs are aligned with the serving OAuth credential; device and session fields are preserved. |
@@ -809,7 +821,7 @@ flags stay off. Validated writes reject malformed input.
 ```
 
 `ocx api policy` shows the resolved values and changes them through the running proxy
-(`--unrepresentable <legacy|reject>`, `--rollout <switch>=<on|off>`, `--messages <on|off>` for
+(`--unrepresentable <legacy|reject>`, `--forced-tool-choice <default|refuse|auto>`, `--rollout <switch>=<on|off>`, `--messages <on|off>` for
 [`apiSurfaces`](#api-surfaces-apisurfaces)). It writes only when a setting flag is given. The
 dashboard's API page and `PATCH /api/protocols/settings` use the same validation.
 

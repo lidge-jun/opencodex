@@ -30,7 +30,9 @@ name a Windows tool, permission helper or real path, the directories with Window
 release evidence policy pins that script and the count of eight shards. `gates` warns about each test that
 leaves the set, and `tests/ci-workflows/ci-windows-test-set.test.ts` holds a floor for its size.
 `.github/workflows/windows-full.yml` runs the complete suite on Windows by hand. It is not release evidence
-and blocks nothing.
+and blocks nothing. `.github/workflows/windows-files.yml` runs up to 20 named test files on one hosted
+Windows runner, for any branch of this repository. It answers a narrow question before `ci:windows` and
+counts neither for a merge nor for a release.
 
 The manual `windows-native-claim` lane runs the instrumented native-main quota
 provenance test on one hosted Windows runner, without starting the full matrix.

@@ -98,7 +98,8 @@ import {
 } from "../live";
 import type { ServeOptionsContext } from "./serve-options";
 import type { RequestMetricsRecorder } from "../request-metrics";
-import { attachParsedRequestBody, resolveInboundBodyLimitBytes } from "../request-decompress";
+import { attachParsedRequestBody, markInternalRequestBody, resolveInboundBodyLimitBytes } from "../request-decompress";
+import { exceedsJsonContainerLimit, jsonContainerLimitMessage } from "../../lib/json-container-count";
 import { responseToolOwnership } from "../responses/response-tool-ownership";
 import { runTurnStateCallerScope } from "../turn-state-handles";
 import { runWithRequestPeer } from "../../lib/request-peer-scope";
@@ -219,6 +220,14 @@ export function createWebsocketHandler(
             type: "invalid_request_error",
             code: "inbound_body_too_large",
             message: "Native response control frame exceeds the configured inbound body limit.",
+          }));
+          return;
+        }
+        if (exceedsJsonContainerLimit(raw)) {
+          sendJsonFrame(ws, buildWsErrorFrame(413, {
+            type: "invalid_request_error",
+            code: "inbound_body_too_large",
+            message: jsonContainerLimitMessage(),
           }));
           return;
         }
@@ -380,6 +389,7 @@ export function createWebsocketHandler(
             headers: fwd,
             ...(linkSocket ? {} : { body: JSON.stringify(turnBody) }),
           });
+          markInternalRequestBody(req);
           if (linkSocket) attachParsedRequestBody(req, turnBody);
           try {
             // A socket can be the first ingress for a root. Admit every inference frame,

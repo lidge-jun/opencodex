@@ -1,3 +1,4 @@
+import { markInternalRequestBody } from "../request-decompress";
 import { comboFailureDecision, isProviderModerationRefusal } from "../../combos/failover";
 import { readBoundedResponseBody } from "../../lib/bounded-body";
 import { isVerifiedModelNotInPlanResponse } from "../../lib/errors";
@@ -15,7 +16,8 @@ import { captureCallerDirectAuth } from "../../providers/caller-authorization";
 import { resolvePolicyProfileId } from "../../routing/profile";
 import { parseSyntheticRowId } from "../fast-row";
 import { routeConcreteModel } from "../../router";
-import { isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal, mandatoryToolChoiceUnavailableResponse, policyWireDestination, type PolicyRequestScope } from "./policy-request-scope";
+import { refuseMandatoryToolChoice } from "./mandatory-tool-choice";
+import { isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal, forcedToolChoiceRefusalModel, policyWireDestination, type PolicyRequestScope } from "./policy-request-scope";
 import { fallbackTriggerForStatus, guardFallbackHop } from "../../routing/fallback-policy";
 import { captureAdmissionPolicy } from "../capture-admission-policy";
 import { captureHostedAdvisorSpendScope } from "./hosted-advisor-spend";
@@ -113,7 +115,7 @@ function requestWithCandidate(
   // A sessionless request keeps the lane it was already allocated. Without this the second
   // candidate reaches OpenCode Go under a different x-opencode-session than the first attempt,
   // which is the same conversation split the header exists to prevent.
-  linkRequestSessionLane(req, retryRequest);
+  linkRequestSessionLane(req, markInternalRequestBody(retryRequest));
   return retryRequest;
 }
 
@@ -289,6 +291,7 @@ export async function handleResponsesWithPolicyFallback(
   let current = resolvedPolicyTarget(config, initialTrace.selected);
   const policyRoute = `policy/${initialTrace.profile!.id}`;
   let toolChoiceRefusalsOnly = isMandatoryToolChoiceRefusal(response);
+  let forcedChoiceModel = forcedToolChoiceRefusalModel(response);
 
   while (!storedPool401ReplayDispatched) {
     const hopCandidate = await inspectPolicyHopCandidate(response, req.signal);
@@ -299,7 +302,7 @@ export async function handleResponsesWithPolicyFallback(
     if (!next) {
       if (!toolChoiceRefusalsOnly) return response;
       try { await response.body?.cancel(); } catch { /* the terminal diagnostic replaces this body */ }
-      return mandatoryToolChoiceUnavailableResponse();
+      return refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel);
     }
     // OCX-11: the next candidate is a hop; the fallback policy decides before it is sent, on the
     // redirected destination the guard above already validated.
@@ -337,6 +340,7 @@ export async function handleResponsesWithPolicyFallback(
           ...(logCtx.shadowCallRewrittenFrom ? { shadowCallIntercepted: true } : {}),
         });
         toolChoiceRefusalsOnly &&= isMandatoryToolChoiceRefusal(nextResponse);
+        forcedChoiceModel ??= forcedToolChoiceRefusalModel(nextResponse);
         // A locally skipped route owns neither the returned failure nor its usage/settlement.
         // Preparation can replace route metadata and the tracker, or add fields absent before it.
         // The sendCount seam separates that skip from a refusal minted only after a physical
