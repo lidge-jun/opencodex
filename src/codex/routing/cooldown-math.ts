@@ -46,6 +46,7 @@ export type CodexCooldownSource = "retry-after" | "reset-derived" | "default";
 type CodexForbiddenOutcomeEvidence = CodexForbiddenDenial | "ambiguous";
 
 export type CodexUpstreamOutcomeMeta = {
+  manualSelectionRevision?: number;
   retryAfter?: string | null;
   resetAt?: unknown | unknown[];
   now?: number;

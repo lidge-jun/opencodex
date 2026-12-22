@@ -35,6 +35,19 @@ Meta Muse rows carry a private account and credential incarnation digest and hyd
 
 Muse key-mint quota probes serialize by account: a caller with a replacement credential cannot join the old owner's result or start a parallel mint. A later attempt remains subject to the account's success spacing and failure backoff.
 
+## Codex short-window coverage
+
+An accepted WHAM observation can retain positive short-window absence alongside its quota.
+Main evidence is process-local and bound to the observed Main credential generation; a replacement
+or disk hydration without a new WHAM observation makes coverage unknown. Pool evidence travels with the credential publication identity and original WHAM timestamp. A live
+pool response header without a short-window reading can update usage without replacing or renewing
+that evidence. A declared short window or a new WHAM observation with unknown topology drops the
+proof. Old snapshots without proof or a matching identity do not reduce expected coverage.
+Ordinary pool reads and background priming use the older of the usage and current topology
+observations for the existing five-minute probe interval. Headers cannot postpone WHAM renewal.
+An applicable window without a readable percentage still counts toward expected coverage. The proof
+affects the report cache key, and the provider report keeps its existing JSON shape.
+
 ## Bounded write deferral
 
 Both writers coalesce updates with a 250 ms idle debounce and a one-second maximum
@@ -53,3 +66,5 @@ Atomic replacement and account identity checks stay with the existing writer and
 `tests/providers/provider-account-quota-persistence.test.ts` check real disk contents under
 controlled timers: idle debounce, consecutive sustained-update windows, cancellation and
 home reset, removed rows, latest provider callbacks, and recovery after a failed write.
+
+A successful current-credential Main or pool WHAM observation with no usable quota or credits retracts prior short-window absence evidence while retaining last-known usage. Prefetched provider reports revalidate that evidence against the current observation before aggregation.

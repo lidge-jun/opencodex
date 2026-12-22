@@ -1,3 +1,5 @@
+import { withSseIdleKeepalive } from "../../lib/sse-idle-keepalive";
+import { hasResponseMediaType } from "../../lib/http-response-semantics";
 import { currentServiceHomes, serviceStatePathsForOpenCodexHome } from "../../service";
 import type { OcxConfig } from "../../types";
 import { isPlaintextV2AgentMessagesEnabled } from "../../config/multi-agent-surface";
@@ -114,7 +116,7 @@ export function withMessagesRequestLogId(response: Response, requestId: string):
   return correlated;
 }
 
-export function withRequestLogId(response: Response, requestId: string): Response {
+export function withRequestLogId(response: Response, requestId: string, responsesKeepalive = false): Response {
   const headers = new Headers(response.headers);
   headers.set(REQUEST_LOG_ID_RESPONSE_HEADER, requestId);
   // A custom `x-` header is not CORS-safelisted, so cross-origin JavaScript gets null from
@@ -136,7 +138,8 @@ export function withRequestLogId(response: Response, requestId: string): Respons
       exposed ? `${exposed}, ${REQUEST_LOG_ID_RESPONSE_HEADER}` : REQUEST_LOG_ID_RESPONSE_HEADER,
     );
   }
-  return new Response(response.body, {
+  return new Response(responsesKeepalive && response.body && hasResponseMediaType(headers, "text/event-stream")
+    ? withSseIdleKeepalive(response.body) : response.body, {
     status: response.status,
     statusText: response.statusText,
     headers,
