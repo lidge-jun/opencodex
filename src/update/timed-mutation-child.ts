@@ -18,6 +18,33 @@ export interface MutationChildIo {
 }
 
 const OUTPUT_DRAIN_MS = 5_000;
+/** What is kept of each stream. The failure lines and the stop marker a caller reads come last. */
+export const OUTPUT_TAIL_BYTES = 1024 * 1024;
+
+/**
+ * Read a stream continuously but keep only its tail. The wait has no limit, so an unbounded buffer
+ * could exhaust the worker while the child is still replacing files.
+ */
+function tailCollector(): { push: (chunk: Buffer | string) => void; text: () => string } {
+  let chunks: Buffer[] = [];
+  let bytes = 0;
+  const compact = () => {
+    const joined = Buffer.concat(chunks);
+    const tail = joined.length > OUTPUT_TAIL_BYTES ? Buffer.from(joined.subarray(joined.length - OUTPUT_TAIL_BYTES)) : joined;
+    chunks = [tail];
+    bytes = tail.length;
+    return tail;
+  };
+  return {
+    push(chunk) {
+      const next = Buffer.from(chunk as Buffer);
+      chunks.push(next);
+      bytes += next.length;
+      if (bytes > OUTPUT_TAIL_BYTES * 2) compact();
+    },
+    text: () => compact().toString("utf8"),
+  };
+}
 
 /**
  * Spawn a mutating child and wait for its own exit. `timeoutMs` is advisory: passing it calls
@@ -38,11 +65,10 @@ export function runMutationChild(
     args,
     { ...spawnOptions, windowsHide: true, stdio: ["ignore", "pipe", "pipe"] },
   ]) as ChildProcess;
-  const stdout: Buffer[] = [];
-  const stderr: Buffer[] = [];
-  child.stdout?.on("data", chunk => stdout.push(Buffer.from(chunk)));
-  child.stderr?.on("data", chunk => stderr.push(Buffer.from(chunk)));
-  const text = (chunks: Buffer[]) => Buffer.concat(chunks).toString("utf8");
+  const stdout = tailCollector();
+  const stderr = tailCollector();
+  child.stdout?.on("data", stdout.push);
+  child.stderr?.on("data", stderr.push);
   const setTimer = io.setTimer ?? ((callback: () => void, delayMs: number) => setTimeout(callback, delayMs));
   const clearTimer = io.clearTimer ?? ((timer: unknown) => clearTimeout(timer as ReturnType<typeof setTimeout>));
   return new Promise(resolve => {
@@ -64,7 +90,7 @@ export function runMutationChild(
       resolve(result);
     };
     const onClose = (status: number | null, signal: NodeJS.Signals | null) => {
-      settle({ status, signal, stdout: text(stdout), stderr: text(stderr) });
+      settle({ status, signal, stdout: stdout.text(), stderr: stderr.text() });
     };
     // `close` also waits for every holder of the output pipes. A proxy the child started may keep one
     // open for good, so once the child itself has exited its status stands after a short drain.
@@ -76,7 +102,7 @@ export function runMutationChild(
       }, OUTPUT_DRAIN_MS);
     };
     const onError = (error: Error) => {
-      settle({ status: null, signal: null, stdout: text(stdout), stderr: text(stderr), error });
+      settle({ status: null, signal: null, stdout: stdout.text(), stderr: stderr.text(), error });
     };
     child.once("exit", onExit);
     child.once("close", onClose);

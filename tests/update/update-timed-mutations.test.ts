@@ -15,7 +15,7 @@ import {
   type UpdateJobState,
 } from "../../src/update/job";
 import { DASHBOARD_STOP_ARG, dashboardStopMarker, readDashboardStopReason, takeDashboardStopToken } from "../../src/update/update-failure-guidance.mjs";
-import { runMutationChild } from "../../src/update/timed-mutation-child";
+import { OUTPUT_TAIL_BYTES, runMutationChild } from "../../src/update/timed-mutation-child";
 
 class FakeChild extends EventEmitter {
   readonly pid = 4242;
@@ -127,6 +127,28 @@ test("a grandchild holding the output pipes cannot keep a finished child's statu
   child.emit("exit", 0, null);
   timer.advance();
   await expect(running).resolves.toMatchObject({ status: 0, signal: null, stdout: "€" });
+});
+
+test("a noisy child keeps only a bounded tail, with the stop marker at the end intact", async () => {
+  const child = new FakeChild();
+  const timer = clock();
+  const running = runMutationChild(() => true, "package", "fixture", ["update"], { timeoutMs: 10 }, {
+    spawnFn: fakeSpawn(child, {}), setTimer: timer.setTimer, clearTimer: timer.clearTimer,
+  });
+  const noise = Buffer.alloc(256 * 1024, "x");
+  for (let i = 0; i < 40; i++) {
+    child.stdout.emit("data", noise);
+    child.stderr.emit("data", noise);
+  }
+  child.stdout.emit("data", "\nlast stdout line");
+  child.stderr.emit("data", "\nlast stderr line");
+  child.close(1);
+  const result = await running;
+  expect(result.stdout).toHaveLength(OUTPUT_TAIL_BYTES);
+  expect(result.stderr).toHaveLength(OUTPUT_TAIL_BYTES);
+  expect(result.stdout.endsWith("\nlast stdout line")).toBe(true);
+  expect(result.stderr.endsWith("\nlast stderr line")).toBe(true);
+  expect(child.killCalls).toBe(0);
 });
 
 test("a late package failure uses the child's exit and dashboard stop reason", async () => {
