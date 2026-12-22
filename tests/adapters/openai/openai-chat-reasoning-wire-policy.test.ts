@@ -299,6 +299,17 @@ describe("toggle-only Chat reasoning capability", () => {
     }
   });
 
+  test.each([["adaptive", undefined], ["future", { type: "enabled" }]] as const)("an omitted %s effort turns thinking on only when it is a level", (effort, thinking) => {
+    const target: OcxProviderConfig = {
+      ...toggleProvider,
+      modelCapabilities: { [toggleModel]: { supportsThinkingToggle: true, supportsReasoningEffort: true } },
+      modelReasoningEffortMap: { [toggleModel]: { [effort]: "__omit__" } },
+    };
+    const body = JSON.parse(buildOpenAIChatPassthroughRequest(target, request(effort), toggleModel, false).body);
+    expect(body.thinking).toEqual(thinking);
+    expect(body.reasoning_effort).toBeUndefined();
+  });
+
   test.each([
     ["max", undefined], ["ultra", undefined], ["max", "gateway-object"], ["ultra", "gateway-object"],
   ] as const)("native dual-axis wire omits the aliased %s effort on %s", (effort, reasoningWireFormat) => {

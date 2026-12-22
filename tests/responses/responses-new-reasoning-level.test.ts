@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
-import { applyCatalogModelMetadata, clampCatalogModelsToObservedCodexSupport } from "../../src/codex/catalog/effort";
+import { applyCatalogModelMetadata, clampCatalogModelsToCodexSupport, clampCatalogModelsToObservedCodexSupport } from "../../src/codex/catalog/effort";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { keepReasoningLevels, mapReasoningEffort } from "../../src/reasoning-effort";
@@ -329,6 +329,19 @@ describe("new levels in lists", () => {
       expect(clampCatalogModelsToObservedCodexSupport(rows(), known, version).removedEfforts).toEqual([NEW]);
     }
   });
+});
+
+test("a Codex whose levels cannot be read gets new ones only when its version is known to accept them", () => {
+  const row = (slug: string, levels: string[], level: string) => ({ slug, default_reasoning_level: level, supported_reasoning_levels: levels.map(effort => ({ effort })) });
+  const rows = () => [row("vendor/nova", ["low", NEW], NEW), row("vendor/only", [NEW], NEW), row("vendor/known", ["none", "low", "max", "ultra", "persistent"], "max")];
+  const shape = (models: Record<string, any>[]) => models.map(model => row(model.slug, model.supported_reasoning_levels.map((level: { effort: string }) => level.effort), model.default_reasoning_level));
+  const closed = [row("vendor/nova", ["low"], "low"), row("vendor/only", ["low", "medium", "high"], "low"), rows()[2]!];
+  for (const [version, expected] of [[null, closed], ["0.137.0", closed], ["0.138.0", rows()]] as const) {
+    const observed = rows();
+    clampCatalogModelsToObservedCodexSupport(observed, null, version);
+    expect(shape(observed)).toEqual([...expected]);
+    expect(shape(clampCatalogModelsToCodexSupport(rows(), { observedCatalog: null, observedVersion: version, configDir: home }))).toEqual([...expected]);
+  }
 });
 
 describe("a new level in the live list of a model that already has a list", () => {

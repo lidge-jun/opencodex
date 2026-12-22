@@ -7,7 +7,8 @@ The CLI probe, retained sync and convergence pair each bundled catalog with its 
 For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort names; earlier
 versions and unknown versions use the observed closed ladder. Empty names are never accepted.
 A prerelease of 0.138.0 is older than the release. Each recovery candidate uses its own version.
-The clamp for catalogs written locally follows the same version rule for new level names.
+The clamp for catalogs written locally follows the same version rule for new level names,
+also when the runtime reported no levels at all. Known levels stay unchanged in that case.
 
 A level name without a known rank (`isNewReasoningLevel` in `src/reasoning-effort.ts`, #10031) stays in
 live lists, configured lists and catalog rows, after the known levels. It never takes part in ranking.

@@ -116,6 +116,7 @@ export function applyExplicitChatReasoningWirePolicy(options: {
   const resolvedThinkingEnabled = toggleWire && !toggleDisabled
     ? resolveThinkingEnabled(provider, modelId, {
       thinkingEnabled: thinkingEnabled ?? (omitIndependentEffort && requestedStrength !== undefined && isListableReasoningLevel(requestedStrength)
+        && !isThinkingToggleType(requestedStrength)
         ? requestedStrength !== "none" : undefined),
       reasoning: requestedEffort,
     })

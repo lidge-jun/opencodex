@@ -590,18 +590,30 @@ export function catalogEffortCompatibility(
   };
 }
 
+const EVERY_KNOWN_EFFORT: ReadonlySet<string> = new Set([...CODEX_REASONING_LEVELS.map(level => level.effort), "none", "minimal", "persistent"]);
+
+function namesNewLevel(entry: RawEntry): boolean {
+  const levels: unknown[] = Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [];
+  return isNewReasoningLevel(entry.default_reasoning_level)
+    || levels.some(level => isNewReasoningLevel((level as { effort?: unknown } | null)?.effort));
+}
+
 /** Apply an already-observed runtime ladder without probing, logging, or writing diagnostics. */
 export function clampCatalogModelsToObservedCodexSupport(
   models: RawEntry[],
   supported: ReadonlySet<string> | null,
   version: string | null = null,
 ): ObservedCatalogEffortClamp {
-  if (!supported) return { removedEfforts: [], affectedModels: [] };
+  // Without an observation only new names are in question: a Codex older than 0.138.0 cannot load a
+  // catalog that has one, so an unknown version gets none (#10031). Everything else stays as it is.
+  if (!supported && (codexVersionSupportsCustomEfforts(version) || !models.some(namesNewLevel))) return { removedEfforts: [], affectedModels: [] };
 
   const removed = new Set<string>();
   const affected: string[] = [];
+  let omittedRow = false;
   for (let index = 0; index < models.length;) {
     const entry = models[index]!;
+    if (!supported && !namesNewLevel(entry)) { index += 1; continue; }
     const hadLadder = Array.isArray(entry.supported_reasoning_levels) && entry.supported_reasoning_levels.length > 0;
     const before = new Set(
       (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
@@ -612,7 +624,7 @@ export function clampCatalogModelsToObservedCodexSupport(
     const beforeDefault = typeof entry.default_reasoning_level === "string"
       ? entry.default_reasoning_level
       : null;
-    clampEntryToCodexSupportedEfforts(entry, supported, version);
+    clampEntryToCodexSupportedEfforts(entry, supported ?? EVERY_KNOWN_EFFORT, version);
     const after = new Set(
       (Array.isArray(entry.supported_reasoning_levels) ? entry.supported_reasoning_levels : [])
         .flatMap(level => typeof (level as { effort?: string })?.effort === "string"
@@ -634,13 +646,14 @@ export function clampCatalogModelsToObservedCodexSupport(
       }
       if (typeof entry.slug === "string") affected.push(entry.slug);
     }
+    omittedRow ||= omitted;
     if (omitted) models.splice(index, 1);
     else index += 1;
   }
 
   // Only Reserve rows are currently omitted above; ordinary natives keep a fallback ladder.
   // Also repair a persisted orphan so a removed Reserve can never leave a reviewer behind.
-  if (!hasOrdinaryNativeOpenAiRow(models)) {
+  if ((supported || omittedRow) && !hasOrdinaryNativeOpenAiRow(models)) {
     for (let index = models.length - 1; index >= 0; index -= 1) {
       if (isCodexControlPlaneModel(models[index]!.slug)) models.splice(index, 1);
     }
@@ -657,6 +670,7 @@ export function clampCatalogModelsToCodexSupport(models: RawEntry[], deps: Bundl
   const supported = codexSupportedReasoningEfforts(observation);
   if (!supported) {
     if (!deps.commandCandidates) persistEffortClamp(null, { configDir: deps.configDir });
+    clampCatalogModelsToObservedCodexSupport(models, null, observation.observedVersion ?? null);
     return models;
   }
   const clamp = clampCatalogModelsToObservedCodexSupport(models, supported, observation.observedVersion ?? null);
