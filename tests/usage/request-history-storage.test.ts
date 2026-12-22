@@ -1,0 +1,443 @@
+/**
+ * What the request-history index keeps on disk, and when its file goes away.
+ *
+ * The index stores where a ledger row is, never the row, so a stale position must not answer with
+ * another request. Its file is removed after an upgrade or a month without a read, but only while
+ * the ledger still holds everything it was built from and nobody has it open.
+ */
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { Database } from "bun:sqlite";
+import {
+  appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, statSync, truncateSync, writeFileSync, writeSync,
+} from "node:fs";
+import { tmpdir } from "node:os";
+import { join } from "node:path";
+import { flushConfigDirHardeningForTests } from "../../src/config/paths";
+import { removeOwnedConfigState } from "../../src/lib/config-ownership";
+import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
+import { appendToIndexFile, retiredFilePath } from "../../src/routing/history/build-file";
+import { recordSourceMeta, RequestHistoryIndexStaleError, resetAndCreateSchema } from "../../src/routing/history/ingest";
+import { flushHistoryFileDeletionsForTests, setHistoryFreeBytesForTests, withSoleAccess } from "../../src/routing/history/index-files";
+import {
+  closeRequestHistoryIndex,
+  maintainRequestHistoryIndex,
+  openRequestHistoryIndex,
+  openRequestHistoryIndexSync,
+  queryRequestHistory,
+  requestHistoryDb,
+  RequestHistoryIndexBusyError,
+  requestHistoryRowById,
+  RequestHistoryRowsUnavailableError,
+  setRequestHistoryInlineTailMaxBytesForTests,
+  setRequestHistoryRebuildJobFactoryForTests,
+  setRequestHistoryWorkerRebuildMinBytesForTests,
+  withRequestHistoryEntries,
+} from "../../src/routing/history/indexer";
+import { ROW_LOCATION_COLUMNS, type HistoryRowLocation } from "../../src/routing/history/query-sql";
+import { handleManagementAPI } from "../../src/server/management-api";
+import { historyResponse, setHistoryBuildWaitMsForTests } from "../../src/server/management/history-response";
+import { createRequestHistoryMaintenance } from "../../src/server/request-history-maintenance";
+import { appendUsageEntry, currentUsageLogRevision, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageEntry } from "../../src/usage/log";
+import type { OcxConfig } from "../../src/types";
+import { ManagementRequest } from "../helpers/management-auth";
+import { repoPath } from "../helpers/repo-root";
+import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { FORMAT_3_DDL, writeFormat3Index } from "../helpers/request-history-format-3";
+
+const DAY_MS = 86_400_000;
+let home = "";
+let previousHome: string | undefined;
+let logged: string[] = [];
+let logSpy: ReturnType<typeof spyOn>;
+
+const indexPath = () => join(home, "routing-history.sqlite");
+const keptPath = () => join(home, "routing-history-v3.sqlite");
+const ids = (rows: PersistedUsageEntry[]) => rows.map(row => row.requestId);
+
+function entry(requestId: string, timestamp: number, overrides: Partial<PersistedUsageEntry> = {}): PersistedUsageEntry {
+  return { requestId, timestamp, provider: "a", model: "m1", status: 200, durationMs: 10, usageStatus: "reported", ...overrides };
+}
+
+function seed(count: number, from = 0): void {
+  for (let index = from; index < from + count; index += 1) appendUsageEntry(entry(`req-${index}`, 1000 + index));
+}
+
+beforeEach(() => {
+  previousHome = process.env.OPENCODEX_HOME;
+  home = mkdtempSync(join(tmpdir(), "ocx-history-storage-"));
+  process.env.OPENCODEX_HOME = home;
+  resetUsageReadCacheForTests();
+  closeRequestHistoryIndex();
+  logged = [];
+  logSpy = spyOn(console, "log").mockImplementation((...parts: unknown[]) => { logged.push(parts.join(" ")); });
+});
+
+afterEach(async () => {
+  logSpy.mockRestore();
+  closeRequestHistoryIndex();
+  setRequestHistoryInlineTailMaxBytesForTests(undefined);
+  setRequestHistoryRebuildJobFactoryForTests(undefined);
+  setRequestHistoryWorkerRebuildMinBytesForTests(undefined);
+  setHistoryBuildWaitMsForTests(undefined);
+  await flushHistoryFileDeletionsForTests();
+  await flushConfigDirHardeningForTests();
+  await flushWindowsSecretAclReapsBeforeRemoval(home);
+  if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+  else process.env.OPENCODEX_HOME = previousHome;
+  removeTreeWithRetry(home);
+});
+
+describe("rows stay in the ledger", () => {
+  test("the index holds no ledger text and returns rows from the ledger", async () => {
+    const usage = { inputTokens: 987_654_321, outputTokens: 5 };
+    appendUsageEntry(entry("only", 1000, { usage }));
+    expect((await requestHistoryRowById("only"))?.usage).toMatchObject(usage);
+    closeRequestHistoryIndex();
+    for (const text of ["987654321", "inputTokens"]) {
+      expect(readFileSync(usageLogPath(), "utf8")).toContain(text);
+      expect(readFileSync(indexPath()).includes(text)).toBe(false);
+    }
+  });
+
+  test("an in-place rewrite that swaps two rows never answers with the other row", async () => {
+    seed(4);
+    expect((await requestHistoryRowById("req-1"))?.timestamp).toBe(1001);
+    const lines = readFileSync(usageLogPath(), "utf8").split("\n");
+    [lines[1], lines[2]] = [lines[2]!, lines[1]!];
+    const fd = openSync(usageLogPath(), "r+");
+    try { writeSync(fd, lines.join("\n"), 0); } finally { closeSync(fd); }
+    const row = await requestHistoryRowById("req-1");
+    expect([row?.requestId, row?.timestamp]).toEqual(["req-1", 1001]);
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-3", "req-2", "req-1", "req-0"]);
+  });
+
+  test("a row rewritten in place under the same id is indexed again", async () => {
+    seed(3);
+    expect((await queryRequestHistory({ provider: "a" }, undefined, 10)).rows).toHaveLength(3);
+    const text = readFileSync(usageLogPath(), "utf8").replace('"requestId":"req-1","timestamp":1001,"provider":"a"', '"requestId":"req-1","timestamp":1001,"provider":"b"');
+    expect(text).toContain('"provider":"b"');
+    const fd = openSync(usageLogPath(), "r+");
+    try { writeSync(fd, text, 0); } finally { closeSync(fd); }
+    expect(ids((await queryRequestHistory({ provider: "a" }, undefined, 10)).rows)).toEqual(["req-2", "req-0"]);
+    expect(ids((await queryRequestHistory({ provider: "b" }, undefined, 10)).rows)).toEqual(["req-1"]);
+  });
+
+  test.skipIf(process.platform === "win32")("an index another process rebuilt is opened again", async () => {
+    seed(3);
+    await openRequestHistoryIndex();
+    const other = Bun.spawnSync([process.execPath, "-e", `
+      const index = await import(${JSON.stringify(repoPath("src/routing/history/indexer.ts"))});
+      const { renameSync, copyFileSync } = require("node:fs");
+      const ledger = ${JSON.stringify(usageLogPath())};
+      copyFileSync(ledger, ledger + ".next");
+      renameSync(ledger + ".next", ledger);
+      console.log((await index.openRequestHistoryIndex()).indexedRows);
+      index.closeRequestHistoryIndex();
+    `], { env: { ...process.env, OPENCODEX_HOME: home } });
+    expect([other.exitCode, other.stdout.toString().trim(), other.stderr.toString()]).toEqual([0, "3", ""]);
+    seed(1, 3);
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-3", "req-2", "req-1", "req-0"]);
+  });
+
+  test("a page whose cursor row is gone repeats rows of that millisecond instead of skipping them", async () => {
+    for (const id of ["a", "b", "c"]) appendUsageEntry(entry(id, 1000));
+    const first = await queryRequestHistory({}, undefined, 1);
+    expect(ids(first.rows)).toEqual(["c"]);
+    writeFileSync(`${usageLogPath()}.next`, readFileSync(usageLogPath(), "utf8").split("\n").slice(0, 2).join("\n") + "\n");
+    renameSync(`${usageLogPath()}.next`, usageLogPath());
+    expect(ids((await queryRequestHistory({}, first.nextCursor, 10)).rows)).toEqual(["b", "a"]);
+  });
+
+  test("a ledger that keeps moving is reported as unavailable instead of guessed", async () => {
+    seed(3);
+    let selections = 0;
+    const read = withRequestHistoryEntries(handle => {
+      selections += 1;
+      const rows = handle.query<HistoryRowLocation, []>(`SELECT ${ROW_LOCATION_COLUMNS} FROM history_rows ORDER BY byte_offset`).all();
+      // Every read finds the first two rows swapped again.
+      const lines = readFileSync(usageLogPath(), "utf8").split("\n");
+      const fd = openSync(usageLogPath(), "r+");
+      try { writeSync(fd, [lines[1], lines[0], ...lines.slice(2)].join("\n"), 0); } finally { closeSync(fd); }
+      return { rows, onEntry: () => {}, finish: () => "answered" };
+    });
+    await expect(read).rejects.toBeInstanceOf(RequestHistoryRowsUnavailableError);
+    expect(selections).toBe(2);
+  });
+
+  test("a trimmed ledger is indexed again and drops the removed rows", async () => {
+    seed(6);
+    await queryRequestHistory({}, undefined, 10);
+    const kept = readFileSync(usageLogPath(), "utf8").split("\n").slice(3).join("\n");
+    writeFileSync(`${usageLogPath()}.next`, kept);
+    renameSync(`${usageLogPath()}.next`, usageLogPath());
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-5", "req-4", "req-3"]);
+    expect(await requestHistoryRowById("req-1")).toBeNull();
+  });
+});
+
+describe("an index in the old format", () => {
+  test("upkeep removes it without building a new one, and the next read builds it", async () => {
+    seed(5);
+    writeFormat3Index(indexPath());
+    const bytes = statSync(indexPath()).size;
+    expect(maintainRequestHistoryIndex()).toBe("removed");
+    await flushHistoryFileDeletionsForTests();
+    expect(readdirSync(home).filter(name => name.startsWith("routing-history"))).toEqual([]);
+    expect(logged).toEqual([`[request-history] removed the old index (format 3), freed ${Math.round(bytes / 1e6)} MB; it is rebuilt when request history is next used`]);
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-4", "req-3", "req-2", "req-1", "req-0"]);
+  });
+
+  test("a removed file a crashed process left behind is swept", async () => {
+    const gone = Bun.spawn([process.execPath, "-e", ""]);
+    await gone.exited;
+    const leftover = retiredFilePath(indexPath(), gone.pid);
+    writeFileSync(leftover, "x");
+    expect(maintainRequestHistoryIndex()).toBe("absent");
+    expect(existsSync(leftover)).toBe(false);
+  });
+
+  test("a read before upkeep replaces it too", async () => {
+    seed(3);
+    writeFormat3Index(indexPath());
+    expect((await queryRequestHistory({}, undefined, 10)).rows).toHaveLength(3);
+    expect(existsSync(keptPath())).toBe(false);
+    expect(logged.join("\n")).toContain("removed the old index (format 3)");
+    expect(requestHistoryDb().query("SELECT name FROM sqlite_master WHERE name = 'requests'").get()).toBeNull();
+  });
+
+  for (const [name, lose] of [
+    ["a shorter ledger", () => truncateSync(usageLogPath(), Math.floor(statSync(usageLogPath()).size / 2))],
+    ["another ledger", () => { writeFileSync(`${usageLogPath()}.next`, readFileSync(usageLogPath())); renameSync(`${usageLogPath()}.next`, usageLogPath()); }],
+  ] as const) {
+    test(`with ${name}, the old file stays and is never indexed in the new format`, async () => {
+      seed(4);
+      writeFormat3Index(indexPath());
+      lose();
+      expect(maintainRequestHistoryIndex()).toBe("kept");
+      expect(maintainRequestHistoryIndex()).toBe("kept");
+      expect(logged.filter(line => line.includes("kept the old index"))).toHaveLength(1);
+      expect(existsSync(indexPath())).toBe(true);
+
+      await queryRequestHistory({}, undefined, 10);
+      const old = new Database(keptPath(), { readonly: true });
+      try {
+        expect(old.query("SELECT count(*) AS n FROM requests").get()).toEqual({ n: 4 });
+        expect(old.query("SELECT name FROM sqlite_master WHERE name LIKE '%history%'").all()).toEqual([]);
+      } finally { old.close(); }
+      // Uninstall still removes it.
+      closeRequestHistoryIndex();
+      expect(removeOwnedConfigState(home)).toEqual({ status: "removed", residualPaths: [] });
+      expect(existsSync(keptPath())).toBe(false);
+    });
+  }
+
+  test("it is not touched while another process has it open", async () => {
+    seed(3);
+    writeFormat3Index(indexPath());
+    const holder = Bun.spawn([process.execPath, "-e", `
+      const { Database } = require("bun:sqlite");
+      const db = new Database(${JSON.stringify(indexPath())});
+      db.query("SELECT count(*) FROM requests").get();
+      console.log("open");
+      await Bun.stdin.text();
+      db.close();
+    `], { stdin: "pipe", stdout: "pipe", stderr: "inherit" });
+    try {
+      const reader = holder.stdout.getReader();
+      expect(new TextDecoder().decode((await reader.read()).value)).toContain("open");
+      expect(maintainRequestHistoryIndex()).toBe("busy");
+      await expect(queryRequestHistory({}, undefined, 10)).rejects.toBeInstanceOf(RequestHistoryIndexBusyError);
+      expect(existsSync(indexPath())).toBe(true);
+      expect(existsSync(keptPath())).toBe(false);
+    } finally {
+      holder.stdin.end();
+      await holder.exited;
+    }
+    expect(maintainRequestHistoryIndex()).toBe("removed");
+  });
+
+  test.skipIf(process.platform === "win32")("a process that comes too early is refused, and a new index under the old name keeps its WAL", () => {
+    seed(1);
+    writeFormat3Index(indexPath());
+    let refused: unknown;
+    let next: Database | undefined;
+    try {
+      expect(withSoleAccess(indexPath(), () => {
+        const early = new Database(indexPath());
+        try { early.exec("PRAGMA journal_mode = WAL"); } catch (error) { refused = (error as { code?: string }).code; } finally { early.close(); }
+        renameSync(indexPath(), keptPath());
+        next = new Database(indexPath());
+        next.exec("PRAGMA journal_mode = WAL; CREATE TABLE fresh (n); INSERT INTO fresh VALUES (7)");
+      })).toBe(true);
+      expect(refused).toBe("SQLITE_BUSY");
+      expect(existsSync(`${indexPath()}-wal`)).toBe(true);
+      expect(next!.query("SELECT n FROM fresh").get()).toEqual({ n: 7 });
+    } finally { next?.close(); }
+  });
+
+  test.skipIf(process.platform === "win32")("a permission error is reported as one", () => {
+    seed(1);
+    writeFormat3Index(indexPath());
+    expect(() => withSoleAccess(indexPath(), () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); })).toThrow("denied");
+    // The lock is gone again.
+    expect(maintainRequestHistoryIndex()).toBe("removed");
+  });
+
+  test("an older version's table creation leaves the new rows alone", async () => {
+    seed(3);
+    await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    const old = new Database(indexPath());
+    try {
+      old.exec(FORMAT_3_DDL);
+      expect(old.query("SELECT count(*) AS n FROM requests").get()).toEqual({ n: 0 });
+      expect(old.query("SELECT value FROM schema_meta WHERE key = 'schema_version'").get()).toEqual({ value: "4" });
+    } finally { old.close(); }
+  });
+});
+
+describe("an index nobody reads", () => {
+  test("goes away after 30 days, counted from the last read", async () => {
+    seed(3);
+    await openRequestHistoryIndex();
+    const now = Date.now();
+    expect(maintainRequestHistoryIndex(now + 29 * DAY_MS)).toBe("kept");
+    // A read moves the date: pretend the last one was ten days ago.
+    requestHistoryDb().query("UPDATE schema_meta SET value = ? WHERE key = 'last_read_day'").run(String(Math.floor(now / DAY_MS) - 10));
+    expect(maintainRequestHistoryIndex(now + 19 * DAY_MS)).toBe("kept");
+    closeRequestHistoryIndex();
+    await openRequestHistoryIndex();
+    expect(maintainRequestHistoryIndex(now + 20 * DAY_MS)).toBe("kept");
+    expect(maintainRequestHistoryIndex(now + 30 * DAY_MS)).toBe("removed");
+    expect(logged.at(-1)).toContain("index, unused for 30 days");
+    expect((await queryRequestHistory({}, undefined, 10)).rows).toHaveLength(3);
+  });
+
+  test("stays when the ledger lost rows it was built from", async () => {
+    seed(4);
+    await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    truncateSync(usageLogPath(), 10);
+    expect(maintainRequestHistoryIndex(Date.now() + 60 * DAY_MS)).toBe("kept");
+    expect(existsSync(indexPath())).toBe(true);
+  });
+
+  test("upkeep looks once a day, and again on the next tick while the file is in use", async () => {
+    seed(2);
+    writeFormat3Index(indexPath());
+    const holder = new Database(indexPath());
+    holder.query("SELECT count(*) FROM requests").get();
+    let now = Date.now();
+    const tick = createRequestHistoryMaintenance(() => now);
+    await tick();
+    expect(existsSync(indexPath())).toBe(true);
+    holder.close();
+    await tick();
+    expect(existsSync(indexPath())).toBe(false);
+    writeFormat3Index(indexPath());
+    now += DAY_MS - 1;
+    await tick();
+    expect(existsSync(indexPath())).toBe(true);
+    now += 1;
+    await tick();
+    expect(existsSync(indexPath())).toBe(false);
+  });
+});
+
+describe("indexing does not block the proxy", () => {
+  test("a large lag is indexed on the worker while the published index stays in place", async () => {
+    seed(5);
+    await openRequestHistoryIndex();
+    const handle = requestHistoryDb();
+    setRequestHistoryInlineTailMaxBytesForTests(0);
+    seed(400, 5);
+    expect(() => openRequestHistoryIndexSync()).toThrow(RequestHistoryIndexBusyError);
+    let ticked = false;
+    setTimeout(() => { ticked = true; }, 0);
+    const page = await queryRequestHistory({}, undefined, 3);
+    expect(ticked).toBe(true);
+    expect(ids(page.rows)).toEqual(["req-404", "req-403", "req-402"]);
+    expect(page.meta.indexedRows).toBe(405);
+    expect(page.meta.indexedOffset).toBe(statSync(usageLogPath()).size);
+    expect(requestHistoryDb()).toBe(handle);
+  });
+
+  test("an append refuses an index that was replaced meanwhile", async () => {
+    seed(3);
+    const { indexedOffset } = await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    seed(2, 3);
+    const revision = currentUsageLogRevision()!;
+    const replaced = new Database(indexPath());
+    resetAndCreateSchema(replaced);
+    recordSourceMeta(replaced, revision);
+    replaced.close();
+    expect(() => appendToIndexFile(indexPath(), indexedOffset, revision)).toThrow(RequestHistoryIndexStaleError);
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toHaveLength(5);
+  });
+
+  test("an unterminated last line does not restart the worker forever", async () => {
+    seed(3);
+    await openRequestHistoryIndex();
+    setRequestHistoryInlineTailMaxBytesForTests(0);
+    appendFileSync(usageLogPath(), JSON.stringify(entry("torn", 9000)).slice(0, 50));
+    expect((await queryRequestHistory({}, undefined, 10)).rows).toHaveLength(3);
+    expect((await queryRequestHistory({}, undefined, 10)).rows).toHaveLength(3);
+  });
+
+  test("too little free space is reported before any build starts", async () => {
+    const restore = setHistoryFreeBytesForTests(() => 1_000_000);
+    let spawned = 0;
+    setRequestHistoryRebuildJobFactoryForTests(() => { spawned += 1; throw new Error("not expected"); });
+    setRequestHistoryWorkerRebuildMinBytesForTests(0);
+    try {
+      seed(3);
+      await expect(openRequestHistoryIndex()).rejects.toThrow("needs about 67 MB of free disk space to build its index, and 1 MB is free");
+      expect(spawned).toBe(0);
+    } finally { restore(); }
+  });
+
+  test("requests that were told to come back do no work when the build ends", async () => {
+    seed(3);
+    setRequestHistoryWorkerRebuildMinBytesForTests(0);
+    setHistoryBuildWaitMsForTests(0);
+    const config: OcxConfig = { port: 10100, defaultProvider: "a", providers: {} };
+    let reads = 0;
+    const ask = () => historyResponse(async ready => {
+      await ready();
+      reads += 1;
+      return new Response((await queryRequestHistory({}, undefined, 10)).rows.map(row => row.requestId).join());
+    }, new Request("http://localhost/api/request-history"), config);
+    const early = await Promise.all(Array.from({ length: 8 }, ask));
+    expect(early.map(response => response.status)).toEqual(Array(8).fill(503));
+    await openRequestHistoryIndex();
+    // Every waiter of the shared build has run its next step by now.
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    expect(reads).toBe(0);
+    const answer = await ask();
+    expect([answer.status, await answer.text(), reads]).toEqual([200, "req-2,req-1,req-0", 1]);
+  });
+
+  test("a request during a long build gets its progress instead of hanging", async () => {
+    seed(3);
+    setRequestHistoryWorkerRebuildMinBytesForTests(0);
+    setHistoryBuildWaitMsForTests(5);
+    setRequestHistoryRebuildJobFactoryForTests(() => ({
+      progress: { bytesRead: 2_150_000_000, bytesTotal: 8_600_000_000 },
+      build: () => new Promise<number>(() => {}),
+      dispose: async () => {},
+      afterExit: async (cleanup: () => void) => { cleanup(); },
+    }));
+    const config: OcxConfig = { port: 10100, defaultProvider: "a", providers: {} };
+    for (const path of ["/api/request-history", "/api/request-history/req-1", "/api/routing-analytics"]) {
+      const req = new ManagementRequest(`http://localhost${path}`, { method: "GET" });
+      const response = (await handleManagementAPI(req, new URL(req.url), config, { refreshCodexCatalog: async () => {} }))!;
+      expect([path, response.status, response.headers.get("Retry-After")]).toEqual([path, 503, "5"]);
+      expect(await response.json()).toEqual({ error: {
+        code: "request_history_building",
+        message: "Request history is being indexed in the background: 25% of 8.6 GB read. Try again shortly.",
+        progress: { percent: 25, bytesRead: 2_150_000_000, bytesTotal: 8_600_000_000 },
+      } });
+    }
+  });
+});

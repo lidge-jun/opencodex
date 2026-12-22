@@ -267,7 +267,10 @@ Windows에서 복원 실패로 정리 대기 기록이 남았다면, 홈을 바�
 환경/설정, ChatGPT 도달 가능성, Codex 플러그인 및 프로젝트 설정 경고, 보류 중인 기록 마이그레이션이
 포함됩니다. Codex 앱 홈 대상 지정 섹션은 좁은 범위의 Windows Orca 런타임 홈 불일치도 감지하고,
 해당할 때 서비스 마이그레이션을 설명합니다. 이 진단에 표시되는 경로는 OS 사용자 이름을 마스킹합니다.
-doctor는 복구 힌트를 보여 주지만 직접 적용하지는 않습니다.
+doctor는 복구 힌트를 보여 주지만 직접 적용하지는 않습니다. 단, Windows에는 한 가지 예외가 있습니다.
+**Private files** 섹션은 OpenCodex가 쓴 파일을 Windows가 열지 못하게 할 때 그 파일의 권한을 복원합니다.
+내용은 바꾸지 않습니다. 자세한 내용은 [Windows File Permissions](/troubleshooting/windows-acl-timeouts/#a-private-file-cannot-be-opened)(영문)를
+참고하세요.
 
 프로젝트 설정 진단은 `developer_instructions` 같은 TOML 여러 줄 문자열 안의 공급자 예시를
 무시합니다. 종료 구분자 바로 앞에 이스케이프된 따옴표가 있어도, 문자열이 끝난 뒤의 실제
@@ -276,7 +279,8 @@ doctor는 복구 힌트를 보여 주지만 직접 적용하지는 않습니다.
 **OAuth 안정성** 섹션은 자격 증명 저장소에 쓰기 가능한지, `OPENCODEX_HOME` 아래에 refresh
 single-flight/lock 파일을 만들 수 있는지, 건강하지 않은 OAuth 또는 Codex pool 계정(마스킹된 ID)과
 복구용 `Action:`, 그리고 Codex 전달 경로가 공식 클라이언트 메타데이터를 꾸며 내지 않는다는
-정적 OK를 보고합니다. doctor는 자격 증명을 변경하거나 복구를 적용하지 않습니다.
+정적 OK를 보고합니다. doctor는 자격 증명의 내용을 변경하지 않습니다. 위에서 설명한 Windows 파일 권한을
+제외하면 복구를 적용하지 않습니다.
 
 ## 카탈로그 동기화
 

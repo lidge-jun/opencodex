@@ -25,7 +25,7 @@ emit() {
   printf 'windows-sensitive: %s (%s)\n' "$1" "$2"
   # Keep the notice and job summary aligned with the batched merge policy in MAINTAINERS.md.
   if [ "$event" = "pull_request" ] && [ "$1" = "true" ]; then
-    local guidance="PR checks skip the Windows shards. After a batch of merges, a maintainer runs Cross-platform CI (lane=all) on dev."
+    local guidance="PR checks skip the Windows shards. Add the ci:windows label to run them here. After a batch of merges, a maintainer runs Cross-platform CI (lane=all) on dev."
     printf '::notice title=Windows-sensitive::Windows-sensitive (%s). %s\n' "$2" "$guidance"
     if [ -n "${GITHUB_STEP_SUMMARY:-}" ]; then
       printf '**Windows-sensitive** (%s). %s\n' "$2" "$guidance" >> "$GITHUB_STEP_SUMMARY"

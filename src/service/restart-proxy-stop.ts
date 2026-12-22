@@ -65,10 +65,9 @@ function afterServiceChange<T>(error: T): T {
  * sending it back to the route's capped Part A. The restart verifies the respawn window itself, so the
  * budget carries no Part B, and the PID is already known, so no orphan discovery.
  *
- * Returns the receipt record, or null when Part A failed having changed nothing: the restart then keeps
- * its record-less receipt and the route's own capped Part A decides, exactly as before (a caller beneath
- * this home's wrapper is refused here with nothing changed, and the route may still end that wrapper).
- * A failure that already changed the service throws, and nothing is claimed or sent.
+ * A checked-stop refusal throws before claiming a receipt or sending the proxy stop. An inconclusive
+ * result that changed nothing leaves the route to try its capped Part A; a failure after a service
+ * change records that the service may no longer supervise the proxy.
  */
 async function restartPartA(partA: RestartWindowsPartA): Promise<{ record: PendingTeardownPartA | null; changed: boolean }> {
   const stop = await import("./windows-service-stop");
