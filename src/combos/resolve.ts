@@ -48,12 +48,6 @@ export function comboPickQuotaBinding(pick: ComboPick): string | undefined {
   return pickedQuotaBindings.get(pick);
 }
 
-/** Preserve private quota evidence when a pick is copied for dispatch. */
-export function copyComboPickQuotaBinding(source: object, destination: object): void {
-  const binding = pickedQuotaBindings.get(source as ComboPick);
-  if (binding !== undefined) pickedQuotaBindings.set(destination as ComboPick, binding);
-}
-
 interface SelectionState {
   lastCooldownReprobeAt?: number;
   activeKey?: string;

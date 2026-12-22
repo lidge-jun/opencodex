@@ -344,6 +344,7 @@
   "codex-write-lock.test.ts": "codex-integration",
   "combo-authoritative-reset.test.ts": "codex-integration",
   "combo-capability-policy.test.ts": "codex-integration",
+  "combo-account-rebind-in-flight.test.ts": "codex-integration",
   "combo-codex-account-namespace.test.ts": "codex-integration",
   "combo-codex-exhaustion-cooldown.test.ts": "codex-integration",
   "combo-cooldown-reprobe.test.ts": "codex-integration",
