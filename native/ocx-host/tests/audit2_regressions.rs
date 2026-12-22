@@ -380,6 +380,37 @@ async fn p1_h6_mid_stream_reset_with_buffered_terminal_preserves_usage() {
     server.shutdown().await;
 }
 
+#[test]
+fn startup_checks_combo_target_model_bytes_without_echoing_the_value() {
+    let config = |model: &str| {
+        json!({
+            "providers": {"p1": {"baseUrl": "http://127.0.0.1:9001/v1"}},
+            "combos": {
+                "empty": {"targets": []},
+                "pair": {"strategy": "priority", "targets": [
+                    {"provider": "p1", "model": "first"},
+                    {"provider": "p1", "model": model}
+                ]}
+            }
+        })
+        .to_string()
+    };
+    let exact = "é".repeat(512);
+    let cfg = HostConfig::parse_and_validate(&config(&exact)).unwrap();
+    assert_eq!(
+        cfg.resolve_model("combo/pair").unwrap().targets[1].model,
+        exact
+    );
+    for oversized in [format!("{exact} "), "界".repeat(342)] {
+        let err = HostConfig::parse_and_validate(&config(&oversized)).unwrap_err();
+        assert_eq!(err.kind(), io::ErrorKind::InvalidInput);
+        assert_eq!(
+            err.to_string(),
+            r#"combos["pair"].targets[1].model exceeds 1024 UTF-8 bytes"#
+        );
+    }
+}
+
 #[tokio::test]
 async fn p1_h7_config_validation_and_top_level_allow_private_inheritance() {
     for (raw, needle) in [

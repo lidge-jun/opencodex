@@ -411,6 +411,15 @@ impl HostConfig {
                     format!("unsupported in ocx-host M1: combo '{id}' waitForCooldownMs > 0"),
                 ));
             }
+            // Resolution checks every target before cooldown filtering or dispatch.
+            for (index, target) in c.targets.iter().enumerate() {
+                check_model_size(&target.model).map_err(|err| {
+                    io::Error::new(
+                        io::ErrorKind::InvalidInput,
+                        format!("combos[{id:?}].targets[{index}].{err}"),
+                    )
+                })?;
+            }
         }
         Ok(())
     }

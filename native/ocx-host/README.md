@@ -33,6 +33,15 @@ callbacks receive only caller records and should check `failures()` for drops.
 Their payloads use the queue's count and byte limits, including the allocated
 capacity of the ID and line. The 4 MiB replay limit applies only to native rows.
 
+## Before upgrading
+
+Check each combo target's `model` in `config.json`, including fallback targets.
+The native host now checks every target model ID at startup. Previously the
+check ran only when a request used the combo. An ID over 1,024 UTF-8 bytes,
+including whitespace, prevents startup. The error identifies the combo and
+zero-based target index. Set that field to a valid provider model ID within
+the limit before restarting.
+
 ## Recovering append capacity
 
 Check `usagePersistenceWarning` on `/api/logs` or `/api/usage` and the host's
