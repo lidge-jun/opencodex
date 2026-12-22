@@ -106,7 +106,7 @@ ocx claude
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | Umbral de compactación de contexto automático (predeterminado `829800`). En lanzamientos enrutados, `ocx claude` usa `--settings` para configurar ventanas de compactación por modelo cuando el catálogo contiene ventanas más pequeñas. |
 | `ANTHROPIC_MODEL` | `claudeCode.model` (opcional) |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel` (opcional; legado) `ANTHROPIC_SMALL_FAST_MODEL` también) |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Al iniciar localmente con una suscripción, con `nativePassthrough` activado y el modo de cómputo de contexto de 1M (el predeterminado), cada ranura sin configurar que cumpla los requisitos del marcado automático recibe su modelo nativo: `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`. Fable usa `claude-fable-5-2[1m]` con Claude Code 2.1.290 o posterior y `claude-fable-5-1[1m]` si la versión es anterior o desconocida. Si `claudeCode.contextAccounting` se establece en `200k`, se desactiva el marcado automático `[1m]` y las ranuras sin configurar quedan vacías. El bloque de entorno manual del panel solo exporta Fable cuando se configura su ranura. Si está vacía, Claude Code elige el modelo Fable en la terminal donde se pega el bloque. |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. Al iniciar localmente con una suscripción, con `nativePassthrough` activado y el modo de cómputo de contexto de 1M (el predeterminado), cada ranura sin configurar que cumpla los requisitos del marcado automático recibe su modelo nativo: `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]` con Claude Code 2.1.354 o posterior, y `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]` si la versión es anterior o desconocida. Fable usa `claude-fable-5-2[1m]` con Claude Code 2.1.290 o posterior y `claude-fable-5-1[1m]` si la versión es anterior o desconocida. Si `claudeCode.contextAccounting` se establece en `200k`, se desactiva el marcado automático `[1m]` y las ranuras sin configurar quedan vacías. El bloque de entorno manual del panel solo exporta Fable cuando se configura su ranura. Si está vacía, Claude Code elige el modelo Fable en la terminal donde se pega el bloque. |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | La etiqueta `/model` para una ranura de nivel que OpenCodex establece en un alias encaminado, tal como `gpt-6.1-sol (native)` para `ocx-claude-native--gpt-6.1-sol`. Sin ella, Claude Code etiquetas que rema con el alias. El alias mantiene el ID de modelo seleccionado. Cuando el env del sistema está encendido, el entorno launchd y el gancho de la carcasa obtienen el mismo par de ranura y etiqueta. Una ranura o etiqueta que usted mismo establezca se deja sola |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | `1` cuando `alwaysEnableEffort` está encendido (condicional) |
 | `ENABLE_TOOL_SEARCH` | `claudeCode.toolSearch` cuando está establecido (condicional; no se inyecta de forma predeterminada; se aplica el valor de Claude Code - ver [Los esquemas de herramientas MCP llenan el contexto](#troubleshooting) ) |
@@ -594,6 +594,26 @@ Al traducir solicitudes de Messages a Responses, se asigna el valor de `/effort`
 
 Para las solicitudes traducidas, el nivel resuelto aparece en la columna **Esfuerzo de razonamiento** del registro de solicitudes. Gestionado nativo Messages registro habilitado pensamiento presupuestos como `budget:<tokens>` cuando no reconoce `output_config.effort` está presente; este registro no cambia el cuerpo del cable.
 
+### Codex Persistent
+
+Claude Code no tiene un nivel Persistent, así que OpenCodex ofrece dos formas de pedir Codex
+Persistent en una ruta que lo admite: `gpt-6.3-astra` nativo, o un modelo enrutado cuya entrada de
+`modelReasoningEfforts` incluye `persistent`.
+
+- **Sesión principal:** elija la fila `· Persistent` en `/model`, o escriba el id base con el sufijo
+  `--persistent`, por ejemplo `ocx-claude-native--gpt-6.3-astra--persistent`. La fila solo se lista para
+  modelos nativos; un modelo enrutado se elige escribiendo su id con sufijo. El proxy quita el sufijo
+  y enruta el modelo base. El sufijo no se decodifica cuando el id completo nombra un modelo real
+  (una entrada de `claudeCode.modelMap`, o un modelo que lista el catálogo o el proveedor), ni cuando
+  la ruta base no admite Persistent; ese id se enruta tal como está.
+- **Subagentes generados:** configure `claudeCode.subagentEffort` como `persistent`.
+
+En ambos casos la solicitud se envía con el esfuerzo Persistent de Codex y sustituye el valor de
+`/effort`. Cuando la ruta resuelta es un modelo nativo, OpenCodex también añade tras el prompt de
+sistema las instrucciones de modo persistente y de presupuesto del turno del catálogo, como hace la
+CLI de Codex, y `count_tokens` las cuenta. Su plazo de 24 horas se renueva cada 12 horas. Una ruta
+sin Persistent no recibe ninguna de las dos.
+
 <a id="inbound-translation-messages--responses"></a>
 
 ## Traducción entrante (Messages → Responses)
@@ -712,7 +732,7 @@ La barra de guardado pegajosa muestra **Sin cambios** cuando la configuración g
 [Portal de verificación de Anthropic](https://portal.anthropic.com/verify) e inicie sesión con la cuenta afectada.
 OpenCodex conserva el HTTP 403 y registra `account_verification_required` en sus registros de solicitudes para este aviso.
 
-**Una respuesta de Claude Code parece detenida** — Abra la solicitud en Registros del panel y revise **Entrega al cliente** (#9692). `stream` muestra lo que pidió Claude Code (`true`, `false`, `omitted` o `unknown`). **JSON recopilado** significa que OpenCodex devuelve la respuesta completa al final, así que no se espera progreso antes de terminar. Una respuesta recopilada que se envía de una vez a un cliente con streaming aparece como un único flujo SSE, donde el almacenamiento en búfer también es lo esperado. En un **flujo SSE**, el número de deltas de texto y los tiempos del primer y último texto (desde el inicio de la solicitud) muestran cuándo OpenCodex puso texto visible en cola para Claude Code; no se cuentan los latidos, el razonamiento ni la entrada de herramientas. Son solo contadores y tiempos. Describen lo que el proxy puso en cola, no lo que mostró Claude Code. Las solicitudes registradas antes de este campo indican **No se registró para esta solicitud**. El passthrough nativo de Anthropic, las rutas Messages nativas administradas y el carril directo de Antigravity solo registran el valor de `stream`, así que su entrega aparece como no medida.
+**Una respuesta de Claude Code parece detenida** — Abra la solicitud en Registros del panel y revise **Entrega al cliente** (#9692). Las solicitudes traducidas activas aparecen en **Solicitudes activas**; abra una para ver **Solicitud en vivo**, que consulta los registros autenticados hasta completarse. `stream` muestra lo que pidió Claude Code (`true`, `false`, `omitted` o `unknown`). **JSON recopilado** significa que OpenCodex devuelve la respuesta completa al final, así que no se espera progreso antes de terminar. Una respuesta recopilada que se envía de una vez a un cliente con streaming aparece como un único flujo SSE, donde el almacenamiento en búfer también es lo esperado. En un **flujo SSE**, el número de deltas de texto y los tiempos del primer y último texto (desde el inicio de la solicitud) muestran cuándo OpenCodex puso texto visible en cola para Claude Code; no se cuentan los latidos, el razonamiento ni la entrada de herramientas. Son solo contadores y tiempos. Describen lo que el proxy puso en cola, no lo que mostró Claude Code. **Generación aguas arriba** muestra por separado los bytes estimados generados y su ritmo, además de la antigüedad de la última salida; incluyen razonamiento y entrada de herramientas y no son recuentos de tokens. Las mediciones ausentes indican **No medido**, mientras que 0 es un cero observado. Las solicitudes registradas antes de este campo indican **No se registró para esta solicitud**. El passthrough nativo de Anthropic, las rutas Messages nativas administradas y el carril directo de Antigravity solo registran el valor de `stream`, así que su entrega aparece como no medida.
 
 ### Desktop en Windows informa de `client_lifecycle_lock_failed` al aplicar
 

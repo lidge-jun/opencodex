@@ -9,11 +9,21 @@ Estos comandos configuran proveedores ascendentes, autentican cuentas, administr
 
 ## Procesamiento diferido de texto con OpenAI Batch
 
-`ocx batch submit` envía solicitudes de texto independientes a la API asíncrona Batch de OpenAI con la clave activa del proveedor oficial `openai-apikey`. El coste se factura al proyecto de la API, no a la suscripción de ChatGPT. Batch está desactivado de forma predeterminada. Para activarlo, añade esto a `config.json`:
+Batch está desactivado de forma predeterminada. Para consultar trabajos existentes, usa esta opción en `config.json`.
+
+```json
+{ "openaiBatchAccess": "read-only" }
+```
+
+La CLI local de Batch permite usar `list`, `status` y `results`. La revisión y las simulaciones siguen funcionando sin conexión. Los dos comandos de pago se detienen antes de obtener la clave o subir archivos. Usa una [clave de proyecto con los permisos de lectura necesarios](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform). Esta opción local no limita a otros programas que dispongan de la clave.
+
+En el entorno separado del operador, usa la siguiente configuración para permitir envíos de pago. Elige una sola forma. No combines `openaiBatchAccess` con `openaiBatch`, aunque `enabled` sea `false`. Las versiones anteriores de la CLI conservan `openaiBatchAccess` al exportar, pero no habilitan las consultas. Antes de cambiar de modo, actualiza y reinicia cualquier proxy anterior que comparta el archivo para que no sobrescriba el cambio al guardar otros ajustes.
 
 ```json
 { "openaiBatch": { "enabled": true } }
 ```
+
+El operador ejecuta `ocx batch submit` con la clave activa del proveedor oficial `openai-apikey`. Las solicitudes de texto independientes se procesan de forma asíncrona y el coste se factura al proyecto de la API por separado de la suscripción de ChatGPT.
 
 Elige un modelo nativo [compatible con Batch](https://platform.openai.com/docs/guides/batch). Empieza por la vista previa, que no necesita configuración, clave ni red:
 
@@ -21,7 +31,13 @@ Elige un modelo nativo [compatible con Batch](https://platform.openai.com/docs/g
 ocx batch submit --model gpt-4.1-mini --prompt "Summarize in three lines" --file one.txt --file two.txt --dry-run
 ```
 
-La vista previa muestra los nombres y el número de solicitudes sin subir archivos. El envío es una acción de pago que ejecutas tú: quita `--dry-run` en tu propia terminal y el comando envía una sola vez y devuelve un identificador `batch_…`. Rechaza los envíos iniciados por un agente de programación o un ejecutor de CI, así que Codex puede preparar la vista previa y leer resultados, pero no gastar el crédito. Sin archivos se envía una sola instrucción. Cada archivo de texto UTF-8 indicado se procesa por separado: se envían su contenido, el nombre abreviado y la instrucción común. No se incluyen el historial del chat ni el directorio. OpenAI dispone de 24 horas para procesar el lote; si caduca, puede haber resultados parciales. Después del envío puedes cerrar Codex o apagar el equipo. El lote no ejecuta herramientas interactivas ni turnos de seguimiento.
+Para compartir la entrada exacta del lote, añade `--output FILE` al comando de vista previa. `--output` solo se admite con `--dry-run`. La CLI escribe los bytes exactos del JSONL en UTF-8 en un archivo privado nuevo en la ruta que indiques, se niega a sobrescribir un archivo existente e informa de la suma SHA-256 de esos bytes. Si vas a usar el archivo exportado para un envío por separado, revisa su contenido, verifica su suma y confirma por tu cuenta el proyecto de la API que vas a usar. La vista previa con `--json` también incluye `creation` con `endpoint`, `completion_window` y `metadata.source`. Usa esos valores en la solicitud de creación para que el lote pueda aparecer en `ocx batch list` para ese proyecto.
+
+La exportación requiere un sistema de archivos que admita enlaces duros. Elige un directorio de destino existente donde solo tu cuenta y los administradores del sistema puedan escribir. OpenCodex comprueba el directorio y sus directorios superiores antes de crear archivos temporales. Justo antes de guardar, vuelve a verificar el destino y sus permisos. Si falla la comprobación, revisa los permisos hasta la raíz del volumen o elige un directorio de confianza en otro volumen.
+
+Para los archivos temporales, OpenCodex prueba primero el directorio de destino, luego tu directorio personal y por último el directorio de trabajo actual. Usa el primer directorio de confianza del mismo sistema de archivos en el que pueda escribir. Solo cambia la ubicación de los archivos temporales. Para obtener una vista previa sin guardar el archivo, conserva `--dry-run` y omite `--output FILE`.
+
+La vista previa muestra los nombres y el número de solicitudes sin subir archivos. Para enviar un lote de pago a partir de las entradas originales, ejecuta el comando en tu propia terminal sin `--dry-run` ni `--output FILE`. El comando envía una sola vez y devuelve un identificador `batch_…`. Rechaza los envíos iniciados por un agente de programación o un ejecutor de CI, así que Codex puede preparar la vista previa y leer resultados, pero no gastar el crédito. Sin archivos se envía una sola instrucción. Cada archivo de texto UTF-8 indicado se procesa por separado: se envían su contenido, el nombre abreviado y la instrucción común. No se incluyen el historial del chat ni el directorio. OpenAI dispone de 24 horas para procesar el lote; si caduca, puede haber resultados parciales. Después del envío puedes cerrar Codex o apagar el equipo. El lote no ejecuta herramientas interactivas ni turnos de seguimiento.
 
 Si el texto de la instrucción empieza literalmente por `--`, usa la forma `--prompt=TEXT`:
 
@@ -33,7 +49,7 @@ Sin `--dry-run`, comprueba el modelo, el número de solicitudes, el tamaño en b
 
 Conserva la salida del envío: incluye el identificador del lote, su estado y el identificador del archivo de entrada. Añade `--json > batch-receipt.json` para guardar un comprobante JSON con `job.id` y `job.input_file_id`.
 
-Cada entrada enviada aparece en el registro de uso de OpenCodex como una solicitud `ocx-batch` de `openai-apikey` con uso no informado. OpenAI solo informa de los tokens cuando el lote termina, así que consulta el coste final en la página de uso del proyecto de la API.
+Solo la instalación de OpenCodex que envía el lote registra una solicitud `ocx-batch` de `openai-apikey` por cada elemento. Al principio, el uso figura como no informado. Si envías el lote desde otra herramienta o instalación con los metadatos de la vista previa, `ocx batch list`, `status` y `results` consultan los datos del proyecto sin añadir entradas al registro de uso local. Consulta el coste final en la página de uso del proyecto de la API.
 
 Los comandos que contactan con OpenAI se conectan directamente a `api.openai.com`. Si a ese host se le aplica un proxy del proveedor, el `proxy` global o una variable `HTTPS_PROXY`/`ALL_PROXY`, esos comandos se rechazan antes de leer la clave. Para permitir la conexión directa, configura el `proxy` del proveedor `openai-apikey` como `"direct"` o añade `api.openai.com` a `noProxy`.
 
@@ -111,6 +127,8 @@ ocx models --provider anthropic --json
 ocx models live --provider ark --json
 ```
 
+En el modo Codex Pool, `ocx provider quota --json` excluye de la cobertura de cinco horas a una plaza nueva que contribuye cuando su observación de cuota actual confirma que no tiene límite corto. Las plazas en pausa siguen contando como cobertura faltante. Una cuota de cinco horas desconocida o ilegible sigue contando como cobertura faltante cuando el grupo informa una ventana de cinco horas.
+
 `--jsonl` escribe solo proveedores configurados, un objeto JSON por línea, y omite el resumen `registryCount` de `--json`. Cada objeto tiene los mismos campos que un elemento en la matriz `configured`. Utilícelo para scripts que procesan un objeto de proveedor configurado por línea. `--json` y `--jsonl` no se pueden combinar.
 
 Cada fila configurada también incluye `active`. Es `false` cuando este dispositivo está enlazado con un Home (como Remote Link Child o cliente en modo Hub): la fila describe configuración local que queda sustituida por los proveedores del Home y no atiende solicitudes mientras el enlace esté conectado. Es `true` cuando la fila sí atiende solicitudes, incluso si no se puede leer el estado del enlace. Las filas nunca contienen credenciales: `baseUrl` elimina las credenciales incluidas en la autoridad de la URL y oculta valores de consulta con nombres de credenciales, como `key` o `token`, conservando parámetros normales como `api-version`.
@@ -161,7 +179,7 @@ ocx provider test my-relay --model my-model --yes --json
 
 Esta prueba puede incurrir en cargos del proveedor. Un terminal interactivo pide confirmación; `--yes` acepta la advertencia de cargo. El uso no interactivo y `--json` requieren `--yes`. Usar `--yes` sin `--model` es un error de uso. Rechazar la confirmación no envía ninguna solicitud y sale con 1. El comando usa la API de gestión del proxy en ejecución.
 
-La prueba de finalización envía el mensaje fijo `Reply exactly OK.`, solicita un límite de salida de 32 tokens, se detiene después de 20 segundos o 64 KiB y nunca reintenta ni hace conmutación por error. Es compatible con proveedores de OpenAI Chat y Responses con autenticación por clave o locales, incluidas las anulaciones de cable por modelo. Las configuraciones deshabilitadas, de OAuth, de autenticación reenviada y de adaptador o transporte no soportados devuelven una razón de aplicabilidad sin enviar una finalización. Los perfiles TLS, las fijaciones de versión HTTP, la limitación de ritmo de solicitudes habilitada y los ejecutores personalizados con una anulación de proxy de proveedor no son compatibles actualmente.
+La prueba de finalización envía el mensaje fijo `Reply exactly OK.`, solicita un límite de salida de 32 tokens, se detiene después de 20 segundos o 64 KiB y nunca reintenta ni hace conmutación por error. Es compatible con proveedores de OpenAI Chat, Responses y Anthropic con autenticación por clave, y con filas locales o de clave opcional en los cables OpenAI, incluidas las anulaciones de cable por modelo. Las sondas Anthropic requieren una clave no vacía y envían a `/v1/messages` con la versión predeterminada `anthropic-version: 2023-06-01`; una cabecera `anthropic-version` configurada la reemplaza. Envían la clave como `x-api-key` o como token `Bearer` según `apiKeyTransport`. Las configuraciones deshabilitadas, de OAuth, de autenticación reenviada y de adaptador o transporte no soportados devuelven una razón de aplicabilidad sin enviar una finalización. Los perfiles TLS, las fijaciones de versión HTTP, la limitación de ritmo de solicitudes habilitada y los ejecutores personalizados con una anulación de proxy de proveedor no son compatibles actualmente.
 
 Los resultados incluyen el tiempo hasta el primer delta de texto (TTFT), la latencia total, los identificadores de modelo solicitados y de cable, los metadatos saneados del modelo ascendente y una comparación distinta de coincidencia, discrepancia o desconocido. Los metadatos ausentes o conflictivos son desconocidos. La comparación usa el id ascendente antes del enmascaramiento, frente al id realmente enviado tras el manejo de alias y sufijos. Los metadatos informados por el proveedor no pueden verificar la identidad del modelo: `identityVerified` es siempre `false`. No se devuelve el texto generado. Una finalización fallida sale con 1; el éxito y un resultado no aplicable salen con 0.
 
@@ -810,6 +828,8 @@ Los precios modelo son estimaciones en USD por millón de tokens. `ocx models --
 
 Descubra la sintaxis de comandos con `ocx models --help` antes del trabajo en vivo. `list-custom` lee la configuración local; `add` y `remove` salvan localmente a menos que se les dé `--live`. La costumbre local escribe de forma oportunista cuando existe un proxy. El resto de las operaciones de gestión de modelos utilizan el proxy en ejecución. Compruebe la preparación y la versión antes de las llamadas en vivo; la inspección sin conexión no requiere iniciar un proxy. Las anulaciones de nombre de pantalla para modelos descubiertos tienen su propio comando, separado del modelo personalizado `edit`.
 
+En `models add`, `--reasoning-efforts=` declara una lista vacía de niveles de razonamiento, tanto localmente como con `--live`.
+
 | Subcomando | Banderas soportadas | Medidas adoptadas |
 | --- | --- | --- |
 | `list` (por defecto) | `--provider <name>`, `--json` | Lista de modelos sembrados en proveedores configurados, con precios estimados de entrada/salida. |
@@ -921,6 +941,8 @@ Use `ocx provider add mine --adapter openai-chat --base-url https://example.com/
 Los cheques automáticos de agotamiento de la cuenta OpenAI distinguen los créditos de uso comprados de los tickets de restablecimiento. El gasto permanece desactivado de forma predeterminada: habilite **Usar créditos** para esa cuenta (almacenada en `creditCodexAccountIds`). Solo que la aceptación junto con un saldo gastable positivo fresco o créditos ilimitados puede mantener una cuenta elegible después de que el uso incluido alcance el 100%; un límite de rechazo o exceso de edad aún bloquea esa evidencia. La evidencia de crédito expira después de cinco minutos, y los encabezados de uso no renuevan su reloj. `pause-exhausted` utiliza esta regla. Restablecer tickets por sí solo nunca otorga espacio libre automático, y una respuesta de solo créditos no puede borrar un tiempo de reutilización de la solicitud. Los créditos gastables autorizados después del límite evitan el bloqueo de la cuenta principal.
 
 `ocx account history openai <pool-account-id> [--limit 1-200] [--json]` lee las observaciones almacenadas sin ponerse en contacto con el proveedor. La salida separa el tiempo de observación real, WHAM o fuente de encabezado de respuesta, familia de ventanas y porcentaje de uso. Como máximo 200 observaciones por cuenta se conservan durante 30 días, con límites de almacenamiento global.
+
+`ocx account history openai --pool-windows [--json]` lee un diagnóstico de solo lectura para todo el grupo respaldado por `GET /api/codex-auth/quota/pool-windows`. Incluye solo cuentas seleccionables con una ventana compartida de cinco horas de la generación de credencial actual y reciente (como máximo 30 minutos), duración exacta de 18.000 segundos y margen semanal conocido. Las filas obsoletas, faltantes, bloqueadas por la ventana semanal, semanales sin verificar, no admitidas o ambiguas, y excluidas se informan por separado. Para las cuentas comparables muestra el inicio implícito de la ventana (restablecimiento menos cinco horas) y los huecos cíclicos de fase; después, una sección hipotética separada muestra el objetivo de hueco adyacente de `300 / N` minutos para dos o más cuentas. El diagnóstico trata la semántica de activación del proveedor como no verificada, no propone una hora de activación y nunca actualiza, calienta, programa, ejecuta ni gasta cuota. Un cambio en la pertenencia de cuentas o en la generación de credenciales durante la lectura falla de forma segura para no combinar evidencia de generaciones distintas.
 
 Cuando una misma cuenta de grupo sigue informando dos ventanas de siete días distintas (por ejemplo, 100% usado con un restablecimiento en unas horas y después 24% usado con un restablecimiento la semana siguiente), la fila de la cuenta incluye `weeklyQuotaConflicts` con el uso, el restablecimiento, la fuente y la hora de la última observación de cada ventana. La columna QUOTA de `ocx account list openai --quota` añade `(weekly windows conflict)`, y la tarjeta del panel de control explica que el restablecimiento que muestra puede no devolver la asignación completa. OpenCodex no elige ninguna de las dos ventanas y no cambia por ello la selección de cuenta, los bloqueos estrictos ni el uso de créditos. La advertencia desaparece cuando ha pasado la hora de restablecimiento más temprana.
 

@@ -201,6 +201,8 @@ stop has this settlement certified and the updater also confirms a dead endpoint
 service installation runs one service repair and verifies a healthy proxy reporting the unchanged
 installed version; a failed restore is reported without starting a direct fallback. Any uncertain
 or incomplete settlement keeps the refusal guidance and starts nothing.
+When Codex history cleanup did not complete (exit 79), `teardownOutstanding` says whether any other
+teardown receipt is still in the OpenCodex home.
 
 #### Windows service stop
 
@@ -427,7 +429,10 @@ replacing the file.
 Stop the service and proxy, remove the service and Codex shim, restore native Codex, then remove
 opencodex local config only if all restore steps succeeded. `remove` is an alias of `uninstall`.
 Config cleanup requires ownership metadata created by a fresh install; legacy or shared directories
-are left in place.
+are left in place. OpenCodex 2.100.30 and earlier could also create a config directory without that
+metadata, usually when `ocx start` or `ocx sync` was the first command. OpenCodex cannot tell such a
+directory from one that holds your own files, so uninstall leaves it in place, explains why, and
+prints a command that moves it aside. Check the contents before you delete it.
 
 When `ocx uninstall` runs as root or from an elevated (administrator) Windows prompt, it first
 checks that no other account can change the config directory, the directories above it, or any
@@ -1958,3 +1963,5 @@ On macOS, `ocx service status` distinguishes a loaded Desktop login item from a 
 These commands are local and do not require a running proxy. See
 [custom provider routing](/guides/codex-integration/#opt-in-a-custom-provider-to-managed-local-routing)
 for eligibility, restore behavior and transport preservation.
+
+For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).

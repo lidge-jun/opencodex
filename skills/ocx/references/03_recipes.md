@@ -1,6 +1,14 @@
 # Recipes
 
-OpenAI Batch spends the user's API credit and live commands require `openaiBatch.enabled`. For existing text-only Responses JSONL, prepare `ocx batch review --input FILE --project PROJECT --json` offline and save the receipt. Run `ocx batch approve --input FILE --receipt RECEIPT --project PROJECT --dry-run --json` to check the handoff. For separate UTF-8 text files, preview with `ocx batch submit --model MODEL --prompt "instruction" --file first.txt --file second.txt --dry-run`. The user runs paid commands in their own terminal. Approval uses the active official `openai-apikey` credential from the user's local OpenCodex configuration and requires the user to choose Yes at the default-No prompt. Keep that configuration and key in the operator's separate OS account or environment. With authorized read credentials, use `ocx batch status BATCH_ID --project PROJECT --json` or `ocx batch results BATCH_ID --project PROJECT --json`. Use `ocx batch list --project PROJECT --json` and `--after BATCH_ID` to reconcile an uncertain creation in that project before considering a new submission.
+OpenAI Batch submissions spend the user's API credit and require `openaiBatch.enabled` to be true. For retrieval only, use a separate read credential and set `"openaiBatchAccess": "read-only"` at the top level. Omit the entire `openaiBatch` object, even if `enabled` is `false`. Including both settings disables Batch on load. Keep the paid key outside the preparation environment. For existing text-only Responses JSONL, prepare `ocx batch review --input FILE --project PROJECT --json` offline and save the receipt. Run `ocx batch approve --input FILE --receipt RECEIPT --project PROJECT --dry-run --json` to check the handoff. For separate UTF-8 text files, preview with `ocx batch submit --model MODEL --prompt "instruction" --file first.txt --file second.txt --dry-run`. The user runs paid commands in their own terminal. Approval uses the active official `openai-apikey` credential from the user's local OpenCodex configuration and requires the user to choose Yes at the default-No prompt. Keep that configuration and key in the operator's separate OS account or environment. With authorized read credentials, use `ocx batch status BATCH_ID --project PROJECT --json` or `ocx batch results BATCH_ID --project PROJECT --json`. Use `ocx batch list --project PROJECT --json` and `--after BATCH_ID` to reconcile an uncertain creation in that project before considering a new submission.
+
+If the user requests a file handoff, use the exact output path they specify.
+
+```sh
+ocx batch submit --model MODEL --prompt "instruction" --file first.txt --file second.txt --dry-run --output FILE --json
+```
+
+The preview needs no configuration, credentials, or network access. It writes the exact UTF-8 JSONL to a new private file, refuses to overwrite an existing file, and reports its SHA-256 digest. For a separate submission using that file, the operator reviews the contents, verifies the digest, and confirms the API project independently. Use the reported `creation.endpoint`, `creation.completion_window`, and `creation.metadata.source` in the batch creation request to retain compatibility with `ocx batch list` in that project. For a normal CLI submission based on the preview command, omit both `--dry-run` and `--output FILE`.
 
 For a short task/target/read-back map, start with [Choose a workflow](../SKILL.md#choose-a-workflow).
 
@@ -660,11 +668,15 @@ not the complete show object. Use actual configured provider/raw model pairs;
 this is the file shape:
 
 ```json
-[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","lastResort":false}]
+[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","costTier":"low","lastResort":false}]
 ```
 
-Optional target fields are `weight`, `reasoningEfforts`, `modelProfile` and
-`lastResort`. Explicit `false` and order survive. Efforts must be a nonempty unique
+Optional target fields are `weight`, `reasoningEfforts`, `modelProfile`, `costTier`
+and `lastResort`. `costTier` is `low`, `medium`, `high`, or `null` to clear a stored
+tier. `--decision-trust-model-profiles on|off|-` controls the JEV opt-in that promotes
+`modelProfile` notes into trusted `instructions.model_profiles` entries for TypeSafe and
+System One when no built-in profile exists; when enabled, Decisions and the model backend
+use the resolved profile in descriptions instead. Explicit `false` and order survive. Efforts must be a nonempty unique
 list of `low`, `medium`, `high`, `xhigh`, `max`, `ultra`; custom-model empty/none/minimal
 semantics do not apply here. File input follows the same 4 MiB/30-second limits.
 For the requested edit, use:

@@ -299,8 +299,8 @@ Before running the installer, stop the proxy through its owner and confirm it ha
 
 Run the downloaded installer, then reopen the desktop app or restart the owning service.
 
-On Windows, `"C:\Program Files\OpenCodex\ocx.exe" update --desktop` (from an elevated
-terminal signed in as the account that runs OpenCodex, adjusting the folder to your installation) performs the same verified download and a
+On Windows, `& "C:\Program Files\OpenCodex\ocx.exe" update --desktop` (from an elevated
+PowerShell terminal signed in as the account that runs OpenCodex, adjusting the folder to your installation) performs the same verified download and a
 silent install without the app window, then restarts the proxy into the new version. If you
 already ran an MSI by hand and `ocx status` warns that the installed version is newer than the
 running proxy, the same command restarts that old proxy without reinstalling.
@@ -313,3 +313,9 @@ restarted by systemd on the new version). If it exits
 undo on its own: the message names the hidden `.ocx-desktop-update-*` folder beside the app, which
 holds the other bundle. Exit 77 means the account cannot install (no write access to the app on
 macOS, or no root or `sudo -n` on Linux).
+
+## Windows permissions and PATH
+
+For npm, bun and Desktop MSI installations, the update refuses before replacing files if the installation directory is not writable. For a pnpm global installation, the update does not check write access first, so a write error comes from pnpm itself. Use an account with the required access; for an MSI installation, run `& "C:\Program Files\OpenCodex\ocx.exe" update --desktop` from an elevated PowerShell terminal, adjusting the folder to your installation. A bare `ocx` can resolve to a package installation, which cannot update the desktop app. For a Desktop MSI update, exit code 77 means elevation is required, and any other failed write check exits 1 with its own message before the download starts. If a PATH warning names another `ocx`, check the order of your PATH entries and use the intended installation.
+
+When scheduler repair re-registers an existing task, it suppresses UAC when `OCX_UPDATE_NO_UAC=1`, `CI` has a non-empty value, or an SSH session is detected. Recovery is the exception: if a failed replacement left the task missing and Windows denies recreating it, repair can still show a UAC prompt to restore the previous task. If service refresh fails in one of these sessions, run `ocx service repair` from a terminal opened as administrator.

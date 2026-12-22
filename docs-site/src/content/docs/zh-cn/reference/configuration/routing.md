@@ -70,7 +70,7 @@ Codex Auth 页面将此 picker 行为作为选择加入项。关闭它会隐藏�
 
 | 键 | 类型 | 默认值 | 含义 |
 | --- | --- | --- | --- |
-| `targets` | `{ provider: string; model: string; weight?: number }[]` | required | 有序的具体路由。`weight` 范围为 1–10000，默认值为 `1`。 |
+| `targets` | `{ provider: string; model: string; weight?: number; modelProfile?: string; costTier?: "low" \| "medium" \| "high" }[]` | required | 有序的具体路由。`provider` 可以填写 `codexAccountNamespaces` 中配置的选择器，将目标绑定到已保存的 Codex 账户；请参阅 [Codex 账户命名空间目标](/guides/combos/#codex-account-namespace-targets)。 `weight` 范围为 1–10000，默认值为 `1`。可选的 JEV 元数据：`modelProfile` 是最多 512 个字符的已验证备注，在 `decisionTrustModelProfiles: true` 且不存在内置档案时成为 TypeSafe 和 System One 的受信任 `instructions.model_profiles` 条目；启用后 Decisions 会在选择描述中使用解析后的档案，模型后端会将其追加到选项描述；`costTier` 是运营方指定的相对资源成本层级（API `null` 清除）。`costTier` 仅用作决策证据。参见 [JEV 的运营方模型档案与成本层级](/zh-cn/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev)。 |
 | `strategy?` | `"failover" \| "round-robin" \| "random" \| "least-used" \| "reset-window" \| "jev"` | `"failover"` | 选择策略。目标顺序表示 `failover` 优先级；`weight` 决定 `round-robin` 和 `random` 的抽取权重；`least-used` 根据记录的成功次数选择；`reset-window` 跟随最近的额度重置；`jev` 对首个符合条件的目标和 effort 进行一次有界决策，随后使用普通的顺序 fallback。 |
 | `stickyLimit?` | `number` | `1` | 在单个轮询批次中保留的成功请求数。范围 1–100。 |
 | `defaultEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "ultra" \| null` | unset | 当 combo 配置了非 null 默认值且目标支持列表已知且非空时，`defaultEffort` 会填充省略的 `reasoning.effort`。目标支持配置值时保留该值，否则选择不高于配置值的最高支持档位；若不存在更低档位，则使用最低支持档位。未知或空列表不会注入默认值。 |
@@ -79,6 +79,7 @@ Codex Auth 页面将此 picker 行为作为选择加入项。关闭它会隐藏�
 | `alias?` | `string` | — | 可选的公开 model id，用于替代规范化的选择器 slug。 |
 | `nativeAlias?` | `boolean` | `false` | 仅让当前受支持的裸原生 id 对该不带限定前缀的 id 优先；带账号或提供方限定的 OpenAI 路由仍是独立路由。 |
 | `displayName?` | `string` | — | 仅用于 catalog 展示的标签；native alias 必须提供非空值。 |
+| `decisionTrustModelProfiles?` | `boolean` | `false` | 仅适用于 JEV。设为 `true` 时，在没有内置档案的情况下，将每个目标的 `modelProfile` 备注用作 TypeSafe 和 System One 的受信任 `instructions.model_profiles` 条目；内置档案保持权威。仅在启用时，Decisions 使用解析后的档案代替原始备注来生成选择描述，模型后端则将其追加到选项描述。绝不改变资格或 effort 允许列表；未设置或设为 `false` 时不会添加受信任档案扩展，但配置的成本层级仍会影响负载。 |
 
 ```json
 {

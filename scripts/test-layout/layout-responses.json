@@ -1,6 +1,8 @@
 {
   "advisor-web-search.test.ts": "advisor",
+  "canonical-forward-sampling.test.ts": "responses",
   "chat-inbound-tool-strict-defaults.test.ts": "responses",
+  "chat-data-only-sse.test.ts": "responses",
   "chat-video-input-refusal.test.ts": "responses",
   "codex-eager-tool-catalog.test.ts": "responses",
   "compaction-overflow-shrink.test.ts": "responses",
@@ -13,6 +15,7 @@
   "passthrough-headers.test.ts": "responses",
   "passthrough-media-type.test.ts": "responses",
   "passthrough-override.test.ts": "responses",
+  "persistent-mode-input.test.ts": "responses",
   "persistent-request-path.test.ts": "responses",
   "pool-retry-client-metadata.test.ts": "responses",
   "provider-upstream-deadlines.test.ts": "responses",
@@ -57,6 +60,8 @@
   "search-terminal-continuation.test.ts": "responses",
   "shadow-follow-conversation.test.ts": "responses",
   "stalled-reader-memory.test.ts": "responses",
+  "structured-output-not-conforming-contract.test.ts": "responses",
   "ws-native-continuation-send-budget.test.ts": "responses",
+  "ws-rejection-diagnostics.test.ts": "responses",
   "responses-video-understanding.test.ts": "responses"
 }

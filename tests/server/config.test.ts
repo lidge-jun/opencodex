@@ -35,6 +35,7 @@ import {
 import * as windowsAcl from "../../src/lib/windows-secret-acl";
 import { setTrustedWindowsSystemDirectoryResolverForTests } from "../../src/lib/windows-elevation";
 import { AtomicWriteResidualTempError, atomicWriteFile, atomicWriteFileAsync, hardenConfigDir, hardenExistingSecret, renameAtomicFile, saveConfig } from "../../src/config";
+import { mergeConfigDefaults } from "../../src/config/diagnostics";
 import { nextAtomicTempSequence } from "../../src/config/atomic-write";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import {
@@ -49,7 +50,7 @@ import { migrateStartupXaiResponses } from "../../src/server/xai-responses-start
 import { migrateZaiResponsesDefault } from "../../src/providers/zai-responses-migration";
 import { migrateStartupZaiResponses } from "../../src/server/zai-responses-startup";
 import * as configStore from "../../src/config";
-import { runRetiredCodexModelMigration, RETIRED_MODEL_MIGRATION_CUTOFF } from "../../src/codex/retired-model-migration";
+import { HELPER_MODEL_DEFAULTS_VERSION, runRetiredCodexModelMigration, RETIRED_MODEL_MIGRATION_CUTOFF } from "../../src/codex/retired-model-migration";
 import { providerManagementConfigError } from "../../src/server/auth-cors";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 let testDir = "";
@@ -229,9 +230,9 @@ describe("retired Codex model migration", () => {
     } as never as ReturnType<typeof getDefaultConfig>;
 
     expect(runRetiredCodexModelMigration(stored, after)).toBe(true);
-    expect(stored.webSearchSidecar?.model).toBe("gpt-5.6-luna");
-    expect(stored.visionSidecar?.model).toBe("gpt-5.6-luna");
-    expect(stored.tokenGuardian?.codexWarmupModel).toBe("gpt-5.6-luna");
+    expect(stored.webSearchSidecar?.model).toBe("gpt-6-luna");
+    expect(stored.visionSidecar?.model).toBe("gpt-6-luna");
+    expect(stored.tokenGuardian?.codexWarmupModel).toBe("gpt-6-luna");
     // Sibling keys survive: this rewrites one slug, it does not rebuild the block.
     expect(stored.webSearchSidecar?.reasoning).toBe("low");
     expect(stored.tokenGuardian?.codexWarmupEnabled).toBe(true);
@@ -242,16 +243,69 @@ describe("retired Codex model migration", () => {
   test("the retired-model migration leaves any other stored slug alone", () => {
     const after = RETIRED_MODEL_MIGRATION_CUTOFF + 1;
     const chosen = {
-      ...getDefaultConfig(),
+      ...getDefaultConfig(), helperModelDefaultsVersion: undefined,
       webSearchSidecar: { model: "claude-sonnet-5" },
       visionSidecar: { model: "gpt-5.6-terra" },
       tokenGuardian: { codexWarmupModel: "gpt-5.5" },
     } as never as ReturnType<typeof getDefaultConfig>;
 
+    // The helper-defaults marker is recorded once; the values themselves do not move.
+    expect(runRetiredCodexModelMigration(chosen, after)).toBe(true);
+    expect(chosen.helperModelDefaultsVersion).toBe(HELPER_MODEL_DEFAULTS_VERSION);
     expect(runRetiredCodexModelMigration(chosen, after)).toBe(false);
     expect(chosen.webSearchSidecar?.model).toBe("claude-sonnet-5");
     expect(chosen.visionSidecar?.model).toBe("gpt-5.6-terra");
     expect(chosen.tokenGuardian?.codexWarmupModel).toBe("gpt-5.5");
+  });
+});
+
+describe("one-time helper model defaults move (owner decision 2026-12-22)", () => {
+  const after = RETIRED_MODEL_MIGRATION_CUTOFF + 1;
+  const helperConfig = (model: string) => ({
+    ...getDefaultConfig(), helperModelDefaultsVersion: undefined,
+    webSearchSidecar: { model, reasoning: "low" },
+    visionSidecar: { model },
+    tokenGuardian: { codexWarmupEnabled: true, codexWarmupModel: model },
+  } as never as ReturnType<typeof getDefaultConfig>);
+
+  test("a stored GPT-5.6 Luna helper moves to GPT-6 Luna once, and a later reselection stays", () => {
+    const stored = helperConfig("gpt-5.6-luna");
+    expect(runRetiredCodexModelMigration(stored, after)).toBe(true);
+    expect(stored.webSearchSidecar?.model).toBe("gpt-6-luna");
+    expect(stored.visionSidecar?.model).toBe("gpt-6-luna");
+    expect(stored.tokenGuardian?.codexWarmupModel).toBe("gpt-6-luna");
+    expect(stored.webSearchSidecar?.reasoning).toBe("low");
+    expect(stored.tokenGuardian?.codexWarmupEnabled).toBe(true);
+    stored.visionSidecar = { model: "gpt-5.6-luna" };
+    expect(runRetiredCodexModelMigration(stored, after)).toBe(false);
+    expect(stored.visionSidecar?.model).toBe("gpt-5.6-luna");
+  });
+
+  test("a fresh config starts past the move and is not written", () => {
+    const fresh = getDefaultConfig();
+    expect(fresh.helperModelDefaultsVersion).toBe(HELPER_MODEL_DEFAULTS_VERSION);
+    expect(runRetiredCodexModelMigration(fresh, after)).toBe(false);
+  });
+
+  test("an upgraded config with no stored helper model still records the move, so a first choice of the old model stays", () => {
+    const upgraded = { ...getDefaultConfig(), helperModelDefaultsVersion: undefined };
+    expect(runRetiredCodexModelMigration(upgraded, after)).toBe(true);
+    expect(upgraded.webSearchSidecar?.model).toBeUndefined();
+    upgraded.webSearchSidecar = { model: "gpt-5.6-luna" };
+    expect(runRetiredCodexModelMigration(upgraded, after)).toBe(false);
+    expect(upgraded.webSearchSidecar?.model).toBe("gpt-5.6-luna");
+  });
+
+  test("loading a config saved before the move does not claim it already ran", () => {
+    const merged = mergeConfigDefaults({ port: 10100, providers: {}, defaultProvider: "openai" }) as Record<string, unknown>;
+    expect(merged.helperModelDefaultsVersion).toBeUndefined();
+    expect(merged.providerDefaultModelsVersion).toBeUndefined();
+  });
+
+  test("the move runs before the retired-model cutoff as well", () => {
+    const stored = helperConfig("gpt-5.6-luna");
+    expect(runRetiredCodexModelMigration(stored, RETIRED_MODEL_MIGRATION_CUTOFF - 1)).toBe(true);
+    expect(stored.tokenGuardian?.codexWarmupModel).toBe("gpt-6-luna");
   });
 });
 
@@ -942,7 +996,7 @@ describe("opencodex config defaults", () => {
 
   test("config candidates validate Claude Code subagent effort levels", () => {
     const base = getDefaultConfig();
-    for (const subagentEffort of ["low", "medium", "high", "xhigh", "max"]) {
+    for (const subagentEffort of ["low", "medium", "high", "xhigh", "max", "persistent"]) {
       expect(validateConfigCandidate({
         ...base,
         claudeCode: { ...base.claudeCode, subagentEffort },

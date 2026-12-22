@@ -342,7 +342,7 @@ olmayan bir makineden oturum açmak bundan etkilenmez.
 
 ## 3. API anahtarı kataloğu
 
-opencodex 121 yerleşik önayar ile birlikte gelir: 97 anahtar tabanlı, 18
+opencodex 126 yerleşik önayar ile birlikte gelir: 102 anahtar tabanlı, 18
 OAuth, beş yerel ve bir varsayılan ChatGPT iletme önayarı. Kontrol panelinin
 **Sağlayıcı ekle** seçicisi bir anahtar sağlayıcısının kontrol panelini açar,
 anahtarı doğrular ve saklar; doğrulama sağlayıcıya özgüdür. Dikkate değer
@@ -767,6 +767,14 @@ anahtarla:
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (Responses API, önayar mesaj fazı çıkarımını açar) |
 | Rapid-MLX | `http://localhost:8000/v1` |
+
+Yerleşik `vllm` sağlayıcısı, `adapter: "openai-responses"` kaydedilse bile varsayılan olarak Chat Completions kullanır.
+Pano bu birleşimi kaydetmeden önce onay ister ve sağlayıcı ayarlarında nedenini açıklar.
+Tek model için `providers.vllm` alanına `"modelAdapters": { "org/model": "openai-responses" }` ekleyin.
+`org/model` yerine üst sunucunun model listesindeki (genellikle `/v1/models`) kimliği aynen yazın.
+Responses’ı varsayılan yapmak için `vllm-res` gibi farklı bir kimlikle özel sağlayıcı oluşturup `openai-responses` seçin.
+Özel kimlik, yerel sağlayıcının ağ izinlerini devralmaz. Bu sağlayıcıda `"allowPrivateNetwork": true` ayarını
+yalnızca güvendiğiniz yerel veya özel ağdaki bir sunucuya bağlanıyorsanız kullanın.
 
 ## Herhangi bir OpenAI uyumlu uç nokta
 

@@ -19,7 +19,7 @@ text. It preserves system instructions and safety constraints.
 
 For an Anthropic route on stored OAuth or an Anthropic API key, native Fast is available on
 `claude-fable-5-2`, `claude-opus-5-5`, `claude-opus-5`, and `claude-opus-4-8`: pick the model's `--fast` row (listed
-when Fast rows are enabled) or set `fastMode: true`. Claude Code's own `/fast` toggle is not
+when Fast rows are enabled) or set `fastMode: true`. Anthropic does not offer Fast for Opus 5.6 on the Claude API. Claude Code's own `/fast` toggle is not
 translated on routed requests: the `speed` field it sends does not survive translation. The proxy sends Anthropic's Fast request and records the returned `usage.speed`; only
 confirmed Fast usage gets the 2x API-equivalent cost estimate. A recognized Fast-specific refusal
 in the main adapter request path gets one budgeted standard-speed resend, and a
@@ -241,7 +241,7 @@ ocx claude
 | `CLAUDE_CODE_AUTO_COMPACT_WINDOW` | Auto-context compaction threshold (default `829800`); when smaller catalog windows need per-model limits, routed `ocx claude` uses session-only `--settings` instead |
 | `ANTHROPIC_MODEL` | `claudeCode.model` (optional) |
 | `ANTHROPIC_DEFAULT_HAIKU_MODEL` | `claudeCode.tierModels.haiku ?? claudeCode.smallFastModel` (optional; legacy `ANTHROPIC_SMALL_FAST_MODEL` too) |
-| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. On a local subscription launch with `nativePassthrough` enabled and 1M accounting (the default), an unset slot that qualifies for automatic marking gets the native `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]`. Fable gets `claude-fable-5-2[1m]` with Claude Code 2.1.290 or newer, and `claude-fable-5-1[1m]` when the version is older or unknown. Setting `claudeCode.contextAccounting` to `200k` disables automatic `[1m]` marking and leaves unset slots empty. |
+| `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE}_MODEL` | `claudeCode.tierModels.*`. On a local subscription launch with `nativePassthrough` enabled and 1M accounting (the default), an unset slot that qualifies for automatic marking gets its native model: `claude-opus-5-6[1m]` / `claude-sonnet-5-6[1m]` with Claude Code 2.1.354 or newer, and `claude-opus-5-5[1m]` / `claude-sonnet-5-5[1m]` when the version is older or unknown. Fable gets `claude-fable-5-2[1m]` with Claude Code 2.1.290 or newer, and `claude-fable-5-1[1m]` when the version is older or unknown. Setting `claudeCode.contextAccounting` to `200k` disables automatic `[1m]` marking and leaves unset slots empty. |
 | `ANTHROPIC_DEFAULT_{OPUS,SONNET,FABLE,HAIKU}_MODEL_NAME` | The `/model` label for a tier slot that OpenCodex sets to a routed alias, such as `gpt-6.1-sol (native)` for `ocx-claude-native--gpt-6.1-sol`. Without it, Claude Code labels that row with the alias. The alias stays the selected model id. When system env is on, the launchd environment and the shell hook get the same slot and label pair. A slot or label you set yourself is left alone |
 | `CLAUDE_CODE_ALWAYS_ENABLE_EFFORT` | `1` when `alwaysEnableEffort` is on (conditional) |
 | `ENABLE_TOOL_SEARCH` | `claudeCode.toolSearch` when set (conditional; not injected by default, so Claude Code's own default applies — see [MCP tool schemas fill the context](#troubleshooting)) |
@@ -1137,6 +1137,25 @@ For translated requests, the resolved tier appears in the request log's **Reason
 Managed native Messages log enabled thinking budgets as `budget:<tokens>` when no recognized
 `output_config.effort` is present; this logging does not change the wire body.
 
+### Codex Persistent
+
+Claude Code has no Persistent level, so OpenCodex offers two ways to request Codex Persistent on a
+route that supports it: native `gpt-6.3-astra`, or a routed model whose `modelReasoningEfforts`
+entry lists `persistent`.
+
+- **Main session:** pick the `· Persistent` row in `/model`, or type the base id with a
+  `--persistent` suffix, such as `ocx-claude-native--gpt-6.3-astra--persistent`. The row is listed for
+  native models only; a routed opt-in model is selected by typing its suffixed id. The proxy strips
+  the suffix and routes the base model. The suffix is not decoded when the full id names a real
+  model (a `claudeCode.modelMap` entry, or a model the catalog or provider lists), or when the base
+  route cannot run Persistent; such an id routes as written.
+- **Generated subagents:** set `claudeCode.subagentEffort` to `persistent`.
+
+Either way the request is sent with Codex's Persistent effort and replaces the `/effort` setting.
+When the settled route is a native model, OpenCodex also adds the catalog's persistent-mode and
+turn-budget instructions after the system prompt, as the Codex CLI does, and `count_tokens` counts
+them. Their 24-hour deadline renews every 12 hours. A route without Persistent gets neither.
+
 ## Inbound translation (Messages → Responses)
 
 The proxy translates every Anthropic Messages API request into the Codex Responses API format:
@@ -1372,7 +1391,7 @@ fields; `null` resets context/blocklist/compact-window values.
 [Anthropic Verification Portal](https://portal.anthropic.com/verify) and sign in to the affected account.
 OpenCodex keeps the HTTP 403 and records `account_verification_required` in its request logs for this notice.
 
-**A Claude Code response looks stuck** — Open the request in the dashboard Logs and check **Client delivery** (#9692). `stream` shows what Claude Code asked for (`true`, `false`, `omitted` or `unknown`). **Collected JSON** means OpenCodex returns the whole answer at the end, so no progress before completion is expected. A collected answer sent to a streaming client in one piece shows as a single SSE event stream, where buffering is also expected. On an **SSE stream**, the text delta count and the first and last text times (from the request start) show when OpenCodex queued visible text for Claude Code; heartbeats, thinking and tool input are not counted. These are counters and times only. They describe what the proxy queued, not what Claude Code displayed. Requests recorded before this field say **Not recorded for this request**. Native Anthropic passthrough, managed native Messages routes and the direct Antigravity lane record only the `stream` value, so their delivery shows as not measured.
+**A Claude Code response looks stuck** — Open the request in the dashboard Logs and check **Client delivery** (#9692). Active translated requests appear under **Active requests**; open one for **Live request** details, which poll the authenticated logs read until completion. `stream` shows what Claude Code asked for (`true`, `false`, `omitted` or `unknown`). **Collected JSON** means OpenCodex returns the whole answer at the end, so no progress before completion is expected. A collected answer sent to a streaming client in one piece shows as a single SSE event stream, where buffering is also expected. On an **SSE stream**, the text delta count and the first and last text times (from the request start) show when OpenCodex queued visible text for Claude Code; heartbeats, thinking and tool input are not counted. These are counters and times only. They describe what the proxy queued, not what Claude Code displayed. **Upstream generation** separately shows estimated generated output bytes and rate, plus the last upstream output age; these include reasoning and tool input and are not token counts. Absent live measurements read **Not measured**, while 0 is an observed zero. Requests recorded before this field say **Not recorded for this request**. Native Anthropic passthrough, managed native Messages routes and the direct Antigravity lane record only the `stream` value, so their delivery shows as not measured.
 
 ### Windows Desktop apply reports `client_lifecycle_lock_failed`
 

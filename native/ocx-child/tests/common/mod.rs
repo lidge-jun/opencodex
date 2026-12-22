@@ -523,12 +523,30 @@ pub fn write_executable(path: &Path, bytes: &[u8]) {
     }
 }
 
+/// Copy the executable `from` to `to`, keeping its mode, while no child can be mid-spawn.
+pub fn copy_executable(from: impl AsRef<Path>, to: impl AsRef<Path>) {
+    let _guard = EXEC_FILE_LOCK
+        .write()
+        .unwrap_or_else(std::sync::PoisonError::into_inner);
+    fs::copy(from, to).unwrap();
+}
+
 /// Spawn `cmd` while no executable is being written; see [`write_executable`].
 pub fn spawn_child(cmd: &mut Command) -> std::io::Result<std::process::Child> {
     let _guard = EXEC_FILE_LOCK
         .read()
         .unwrap_or_else(std::sync::PoisonError::into_inner);
     cmd.spawn()
+}
+
+/// `Command::output` through [`spawn_child`]: the lock is released once the child has exec'd, so a
+/// long-running child never blocks a test that is writing an executable. Like `output` by default,
+/// stdin is null and stdout and stderr are captured.
+pub fn output_child(cmd: &mut Command) -> std::io::Result<std::process::Output> {
+    cmd.stdin(Stdio::null())
+        .stdout(Stdio::piped())
+        .stderr(Stdio::piped());
+    spawn_child(cmd)?.wait_with_output()
 }
 
 /// Loopback listen ports already handed to a test in this process. `pick_ephemeral_link_port` only

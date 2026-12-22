@@ -75,12 +75,12 @@ export function nativeEffortClamp(slug: string, effort: string | undefined): str
     : [];
   if (levels.length === 0) {
     if (wire !== "max") return null;
-    // Not snapshot-covered. gpt-5.6 natives have a REAL max rung (ensureGpt56ReasoningLevels
-    // restores it even off-snapshot) -> never clamp. Every other bare native (gpt-5.5,
-    // a retired slug a client still asks for, and future old-ladder slugs)
-    // really stops at xhigh — the ChatGPT backend error names exactly none..xhigh — so clamp
-    // the synthetic top tier.
-    if (!isGpt56NativeSlug(slug)) return "xhigh";
+    // No row to read. Discovered and configured natives have one, so this is a model nothing has
+    // described yet, or a retired slug a client still asks for. Every GPT-5.6 or newer row
+    // upstream ships lists a real max rung, so a newer id keeps it: folding it to xhigh would
+    // silently weaken a model released after this build. Older ids (gpt-5.5, gpt-5.4) really
+    // stop at xhigh, where the ChatGPT backend error names exactly none..xhigh.
+    if (!isGpt56NativeSlug(slug) && !isMaxRungGeneration(slug)) return "xhigh";
     return effort === wire ? null : wire;
   }
   const supported = levels.flatMap(l => typeof l.effort === "string" ? [l.effort] : []);
@@ -90,6 +90,14 @@ export function nativeEffortClamp(slug: string, effort: string | undefined): str
   if (requestedRank < 0) return null;
   const available = supported.filter(e => rank.includes(e)).sort((a, b) => rank.indexOf(a) - rank.indexOf(b));
   return available.filter(e => rank.indexOf(e) <= requestedRank).at(-1) ?? available[0] ?? null;
+}
+
+/** `gpt-<major>[.<minor>]` at 5.6 or later. Unversioned and look-alike ids (gpt-4o, gpt-60b) are not. */
+function isMaxRungGeneration(slug: string): boolean {
+  const version = /^gpt-(\d{1,2})(?:\.(\d{1,2}))?(?:-|$)/.exec(slug);
+  if (!version) return false;
+  const major = Number(version[1]);
+  return major > 5 || (major === 5 && Number(version[2] ?? 0) >= 6);
 }
 
 export function shouldApplyNativeEffortClamp(

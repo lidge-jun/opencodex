@@ -147,7 +147,14 @@ describe("#4207 client catalog gate", () => {
     }
     // Restoring a catalog this machine previously accepted must not be gated on a runtime that
     // may since have changed — that would strand the client with no catalog at all.
-    expect(source).toContain("atomicWriteFile(DEFAULT_CATALOG_PATH, snapshot.body)");
+    // The snapshot restore lives in the connect-catalog leaf (#9645) and stays ungated there.
+    const restore = readFileSync(repoPath("src", "client", "connect-catalog.ts"), "utf8");
+    expect(restore).toContain("atomicWriteFile(DEFAULT_CATALOG_PATH, snapshot.body)");
+    expect(restore).not.toContain("assertClientCatalogCompatible(");
+    // Disconnect restores the prior catalog on its own path (#9645); it must stay ungated too.
+    const disconnect = readFileSync(repoPath("src", "client", "disconnect.ts"), "utf8");
+    expect(disconnect).toContain("restorePriorCatalog");
+    expect(disconnect).not.toContain("assertClientCatalogCompatible(");
     expect(source.match(/assertClientCatalogCompatible\(/g)).toHaveLength(2);
   });
 });

@@ -42,6 +42,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { scopeTranspilerCacheToRuntime } from \"../src/lib/bun-transpiler-cache-scope.mjs\";",
     "import { findDesktopCli, findPathBun } from \"../src/lib/bun-path-runtime.mjs\";",
     "import { npmInvocation } from \"../src/update/npm-invocation.mjs\";",
+    "import { probeInstallDirectoryWritable } from \"../src/update/install-dir-access.mjs\";",
+    "import { detectWindowsPathShadowing } from \"../src/update/windows-path-shadow.mjs\";",
     "import { appendOwnPackageManagerPath, ownPackageManagerDirs } from \"../src/update/own-tool-path.mjs\";",
     // Both installer entry points authorize the package spawn.
     'import { runNpmInstall, runWindowsInstallerSync } from "../src/update/npm-install.mjs";',
@@ -127,6 +129,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from \"./ownership-transaction\";",
     "import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from \"./service-home-policy.mjs\";",
     "import { npmInvocation } from \"./npm-invocation.mjs\";",
+    "import { probeInstallDirectoryWritable } from \"./install-dir-access.mjs\";",
+    "import { detectWindowsPathShadowing } from \"./windows-path-shadow.mjs\";",
     "import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from \"./pnpm-invocation.mjs\";",
     "import { detectInstallOwnershipFromPath } from \"./install-detection.mjs\";",
     "import { pnpmOwnerInvocation, pnpmOwnerEnvironment, readPnpmGlobalPackage, resolvePnpmGlobalOwner, runPnpmGlobalUpdate, } from \"./pnpm-global-install.mjs\";",
@@ -145,6 +149,17 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { existsSync, readFileSync, realpathSync, statSync } from \"node:fs\";",
     // Dependency-free pnpm store-layout spelling shared with the tree verifier (#8183).
     "import { isInMarkedPnpmCustomStore, isInPnpmGlobalStoreLinks } from \"./pnpm-store-layout.mjs\";"
+  ],
+  // Pre-mutation exclusive temp-file write probe for install-directory writability (avoids Windows FILE_ATTRIBUTE_READONLY false positives).
+  "src/update/install-dir-access.mjs": [
+    "import { randomBytes } from \"node:crypto\";",
+    "import { closeSync, constants, openSync, unlinkSync } from \"node:fs\";",
+    "import { join, win32 } from \"node:path\";"
+  ],
+  // Read-only Windows PATH shadowing detection for multiple ocx copies.
+  "src/update/windows-path-shadow.mjs": [
+    "import { existsSync, realpathSync } from \"node:fs\";",
+    "import { win32 } from \"node:path\";"
   ],
   "src/update/job-pinned-start.ts": [
     "import { guardedSpawn } from \"./mutation-guard.mjs\";",
@@ -206,7 +221,9 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     "import { defaultWorkerTrayHandoff } from \"./job-update-tray\";",
     "import { spawnWorkerPinnedStart } from \"./job-pinned-start\";",
     "import { spawnBindProbe, strictBindProbeScript } from \"./bind-probe\";",
-    "import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from \"./teardown-handover\";"
+    "import { withoutUpdateTeardownHandover, withUpdateTeardownHandover } from \"./teardown-handover\";",
+    // #9626 moved persisted job text into a pure leaf; it opens no process, file or network capability.
+    "import { isKnownNpmErrorCode, isKnownPosixSyscall, RELEASE_NOTES_URL, sanitizePersistedUpdateJob, withheldSummary } from \"./job-text\";"
   ],
   // #8911: a read-only accessor of the launch context the Node launcher bound at startup;
   // it opens no process, file or network capability and only selects update guidance.
@@ -302,6 +319,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { serviceStateFilesFor } from "../service/install-state-contract.mjs";',
     // Pre-mutation test-home assertion and read-only test detection.
     'import { assertNotRealHomeUnderTest, isTestHomeGuardArmed } from "./test-home-guard.mjs";',
+    // Pre-mutation: writes the uninstall ownership record, only into an absent or empty home, before the mutex.
+    'import { claimEmptyHome } from "../lib/config-ownership-create.mjs";',
     // Read-only: judges a recorded worker or installer by its creation identity before any signal-zero answer.
     'import { observeRecordedHolder } from "../lib/process-holder.mjs";',
   ],

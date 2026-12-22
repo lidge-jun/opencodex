@@ -9,16 +9,16 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 121 built-in presets: 97 key-based, 18 OAuth, five local, and one default
+opencodex ships 126 built-in presets: 102 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
-**[OpenDesign Go](https://go.open-design.ai/)** provides subscription model access through a workspace
+**[OpenDesign Router](https://go.open-design.ai/?utm_source=affiliate&utm_medium=creator&utm_campaign=affiliate_evergreen&utm_content=aff_091&ref=82ff13c263dc4eb5a2c393be795966e1) (affiliate)** provides subscription model access through a workspace
 API key. To use it:
 
 1. Choose a Go plan on the provider website, then create an API key in the workspace that has
    access to that plan. See the [official API setup guide](https://open-design.ai/help/cloud-api/).
-2. In the opencodex dashboard, open **Add provider**, find **OpenDesign Go**, and enter that
+2. In the opencodex dashboard, open **Add provider**, find **OpenDesign Router**, and enter that
    workspace key. The preset uses the `openai-chat` adapter and
    `https://amr-link.open-design.ai/v1`.
 3. Load the models available to the key and select a discovered model, for example
@@ -71,7 +71,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | --- | --- |
 | **OpenAI (API key)** | `https://api.openai.com/v1` |
 | **Anthropic (API key)** | `https://api.anthropic.com` |
-| OpenDesign Go | `https://amr-link.open-design.ai/v1` |
+| OpenDesign Router | `https://amr-link.open-design.ai/v1` |
 | **OpenRouter** | `https://openrouter.ai/api/v1` |
 | **Cline** | `https://api.cline.bot/api/v1` |
 | **ClinePass** | `https://api.cline.bot/api/v1` |
@@ -105,6 +105,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | Fireworks | `https://api.fireworks.ai/inference/v1` |
 | Moonshot (Kimi API) · Kimi (coding) | `https://api.moonshot.ai/v1` · `https://api.kimi.com/coding/v1` |
 | Morph (Ultra plan) | `https://api.morphllm.com/v1` |
+| SubQ (Subquadratic) | `https://api.subq.ai/v1` |
 | Hugging Face | `https://router.huggingface.co/v1` |
 | NVIDIA NIM | `https://integrate.api.nvidia.com/v1` |
 | Z.AI (GLM Coding) | `https://api.z.ai` — Responses at `/api/v1/responses` by default; Chat Completions at `/api/coding/paas/v4/chat/completions` per model through `modelAdapters` |
@@ -124,8 +125,12 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | AI/ML API | `https://api.aimlapi.com/v1` |
 | cheapaimodel | `https://api.cheapaimodel.ai/v1` |
 | AbliteratedLLM | `https://api.abliteratedllm.dev/v1` |
+| Atlara | `https://api.atlara.ai/v1` |
 | ModAPI | `https://modapi.ai/v1` |
 | Nodecode | `https://api.nodecode.ai/v1` |
+| CometAPI | `https://api.cometapi.com/v1` |
+| NodeHelix | `https://nodehelix.io/api/v1` |
+| NotHoly | `https://api.notholy.com/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
 | Cloudflare AI Gateway | `https://gateway.ai.cloudflare.com/v1/{account-id}/{gateway}/anthropic` |
@@ -219,7 +224,7 @@ your API key's own delivery policy decides how TokenLab serves each request.
 
 The [model catalog](https://tokenlab.sh/docs/en/api-reference/models/list-models) is public without
 a key, but a supplied key is validated and scopes results to its model permissions and delivery
-policy. Use a valid key with a funded workspace for inference. `gpt-5.6-terra` is the seeded
+policy. Use a valid key with a funded workspace for inference. `gpt-6.2-sol` is the seeded
 default; choose another discovered model if your key does not allow it. The provider and model
 prefixes remain separate: `tokenlab/gpt-5.6-terra` sends `gpt-5.6-terra` upstream.
 TokenLab's [terms](https://tokenlab.sh/tos) and [privacy policy](https://tokenlab.sh/privacy-policy)
@@ -232,7 +237,8 @@ give it your key directly or as the reference `${MODELFLARE_API_KEY}` so the key
 environment. The preset uses Chat Completions. The following existing models
 were verified with chat, streaming and tool calls: `glm-5.3-flash` (the default),
 `claude-sonnet-5-5`, `gpt-6.1-sol` and `deepseek-v4-flash`.
-`gpt-6.1-terra` is a preemptive seed mirroring Sol; it has not been inference-verified here.
+`gpt-6.1-terra` is a preemptive seed mirroring Sol, and `claude-sonnet-5-6` one mirroring Sonnet 5.5;
+neither has been inference-verified here.
 You can add other Chat-compatible
 Modelflare models as custom models. Image and video models use separate Modelflare endpoints and
 do not work through this Chat preset. An ordinary Modelflare key is bound to one routing group and
@@ -265,10 +271,27 @@ is an OpenAI-compatible gateway at `https://api.aimlapi.com/v1`. Create an [API 
 then select **AI/ML API** in `ocx init` or the dashboard's **Add provider** picker, or run
 `ocx provider add aimlapi`. Provide the key directly or as `${AIMLAPI_API_KEY}`.
 The preset uses Chat Completions and preserves vendor-prefixed model IDs, such as
-`openai/gpt-5.6-terra` (the default). Live discovery filters the public `GET /v1/models` catalog
+`openai/gpt-6.2-sol` (the default). Live discovery filters the public `GET /v1/models` catalog
 to Chat Completions entries. The public catalog cannot validate API keys.
 Requests to the preset destination carry the `X-AIMLAPI-Source` attribution header. It is removed
 when the preset is configured with another origin.
+
+**SubQ (Subquadratic)**, operated by Subquadratic Inc. under its [Terms](https://subq.ai/terms) and
+[Privacy Policy](https://subq.ai/privacy-policy), is an OpenAI-compatible API at
+`https://api.subq.ai/v1`. Create an [API key](https://console.subq.ai/api-keys), then select
+**SubQ (Subquadratic)** in `ocx init` or the dashboard's **Add provider** picker, or run
+`ocx provider add subq`. Provide the key directly or as `${SUBQ_API_KEY}`.
+The preset uses the `openai-responses` adapter by default and seeds `subq-savant-1.4` and its
+`subq-savant-latest` alias with a 4,000,000-token context window, text and image input, and
+`low`, `high`, and `max` reasoning efforts (default `high`). Savant always reasons and fixes
+`temperature` at `1`; the preset maps `none` and `minimal` to `low`, `medium` to `high`, and
+`xhigh` and `ultra` to `max`, and never sends `reasoning_effort: "none"` (the Chat wire also omits
+`temperature`; documented `top_p` and penalties remain forwarded). Live discovery reads
+authenticated `GET /v1/models` and hides decision-only `subq-snap` rows, which are served only at
+`POST /v1/systemone` and are not chat models. See the
+[model reference](https://docs.subq.ai/using-the-api/models/),
+[Responses API](https://docs.subq.ai/endpoints/responses-api/), and
+[Chat Completions API](https://docs.subq.ai/endpoints/chat-completions-api/).
 
 **cheapaimodel** is a pay-per-token API gateway for open-weight models (DeepSeek, GLM, Kimi) and
 Grok, operated by LINKOVA PTE. LTD. Create an [API key](https://console.cheapaimodel.ai/keys) on a
@@ -302,6 +325,20 @@ vision sidecar. `reasoning_effort` is sent as `low`, `medium` or `high`; higher 
 `high`. AbliteratedLLM's [terms](https://abliteratedllm.dev/terms) and
 [privacy policy](https://abliteratedllm.dev/privacy) apply to requests sent to this service.
 
+**Atlara** is a local-first, OpenAI-compatible API for open models, operated by Saara Inc., doing
+business as Atlara: the [Atlara](https://atlara.ai) desktop app runs open models on your own computer,
+and `https://api.atlara.ai/v1` serves them in the cloud. Create an API key at
+[cloud.atlara.ai](https://cloud.atlara.ai), then select **Atlara** in `ocx init` or the dashboard's
+**Add provider** picker, or run `ocx provider add atlara --api-key '${ATLARA_API_KEY}'` (single
+quotes keep the shell from expanding it, so the config stores the reference, not the key). The preset sends every client through
+[Chat Completions](https://cloud.atlara.ai/docs); `DeepSeek-V4.1-Flash` is the default. Live discovery
+reads `GET /v1/models?type=chat` with the key (401 without a valid one) and lists the rows whose
+`model_type` is `chat` and whose `supported_parameters` include `tools`; embedding, image and
+transcription rows are excluded. Context windows and image input come from each row's
+`context_length` and `architecture.input_modalities`.
+Atlara's [terms](https://atlara.ai/terms) and [privacy policy](https://atlara.ai/privacy) apply to
+requests sent to this service.
+
 **ModAPI** is a pay-as-you-go API gateway with one key for OpenAI, Anthropic, Google, DeepSeek, GLM,
 Kimi, Grok and other chat models, billed at a discount on each model's official rate. Create an
 [API key](https://modapi.ai/keys), then select **ModAPI** in `ocx init` or the dashboard's **Add provider**
@@ -309,7 +346,8 @@ picker, or run `ocx provider add modapi`, and give it the key directly or as the
 `${MODAPI_API_KEY}`. The preset sends every client through Chat Completions at `https://modapi.ai/v1`.
 Live discovery reads the key-gated `GET /v1/models`, which answers 401 without a valid key, so it also
 validates the key. Discovery keeps the rows whose `supported_endpoint_types` include `openai` and leaves
-out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default. The preset
+out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default.
+The seeded `claude-opus-5-6` and `claude-sonnet-5-6` are preemptive: ModAPI did not list them on 2026-12-22. The preset
 declares no context windows, input modalities or reasoning levels; set them in the provider editor
 if you need them. See the [ModAPI docs](https://modapi.ai/docs/) and [pricing](https://modapi.ai/pricing).
 
@@ -329,6 +367,50 @@ window, 131,072 max output tokens, text and image input, tool calling, and `reas
 across `none`, `minimal`, `low`, `medium`, `high`, `xhigh`, and `max`. Nodecode's
 [terms](https://nodecode.ai/terms) and [privacy policy](https://nodecode.ai/privacy) apply to
 requests sent to this service.
+
+**[CometAPI](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main)**
+([sponsor](https://github.com/lidge-jun/opencodex/blob/dev/SPONSORS.md)) is a pay-as-you-go
+multi-model API gateway with one key for 480+ models including GPT, Claude, Gemini, Grok and
+DeepSeek. Create an API key via the
+[CometAPI quickstart](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main),
+then select **CometAPI** in `ocx init` or the dashboard's **Add provider** picker, or run
+`ocx provider add cometapi` and supply the key directly or as `${COMETAPI_API_KEY}`. The preset
+targets `https://api.cometapi.com/v1` with `gpt-6.2-sol` as the default model. `GET /v1/models`
+rejects missing or invalid keys with `401` for login validation, and live discovery keeps chat
+models while filtering out image, video, speech, embedding and rerank entries. Verified GPT models
+default to OpenAI Responses for Codex and tool-calling compatibility; other models route through
+OpenAI Chat Completions, and explicit per-model `modelAdapters` entries still override the default.
+
+On upgrade, a saved OpenAI API row on the canonical destination with the previous `gpt-5.5` default moves to `gpt-6.2-sol` when its saved model list includes the new default, and the old `gpt-5.6-terra` TokenLab default moves the same way. This happens once: if you later choose the old model again, it stays. OrcaRouter (API and OAuth), AI/ML API and BizRouter similarly upgrade their old defaults to `openai/gpt-6.2-sol` when that model is in the saved list; an untouched previous seed gains it automatically. BizRouter uses Responses for this model on its canonical destination and now preserves a custom destination instead of retargeting it to BizRouter. Other defaults and custom destinations are not migrated.
+
+**[NodeHelix](https://nodehelix.io)** is a pay-as-you-go AI inference gateway operated by PT
+Trifidia Cipta Korpora with prepaid IDR billing via QRIS and Virtual Account. Create an
+[API key](https://nodehelix.io/dashboard/ai) (`nh_sk_` prefix), then select **NodeHelix** in
+`ocx init` or the dashboard's **Add provider** picker, or run `ocx provider add nodehelix` and
+supply the key directly or as `${NODEHELIX_API_KEY}`. The preset sends every client through Chat
+Completions at `https://nodehelix.io/api/v1` (documented in the
+[NodeHelix docs](https://nodehelix.io/docs), [OpenAPI spec](https://nodehelix.io/api/v1/openapi.json),
+and [pricing feed](https://nodehelix.io/pricing.json)), rather than the service's Anthropic
+Messages endpoint. `GET /api/v1/models` is public and answers `200` without validating a key, and
+also lists image (`seedream-*`) and video (`seedance-*`) models, so live discovery is off
+(`liveModels: false`) and key validation reports unknown (`apiKeyValidation: "unknown"`). The
+preset seeds the 12 DeepSeek, GLM, and Seed chat models with `deepseek-v4.1-flash` as the default
+and a 32,768-token output limit; `deepseek-v4-pro`, `glm-5.2`, and `deepseek-v4-flash` are text
+only, so images for them go to the vision sidecar when one is enabled and available. NodeHelix's [terms](https://nodehelix.io/terms)
+and [privacy policy](https://nodehelix.io/privacy) apply to requests sent to this service.
+
+**NotHoly** is a pay-per-token API for abliterated open-weight models, for reverse engineering,
+pentest, bug bounty, red team and malware analysis work, prepaid in USD. Create an API key in the
+[NotHoly console](https://notholy.com/console/api-keys), then select **NotHoly** in `ocx init` or the dashboard's
+**Add provider** picker, or run `ocx provider add notholy`, and give it the key directly or as the
+reference `${NOTHOLY_API_KEY}`. The preset sends every client through
+[Chat Completions](https://docs.notholy.com/en/api/chat-completions) at `https://api.notholy.com/v1`
+and uses a seeded model list: the public [`GET /v1/models`](https://docs.notholy.com/en/api/models)
+answers without a key and cannot validate one, so live discovery is off. `notholy-vector` is the default.
+`notholy-specter` is text only, so images for it go to the vision sidecar when one is enabled and available. `reasoning_effort` is sent
+as `low`, `high` or `max`; the API runs any standard level at the nearest one the model lists
+([Reasoning](https://docs.notholy.com/en/guides/reasoning)). NotHoly's
+[terms](https://notholy.com/en/terms) apply to requests sent to this service.
 
 The provider editor also accepts an optional `inputModalities` fallback: a nonempty array containing
 `text`, `image`, `audio`, or `video`. Exact per-model declarations take precedence. Invalid values
@@ -639,14 +721,15 @@ served over `/v1/responses`. Create a key in
 [the Meta developer console](https://dev.meta.ai/docs/authentication) — Meta calls this
 variable `MODEL_API_KEY`, but opencodex derives the env var from the provider id, so
 export it as **`META_MODEL_API_KEY`** (or paste it during `ocx init`). The account needs a
-payment method before it will serve requests, and every call is metered per token. Three
-models are seeded, each with a 1M context window: `meta-model/muse-spark-1.3` and
-`meta-model/muse-spark-1.3-contributor` with the vendor's `minimal`/`low`/`medium`/`high`/`xhigh`
-ladder, and `meta-model/muse-wonder-1.0` (Muse Wonder, preview) with `minimal` through `max`.
+payment method before it will serve requests, and every call is metered per token. Four
+models are seeded: `meta-model/muse-spark-1.3` and `meta-model/muse-spark-1.3-contributor` with
+the vendor's `minimal`/`low`/`medium`/`high`/`xhigh` ladder; `meta-model/muse-ember-1.1` with
+a 1M context window, 524,288-token output cap, `minimal` through `max` and `max` as its default;
+and `meta-model/muse-wonder-1.0` (Muse Wonder, preview) with `minimal` through `max`.
 Muse Wonder is Standard mode only on the Model API: it has no Contributor tier and costs
 $4 per 1M input and $20 per 1M output tokens. Muse Wonder Full is available only inside Muse
 Code subscriptions, so it is not seeded.
-On startup, an untouched saved two-Spark model list gains Muse Wonder when `meta-model` uses
+On startup, an untouched saved Spark model list gains Muse Ember and Muse Wonder when `meta-model` uses
 `https://api.meta.ai/v1` or has no saved endpoint override. Custom gateway destinations and
 hand-edited model lists stay unchanged. Existing per-model context-window overrides and output
 limits are preserved; Wonder's context window is filled only into an existing window map.
@@ -681,12 +764,12 @@ The management OAuth provider list therefore omits Meta Muse for raw-admin-token
 open a session-authenticated dashboard to use that login flow. This changes discovery only,
 not the admission checks on login start or manual continuation.
 
-All three seeded `meta-muse` models (Muse Spark 1.3, its Contributor tier and Muse Wonder)
+All four seeded `meta-muse` models (Muse Spark 1.3, its Contributor tier, Muse Ember 1.1 and Muse Wonder)
 expose `minimal`/`low`/`medium`/`high`/`xhigh`/`max` to
 routed clients, including Grok's effort picker. Requests use
 `User-Agent: muse-build/1.3.0 (opencodex compatibility)` so Meta accepts the Muse Code
 effort contract. An explicit provider User-Agent overrides this default and may cause
-`max` to be rejected. On `meta-model` only Muse Wonder accepts `max`; its Spark rows and
+`max` to be rejected. On `meta-model`, Muse Ember and Muse Wonder accept `max`; its Spark rows and
 OpenCode Go keep the `xhigh` ceiling. Advertising `max` is the model's contract and does not
 prove your Muse Code plan covers Muse Wonder.
 
@@ -964,7 +1047,7 @@ without an active conversation owner, and persistent/resumable sessions with `--
   machine and can neither read, write, exec nor browse. Turns without an active conversation resume
   owner run statelessly (`--no-session-persistence`) so no session is persisted between turns.
   Verified owned conversations — including authenticated or admitted keyless loopback WebSocket
-  threads carrying a `thread-id` — start without `--no-session-persistence` (`--session-id` /
+  threads carrying a `thread-id` — can start without `--no-session-persistence` (`--session-id` /
   `--resume`) so follow-up turns can reuse a live CLI child (up to 15 minutes idle, capped at 8 live
   processes) or cold-resume by `session_id` (up to 30 minutes, capped at 64 entries). On those owned
   turns, Claude Code persists session transcripts on the host under `<CLAUDE_CONFIG_DIR>/projects/`
@@ -973,6 +1056,23 @@ without an active conversation owner, and persistent/resumable sessions with `--
   delete OpenCodex's temporary `0600` prompt/MCP staging directories, but do not delete Claude CLI's
   own transcript files. The official CLI is found on `PATH`, or at the native install location
   (`~/.local/bin/claude`) when a service starts OpenCodex with an older `PATH`.
+- **Transcript storage:** at 256 MiB of JSONL or 512 entries in the current project's transcript
+  directory, OpenCodex switches to stateless replay for subsequent turns. Replay can use more
+  input tokens. The same fallback applies if the directory cannot be checked safely, including
+  [long project names that Claude Code hashes](https://code.claude.com/docs/en/sessions).
+  The check times out after 1.5 seconds. If replay would omit history from a matching session,
+  OpenCodex refuses the turn and leaves any retained session intact. This also applies if
+  the session expires or is evicted during the check or if resuming fails. For conversations
+  with a verified owner, each successful stateless turn protects the history for 30 minutes
+  (up to 64 conversations), starting with the first turn. When stateless turns overlap on
+  the same thread, only the last successfully completed branch stays protected. Use a
+  separate `thread-id` for each independent branch. If the session expires during the
+  check, the protection covers only the current request; compact the conversation before retrying the refused turn. Revoking resume access during the storage check
+  cancels the turn. For HTTP 413, restore storage access if the session is still available
+  or compact the conversation. If all four checks are busy, retry after HTTP 503
+  (`claude_transcript_check_busy`). Direct streaming requests can open with HTTP 200 and
+  report the failure in the event stream. Check the error code before retrying.
+  Existing transcripts stay in place. Active turns can still write past the threshold.
 - **System prompt:** the caller's system and developer prompts replace the Claude Code preset
   (`--system-prompt-file`), so the turn answers the client's contract rather than the harness
   persona. The folded prompt is staged in a private per-turn file (mode `0600`) and passed by path,
@@ -991,6 +1091,28 @@ without an active conversation owner, and persistent/resumable sessions with `--
   only the client's selected tools (the same bridge CodeBuddy uses). The CLI captures the call and
   the turn ends there; approval, sandboxing, execution and the returned result stay with Codex,
   Pi, or another client. Built-in tools and every other MCP server remain disabled.
+- **Structured output:** Responses `text.format` (`json_schema` and `json_object`) and Messages
+  `output_config.format` are enforced by OpenCodex around the existing Claude CLI route. The
+  supported `json_schema` subset is a root object using `string`, `number`, `boolean`, `integer`,
+  `object`, `array`, `null`, `properties`, `required`, `additionalProperties: false`, `items`,
+  `enum`, `const`, `type`, `title`, `description`; references, composition, unions, bounds,
+  patterns, formats and unsupported keywords are refused before any usage check or CLI launch with
+  `structured_output_schema_invalid`, as are missing schemas (including malformed Messages
+  `output_config.format` objects) and `strict: true` schemas outside the certifiable strict
+  subset. Chat Completions and Anthropic Messages return HTTP 400 for that refusal; Responses
+  returns HTTP 200 with `status: "failed"` and the same error code. `json_object` requires only a
+  plain JSON object. The original schema is staged as guidance in the private system prompt
+  (never in arguments, replay input or logs), while final JSON is buffered and validated against
+  the original caller schema (1 MiB, 64 levels, 100,000 values) before release; tool-call events
+  still stream immediately and a tool-use turn is not treated as the final structured answer.
+  Invalid, truncated, oversized, deep or cancelled output is never delivered as success; a
+  completed turn whose final output fails validation ends as `structured_output_not_conforming`.
+  Streaming Responses promotes that refusal to `response.failed` with the terminal-refusal
+  `invalid_prompt` error code and the structured-output message so Codex does not resend it;
+  buffered Responses keeps the reason on `response.incomplete`. Chat Completions and Anthropic
+  Messages return an explicit 502 error with code `structured_output_not_conforming` rather than a
+  finish frame or a retryable overload. Live Claude CLI schema enforcement is not assumed;
+  OpenCodex validates the returned JSON itself.
 - **Subscription limits and paid usage:** OpenCodex checks Anthropic's usage endpoint using
   the CLI's own sign-in. Measured 5-hour, weekly and model-specific exhaustion is cached for at
   most a minute, so a top-up or subscription reset can be detected before the old reset date.

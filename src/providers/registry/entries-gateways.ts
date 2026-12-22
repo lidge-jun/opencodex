@@ -61,6 +61,10 @@ import {
   STEPFUN_MODEL_INPUT_MODALITIES,
   STEPFUN_NO_VISION_MODELS,
   STEPFUN_REASONING_EFFORTS,
+  NOTHOLY_MODELS,
+  NOTHOLY_MODEL_CONTEXT_WINDOWS,
+  NOTHOLY_MODEL_MAX_OUTPUT_TOKENS,
+  NOTHOLY_MODEL_INPUT_MODALITIES,
   ABLITERATEDLLM_MODELS,
   ABLITERATEDLLM_MODEL_CONTEXT_WINDOWS,
   ABLITERATEDLLM_MODEL_INPUT_MODALITIES,
@@ -68,6 +72,10 @@ import {
   NODECODE_MODEL_CONTEXT_WINDOWS,
   NODECODE_MODEL_MAX_OUTPUT_TOKENS,
   NODECODE_MODEL_INPUT_MODALITIES,
+  NODEHELIX_MODELS,
+  NODEHELIX_MODEL_CONTEXT_WINDOWS,
+  NODEHELIX_MODEL_MAX_OUTPUT_TOKENS,
+  NODEHELIX_MODEL_INPUT_MODALITIES,
   ANTHROPIC_MODELS,
   ANTHROPIC_MODEL_CONTEXT_WINDOWS,
   ANTHROPIC_MODEL_INPUT_MODALITIES,
@@ -142,7 +150,6 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     dashboardUrl: "https://console.mistral.ai/api-keys", defaultModel: "codestral-latest", promptCacheKey: true,
     foldDeveloperRoleToSystem: true,
     // Native text-only input enrolls this model in the existing vision sidecar.
-    modelInputModalities: { "zai-glm-5-3": ["text"] },
     // Images per request above the documented 8, measured on api.mistral.ai on 2026-11-04 as the
     // largest count accepted before a refusal (Flash answers HTTP 503, code 3800, at 21; Large 4
     // answers HTTP 400 at 101). GLM 5.3 Flash accepted every count tried, up to 256.
@@ -156,12 +163,35 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     // Mistral refuses medium/xhigh (400) and ultra (422). GLM 5.3/5.3 Flash/5.4 and Large 4
     // follow docs.mistral.ai/capabilities/reasoning; DeepSeek V4.1 Flash 1017 is the measured
     // HTTP 200 set (2026-11). An operator modelReasoningEfforts entry replaces any row here.
+    modelContextWindows: {
+      "mistral-5-flash": 1_000_000,
+      "mistral-5-0-flash": 1_000_000,
+      "mistral-5-nano": 1_000_000,
+      "mistral-5-0-nano": 1_000_000,
+    },
+    modelMaxOutputTokens: {
+      "mistral-5-flash": 256_000,
+      "mistral-5-0-flash": 256_000,
+      "mistral-5-nano": 256_000,
+      "mistral-5-0-nano": 256_000,
+    },
+    modelInputModalities: {
+      "zai-glm-5-3": ["text"],
+      "mistral-5-flash": ["text", "image"],
+      "mistral-5-0-flash": ["text", "image"],
+      "mistral-5-nano": ["text", "image"],
+      "mistral-5-0-nano": ["text", "image"],
+    },
     modelReasoningEfforts: {
       "zai-glm-5-3": ["low", "high", "max"],
       "zai-glm-5-3-flash": ["low", "high", "max"],
       "zai-glm-5-4": ["low", "high", "max"],
       "mistral-large-4": ["low", "medium", "high"],
       "mistral-large-4-0": ["low", "medium", "high"],
+      "mistral-5-flash": ["low", "medium", "high"],
+      "mistral-5-0-flash": ["low", "medium", "high"],
+      "mistral-5-nano": ["low", "medium", "high"],
+      "mistral-5-0-nano": ["low", "medium", "high"],
       "deepseek-v4-1-flash-1017": ["low", "high", "xhigh", "max"],
     },
   },
@@ -392,6 +422,117 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     note: "Unified AI API gateway with a 200+ model catalog. RunAPI supports OpenAI Chat Completions, OpenAI Responses and Anthropic Messages, varying by model; this preset uses OpenAI Chat Completions, which most catalog models support. Use a RunAPI key; live discovery lists the models that key can use.",
   },
   {
+    // CometAPI. Live contract checked 2026-12-21: GET https://api.cometapi.com/v1/models answers
+    // 401 without a key and with an invalid key, so default discovery doubles as key validation.
+    // Authenticated /v1/models returns 482 rows; every row declares supported_endpoint_types, so
+    // live discovery keeps rows listing "openai" and drops image, video, speech, embedding and
+    // rerank entries. Standard sponsor under SPONSORS.md (agreement dated 2026-12-21). Pins the
+    // row in the picker and adds the chip; nothing about routing, discovery or defaults changes.
+    // On 2026-12-21, GPT-6.x models rejected function tools on /v1/chat/completions unless
+    // reasoning_effort="none", while every seeded GPT model succeeded with streamed tool calls on
+    // /v1/responses; non-GPT chat models (DeepSeek, Gemini, Grok) succeeded on /v1/chat/completions.
+    // The provider therefore uses openai-chat broadly and defaults the verified GPT models to
+    // openai-responses so Codex and tool-calling workflows work out of the box.
+    // The env reference derived from the id is ${COMETAPI_API_KEY}.
+    id: "cometapi",
+    label: "CometAPI",
+    adapter: "openai-chat",
+    baseUrl: "https://api.cometapi.com/v1",
+    authKind: "key",
+    dashboardUrl: "https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main",
+    sponsor: {
+      tier: "standard",
+      url: "https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main",
+    },
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "gpt-6.2-sol",
+    models: [
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.3-astra",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6-sol",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.4",
+      "deepseek-v4.1-flash",
+      "gemini-4-hydrogen",
+      "grok-4.7",
+    ],
+    modelWireDefaults: Object.fromEntries([
+      "gpt-6.3-astra",
+      "gpt-6.2-sol",
+      "gpt-6.2-astra",
+      "gpt-6.1-sol",
+      "gpt-6.1-terra",
+      "gpt-6-sol",
+      "gpt-6-astra",
+      "gpt-6-luna",
+      "gpt-5.6-sol",
+      "gpt-5.6-terra",
+      "gpt-5.4",
+    ].map(id => [id, "openai-responses"])),
+    modelDiscovery: {
+      path: "models",
+      filter: {
+        allOf: [{ path: ["supported_endpoint_types"], containsAny: ["openai"] }],
+        noneOf: [
+          {
+            path: ["supported_endpoint_types"],
+            containsAny: [
+              "embedding",
+              "rerank",
+              "image-generation",
+              "image_generation",
+              "image-editing",
+              "image_editing",
+              "openai-image",
+              "openai-image-edit",
+              "openai-video",
+              "openai-video-result",
+              "openai-video-content",
+              "minimax-h3-max-video",
+              "minimax-h3-max-video-result",
+              "minimax-h3-max-video-content",
+              "seedacne",
+              "text_to_speech",
+              "nano banana",
+              "primary",
+            ],
+          },
+          {
+            path: ["id"],
+            caseInsensitive: true,
+            containsAny: [
+              "-image",
+              "-tts",
+              "-video",
+              "embedding",
+              "rerank",
+              "whisper",
+              "eleven_",
+              "seedream",
+              "seedance",
+              "dall-e",
+              "sora",
+              "veo",
+              "kling",
+              "midjourney",
+              "suno",
+              "udio",
+              "chirp-",
+            ],
+          },
+        ],
+      },
+    },
+    note: "Pay-as-you-go multi-model API gateway with one key for 480+ models including GPT, Claude, Gemini, Grok and DeepSeek. Create an API key at cometapi.com. Live /v1/models discovery validates the key and lists chat models available to your key (filtering out image, video, speech, embedding and rerank entries). Verified GPT models default to OpenAI Responses for Codex and tool-calling compatibility; other models use OpenAI Chat Completions. gpt-6.2-sol is the default.",
+  },
+  {
     // Public contract checked 2026-09-29: https://docs.tokenlab.sh/api-reference/models/list-models
     // A supplied key is validated and scopes the catalog; anonymous discovery is also public.
     id: "tokenlab",
@@ -405,9 +546,9 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     sponsor: { tier: "standard", url: "https://tokenlab.sh/r/OPENCODEX" },
     liveModels: true,
     preserveCustomDestination: true,
-    defaultModel: "gpt-5.6-terra",
+    defaultModel: "gpt-6.2-sol",
     // 261027 preemptive: GPT-6.1 Terra (OpenAI API limits; TokenLab listing unverified).
-    // 261118 preemptive: GPT-6.2 Sol and Astra, same basis; 261212 preemptive: GPT-6.3 Astra.
+    // GPT-6.2 Sol is listed at https://api.tokenlab.sh/v1/models; Astra and GPT-6.3 remain preemptive.
     models: ["gpt-5.6-terra", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra"],
     modelContextWindows: { "gpt-5.6-terra": 1_050_000, "gpt-6.1-terra": 1_050_000, "gpt-6.2-sol": 1_050_000, "gpt-6.2-astra": 1_050_000, "gpt-6.3-astra": 1_050_000 },
     modelMaxOutputTokens: { "gpt-5.6-terra": 128_000, "gpt-6.1-terra": 128_000, "gpt-6.2-sol": 128_000, "gpt-6.2-astra": 128_000, "gpt-6.3-astra": 128_000 },
@@ -454,8 +595,9 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     defaultModel: "glm-5.3-flash",
     // 261027 preemptive: GPT-6.1 Terra (mirrors Modelflare's GPT-6.1 Sol seed; provider listing unverified).
     // 261118 preemptive: GPT-6.2 Sol and Astra, same basis; 261212 preemptive: GPT-6.3 Astra.
-    models: ["glm-5.3-flash", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "deepseek-v4-flash"],
-    note: "OpenAI-compatible relay for Claude, GPT, GLM and DeepSeek chat models. The original four seeded models were verified with chat, streaming and tool calls; GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.3 Astra are preemptive seeds pending provider verification. deepseek-v4.1-flash is listed upstream but currently answers 503 and is left out. An ordinary key only reaches its own routing group's models; a Smart key reaches the verified seeded models. Image and video models are not served through this Chat preset. Upstream latency varies widely (a few seconds to about 30 s) with occasional transient 503s.",
+    // 261222 preemptive: Claude Sonnet 5.6 (mirrors the Sonnet 5.5 seed; provider listing unverified).
+    models: ["glm-5.3-flash", "claude-sonnet-5-5", "claude-sonnet-5-6", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "deepseek-v4-flash"],
+    note: "OpenAI-compatible relay for Claude, GPT, GLM and DeepSeek chat models. The original four seeded models were verified with chat, streaming and tool calls; Claude Sonnet 5.6, GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.3 Astra are preemptive seeds pending provider verification. deepseek-v4.1-flash is listed upstream but currently answers 503 and is left out. An ordinary key only reaches its own routing group's models; a Smart key reaches the verified seeded models. Image and video models are not served through this Chat preset. Upstream latency varies widely (a few seconds to about 30 s) with occasional transient 503s.",
   },
   {
     // AI Stupid Level Smart Router, operated by S.C. Studio Platforms S.R.L. Contract checked
@@ -510,14 +652,16 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     liveModels: true,
     apiKeyValidation: "unknown",
     preserveCustomDestination: true,
-    defaultModel: "openai/gpt-5.6-terra",
+    defaultModel: "openai/gpt-6.2-sol",
     models: [
-      "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
+      "openai/gpt-6.2-sol", "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-6", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
       "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3",
     ],
     modelContextWindows: {
+      "openai/gpt-6.2-sol": 1_050_000,
       "openai/gpt-5.6-terra": 1_050_000,
       "openai/gpt-6.1-terra": 1_050_000,
+      "anthropic/claude-sonnet-5-6": 1_000_000,
       "anthropic/claude-sonnet-5-5": 1_000_000,
       "google/gemini-3.5-flash": 1_048_576,
       "deepseek/deepseek-v4-flash": 1_000_000,
@@ -527,16 +671,20 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     // moonshot/kimi-k3 has no output cap here: /v1/models gives it no `outputMax` and its
     // docs-json sets no maximum for max_tokens, so there is no published value to seed.
     modelMaxOutputTokens: {
+      "openai/gpt-6.2-sol": 128_000,
       "openai/gpt-5.6-terra": 128_000,
       "openai/gpt-6.1-terra": 128_000,
+      "anthropic/claude-sonnet-5-6": 128_000,
       "anthropic/claude-sonnet-5-5": 128_000,
       "google/gemini-3.5-flash": 65_536,
       "deepseek/deepseek-v4-flash": 384_000,
       "z-ai/glm-5.3-flash": 131_072,
     },
     modelInputModalities: {
+      "openai/gpt-6.2-sol": ["text", "image"],
       "openai/gpt-5.6-terra": ["text", "image"],
       "openai/gpt-6.1-terra": ["text", "image"],
+      "anthropic/claude-sonnet-5-6": ["text", "image"],
       "anthropic/claude-sonnet-5-5": ["text", "image"],
       "google/gemini-3.5-flash": ["text", "image"],
       "deepseek/deepseek-v4-flash": ["text"],
@@ -618,6 +766,30 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     note: "Pay-per-token API for abliterated (refusal-removed) and stock open-weight models, prepaid in USD by card or crypto. Create an API key at abliteratedllm.dev/dashboard/keys. glm-5.3-flash-abliterated is the default. On 2026-11-15 the public model list showed 15 models: glm-5.3-flash-abliterated, the only abliterated one, and 14 labelled Stock model, the vendors' original weights. None was labelled Official DeepSeek API, the privacy policy's label for requests forwarded to DeepSeek's own API; the listed models, the DeepSeek ones included, run on Fireworks AI with zero data retention. The preset uses this seeded model list: the public model list answers without a key and cannot validate one, so live discovery is off. The preset sends every client through Chat Completions.",
   },
   {
+    // NotHoly. Contract checked 2026-12-16: https://docs.notholy.com/en/api/chat-completions and
+    // https://docs.notholy.com/en/api/models. GET /v1/models is public and needs no key, so discovery
+    // cannot verify one (GET /v1/credits is the key-gated route: https://docs.notholy.com/en/api/credits).
+    // Chat Completions serves every catalog model, so every inbound stays on Chat. reasoning_effort takes
+    // any standard level and runs the nearest one the model lists (https://docs.notholy.com/en/guides/reasoning).
+    // The env reference derived from the id is ${NOTHOLY_API_KEY}.
+    id: "notholy",
+    label: "NotHoly",
+    adapter: "openai-chat",
+    baseUrl: "https://api.notholy.com/v1",
+    authKind: "key",
+    dashboardUrl: "https://notholy.com/console/api-keys",
+    liveModels: false,
+    apiKeyValidation: "unknown",
+    preserveCustomDestination: true,
+    defaultModel: "notholy-vector",
+    models: NOTHOLY_MODELS,
+    modelContextWindows: NOTHOLY_MODEL_CONTEXT_WINDOWS,
+    modelMaxOutputTokens: NOTHOLY_MODEL_MAX_OUTPUT_TOKENS,
+    modelInputModalities: NOTHOLY_MODEL_INPUT_MODALITIES,
+    reasoningEfforts: ["low", "high", "max"],
+    note: "Pay-per-token API for abliterated open-weight models, for offensive security work, prepaid in USD. Create an API key at notholy.com/console/api-keys. notholy-vector is the default. The preset uses this seeded model list: the public model list answers without a key and cannot validate one, so live discovery is off. The preset sends every client through Chat Completions.",
+  },
+  {
     // ModAPI. Contract checked 2026-12-15: https://modapi.ai/docs/. GET /v1/models answers 401 with no
     // key and with an invalid key, so the default discovery URL doubles as key validation. The list
     // also carries image, video, speech, embedding and rerank models; every row has
@@ -637,8 +809,10 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     liveModels: true,
     preserveCustomDestination: true,
     defaultModel: "claude-sonnet-5-5",
+    // 261222 preemptive: Claude 5.6 (public catalog did not list it yet); the default stays on the listed 5.5.
     models: [
       "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "claude-sonnet-5-5", "claude-opus-5-5",
+      "claude-sonnet-5-6", "claude-opus-5-6",
       "claude-haiku-5-5", "gemini-4-hydrogen", "deepseek-v4.1-flash", "glm-5.3", "kimi-k3", "grok-4.7",
     ],
     modelDiscovery: {
@@ -679,6 +853,34 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     reasoningEfforts: ["low", "medium", "high", "xhigh", "max"],
     reasoningEffortMap: { none: "none", minimal: "minimal" },
     note: "Pay-per-token API for Cyber v1 (nodecode-cyber-v1), an abliterated open-weight coding and security model operated by Foresight Labs (EU, Dutch KvK 97182214) with memory-only zero data retention. Create an API key at nodecode.ai/account/keys. GET /v1/models validates Bearer keys (401 on invalid keys); live discovery is off because /v1/models also lists classifier and image models. Sends every client through Chat Completions.",
+  },
+  {
+    // NodeHelix (PT Trifidia Cipta Korpora; https://nodehelix.io/terms and
+    // https://nodehelix.io/privacy), checked 2026-12-19 against https://nodehelix.io/docs,
+    // https://nodehelix.io/api/v1/openapi.json, and https://nodehelix.io/pricing.json.
+    // GET /api/v1/models is public (security: [], answers 200 without a key and with an invalid
+    // Bearer token) and also lists image (seedream-*) and video (seedance-*) models, so live
+    // discovery is off (liveModels: false) and key validation reports unknown
+    // (apiKeyValidation: "unknown"). Chat Completions serves every seeded chat model, so every
+    // inbound routes through Chat rather than the service's Anthropic Messages endpoint.
+    // Output tokens are capped at 32,768 across the gateway per openapi.json.
+    // The env reference derived from the id is ${NODEHELIX_API_KEY}.
+    id: "nodehelix",
+    label: "NodeHelix",
+    adapter: "openai-chat",
+    baseUrl: "https://nodehelix.io/api/v1",
+    authKind: "key",
+    dashboardUrl: "https://nodehelix.io/dashboard/ai",
+    liveModels: false,
+    apiKeyValidation: "unknown",
+    preserveCustomDestination: true,
+    defaultModel: "deepseek-v4.1-flash",
+    models: NODEHELIX_MODELS,
+    modelContextWindows: NODEHELIX_MODEL_CONTEXT_WINDOWS,
+    modelMaxOutputTokens: NODEHELIX_MODEL_MAX_OUTPUT_TOKENS,
+    defaultMaxOutputTokens: 32_768,
+    modelInputModalities: NODEHELIX_MODEL_INPUT_MODALITIES,
+    note: "Pay-as-you-go AI inference gateway operated by PT Trifidia Cipta Korpora with prepaid IDR billing (QRIS and Virtual Account). Create an API key at nodehelix.io/dashboard/ai. Seeds the 12 DeepSeek, GLM, and Seed chat models with deepseek-v4.1-flash as the default; live discovery is off and key validation reports unknown because GET /api/v1/models is public and also lists image and video models. Sends every client through Chat Completions.",
   },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
@@ -1073,6 +1275,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
       "gemini-4-carbon": 1_048_576,
       "gemini-4-argon": 1_048_576,
       "gemini-4-hydrogen": 1_048_576,
+      "gemini-helium": 1_048_576,
       "gemini-3.7-flash": 1_048_576,
       "gemini-pro-orchestrator-neon": 1_048_576,
       "gemini-pro-orchestrator": 1_048_576,

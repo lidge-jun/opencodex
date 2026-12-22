@@ -2,12 +2,15 @@ import { describe, expect, test } from "bun:test";
 import { mergeConfiguredModelsIntoLiveCatalog } from "../../src/codex/catalog/provider-fetch";
 import { routedMaxOutputTokens } from "../../src/codex/catalog/model-hints";
 import { projectStartupConfigRepairs } from "../../src/providers/model-rename-startup";
-import { projectStaleModelRosters, STALE_MODEL_ROSTERS } from "../../src/providers/stale-model-roster-migration";
+import { PROVIDER_DEFAULT_MODEL_MOVES, PROVIDER_DEFAULT_MODELS_VERSION, projectStaleModelRosters, STALE_MODEL_ROSTERS } from "../../src/providers/stale-model-roster-migration";
 import {
   ALIBABA_TOKEN_PLAN_MAX_OUTPUT_TOKENS,
   META_MODEL_API_MODELS,
+  META_MODEL_API_MODELS_BEFORE_EMBER,
   META_MUSE_CONTEXT_WINDOW,
-  META_MUSE_MODELS,
+  META_MUSE_EMBER_MAX_OUTPUT_TOKENS,
+  META_MUSE_EMBER_MODEL,
+  META_MUSE_MODELS_BEFORE_EMBER,
   META_MUSE_WONDER_MODEL,
   MINIMAX_MODELS,
   MINIMAX_MODELS_BEFORE_M31,
@@ -17,6 +20,113 @@ import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 const PREVIEW = "MiniMax-M3.1-Flash";
+
+describe.each([
+  ["orcarouter", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+  ["orcarouter-oauth", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+  ["aimlapi", "https://api.aimlapi.com/v1", "openai/gpt-5.6-terra", ["openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash", "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3"]],
+  ["bizrouter", "https://api.bizrouter.ai/v1", "openai/gpt-5.6-sol", ["openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"]],
+])("%s saved GPT roster upgrade", (provider, baseUrl, oldDefault, oldModels) => {
+  const make = (url = baseUrl, models = oldModels, model = oldDefault) => ({ providers: {
+    [provider]: { adapter: "openai-chat", baseUrl: url, defaultModel: model, models: [...models] },
+  } } as unknown as OcxConfig);
+  test("refreshes the untouched roster and migrates its old default", () => {
+    const first = projectStartupConfigRepairs(make());
+    expect(first.config.providers[provider]!.models).toContain("openai/gpt-6.2-sol");
+    expect(first.config.providers[provider]!.defaultModel).toBe("openai/gpt-6.2-sol");
+    expect(projectStartupConfigRepairs(structuredClone(first.config)).changed).toBe(false);
+  });
+  test("keeps custom destinations and model lists", () => {
+    // The one-time marker is recorded whenever a moved preset is present, so compare the row.
+    const untouched = (config: OcxConfig) => {
+      const before = structuredClone(config.providers![provider]);
+      expect(projectStartupConfigRepairs(config).config.providers![provider]).toEqual(before);
+    };
+    untouched(make("https://other.example/v1"));
+    untouched(make(baseUrl, [...oldModels, "custom"]));
+    const customAdapter = make();
+    customAdapter.providers[provider]!.adapter = "openai-responses";
+    untouched(customAdapter);
+  });
+  test("keeps a custom default while upgrading an untouched roster", () => {
+    expect(projectStartupConfigRepairs(make(baseUrl, oldModels, "custom")).config.providers[provider]!.defaultModel).toBe("custom");
+  });
+  test("upgrades the old default when a custom list already contains the new model", () => {
+    const models = [...oldModels, "custom", "openai/gpt-6.2-sol"];
+    const row = projectStartupConfigRepairs(make(baseUrl, models)).config.providers[provider]!;
+    expect(row.defaultModel).toBe("openai/gpt-6.2-sol");
+    expect(row.models).toEqual(models);
+  });
+  test("fills missing model metadata without replacing explicit metadata", () => {
+    const config = make();
+    config.providers[provider]!.modelInputModalities = { [oldDefault]: ["text"] };
+    const row = projectStartupConfigRepairs(config).config.providers[provider]!;
+    expect(row.modelInputModalities?.["openai/gpt-6.2-sol"]).toEqual(["text", "image"]);
+    const customized = make();
+    customized.providers[provider]!.modelInputModalities = { "openai/gpt-6.2-sol": ["text"] };
+    expect(projectStartupConfigRepairs(customized).config.providers[provider]!.modelInputModalities?.["openai/gpt-6.2-sol"]).toEqual(["text"]);
+  });
+});
+
+describe.each([
+  ["openai-apikey", "openai-responses", "https://api.openai.com/v1", "gpt-5.5"],
+  ["tokenlab", "openai-chat", "https://api.tokenlab.sh/v1", "gpt-5.6-terra"],
+])("%s verified default upgrade", (provider, adapter, baseUrl, oldDefault) => {
+  const makeConfig = (model = oldDefault, url = baseUrl, models = [oldDefault, "gpt-6.2-sol"]) => ({ providers: {
+    [provider]: { adapter, baseUrl: url, defaultModel: model, models },
+  } } as unknown as OcxConfig);
+  test("fresh seed and saved old default use GPT-6.2 Sol", () => {
+    expect(PROVIDER_REGISTRY.find(row => row.id === provider)!.defaultModel).toBe("gpt-6.2-sol");
+    const first = projectStartupConfigRepairs(makeConfig());
+    expect(first.config.providers[provider]!.defaultModel).toBe("gpt-6.2-sol");
+    expect(first.changed).toBe(true);
+    expect(projectStartupConfigRepairs(structuredClone(first.config)).changed).toBe(false);
+  });
+  test("keeps customized defaults and destinations, and rows missing the new model", () => {
+    for (const config of [makeConfig("custom"), makeConfig("gpt-6.2-sol"), makeConfig(oldDefault, "https://other.example/v1"), makeConfig(oldDefault, baseUrl, [oldDefault])]) {
+      const before = structuredClone(config.providers![provider]);
+      expect(projectStartupConfigRepairs(config).config.providers![provider]).toEqual(before);
+    }
+  });
+});
+
+describe("saved default moves run once", () => {
+  const openai = (defaultModel: string, extra: Record<string, unknown> = {}) => ({ ...extra, providers: { "openai-apikey": {
+    adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", defaultModel, models: ["gpt-5.5", "gpt-6.2-sol"],
+  } } } as unknown as OcxConfig);
+
+  test("records the marker, so a later deliberate choice of the old model stays", () => {
+    const first = projectStartupConfigRepairs(openai("gpt-5.5"));
+    expect(first.config.providers!["openai-apikey"]!.defaultModel).toBe("gpt-6.2-sol");
+    expect(first.config.providerDefaultModelsVersion).toBe(PROVIDER_DEFAULT_MODELS_VERSION);
+    const reselected = structuredClone(first.config);
+    reselected.providers!["openai-apikey"]!.defaultModel = "gpt-5.5";
+    const second = projectStartupConfigRepairs(reselected);
+    expect(second.changed).toBe(false);
+    expect(second.config.providers!["openai-apikey"]!.defaultModel).toBe("gpt-5.5");
+  });
+
+  test("a config already past the marker is left alone", () => {
+    const config = openai("gpt-5.5", { providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION });
+    expect(projectStartupConfigRepairs(config).changed).toBe(false);
+  });
+
+  test("a config with none of the moved presets records the marker, so adding one later on the old default stays", () => {
+    const config = { providers: { groq: { adapter: "openai-chat", baseUrl: "https://api.groq.com/openai/v1" } } } as unknown as OcxConfig;
+    const projection = projectStartupConfigRepairs(config);
+    expect(projection.config.providerDefaultModelsVersion).toBe(PROVIDER_DEFAULT_MODELS_VERSION);
+    const later = { ...projection.config, providers: { ...projection.config.providers, ...openai("gpt-5.5").providers } } as OcxConfig;
+    expect(projectStartupConfigRepairs(later).config.providers!["openai-apikey"]!.defaultModel).toBe("gpt-5.5");
+  });
+
+  test("CometAPI is not migrated: no released registry shipped it", () => {
+    expect(PROVIDER_DEFAULT_MODEL_MOVES.map(([provider]) => provider)).not.toContain("cometapi");
+    const config = { providers: { cometapi: {
+      adapter: "openai-chat", baseUrl: "https://api.cometapi.com/v1", defaultModel: "gpt-6.1-sol", models: ["gpt-6.1-sol", "gpt-6.2-sol"],
+    } } } as unknown as OcxConfig;
+    expect(projectStartupConfigRepairs(config).config.providers!.cometapi!.defaultModel).toBe("gpt-6.1-sol");
+  });
+});
 
 describe("DeepSeek Pro saved roster refresh", () => {
   const before = ["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"];
@@ -124,7 +234,7 @@ describe("stale model roster migration", () => {
       expect(result.changed).toBe(true);
       expect(row.models).toEqual(MINIMAX_MODELS);
       expect(row.baseUrl).toBe(baseUrl);
-      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 123, [PREVIEW]: 1_000_000, "MiniMax-M4": 1_000_000 });
+      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 123, [PREVIEW]: 1_000_000, "DeepSeek-Flash": 1_000_000, "MiniMax-M4": 1_000_000 });
       expect(row.modelMaxOutputTokens).toEqual({ "MiniMax-M3": 456, [PREVIEW]: 524_288, "MiniMax-M4": 262_144 });
       expect(row.modelDefaultReasoningEfforts).toEqual({ "MiniMax-M3": "low", [PREVIEW]: "max", "MiniMax-M4": "max" });
       expect(projectStaleModelRosters(config).changed).toBe(false);
@@ -134,7 +244,7 @@ describe("stale model roster migration", () => {
   test("adds Muse Wonder to an untouched saved Meta Model API seed", () => {
     const config = { providers: { "meta-model": {
       adapter: "openai-responses",
-      models: [...META_MUSE_MODELS],
+      models: [...META_MUSE_MODELS_BEFORE_EMBER],
       modelContextWindows: { "muse-spark-1.3": META_MUSE_CONTEXT_WINDOW },
     } } } as unknown as OcxConfig;
 
@@ -144,20 +254,48 @@ describe("stale model roster migration", () => {
     expect(row.models).toEqual(META_MODEL_API_MODELS);
     expect(row.modelContextWindows).toEqual({
       "muse-spark-1.3": META_MUSE_CONTEXT_WINDOW,
+      [META_MUSE_EMBER_MODEL]: META_MUSE_CONTEXT_WINDOW,
       [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
     });
-    expect(projection.warnings.join(" ")).toContain(`added ${META_MUSE_WONDER_MODEL}`);
+    expect(projection.warnings.join(" ")).toContain(`added ${META_MUSE_EMBER_MODEL}, ${META_MUSE_WONDER_MODEL}`);
     expect(projectStartupConfigRepairs(structuredClone(projection.config)).changed).toBe(false);
   });
 
   test("preserves a hand-edited Meta Model API roster", () => {
-    const models = [...META_MUSE_MODELS, "custom-model"];
+    const models = [...META_MUSE_MODELS_BEFORE_EMBER, "custom-model"];
     const config = { providers: { "meta-model": {
       adapter: "openai-responses", models: [...models],
     } } } as unknown as OcxConfig;
 
     expect(projectStaleModelRosters(config).changed).toBe(false);
     expect(config.providers!["meta-model"]!.models).toEqual(models);
+  });
+
+  test("adds Ember to an untouched saved Meta Muse seed that already carried Wonder", () => {
+    for (const provider of ["meta-model", "meta-muse"]) {
+      const saved = { providers: { [provider]: {
+        adapter: "openai-responses",
+        models: [...META_MODEL_API_MODELS_BEFORE_EMBER],
+      } } } as unknown as OcxConfig;
+      const repaired = projectStartupConfigRepairs(saved);
+      expect(repaired.changed, provider).toBe(true);
+      expect(repaired.config.providers![provider]!.models, provider).toEqual(META_MODEL_API_MODELS);
+    }
+    const config = { providers: { "meta-muse": {
+      adapter: "openai-responses",
+      models: [...META_MODEL_API_MODELS_BEFORE_EMBER],
+      modelContextWindows: {
+        "muse-spark-1.3": META_MUSE_CONTEXT_WINDOW,
+        [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+      },
+    } } } as unknown as OcxConfig;
+
+    const projection = projectStartupConfigRepairs(config);
+    const row = projection.config.providers!["meta-muse"]!;
+    expect(projection.changed).toBe(true);
+    expect(row.models).toEqual(META_MODEL_API_MODELS);
+    expect(row.modelContextWindows?.[META_MUSE_EMBER_MODEL]).toBe(META_MUSE_CONTEXT_WINDOW);
+    expect(projectStartupConfigRepairs(structuredClone(projection.config)).changed).toBe(false);
   });
 
   test.each(["minimax", "minimax-cn"])("exposes M4 on the %s preset and upgrades its previous saved seed", (provider) => {
@@ -189,9 +327,9 @@ describe("stale model roster migration", () => {
       expect(projection.changed).toBe(true);
       expect(row.models).toEqual(MINIMAX_MODELS);
       expect(row.models![0]).toBe(PREVIEW);
-      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 1_000_000, [PREVIEW]: 1_000_000, "MiniMax-M4": 1_000_000 });
+      expect(row.modelContextWindows).toEqual({ "MiniMax-M3": 1_000_000, [PREVIEW]: 1_000_000, "DeepSeek-Flash": 1_000_000, "MiniMax-M4": 1_000_000 });
       expect(row.modelDefaultReasoningEfforts).toEqual({ "MiniMax-M3": "medium", [PREVIEW]: "max", "MiniMax-M4": "max" });
-      expect(projection.warnings.join(" ")).toContain(`added ${PREVIEW}, MiniMax-M4 to the saved "${provider}" model list`);
+      expect(projection.warnings.join(" ")).toContain(`added ${PREVIEW}, DeepSeek-Flash, MiniMax-M4 to the saved "${provider}" model list`);
     }
   });
 
@@ -414,7 +552,8 @@ describe("International roster refresh follows the saved destination", () => {
 
   test("leaves pay-as-you-go and Custom destinations, and their allowlists, untouched", () => {
     for (const baseUrl of ["https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "https://gateway.example.test/v1"]) {
-      const config = row(baseUrl, ["deepseek-v3.2", "deepseek-v4-flash"]);
+      // Past the one-time default moves, so any change would come from the roster or metadata repairs.
+      const config = { ...row(baseUrl, ["deepseek-v3.2", "deepseek-v4-flash"]), providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION };
       const original = structuredClone(config);
       expect(projectStartupConfigRepairs(config).changed).toBe(false);
       expect(config).toEqual(original);
@@ -436,6 +575,7 @@ describe("Meta Model API roster refresh follows the saved destination", () => {
     adapter: "openai-responses", ...(baseUrl === undefined ? {} : { baseUrl }), models: [...entry.from],
     modelContextWindows: { "muse-spark-1.3": 262_144 },
     modelMaxOutputTokens: { "muse-spark-1.3": 8_192 },
+    modelDefaultReasoningEfforts: {},
   } } } as unknown as OcxConfig);
 
   test("leaves a Custom destination's roster and saved metadata untouched", () => {
@@ -455,9 +595,12 @@ describe("Meta Model API roster refresh follows the saved destination", () => {
       expect(saved.models).toEqual([...entry.to]);
       expect(saved.baseUrl).toBe(baseUrl);
       expect(saved.modelContextWindows).toEqual({
-        "muse-spark-1.3": 262_144, [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+        "muse-spark-1.3": 262_144,
+        [META_MUSE_EMBER_MODEL]: META_MUSE_CONTEXT_WINDOW,
+        [META_MUSE_WONDER_MODEL]: META_MUSE_CONTEXT_WINDOW,
       });
-      expect(saved.modelMaxOutputTokens).toEqual({ "muse-spark-1.3": 8_192 });
+      expect(saved.modelMaxOutputTokens).toEqual({ "muse-spark-1.3": 8_192, [META_MUSE_EMBER_MODEL]: META_MUSE_EMBER_MAX_OUTPUT_TOKENS });
+      expect(saved.modelDefaultReasoningEfforts).toEqual({ [META_MUSE_EMBER_MODEL]: "max" });
     }
   });
 });

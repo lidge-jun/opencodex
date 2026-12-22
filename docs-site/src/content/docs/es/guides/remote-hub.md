@@ -47,6 +47,8 @@ ocx connect status
 ocx sync
 ```
 
+Al detener el Hub, se conserva el catálogo del servidor para los clientes que se sincronicen tras el reinicio. Si Codex local sigue usando ese archivo mediante `model_catalog_json`, al detener el Hub se restauran las entradas nativas. Antes y después de actualizar, compara los identificadores de modelos enrutados en las respuestas autenticadas de `GET /v1/catalog`. Una respuesta correcta de `/v1/models` por sí sola no verifica el catálogo que descargan los clientes.
+
 Los diagnósticos de preparación legibles por humanos muestran caracteres de control en valores de catálogo como escapes hexadecimales visibles, tanto cuando se conecta por primera vez como cuando `ocx sync` rechaza un catálogo de concentrador actualizado. El estado estructurado JSON conserva el valor de diagnóstico original.
 
 No tienes que armar esa línea a mano. `ocx hub invite`, se ejecuta en el concentrador, acuña el código e imprime el comando exacto, incluidos ambos orígenes, para la máquina que se está uniendo. Véase [Invitar a otra máquina](#inviting-another-machine).

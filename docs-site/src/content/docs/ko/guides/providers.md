@@ -225,7 +225,7 @@ Kiro 로그인에는 Kiro CLI가 필요합니다. Unix에서는 `curl -fsSL http
 
 ## 3. API 키 카탈로그
 
-opencodex에는 빌트인 프리셋이 121개 들어 있습니다. 키 방식 97개, OAuth 18개, 로컬 5개,
+opencodex에는 빌트인 프리셋이 126개 들어 있습니다. 키 방식 102개, OAuth 18개, 로컬 5개,
 기본 ChatGPT 포워드 프리셋 1개입니다. 대시보드의 **Add provider** 선택기는 키 발급 페이지를 열고,
 입력한 키를 검증한 뒤 저장합니다(검증은 프로바이더별로 다릅니다). 주요 항목은 다음과 같습니다:
 
@@ -567,6 +567,14 @@ opencodex를 로컬 OpenAI 호환 서버로 향하게 하세요 — 보통은 �
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (Responses API. 프리셋이 메시지 phase 추론을 켭니다) |
 | Rapid-MLX | `http://localhost:8000/v1` |
+
+내장 프로바이더 ID `vllm`은 `adapter`를 `openai-responses`로 저장해도 기본적으로 Chat Completions를 사용합니다.
+대시보드는 이 조합을 저장하기 전에 확인창을 띄우고, 프로바이더 설정에도 이유를 표시합니다.
+특정 모델에만 Responses를 사용하려면 `providers.vllm`에 `"modelAdapters": { "org/model": "openai-responses" }`을 추가하세요.
+`org/model`은 업스트림 서버의 모델 목록(보통 `/v1/models`)에 표시된 정확한 ID로 바꾸세요.
+모든 모델에 Responses를 기본으로 쓰려면 `vllm-res`처럼 다른 ID로 사용자 지정 프로바이더를 만들고
+`openai-responses`를 선택하세요. 사용자 지정 ID에는 내장 프로바이더의 로컬 네트워크 접근 권한이 적용되지 않습니다.
+신뢰하는 로컬 또는 사설망 서버에 연결하는 경우에만 해당 프로바이더에 `"allowPrivateNetwork": true`를 설정하세요.
 
 ## 모든 OpenAI 호환 엔드포인트
 

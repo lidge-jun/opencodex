@@ -52,7 +52,7 @@ Las configuraciones v1 enviadas migran automáticamente al marcador 2 y a una fi
 
 ## Actualizaciones de progreso de Claude Opus 5.5
 
-Cuando el adaptador `anthropic` envía Claude Opus 5.5 a `api.anthropic.com`, mediante OAuth o clave API, OpenCodex usa de forma predeterminada el [modo de actualizaciones de progreso](https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates) de Anthropic. Las actualizaciones y los avisos intermedios aparecen como comentarios visibles del asistente en Codex, incluso si los resúmenes de pensamiento están ocultos. En este modo se omiten los resúmenes de razonamiento porque Anthropic no puede distinguir las actualizaciones del razonamiento con `display: "summarized"`. Los bloques de pensamiento firmados originales se conservan para continuar con las herramientas; no se decodifican ni reescriben sus firmas. Las actualizaciones aparecen cuando termina su bloque firmado. Los demás modelos y los endpoints compatibles de terceros conservan su comportamiento actual.
+Cuando el adaptador `anthropic` envía Claude Opus 5.5 o 5.6 a `api.anthropic.com`, mediante OAuth o clave API, OpenCodex usa de forma predeterminada el [modo de actualizaciones de progreso](https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates) de Anthropic. Las actualizaciones y los avisos intermedios aparecen como comentarios visibles del asistente en Codex, incluso si los resúmenes de pensamiento están ocultos. En este modo se omiten los resúmenes de razonamiento porque Anthropic no puede distinguir las actualizaciones del razonamiento con `display: "summarized"`. Los bloques de pensamiento firmados originales se conservan para continuar con las herramientas; no se decodifican ni reescriben sus firmas. Las actualizaciones aparecen cuando termina su bloque firmado. Los demás modelos y los endpoints compatibles de terceros conservan su comportamiento actual.
 
 Para pedir pensamiento resumido, envía explícitamente `reasoning.summary: "concise"` o `"detailed"`. OpenCodex envía entonces `thinking: {type: "adaptive", display: "summarized"}` sin la beta de actualizaciones y devuelve el pensamiento como razonamiento, en lugar de comentarios de progreso. En ese modo, las actualizaciones de Anthropic pueden quedar integradas en el resumen de razonamiento. También funciona si se omite el esfuerzo de razonamiento o vale `"none"`; no cambia el esfuerzo solicitado. Omitir `reasoning.summary` o enviar `"auto"` (predeterminado de Codex) o `"none"` conserva el modo de actualizaciones. La ocultación local del resumen sigue controlando la visibilidad del razonamiento y no oculta los comentarios de progreso en ese modo.
 
@@ -111,6 +111,8 @@ La repetición de un error 429 con la misma clave mediante [`retryOn429`](/es/re
 
 Una instrucción de no reintentar o un código reconocido de rechazo detiene la recuperación automática. Los sidecars de búsqueda e imágenes también se detienen cuando la inspección acotada del cuerpo del error no puede descartar ese rechazo; por ello, un error ordinario grande o lento puede terminar el intento sin repetir con la misma clave ni cambiar de cuenta.
 
+Cuando se rechaza una repetición tras observar un corte de conexión o un tiempo de espera agotado para los encabezados de respuesta, Logs muestra la causa observada y, en el segundo caso, el tiempo de espera. Compact y Messages nativo gestionado registran estos casos como fallos de transporte. La causa permanece desconocida en filas antiguas y rechazos sin causa observada. Este detalle no cambia los reintentos.
+
 En Chat Completions nativo y Messages nativo gestionado, si la inspección del cuerpo de una respuesta 429 del proveedor no es concluyente, se detienen tanto los reintentos con la misma clave como la rotación de credenciales. El proxy devuelve HTTP 429 con `x-should-retry: false` y omite `Retry-After`.
 
 Mistral usa un único proveedor con clave API para las claves de Studio y Vibe. La [documentación de claves API de Mistral](https://docs.mistral.ai/admin/identity-access/api-keys) describe los tipos de claves y límites de los planes; el proxy no deduce el nivel de suscripción de la clave. En `https://api.mistral.ai/v1`, el panel lee los presupuestos de API y Vibe desde `/v1/billing/budget` y el plan desde `/v1/billing/subscription`, usando la credencial y salida de inferencia. Las ventanas medidas muestran uso, total y nombre de plan reconocido. Los presupuestos solo se muestran: no ordenan claves, enrutan ni pausan tráfico, ni entran en el grupo de cuotas. Los presupuestos ausentes, malformados o no positivos, las monedas malformadas, los porcentajes fuera de rango y los nombres de plan desconocidos se consideran desconocidos o se omiten. Las últimas lecturas válidas aún recientes sobreviven a 402, 408, 429, 5xx y fallos de transporte, pero 401, 403 y otros rechazos de cliente no reintentables las suprimen.
@@ -150,6 +152,7 @@ Los esfuerzos Mistral aceptados se declaran por modelo en `modelReasoningEfforts
 |---|---|
 | `zai-glm-5-3`, `zai-glm-5-3-flash`, `zai-glm-5-4` | `low`, `high`, `max` |
 | `mistral-large-4`, `mistral-large-4-0` | `low`, `medium`, `high` |
+| `mistral-5-flash`, `mistral-5-0-flash`, `mistral-5-nano`, `mistral-5-0-nano` | `low`, `medium`, `high` |
 | `deepseek-v4-1-flash-1017` | `low`, `high`, `xhigh`, `max` |
 
 GLM y Large 4 siguen la [guía de razonamiento Mistral](https://docs.mistral.ai/capabilities/reasoning). La fila DeepSeek se midió con HTTP 200 en noviembre de 2026, pues Mistral no documenta esos valores; puede cambiar. Una fila propia reemplaza la del registro. En Chat nativo con razonamiento, `ultra` pasa a `max` o al máximo declarado inferior, `high` en Large 4, salvo que la escala admita ultra. `reasoningEffortMap` se aplica al valor final y `__omit__` omite el campo. Con pensamiento y esfuerzo independientes, el esfuerzo también selecciona el interruptor; las rutas antiguas conservan su discriminador. `noReasoningModels` elimina `reasoning_effort`. Otros valores se conservan salvo fijación o límite que los reescriba.
@@ -183,9 +186,9 @@ Si el inicio de sesión de Antigravity no descubre un proyecto de Cloud Code Ass
 
 La pestaña Cuentas Antigravity muestra un nivel de membresía observado como una insignia junto a la etiqueta de la cuenta, utilizando el ID de nivel ascendente (por ejemplo, `free-tier` o `gemini-pro`). No aparece ninguna insignia cuando el plan es desconocido; no afecta el enrutamiento ni la cuota.
 
-Gemini 4 Argon (`gemini-4-argon`) aparece en el preajuste `google` con niveles de pensamiento bajos, medios (el predeterminado) y altos. Google lo ofrece solo en el nivel pagado Gemini API, no en el nivel gratuito. El `google-antigravity`, Argon aparece con los mismos tres niveles, que se asignan a los modelos del protocolo `gemini-4-argon-low`, `-medium` y `-high`. Google lo limita a las cuentas AI Ultra y Enterprise elegibles. Cloud Code Assist sirve Argon solo al cliente Antigravity CLI, por lo que OpenCodex envía todas las solicitudes de modelos Gemini 4 y el descubrimiento de modelos con el CLI User-Agent (`antigravity/cli/1.3.4` ) y mantiene el IDE User-Agent para cualquier otro modelo. Gemini 4 Hydrogen (low, medium, high por defecto y xhigh) aparece en `google-antigravity` solo cuando la lista de modelos de tu cuenta lo incluye, y cada nivel se asigna a su modelo del protocolo `gemini-4-hydrogen-*`; solicitar `max` o `ultra` también selecciona xhigh.
+Gemini 4 Argon (`gemini-4-argon`) está obsoleto en el preajuste `google` de AI Studio. Desde el 15 de diciembre de 2026, los proyectos existentes enrutan las solicitudes de Argon a Gemini 4 Carbon y los proyectos nuevos no pueden llamar a Argon. Las selecciones y los valores predeterminados guardados de `google` se migran a Carbon. En `google-antigravity`, Argon aparece con los mismos tres niveles, que se asignan a los modelos del protocolo `gemini-4-argon-low`, `-medium` y `-high`. Google lo limita a las cuentas AI Ultra y Enterprise elegibles. Cloud Code Assist sirve Argon solo al cliente Antigravity CLI, por lo que OpenCodex envía todas las solicitudes de modelos Gemini 4 y el descubrimiento de modelos con el CLI User-Agent (`antigravity/cli/1.3.4` ) y mantiene el IDE User-Agent para cualquier otro modelo. Gemini 4 Hydrogen (low, medium, high por defecto y xhigh) aparece en `google-antigravity` solo cuando la lista de modelos de tu cuenta lo incluye, y cada nivel se asigna a su modelo del protocolo `gemini-4-hydrogen-*`; solicitar `max` o `ultra` también selecciona xhigh.
 
-El preajuste `google` incluye Gemini 4 Neon, Hydrogen, Carbon y Argon, Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash-Lite y Gemini 3.1 Pro Preview, y usa `gemini-3.6-flash` como modelo predeterminado. Google ya no ofrece `gemini-3.5-flash` ni `gemini-3.7-flash` en AI Studio y redirige sus endpoints a `gemini-3.6-flash` y `gemini-3.8-flash` ([deprecaciones](https://ai.google.dev/gemini-api/docs/deprecations), consultado el 2026-11-26), por lo que las instalaciones nuevas ya no los incluyen. Una lista de modelos guardada los conserva y una selección guardada sigue funcionando. Las estimaciones de uso de Gemini 4 Argon y Carbon usan la tarifa de lista de Google: 4 USD de entrada, 20 USD de salida y 0,20 USD de entrada en caché por millón de tokens. No se aplica la tarifa introductoria vigente hasta el 30 de noviembre de 2026.
+El preajuste `google` incluye Gemini 4 Neon, Hydrogen y Carbon, Gemini 3.8 Flash, Gemini 3.6 Flash, Gemini 3.5 Flash-Lite y Gemini 3.1 Pro Preview, y usa `gemini-3.6-flash` como modelo predeterminado. Google ya no ofrece `gemini-3.5-flash` ni `gemini-3.7-flash` en AI Studio y redirige sus endpoints a `gemini-3.6-flash` y `gemini-3.8-flash` ([deprecaciones](https://ai.google.dev/gemini-api/docs/deprecations), consultado el 2026-11-26), por lo que las instalaciones nuevas ya no los incluyen. Una lista de modelos guardada los conserva y una selección guardada sigue funcionando. Las estimaciones de uso de Gemini 4 Argon y Carbon usan la tarifa de lista de Google: 4 USD de entrada, 20 USD de salida y 0,20 USD de entrada en caché por millón de tokens. No se aplica la tarifa introductoria vigente hasta el 30 de noviembre de 2026.
 
 En Vertex AI, los modelos Gemini 3 y posteriores (incluidos `gemini-4-argon`, `gemini-4-carbon`, `gemini-4-hydrogen` y `gemini-4-neon`) reciben las imágenes devueltas por herramientas, como capturas de pantalla, dentro de la respuesta de función correspondiente. El descubrimiento de modelos de Vertex AI, sus reglas de credenciales y este tratamiento se describen en [Google Vertex AI](/es/guides/google-vertex/).
 
@@ -519,6 +522,22 @@ y Anthropic Messages, según el modelo. Un proveedor guardado con la URL base an
 `https://runapi.co/v1` conserva ese punto final; cambia su URL base a `https://runapi.host/v1` para
 seguir el preajuste.
 
+### CometAPI
+
+[CometAPI](https://www.cometapi.com/quickstart/?utm_source=github&utm_medium=oss_sponsor&utm_campaign=opencodex&utm_content=sponsor_main)
+es un patrocinador Standard; el enlace conserva sus parámetros de campaña. Selecciona **CometAPI** en
+**Añadir proveedor** o `ocx init`, o ejecuta `ocx provider add cometapi` e introduce una clave API de
+CometAPI (o `${COMETAPI_API_KEY}`). El preajuste apunta a `https://api.cometapi.com/v1` con
+`gpt-6.2-sol` como modelo predeterminado. El descubrimiento en vivo de `/v1/models` valida la clave
+(`401` ante claves ausentes o inválidas) y muestra los modelos de chat disponibles para tu clave,
+descartando entradas de imagen, vídeo, voz, embeddings y rerank. Los modelos GPT verificados
+(`gpt-6.3-astra`, `gpt-6.2-sol`, `gpt-6.2-astra`, `gpt-6.1-sol`, `gpt-6.1-terra`, `gpt-6-sol`,
+`gpt-6-astra`, `gpt-6-luna`, `gpt-5.6-sol`, `gpt-5.6-terra`, `gpt-5.4`) usan OpenAI Responses de
+forma predeterminada para compatibilidad con Codex y llamadas a herramientas; el resto usa Chat
+Completions de OpenAI y las anulaciones explícitas de `modelAdapters` siguen teniendo prioridad.
+CometAPI es una pasarela multimodelo de pago por uso con más de 480 modelos, incluidos GPT, Claude,
+Gemini, Grok y DeepSeek.
+
 ## 4. Proveedores locales
 
 Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una clave en blanco:
@@ -530,6 +549,14 @@ Apunte opencodex a un servidor local compatible con OpenAI, normalmente con una 
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (API Responses, el preajuste activa la inferencia de fase de mensajes) |
 | Rapid-MLX | `http://localhost:8000/v1` |
+
+El proveedor integrado `vllm` usa Chat Completions de forma predeterminada incluso si guardas `adapter: "openai-responses"`.
+El panel pide confirmación al configurar esta combinación y la explica en los ajustes del proveedor.
+Para un modelo, añade `"modelAdapters": { "org/model": "openai-responses" }` en `providers.vllm`.
+Sustituye `org/model` por el ID exacto de la lista de modelos del servidor de origen (normalmente `/v1/models`).
+Para usar Responses de forma predeterminada, crea un proveedor personalizado con otro ID como `vllm-res` y
+selecciona `openai-responses`. El ID personalizado no hereda los permisos de red del proveedor local.
+Configura `"allowPrivateNetwork": true` en ese proveedor solo si el servidor es local o privado y de confianza.
 
 <a id="any-openai-compatible-endpoint"></a>
 

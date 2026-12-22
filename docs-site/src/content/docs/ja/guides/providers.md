@@ -210,7 +210,7 @@ Kiro のログインには Kiro CLI が必要です。Unix では `curl -fsSL ht
 
 ## 3. API キーカタログ
 
-opencodex には組み込みプリセットが 121 個含まれています。キー方式 97、OAuth 18、ローカル 5、
+opencodex には組み込みプリセットが 126 個含まれています。キー方式 102、OAuth 18、ローカル 5、
 デフォルト ChatGPT 転送プリセット 1 です。ダッシュボードの **Add provider** ピッカーはキー発行ページを開き、
 入力したキーを検証した後保存します(検証はプロバイダー固有です)。主な項目は以下のとおりです:
 
@@ -548,6 +548,14 @@ opencodex をローカルの OpenAI 互換サーバーに向けてください �
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1`（Responses API。プリセットでメッセージ phase の推定が有効になります） |
 | Rapid-MLX | `http://localhost:8000/v1` |
+
+組み込み ID `vllm` は、`adapter: "openai-responses"` を保存しても既定で Chat Completions を使用します。
+この組み合わせを設定すると、ダッシュボードに確認画面が表示され、プロバイダー設定にも理由が表示されます。
+特定のモデルには `providers.vllm` に `"modelAdapters": { "org/model": "openai-responses" }` を追加します。
+`org/model` は上流サーバーのモデル一覧（通常は `/v1/models`）にある正確な ID に置き換えてください。
+Responses を既定にするには、`vllm-res` など別の ID でカスタムプロバイダーを作成し、`openai-responses` を選択します。
+カスタム ID にはローカルプリセットのネットワーク権限が引き継がれません。信頼できるローカルまたはプライベートネットワークの
+サーバーに接続する場合に限り、このプロバイダーに `"allowPrivateNetwork": true` を設定してください。
 
 ## すべての OpenAI 互換エンドポイント
 

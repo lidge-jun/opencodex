@@ -20,6 +20,7 @@ import { HEADLESS_EXIT, headlessEarlyResult, runHeadlessDesktopUpdate, type Head
 import { detectDesktopInstall, installOcx, readBundleInfo, type HeadlessInstall } from "./install";
 import { ownImageMover } from "./image";
 import { createStagingDirectory, processIsElevated, windowsStagingDeps } from "./staging";
+import { probeInstallDirectoryWritable } from "../update/install-dir-access.mjs";
 import { macApplier } from "./macos";
 import { debApplier } from "./linux";
 import type { PayloadApplier } from "./apply";
@@ -215,6 +216,7 @@ async function runCommand(args: readonly string[], version: string): Promise<num
         timers: realAcquireTimers,
         readInstalledVersion,
         elevated: processIsElevated,
+        writableDir: dir => probeInstallDirectoryWritable(dir, { platform: "win32" }),
       } satisfies Partial<HeadlessDeps>);
     }
     let result: HeadlessResult;

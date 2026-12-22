@@ -310,7 +310,7 @@ existante n'est pas concernée.
 
 ## 3. Catalogue des clés API
 
-opencodex fournit 121 préréglages intégrés : 97 à clé, 18 OAuth, cinq locaux et un préréglage par défaut de
+opencodex fournit 126 préréglages intégrés : 102 à clé, 18 OAuth, cinq locaux et un préréglage par défaut de
 transfert ChatGPT. Dans le tableau de bord, le sélecteur **Ajouter un fournisseur** ouvre le tableau de bord du
 fournisseur à clé, valide la clé et l'enregistre ; la validation dépend du fournisseur. Parmi les entrées notables :
 
@@ -712,6 +712,14 @@ Faites pointer opencodex vers un serveur local compatible OpenAI, généralement
 | LM Studio | `http://localhost:1234/v1` |
 | oMLX | `http://localhost:8000/v1` (API Responses, le préréglage active l'inférence de phase des messages) |
 | Rapid-MLX | `http://localhost:8000/v1` |
+
+Le fournisseur intégré `vllm` utilise Chat Completions par défaut même si vous enregistrez `adapter: "openai-responses"`.
+Le tableau de bord demande confirmation pour cette combinaison et l’explique dans les paramètres du fournisseur.
+Pour un modèle, ajoutez `"modelAdapters": { "org/model": "openai-responses" }` à `providers.vllm`.
+Remplacez `org/model` par l’identifiant exact dans la liste des modèles du serveur amont (généralement `/v1/models`).
+Pour utiliser Responses par défaut, créez un fournisseur personnalisé avec un autre identifiant comme `vllm-res`
+et choisissez `openai-responses`. Cet identifiant n’hérite pas des autorisations réseau du fournisseur local.
+Définissez `"allowPrivateNetwork": true` pour ce fournisseur uniquement si le serveur est local ou privé et de confiance.
 
 ## Tout point de terminaison compatible OpenAI
 

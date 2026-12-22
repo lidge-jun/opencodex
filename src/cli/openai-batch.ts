@@ -1,6 +1,7 @@
 import type { OcxConfig } from "../types";
+import { createHash } from "node:crypto";
 import { isatty } from "node:tty";
-import { readConfigDiagnostics } from "../config/diagnostics";
+import { openaiBatchConfigError, readConfigDiagnostics } from "../config/diagnostics";
 import { isDeniedModel } from "../lib/denied-models";
 import { resolveBlockedModelRedirect } from "../lib/shadow-call";
 import { crossProviderRedirectTarget } from "../router";
@@ -17,7 +18,7 @@ import { interactiveConfirm } from "./interactive-confirm";
 import { readBatchReview } from "./openai-batch-review";
 
 const providerName = "openai-apikey";
-const usage = "ocx batch submit --model MODEL --prompt TEXT [--file FILE ...] [--dry-run] | review --input FILE --project ID | approve --input FILE --receipt FILE --project ID [--dry-run] | list [--after BATCH_ID] [--project ID] | status BATCH_ID [--project ID] | results BATCH_ID [--project ID] [--json]";
+const usage = "ocx batch submit --model MODEL (--prompt TEXT | --prompt=TEXT) [--file FILE ...] [--dry-run [--output FILE]] | review --input FILE --project ID | approve --input FILE --receipt FILE --project ID [--dry-run] | list [--after BATCH_ID] [--project ID] | status BATCH_ID [--project ID] | results BATCH_ID [--project ID] [--json]";
 function bad(): never { throw new CliUsageError(usage); }
 const batchUrl = new URL("https://api.openai.com/v1/batches");
 const directOnly = 'Batch sends the API key only over a direct connection to api.openai.com. Set the openai-apikey provider\'s proxy to "direct", or list api.openai.com in its noProxy.';
@@ -36,8 +37,15 @@ function assertDirectEgress(config: OcxConfig, provider: NonNullable<OcxConfig["
   if (effectiveProxyFor(batchUrl, env) !== null && !processNoProxyExempts(batchUrl, env)) throw new Error(directOnly);
 }
 
-export function batchCredential(config: OcxConfig, model?: string, resolveKey = resolveProviderApiKeyPassively, env: NodeJS.ProcessEnv = process.env) {
-  if (config.openaiBatch?.enabled !== true) throw new Error('OpenAI Batch is off. To use it, set "openaiBatch": { "enabled": true } in config.json.');
+export function batchCredential(config: OcxConfig, model?: string, resolveKey = resolveProviderApiKeyPassively,
+  env: NodeJS.ProcessEnv = process.env, operation: "create" | "read" = "create") {
+  const setting = config.openaiBatch;
+  const readOnly = Object.hasOwn(config, "openaiBatchAccess") && config.openaiBatchAccess === "read-only";
+  const enabled = Object.hasOwn(config, "openaiBatch") && setting?.enabled === true && Object.hasOwn(setting, "enabled");
+  if ((!enabled && !readOnly) || openaiBatchConfigError(config)) {
+    throw new Error('OpenAI Batch is off. For queries only, set "openaiBatchAccess": "read-only" and omit openaiBatch in config.json.');
+  }
+  if (readOnly && operation !== "read") throw new Error("OpenAI Batch is read-only. Paid submission is disabled.");
   const p = config.providers[providerName];
   if (!p || p.disabled || (p.authMode ?? "key") !== "key" || p.adapter !== "openai-responses" || normalizedBaseUrl(p.baseUrl) !== "https://api.openai.com/v1" || (p.responsesPath !== undefined && p.responsesPath !== "/responses")) throw new Error("Batch requires the enabled official OpenAI API provider. Configure it with ocx login openai-apikey.");
   if (config.runtimeRole === "client" || Object.keys(p.headers ?? {}).length || p.tlsProfile || p.forwardClientHeaders?.length) throw new Error("Batch requires a local official API project with no custom transport or headers.");
@@ -121,6 +129,7 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
   return runCliAction(async () => {
     const [verb, ...args] = argv;
     let json = false, dry = false, model: string | undefined, prompt: string | undefined, after: string | undefined;
+    let output: string | undefined;
     let input: string | undefined, receiptPath: string | undefined, project: string | undefined;
     const handoff = verb === "review" || verb === "approve";
     const files: string[] = [], operands: string[] = [];
@@ -141,16 +150,20 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
       else if (verb === "submit" && a.startsWith("--prompt=") && prompt === undefined) {
         prompt = a.slice("--prompt=".length); if (!prompt) bad();
       }
-      else if ((verb === "submit" && ["--model", "--prompt", "--file"].includes(a)) || (verb === "list" && a === "--after")) {
+      else if ((verb === "submit" && ["--model", "--prompt", "--file", "--output"].includes(a)) || (verb === "list" && a === "--after")) {
         const value = args[++i]; if (!value || value.startsWith("--")) bad();
         if (a === "--file") files.push(value);
+        else if (a === "--output" && output === undefined) output = value;
         else if (a === "--model" && model === undefined) model = value;
         else if (a === "--prompt" && prompt === undefined) prompt = value;
         else if (a === "--after" && after === undefined) after = value;
         else bad();
       } else if (!a.startsWith("-")) operands.push(a); else bad();
     }
+    if (output !== undefined && !dry) throw new CliUsageError("--output requires --dry-run.");
     const client = (selectedModel = model) => createBatchClient(batchCredential(load(), selectedModel, undefined, env), fetcher, project);
+    const readClient = (): Pick<ReturnType<typeof createBatchClient>, "list" | "status" | "results"> =>
+      createBatchClient(batchCredential(load(), undefined, undefined, env, "read"), fetcher, project);
     if (handoff) {
       if (!input || !project || operands.length || (verb === "approve" && !receiptPath)) bad();
       const { receipt } = readBatchReview(input, project, receiptPath);
@@ -165,7 +178,14 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
     if (verb === "submit" && model && prompt && !operands.length) {
       const prepared = prepareBatch(model, prompt, files);
       const { summary } = prepared;
-      if (dry) return printData({ submitted: false, ...summary }, json, ["Preview only: " + summary.count + " request(s), " + summary.bytes + " bytes, model " + model + ". Nothing uploaded.", ...summary.items.map(v => v.custom_id)]);
+      if (dry) {
+        const sha256 = createHash("sha256").update(prepared.jsonl, "utf8").digest("hex");
+        const path = output === undefined ? undefined : await (await import("./openai-batch-export")).exportBatchFile(output, prepared.jsonl);
+        return printData({ submitted: false, ...summary, sha256, creation: batchCreationParameters, output: path }, json, [
+          "Preview only: " + summary.count + " request(s), " + summary.bytes + " bytes, model " + model + ". Nothing uploaded.",
+          "SHA-256: " + sha256, ...(path ? ["JSONL file: " + path] : []), ...summary.items.map(v => v.custom_id),
+        ]);
+      }
       // A coding agent cannot consent to spending the user's API credit; ask before any config read.
       if (isAgentDriven(env)) throw new Error("Paid Batch submission refuses agent-driven runs (" + agentDrivenMarkers(env).join(", ") + "). Preview with --dry-run, then run the same command yourself in a terminal.");
       const initial = load();
@@ -180,15 +200,15 @@ export function handleOpenAiBatchCommand(argv: string[], load: () => OcxConfig =
       return submitPrepared(prepared.jsonl, summary, createBatchClient(key, fetcher, project), json);
     }
     if (verb === "list" && !operands.length && (after === undefined || batchId(after))) {
-      const page = await client().list(after);
+      const page = await readClient().list(after);
       const scope = project ? " --project " + project : "";
       return printData(page, json, [...(page.jobs.length ? page.jobs.map(j => [j.id, j.status, j.input_file_id].join("  ")) : ["No OpenCodex batches on this page."]), ...(page.next_after ? ["Next: ocx batch list --after " + page.next_after + scope] : [])]);
     }
     if (operands.length === 1 && batchId(operands[0])) {
       const id = operands[0];
-      if (verb === "status") { const job = await client().status(id); return printData(job, json); }
+      if (verb === "status") { const job = await readClient().status(id); return printData(job, json); }
       if (verb === "results") {
-        const r = await client().results(id);
+        const r = await readClient().results(id);
         return printData(r, json, [id + ": " + r.job.status + "; returned " + r.returned + " of " + (r.job.total ?? "unknown") + ".", ...r.job.errors.map(e => "Batch error: " + e.code + (e.line ? " at line " + e.line : "")), ...r.items.flatMap(v => [v.custom_id + " [" + v.outcome + "]" + (v.code ? " " + v.code : ""), ...(v.text ? v.text.split("\n") : [])])]);
       }
     }

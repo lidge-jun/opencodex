@@ -133,7 +133,7 @@ async function sendWithClientRetries(
  * Count physical upstream sends and answer each one as the fixture dictates. Everything not
  * addressed to the fixture host -- the client's own calls included -- keeps the real fetch.
  */
-function countingUpstream(answer: () => Response): () => number {
+function countingUpstream(answer: (init?: RequestInit) => Response | Promise<Response>): () => number {
   let sends = 0;
   globalThis.fetch = (async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = typeof input === "string" ? input
@@ -141,7 +141,7 @@ function countingUpstream(answer: () => Response): () => number {
         : input.url;
     if (!url.includes(UPSTREAM_HOST)) return originalFetch(input as RequestInfo, init);
     sends += 1;
-    return answer();
+    return answer(init);
   }) as typeof fetch;
   return () => sends;
 }
@@ -152,6 +152,13 @@ function preHeaderReset(): never {
     new Error("The socket connection was closed unexpectedly."),
     { code: "ECONNRESET" },
   );
+}
+
+/** An upstream that accepts the send and never answers, so only this proxy's own deadline ends it. */
+function noHeaders(init?: RequestInit): Promise<never> {
+  return new Promise((_resolve, reject) => {
+    init!.signal!.addEventListener("abort", () => reject(init!.signal!.reason), { once: true });
+  });
 }
 
 function parityConfig(): OcxConfig {
@@ -605,15 +612,22 @@ test.each(["header", "root"] as const)("passive evidence: a model ladder stops o
   } finally { release(); resetCodexModelEntitlementCacheForTests(); clearAccountQuota(); clearCodexUpstreamHealth(); }
 });
 
-test("every HTTP surface answers an ambiguous reset with one send and no client resend", async () => {
-  saveConfig(parityConfig());
-  const sends = countingUpstream(preHeaderReset);
+test.each([
+  { ended: "reset", answer: preHeaderReset, failureDetail: { code: "connection_reset" } },
+  { ended: "header deadline", answer: noHeaders, failureDetail: { code: "header_timeout", value: 50 } },
+])("every HTTP surface answers an ambiguous $ended with one send and no client resend", async ({ answer, failureDetail }) => {
+  const config = { ...parityConfig(), connectTimeoutMs: 50, protocols: { rollout: { managedMessagesNative: true } } };
+  config.providers.claude = { ...config.providers.native!, adapter: "anthropic" };
+  saveConfig(config);
+  const sends = countingUpstream(answer);
   const server = startServer(0);
   const surfaces = [
     { name: "native Chat", path: "/v1/chat/completions", body: { model: "native/model", ...CHAT_TURN } },
     { name: "translated Chat", path: "/v1/chat/completions", body: { model: "bridged/model", ...CHAT_TURN } },
     { name: "Responses", path: "/v1/responses", body: { model: "bridged/model", ...RESPONSES_TURN } },
+    { name: "Compact", path: "/v1/responses/compact", body: { model: "bridged/model", ...RESPONSES_TURN } },
     { name: "routed Claude Messages", path: "/v1/messages", body: { model: "bridged/model", ...CLAUDE_TURN } },
+    { name: "native Claude Messages", path: "/v1/messages", body: { model: "claude/model", ...CLAUDE_TURN } },
   ];
   try {
     for (const surface of surfaces) {
@@ -640,7 +654,12 @@ test("every HTTP surface answers an ambiguous reset with one send and no client 
       // No wait to honour, and no automatic resend of a turn that may already have run.
       expect(response.headers.get("Retry-After")).toBeNull();
       expect(response.headers.get(REPLAY_REFUSAL_NO_RETRY_HEADER)).toBe(REPLAY_REFUSAL_NO_RETRY_VALUE);
+      // One wire code covers both endings, so the row is where they can be told apart.
+      const row = getRequestLogEntries().at(-1)!;
+      expect({ surface: surface.name, failureCause: row.failureCause, failureDetail: row.failureDetail })
+        .toEqual({ surface: surface.name, failureCause: "transport-ambiguous", failureDetail });
     }
+    expect(getRequestLogEntries()).toHaveLength(surfaces.length);
   } finally {
     await server.stop(true);
   }
@@ -724,8 +743,9 @@ test("translated Chat classifies failed Responses replay-refusal envelopes as up
       upstreamCondition: "upstream_failed",
     });
     // The code came from the upstream body, not from a refusal this process wrote: the row
-    // records no synthetic terminal.
+    // records no synthetic terminal and no cause this process did not observe.
     expect(getRequestLogEntries()[0]?.terminalSource).toBeUndefined();
+    expect(getRequestLogEntries()[0]?.failureDetail).toBeUndefined();
   } finally {
     await server.stop(true);
   }

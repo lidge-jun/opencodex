@@ -36,12 +36,12 @@ export function manualUpdateFailureGuidance({ bin, args, owner, platform = proce
 const UNTOUCHED_PHASES = new Set(["stage", "verify", "authorize", "swap-backup"]);
 
 /**
- * @param {{ phase?: string; rolledBack?: boolean; pkgName: string; version?: string; tag?: string }} failure
+ * @param {{ phase?: string; rolledBack?: boolean; code?: string; pkgName: string; version?: string; tag?: string; platform?: NodeJS.Platform }} failure
  * @returns {{ previousVersionKept: boolean; lines: string[] }}
  */
-export function npmUpdateFailureGuidance({ phase, rolledBack, pkgName, version, tag }) {
+export function npmUpdateFailureGuidance({ phase, rolledBack, code, pkgName, version, tag, platform = process.platform }) {
   const manual = manualUpdateFailureGuidance({
-    bin: "npm", args: ["install", "-g", "--allow-scripts=bun", pkgName + "@" + (version || tag || "latest")],
+    bin: "npm", args: ["install", "-g", "--allow-scripts=bun", pkgName + "@" + (version || tag || "latest")], platform,
   });
   const kept = UNTOUCHED_PHASES.has(phase ?? "") || rolledBack === true;
   if (!kept) {
@@ -50,6 +50,19 @@ export function npmUpdateFailureGuidance({ phase, rolledBack, pkgName, version, 
       lines: [
         "The previous version was moved aside and could not be put back automatically.",
         "Next: run the \"restore\" command recorded in .ocx-recovery.json next to the package, or follow the manual reinstall steps below.",
+        ...manual,
+      ],
+    };
+  }
+  const permissionDenied = code === "EACCES" || code === "EPERM" || code === "EROFS";
+  if (permissionDenied) {
+    return {
+      previousVersionKept: true,
+      lines: [
+        "The previous version is still installed.",
+        platform === "win32"
+          ? `This user could not write the install folder (${code}). Run the update from an elevated terminal (Run as administrator) or as that folder's owner, or reinstall OpenCodex into a user-writable folder (for example under %APPDATA%\\npm):`
+          : `This user could not write the install folder (${code}). Update it as that folder's owner, or reinstall OpenCodex in a folder this user owns:`,
         ...manual,
       ],
     };
