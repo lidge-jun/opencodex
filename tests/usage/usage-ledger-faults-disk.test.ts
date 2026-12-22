@@ -107,10 +107,23 @@ describe("late rows start on a line of their own", () => {
       if (operation === "writeSync" && new Error().stack!.includes("moveRows")) [at, again][writes++]?.();
       return false;
     };
-    try { await scenario.run(world); } finally { hook.before = null; hook.after = null; hook.cutAt = null; }
+    try { await scenario.run(world); } finally { hook.before = null; hook.after = null; hook.cutAt = null; hook.room = null; }
     world.letGo();
     expect(writes).toBeGreaterThan(0);
   }
+
+  test("a disk that first takes a part and then nothing leaves no started row behind", async () => {
+    const world = new World();
+    try {
+      const full = move(world, () => { hook.cutAt = 120; }, () => { hook.cutAt = 0; hook.room = 0; });
+      await expect(full).rejects.toThrow();
+      world.letGo();
+      expect(real.readFileSync(world.ledger, "utf8").endsWith("\n")).toBe(true);
+      world.append();
+      await world.compact();
+      expect(world.seen().toSorted()).toEqual(world.written.toSorted());
+    } finally { world.remove(); }
+  });
 
   test("also if another program is cut off right before they are written", async () => {
     const world = new World();

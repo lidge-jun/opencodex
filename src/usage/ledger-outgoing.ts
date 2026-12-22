@@ -86,7 +86,7 @@ function countArrivedRows(path: string, from: number, rows: Buffer[]): number {
     throw error;
   }
   try {
-    const longest = Math.max(...rows.map(row => row.length));
+    const longest = rows.reduce((length, row) => Math.max(length, row.length), 0);
     const chunk = Buffer.allocUnsafe(CHUNK_BYTES);
     let arrived = 0;
     /** The start of a line that goes on in the next chunk. One byte more than any row is enough to tell. */
@@ -181,7 +181,8 @@ export function moveRows(fd: number, from: number, to: number, ledgerPath: strin
     let last: Buffer = Buffer.alloc(0);
     try {
       // An earlier try may have stored every row and ended right before the last line feed.
-      appendRows(target, missing, resumed && before > 0 && readExactly(target, before - 1, 1)[0] !== LF, bytes => { last = bytes; });
+      // A write that stored nothing says nothing about how the file ends.
+      appendRows(target, missing, resumed && before > 0 && readExactly(target, before - 1, 1)[0] !== LF, bytes => { if (bytes.length > 0) last = bytes; });
     } catch (error) {
       try { endCutOffRow(target, ledgerPath, before, last); } catch { /* the first error says why */ }
       throw error;

@@ -9,6 +9,7 @@ import {
 import { openUsageLedger, readUsageLedgerToEnd } from "../../src/usage/ledger-file";
 import { enforceUsageLedgerSizeLimit } from "../../src/usage/ledger-retention";
 import { LEDGER_MANIFEST_NAME, readLedgerLayout, USAGE_LEDGER_GAP_BYTES, usageSegmentsDir } from "../../src/usage/ledger-layout";
+import { moveRows } from "../../src/usage/ledger-outgoing";
 import { fixturePath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
@@ -121,15 +122,27 @@ describe("compressing", () => {
     const safe = statSync(join(usageSegmentsDir(ledger), pending!)).size;
     await compact({ now: later });
     writeFileSync(join(usageSegmentsDir(ledger), pending + "." + safe + "@0.retired"), rows(0, 501));
-    // Reads are 8 MiB plus the length of the longest row without its line feed.
+    // Reads are 1 MiB. The row begins 10 bytes before the end of the first one.
     const filler = JSON.stringify({ requestId: "r9999", note: "z".repeat(1000) }) + "\n";
-    const before = Math.floor((8 * 1024 * 1024 + row(500).length - 1 - 40) / filler.length);
-    const pad = 8 * 1024 * 1024 + row(500).length - 1 - 40 - before * filler.length;
+    const start = 1024 * 1024 - 10;
+    const before = Math.floor((start - 1) / filler.length);
+    const pad = start - before * filler.length;
     writeFileSync(ledger, filler.repeat(before) + " ".repeat(pad - 1) + "\n" + row(500) + filler);
     const size = statSync(ledger).size;
+    expect(readFileSync(ledger).indexOf(row(500))).toBe(start);
     await compactUsageLedger({ ledgerPath: ledger, rotate: false });
     expect(statSync(ledger).size).toBe(size);
   });
+
+  test("a million late rows are moved, also when an earlier try has to be checked first", () => {
+    const old = join(home, "old.jsonl");
+    const text = Array.from({ length: 1_000_000 }, (_, id) => '{"id":' + id + "}\n").join("");
+    writeFileSync(old, text);
+    writeFileSync(ledger, "");
+    const fd = openSync(old, "r");
+    try { moveRows(fd, 0, text.length, ledger, 0, true); } finally { closeSync(fd); }
+    expect(readFileSync(ledger, "utf8") === "\n" + text).toBe(true);
+  }, 30_000);
 
   test("a late row that was moved before a crash is not added again", async () => {
     writeFileSync(ledger, rows(0, 500));
