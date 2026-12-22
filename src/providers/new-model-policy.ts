@@ -7,6 +7,7 @@ import {
 
 export const MODEL_REMOVAL_GRACE_FETCHES = 3;
 export const MAX_KNOWN_MODELS_PER_PROVIDER = 2_000;
+export const MAX_REMOVED_MODELS_PER_PROVIDER = 2_000;
 export const MAX_RECENT_ARRIVALS_PER_PROVIDER = 50;
 
 export type KnownModelBaseline = NonNullable<NonNullable<OcxConfig["modelDiscovery"]>["knownModels"]>[string];
@@ -68,6 +69,7 @@ export function applyNewModelPolicy(options: {
   hasSelectedModels?: boolean;
   /** A non-empty selection that is not preset-derived; the only kind `admit` widens. */
   customSelection?: boolean;
+  disabledModels?: readonly string[];
   now: string;
   /** See {@link NewModelPolicyMode}; defaults to `converge`. */
   mode?: NewModelPolicyMode;
@@ -85,7 +87,12 @@ export function applyNewModelPolicy(options: {
   const active = new Set(prior.ids);
   const removed = new Set(prior.removed);
   const seen = new Set(discovered);
-  const newIds = discovered.filter(id => !active.has(id) && !removed.has(id));
+  const candidates = discovered.filter(id => !active.has(id) && !removed.has(id));
+  const newIds = candidates.length && options.disabledModels?.length
+    ? candidates.filter(id => !options.disabledModels!.some(slug => slugEquals(slug, options.provider, id)))
+    : candidates;
+  // Active membership wins over stale history, including overlaps loaded from disk.
+  for (const id of active) removed.delete(id);
   const missing: Record<string, number> = {};
   // Read-side discovery must not advance the removal grace: a per-poll increment would retire a
   // transiently absent id after three polls. Absence keeps its recorded count (and a reappearance
@@ -104,14 +111,14 @@ export function applyNewModelPolicy(options: {
       removed.add(id);
     } else missing[id] = count;
   }
-  for (const id of discovered) active.add(id);
-  const unionSize = active.size + removed.size;
-  const overflow = unionSize > MAX_KNOWN_MODELS_PER_PROVIDER;
+  for (const id of discovered) { active.add(id); removed.delete(id); }
+  const overflow = discovered.length > MAX_KNOWN_MODELS_PER_PROVIDER;
+  const retainedRemoved = [...removed].slice(-MAX_REMOVED_MODELS_PER_PROVIDER);
   const arrivals = newIds.map(id => ({ id, at: options.now }));
   return {
     newIds,
     nextBaseline: {
-      ids: [...active].sort(), removed: [...removed].sort(), updatedAt: options.now,
+      ids: [...active].sort(), removed: retainedRemoved, updatedAt: options.now,
       ...(Object.keys(missing).length ? { missing } : {}),
     },
     // A non-empty preset/custom allowlist already excludes arrivals. This explicit no-op is
@@ -155,7 +162,7 @@ function normalizeEffortFamilies(config: OcxConfig, provider: string, rows: Anti
       // A family cannot disappear sooner than its least-missing known tier.
       missing[key] = Math.min(missing[key] ?? count, count);
     }
-    baseline = { ...prior, ids: normalizeIds(prior.ids), removed: normalizeIds(prior.removed),
+    baseline = { ...prior, ids: normalizeIds(prior.ids), removed: [...new Set(prior.removed.map(normalize))],
       ...(Object.keys(missing).length ? { missing } : {}) };
   }
   return { discoveredIds: normalizeIds(rows.map(row => row.id)), baseline, inheritedDisables };
@@ -187,6 +194,7 @@ export function reconcileSuccessfulModelDiscoveries(options: {
     const known = discovery.knownModels ??= {};
     const result = applyNewModelPolicy({
       provider, discoveredIds, baseline,
+      disabledModels: options.config.disabledModels,
       policy: effectiveNewModelPolicy(options.config, provider),
       hasSelectedModels: (configured.selectedModels?.length ?? 0) > 0,
       customSelection: (configured.selectedModels?.length ?? 0) > 0 && configured.modelPreset?.mode !== "preset",

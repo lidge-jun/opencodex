@@ -162,7 +162,7 @@ describe("Antigravity effort family reconciliation", () => {
     config.modelDiscovery!.knownModels![provider]!.removed = [tiers[1]!];
     config.modelDiscovery!.knownModels![provider]!.missing = { [tiers[0]!]: 2, [tiers[2]!]: 1 };
     expect(reconcile(config)).toBe(true);
-    expect(config.modelDiscovery!.knownModels![provider]).toEqual({ ids: [base], removed: [base], updatedAt: now });
+    expect(config.modelDiscovery!.knownModels![provider]).toEqual({ ids: [base], removed: [], updatedAt: now });
     expect(config.modelDiscovery!.recentArrivals).toBeUndefined();
     expect(reconcile(config)).toBe(false);
   });
@@ -173,7 +173,7 @@ describe("Antigravity effort family reconciliation", () => {
     expect(reconcile(config)).toBe(true);
     expect(config.disabledModels).toBeUndefined();
     expect(config.modelDiscovery!.recentArrivals).toBeUndefined();
-    expect(config.modelDiscovery!.knownModels![provider]!.removed).toEqual([base]);
+    expect(config.modelDiscovery!.knownModels![provider]!.removed).toEqual([]);
   });
 
   test("a genuinely new future family obeys policy off exactly once", () => {

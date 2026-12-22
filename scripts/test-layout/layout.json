@@ -1217,6 +1217,7 @@
     "native-main-claim.test.ts": "codex-integration",
     "native-main-owner-lifetime.test.ts": "codex-integration",
     "native-model-toggle.test.ts": "codex-integration",
+    "new-model-policy-removed-history.test.ts": "providers",
     "new-model-policy.test.ts": "providers",
     "new-model-policy-runtime.test.ts": "providers",
     "nous-oauth-live.test.ts": "providers",
