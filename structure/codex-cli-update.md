@@ -475,8 +475,13 @@ opens only that random global Job for query and verifies the original process li
 before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
 it cannot terminate the installer. Only zero Job members permits its flushed terminal proof. This
 proof is also required after restart: name disappearance alone cannot prove descendant termination.
-Observer failure leaves armed evidence fenced. Normal settlement also joins the observer before
-staging cleanup. Its HOME/profile/AppData, compiler temp and PowerShell analysis-cache paths all
+An observer that dies or fails leaves its armed evidence fenced for a restart. Normal settlement also
+joins the observer before staging cleanup, for at most 60 seconds counted from the end of the child, whose
+own deadline does not include that wait. An observer that ended with an error does not change the result,
+because the updater has seen the end of the child itself; one that does not end in time, or whose state
+cannot be read, makes the result ambiguous. The log names the step and a fixed code for each of these.
+The observer loads the module of `Add-Type` by its path below `$PSHOME`, since finding it by name with the
+empty analysis cache took over 20 seconds, and falls back to the name. Its HOME/profile/AppData, compiler temp and PowerShell analysis-cache paths all
 resolve inside that private staging root. Access/query failure, missing identity and
 unproven armed or partial publication remain fenced. Parent admission additionally requires owner-process
 absence; same-process closed-worker recovery first seals its exact generation against another spawn.

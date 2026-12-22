@@ -174,8 +174,8 @@ native("a terminal version child with an unconfirmed guardian keeps the bounded 
   // A real unsignaled native waitable models an observer whose exit is unproven.
   const event = child.native.keep(child.native.k.CreateEventW(null, 1, 0, null));
   child.recoveryGuardian = event;
-  const policy = child.policy as { deadlineMs: number; reapMs: number }; policy.deadlineMs = 0; policy.reapMs = 0;
-  try { expect(await child.wait()).toMatchObject({ terminal: false, cleanupComplete: false, reason: "recovery_observer_state_unknown" }); }
+  child.observerWaitMs = 0;
+  try { expect(await child.wait()).toMatchObject({ terminal: false, cleanupComplete: false, reason: "recovery_observer_timeout" }); }
   finally { child.recoveryGuardian = 0n; child.native.close(event); }
   expect(await child.wait()).toMatchObject({ terminal: true, cleanupComplete: true });
 }, 15000);

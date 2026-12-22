@@ -68,16 +68,24 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
   };
   const inspect = () => (deps.inspect ?? inspectCodexCliInstall)(inspection());
   const plan = () => createCodexCliUpdatePlan({ ...deps, platform: "win32", inspectionDeps: inspection() });
-  const settle = async (child: WindowsCliChild): Promise<WindowsCliChildResult> => {
+  // The reported reasons are coarse on purpose. The log says which step stopped, as a fixed code only:
+  // anything else could carry a path or an account name.
+  const explain = (step: string, reason: string | null) => {
+    if (reason) console.warn("[opencodex] Codex CLI update, " + step + " step: " + (/^[a-z0-9_]{1,64}$/.test(reason) ? reason : "other_failure"));
+  };
+  const settle = async (child: WindowsCliChild, step: string): Promise<WindowsCliChildResult> => {
     if (!owner) throw new Error("ownership_required");
 
     if (!child.process) {
+      explain(step, child.setupFailure ?? "not_started");
       const cleaned = await cleanupUnstartedWindowsChild(child);
       uncertain = false; cleanupPending = !cleaned;
       if (cleaned) owner.child = undefined;
-      return { terminal: true, cleanupComplete: cleaned, exitCode: null, stdout: "", failed: true, overflow: false, reason: child.setupFailure };
+      return { terminal: true, cleanupComplete: cleaned, exitCode: null, stdout: "", failed: true, overflow: false, reason: child.setupFailure, observerFailure: null };
     }
     const result = await child.wait();
+    explain(step, result.observerFailure);
+    if (result.failed || !result.terminal) explain(step, result.reason ?? "state_unknown");
     uncertain = !result.terminal;
     cleanupPending = result.terminal && !result.cleanupComplete;
     if (result.terminal && result.cleanupComplete) owner.child = undefined;
@@ -98,7 +106,7 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
     if (!owner) throw new Error("ownership_required");
     await owner.authority.verify();
     if (!installerStarted && cancelled()) throw new Error("cancelled");
-    return settle(startOwned(invocation));
+    return settle(startOwned(invocation), invocation.policy);
   };
   try {
     if (!/^[0-9a-f]{32}$/.test(planId)) return finish("refused", "invalid_plan_id");
@@ -144,7 +152,7 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
       recovering = true;
       try {
         if (!recoveryTerminal) {
-          const settled = await settle(owner.child!);
+          const settled = await settle(owner.child!, "recovery");
           if (!settled.terminal || !settled.cleanupComplete) return false;
           recoveryTerminal = true; // Survives transient authority/readback failure.
         }
@@ -233,7 +241,7 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
     if (deps.install) injectedInstall = deps.install({ bin: invocation.executable,
       args: invocation.args, cwd: invocation.cwd, env: invocation.env });
     else nativeChild = startOwned(invocation);
-    const installed = nativeChild ? await settle(nativeChild) : await injectedInstall!;
+    const installed = nativeChild ? await settle(nativeChild, "installer") : await injectedInstall!;
     uncertain = !installed.terminal; exitCode = installed.exitCode;
     if (uncertain) return finish("ambiguous", "installer_state_unknown");
     if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
