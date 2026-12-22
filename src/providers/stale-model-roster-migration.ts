@@ -18,6 +18,9 @@
 import { ALIBABA_INTL_TOKEN_PLAN_BASE_URL, MOONSHOT_CN_BASE_URL, MOONSHOT_INTL_BASE_URL } from "./base-url-choices";
 import { PROVIDER_REGISTRY, normalizedProviderEndpoint } from "./registry";
 import {
+  ANTHROPIC_MODEL_CONTEXT_WINDOWS,
+  ANTHROPIC_MODEL_INPUT_MODALITIES,
+  ANTHROPIC_MODELS,
   ALIBABA_TOKEN_PLAN_MODELS,
   ALIBABA_INTL_TOKEN_PLAN_MODELS,
   ALIBABA_TOKEN_PLAN_CONTEXT_WINDOWS,
@@ -73,6 +76,8 @@ export interface StaleModelRoster {
    */
   maxOutputTokens?: Readonly<Record<string, number>>;
   defaultReasoningEfforts?: Readonly<Record<string, string>>;
+  /** A partial saved map would leave an added vision model without its image input. */
+  inputModalities?: Readonly<Record<string, string[]>>;
   /**
    * For a provider whose saved URL may point elsewhere (pay-as-you-go or Custom), the
    * destinations whose roster `to` describes. A row on any other URL keeps its list; a row
@@ -99,6 +104,17 @@ const ALIBABA_INTL_TOKEN_PLAN_MODELS_BEFORE_1017 = [
   "MiniMax-M2.5",
 ];
 
+const CLAUDE_CLI_MODELS_BEFORE_56: readonly (readonly string[])[] = [
+  // 2026-11-10, before Claude 5.6.
+  ["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"],
+  // 2026-10-08, before Fable 5.2.
+  ["claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"],
+  // 2026-09-29, before Haiku 5.5.
+  ["claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"],
+  // 2026-09-24, before Sonnet 5.5.
+  ["claude-fable-5-1", "claude-fable-5", "claude-sonnet-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-4-5"],
+];
+
 function googleModelsAfterArgonRename(models: readonly string[]): string[] {
   const seen = new Set<string>();
   const renamed = models.map(id => id === "gemini-4-argon" ? "gemini-4-carbon" : id);
@@ -110,6 +126,16 @@ function googleModelsAfterArgonRename(models: readonly string[]): string[] {
  * Flash, so live discovery cannot add it; the catalog keeps it only when it is configured.
  */
 export const STALE_MODEL_ROSTERS: readonly StaleModelRoster[] = [
+  // 261222 Claude 5.6. claude-cli has no live discovery, so a row saved with any roster it shipped
+  // since 2026-09-24 stays on it. The anthropic rows discover new ids live and need no entry.
+  ...CLAUDE_CLI_MODELS_BEFORE_56.map(from => ({
+    provider: "claude-cli",
+    from,
+    to: ANTHROPIC_MODELS,
+    contextWindows: ANTHROPIC_MODEL_CONTEXT_WINDOWS,
+    inputModalities: ANTHROPIC_MODEL_INPUT_MODALITIES,
+    destinationBaseUrls: ["https://api.anthropic.com"],
+  })),
   {
     provider: "neuralwatt",
     from: [
@@ -305,6 +331,8 @@ export function projectStaleModelRosters(
     fillExisting(prov.modelContextWindows, entry.contextWindows, added);
     fillExisting(prov.modelMaxOutputTokens, entry.maxOutputTokens, added);
     fillExisting(prov.modelDefaultReasoningEfforts, entry.defaultReasoningEfforts, added);
+    // Cloned so the saved row never shares an array with the registry seed.
+    fillExisting(prov.modelInputModalities, structuredClone(entry.inputModalities), added);
     changed = true;
     warnings.push(
       `added ${added.join(", ")} to the saved "${entry.provider}" model list, which was still `

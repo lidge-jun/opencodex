@@ -16,8 +16,11 @@ import type { ProviderModelDiscoverySpec } from "./types";
 // per platform.claude.com Haiku 5.5 overview, migration guide and pricing page.
 // 261110 Claude Fable 5.2 (`claude-fable-5-2`, released 2026-11-09): 1M / 128K, adaptive thinking
 // always on, effort low..max (default high), per the Fable 5.2 overview, what's-new and pricing pages.
-export const ANTHROPIC_MODELS = ["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"];
-export const ANTHROPIC_MODEL_CONTEXT_WINDOWS: Record<string, number> = { "claude-fable-5-2": 1_000_000, "claude-fable-5-1": 1_000_000, "claude-sonnet-5-5": 1_000_000, "claude-sonnet-5": 1_000_000, "claude-fable-5": 1_000_000, "claude-opus-5-5": 1_000_000, "claude-opus-5": 1_000_000, "claude-opus-4-8": 1_000_000, "claude-opus-4-7": 1_000_000, "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000, "claude-haiku-5-5": 1_000_000, "claude-haiku-4-5": 200_000 };
+// 261222 Claude Opus 5.6 and Sonnet 5.6 (released 2026-12-21): 1M / 128K, adaptive thinking always
+// on with no off switch, effort low..max (default medium), at their 5.5 prices, per the overview,
+// migration guide and pricing pages (platform.claude.com).
+export const ANTHROPIC_MODELS = ["claude-fable-5-2", "claude-fable-5-1", "claude-fable-5", "claude-sonnet-5-6", "claude-sonnet-5-5", "claude-sonnet-5", "claude-opus-5-6", "claude-opus-5-5", "claude-opus-5", "claude-opus-4-8", "claude-opus-4-7", "claude-opus-4-6", "claude-sonnet-4-6", "claude-haiku-5-5", "claude-haiku-4-5"];
+export const ANTHROPIC_MODEL_CONTEXT_WINDOWS: Record<string, number> = { "claude-fable-5-2": 1_000_000, "claude-fable-5-1": 1_000_000, "claude-sonnet-5-6": 1_000_000, "claude-sonnet-5-5": 1_000_000, "claude-sonnet-5": 1_000_000, "claude-fable-5": 1_000_000, "claude-opus-5-6": 1_000_000, "claude-opus-5-5": 1_000_000, "claude-opus-5": 1_000_000, "claude-opus-4-8": 1_000_000, "claude-opus-4-7": 1_000_000, "claude-opus-4-6": 1_000_000, "claude-sonnet-4-6": 1_000_000, "claude-haiku-5-5": 1_000_000, "claude-haiku-4-5": 200_000 };
 // All seeded Claude models support vision: https://platform.claude.com/docs/en/models/overview
 export const ANTHROPIC_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
   ANTHROPIC_MODELS.map(id => [id, ["text", "image"]]),
@@ -48,8 +51,10 @@ export const ANTHROPIC_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
   "claude-fable-5-2": 128_000,
   "claude-fable-5-1": 128_000,
   "claude-fable-5": 128_000,
+  "claude-sonnet-5-6": 128_000,
   "claude-sonnet-5-5": 128_000,
   "claude-sonnet-5": 128_000,
+  "claude-opus-5-6": 128_000,
   "claude-opus-5-5": 128_000,
   "claude-opus-5": 128_000,
   "claude-opus-4-8": 128_000,
@@ -1288,9 +1293,11 @@ export const CLINE_PASS_MODEL_INPUT_MODALITIES: Record<string, string[]> = Objec
 // vision) read from the same catalogue endpoint the day after Anthropic's release.
 // 261110: `claude-fable-5-2` pool (api.opper.ai/v3/models?q=claude-fable-5-2: pooled, Anthropic US route,
 // 1M / 128K).
+// 261222 preemptive: claude-opus-5-6 mirrors the claude-opus-5-5 pool; the catalogue did not list it yet.
 export const OPPER_MODELS = [
   "claude-sonnet-4-6",
   "claude-fable-5-2",
+  "claude-opus-5-6",
   "claude-opus-5-5",
   "claude-opus-5",
   "gpt-5.5",
@@ -1305,6 +1312,7 @@ export const OPPER_MODELS = [
 export const OPPER_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   "claude-sonnet-4-6": 1_000_000,
   "claude-fable-5-2": 1_000_000,
+  "claude-opus-5-6": 1_000_000,
   "claude-opus-5-5": 1_000_000,
   "claude-opus-5": 1_000_000,
   "gpt-5.5": 1_050_000,
@@ -1317,6 +1325,7 @@ export const OPPER_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
 export const OPPER_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
   "claude-sonnet-4-6": 64_000,
   "claude-fable-5-2": 128_000,
+  "claude-opus-5-6": 128_000,
   "claude-opus-5-5": 128_000,
   "claude-opus-5": 128_000,
   "gpt-5.5": 128_000,

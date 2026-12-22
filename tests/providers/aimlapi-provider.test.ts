@@ -25,7 +25,7 @@ const RELAY = "https://relay.example.test/v1";
 // Chat Completions rows of the public GET /v1/models, each answering chat, streaming and a tool
 // call on 2026-10-27.
 const SEEDS = [
-  "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
+  "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-6", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
   "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3",
 ] as const;
 // Row shapes of the public GET /v1/models: only `type` tells a chat row from the rest, and one id

@@ -224,6 +224,7 @@
   "grok-sync.test.ts": "providers/xai",
   "grok-writer-boundary.test.ts": "providers/xai",
   "haiku-5-5-catalog.test.ts": "providers",
+  "claude-5-6-catalog.test.ts": "providers",
   "hyperbolic-provider.test.ts": "providers",
   "initial-model-selection.test.ts": "providers",
   "initial-selection-write-fence.test.ts": "providers",

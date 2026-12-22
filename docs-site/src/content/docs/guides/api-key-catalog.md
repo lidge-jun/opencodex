@@ -237,7 +237,8 @@ give it your key directly or as the reference `${MODELFLARE_API_KEY}` so the key
 environment. The preset uses Chat Completions. The following existing models
 were verified with chat, streaming and tool calls: `glm-5.3-flash` (the default),
 `claude-sonnet-5-5`, `gpt-6.1-sol` and `deepseek-v4-flash`.
-`gpt-6.1-terra` is a preemptive seed mirroring Sol; it has not been inference-verified here.
+`gpt-6.1-terra` is a preemptive seed mirroring Sol, and `claude-sonnet-5-6` one mirroring Sonnet 5.5;
+neither has been inference-verified here.
 You can add other Chat-compatible
 Modelflare models as custom models. Image and video models use separate Modelflare endpoints and
 do not work through this Chat preset. An ordinary Modelflare key is bound to one routing group and
@@ -345,7 +346,8 @@ picker, or run `ocx provider add modapi`, and give it the key directly or as the
 `${MODAPI_API_KEY}`. The preset sends every client through Chat Completions at `https://modapi.ai/v1`.
 Live discovery reads the key-gated `GET /v1/models`, which answers 401 without a valid key, so it also
 validates the key. Discovery keeps the rows whose `supported_endpoint_types` include `openai` and leaves
-out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default. The preset
+out image, video, speech, embedding and rerank models. `claude-sonnet-5-5` is the default.
+The seeded `claude-opus-5-6` and `claude-sonnet-5-6` are preemptive: ModAPI did not list them on 2026-12-22. The preset
 declares no context windows, input modalities or reasoning levels; set them in the provider editor
 if you need them. See the [ModAPI docs](https://modapi.ai/docs/) and [pricing](https://modapi.ai/pricing).
 

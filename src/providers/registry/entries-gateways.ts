@@ -595,8 +595,9 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     defaultModel: "glm-5.3-flash",
     // 261027 preemptive: GPT-6.1 Terra (mirrors Modelflare's GPT-6.1 Sol seed; provider listing unverified).
     // 261118 preemptive: GPT-6.2 Sol and Astra, same basis; 261212 preemptive: GPT-6.3 Astra.
-    models: ["glm-5.3-flash", "claude-sonnet-5-5", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "deepseek-v4-flash"],
-    note: "OpenAI-compatible relay for Claude, GPT, GLM and DeepSeek chat models. The original four seeded models were verified with chat, streaming and tool calls; GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.3 Astra are preemptive seeds pending provider verification. deepseek-v4.1-flash is listed upstream but currently answers 503 and is left out. An ordinary key only reaches its own routing group's models; a Smart key reaches the verified seeded models. Image and video models are not served through this Chat preset. Upstream latency varies widely (a few seconds to about 30 s) with occasional transient 503s.",
+    // 261222 preemptive: Claude Sonnet 5.6 (mirrors the Sonnet 5.5 seed; provider listing unverified).
+    models: ["glm-5.3-flash", "claude-sonnet-5-5", "claude-sonnet-5-6", "gpt-6.1-sol", "gpt-6.1-terra", "gpt-6.2-sol", "gpt-6.2-astra", "gpt-6.3-astra", "deepseek-v4-flash"],
+    note: "OpenAI-compatible relay for Claude, GPT, GLM and DeepSeek chat models. The original four seeded models were verified with chat, streaming and tool calls; Claude Sonnet 5.6, GPT-6.1 Terra, GPT-6.2 Sol, GPT-6.2 Astra and GPT-6.3 Astra are preemptive seeds pending provider verification. deepseek-v4.1-flash is listed upstream but currently answers 503 and is left out. An ordinary key only reaches its own routing group's models; a Smart key reaches the verified seeded models. Image and video models are not served through this Chat preset. Upstream latency varies widely (a few seconds to about 30 s) with occasional transient 503s.",
   },
   {
     // AI Stupid Level Smart Router, operated by S.C. Studio Platforms S.R.L. Contract checked
@@ -653,12 +654,13 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     preserveCustomDestination: true,
     defaultModel: "openai/gpt-5.6-terra",
     models: [
-      "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
+      "openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-6", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash",
       "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3",
     ],
     modelContextWindows: {
       "openai/gpt-5.6-terra": 1_050_000,
       "openai/gpt-6.1-terra": 1_050_000,
+      "anthropic/claude-sonnet-5-6": 1_000_000,
       "anthropic/claude-sonnet-5-5": 1_000_000,
       "google/gemini-3.5-flash": 1_048_576,
       "deepseek/deepseek-v4-flash": 1_000_000,
@@ -670,6 +672,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     modelMaxOutputTokens: {
       "openai/gpt-5.6-terra": 128_000,
       "openai/gpt-6.1-terra": 128_000,
+      "anthropic/claude-sonnet-5-6": 128_000,
       "anthropic/claude-sonnet-5-5": 128_000,
       "google/gemini-3.5-flash": 65_536,
       "deepseek/deepseek-v4-flash": 384_000,
@@ -678,6 +681,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     modelInputModalities: {
       "openai/gpt-5.6-terra": ["text", "image"],
       "openai/gpt-6.1-terra": ["text", "image"],
+      "anthropic/claude-sonnet-5-6": ["text", "image"],
       "anthropic/claude-sonnet-5-5": ["text", "image"],
       "google/gemini-3.5-flash": ["text", "image"],
       "deepseek/deepseek-v4-flash": ["text"],
@@ -802,8 +806,10 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     liveModels: true,
     preserveCustomDestination: true,
     defaultModel: "claude-sonnet-5-5",
+    // 261222 preemptive: Claude 5.6 (public catalog did not list it yet); the default stays on the listed 5.5.
     models: [
       "gpt-6.3-astra", "gpt-6.2-sol", "gpt-6.2-astra", "claude-sonnet-5-5", "claude-opus-5-5",
+      "claude-sonnet-5-6", "claude-opus-5-6",
       "claude-haiku-5-5", "gemini-4-hydrogen", "deepseek-v4.1-flash", "glm-5.3", "kimi-k3", "grok-4.7",
     ],
     modelDiscovery: {

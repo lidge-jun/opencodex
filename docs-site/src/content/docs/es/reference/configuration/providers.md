@@ -623,7 +623,7 @@ Suscripción Fast en Pro/Max necesita créditos de uso; Las organizaciones de eq
 
 Cursor no tiene campo `service_tier`. Su producto rápido es un diferente **variante modelo** - `claude-opus-5-thinking-high-fast`, un parámetro de solicitud `{id:"fast",value:"true"}` para Grok 4.5/4.6, o un identificador de cable `grok-4.7-{effort}-fast` aplanado para Grok 4.7, por lo que la entrada Cursor declara `fastWire.kind: "cursor-variant"` y el generador de solicitudes resuelve la variante en lugar de establecer un campo de solicitud.
 
-Solo las bases que realmente declaran una variante rápida anuncian Fast: `claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-opus-5-5`, `grok-4.5`, `grok-4.6`, `grok-4.7`. Cada otra fila Cursor publica `supportsServiceTier: false`, por lo que Codex no muestra ninguna palanca en lugar de una muerta.
+Solo las bases que realmente declaran una variante rápida anuncian Fast: `claude-opus-4-7`, `claude-opus-4-8`, `claude-opus-5`, `claude-opus-5-5`, `claude-opus-5-6`, `grok-4.5`, `grok-4.6`, `grok-4.7`. Cada otra fila Cursor publica `supportsServiceTier: false`, por lo que Codex no muestra ninguna palanca en lugar de una muerta.
 
 Una base cuya fila de paraguas dirige las actualizaciones de pensamiento a su variante **pensamiento-rápido**, no al hermano rápido simple: ese hermano es un producto diferente con una escalera de esfuerzo más corta, y para `claude-opus-5` su familia regular está en cuarentena aguas arriba.
 

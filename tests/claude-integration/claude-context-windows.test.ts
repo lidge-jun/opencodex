@@ -235,6 +235,24 @@ describe("native Claude tiers on the passthrough (#5755)", () => {
     expect(effectiveModelEnv(undefined, windows, undefined, version).ANTHROPIC_DEFAULT_FABLE_MODEL).toBe(expected);
   });
 
+  test.each([
+    ["2.1.353", "claude-opus-5-5[1m]", "claude-sonnet-5-5[1m]"],
+    ["2.1.354", "claude-opus-5-6[1m]", "claude-sonnet-5-6[1m]"],
+    ["2.2.0", "claude-opus-5-6[1m]", "claude-sonnet-5-6[1m]"],
+    [null, "claude-opus-5-5[1m]", "claude-sonnet-5-5[1m]"],
+  ])("Claude Code %s fills Opus with %s and Sonnet with %s", (version, opus, sonnet) => {
+    const env = effectiveModelEnv(undefined, buildClaudeContextWindows([], [], undefined, passthrough), undefined, version);
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe(opus);
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe(sonnet);
+  });
+
+  test("a configured 5.5 tier stays on 5.5 with a CLI that resolves 5.6", () => {
+    const config = { tierModels: { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" } };
+    const env = effectiveModelEnv(config, buildClaudeContextWindows([], [], undefined, passthrough), undefined, "2.1.354");
+    expect(env.ANTHROPIC_DEFAULT_OPUS_MODEL).toBe("claude-opus-5-5[1m]");
+    expect(env.ANTHROPIC_DEFAULT_SONNET_MODEL).toBe("claude-sonnet-5-5[1m]");
+  });
+
   test("the version gate only applies to an automatic Fable fill", () => {
     const windows = buildClaudeContextWindows([], [], undefined, passthrough);
     const config = { tierModels: { fable: "claude-fable-5-2" } };

@@ -84,7 +84,7 @@ Shipped v1 configs migrate automatically to marker 2 and one option-aware row. T
 
 ## Claude Opus 5.5 progress updates
 
-When the `anthropic` adapter sends Claude Opus 5.5 to `api.anthropic.com` (OAuth or API key),
+When the `anthropic` adapter sends Claude Opus 5.5 or 5.6 to `api.anthropic.com` (OAuth or API key),
 OpenCodex defaults to Anthropic's [progress-update display mode](https://platform.claude.com/docs/en/build-with-claude/thinking#progress-updates).
 Progress updates and mid-turn acknowledgements appear as visible assistant commentary in Codex,
 even when thinking summaries are hidden. Reasoning summaries are omitted in this mode because

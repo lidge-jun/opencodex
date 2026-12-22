@@ -528,10 +528,14 @@ a JEV combo's `decisionProvider` (see [Combos](/guides/combos/)).
   maps reasoning effort to a budget (minimal 1024 … max 32000), then computes a safe `max_tokens` with
   output headroom, and **drops `temperature`/`top_p`** when thinking is enabled (Anthropic forbids
   them there).
+- **Models without a thinking off switch:** Claude Opus 5.6 and Sonnet 5.6 reject both `thinking: disabled`
+  and `between_tools`, so reasoning effort `none` is sent as `output_config.effort: "low"`. They also reject a
+  forced `tool_choice`, like Opus 5.5, Sonnet 5.5 and Fable 5.1. The adapter sends `auto` and, for a named tool, offers
+  only that tool, but the model may still answer without calling it.
 - **Adaptive thinking display:** adaptive-thinking models (Opus 4.7+, Sonnet 5, Fable) are asked
   for `thinking.display: "summarized"`, so a long think reaches Chat and Responses clients as
   reasoning deltas instead of minutes of heartbeats. A request that hides the reasoning summary
-  (`reasoning.summary: "none"`) keeps the provider default. Native Opus 5.5 on `api.anthropic.com`
+  (`reasoning.summary: "none"`) keeps the provider default. Native Opus 5.5 and later on `api.anthropic.com`
   defaults to `display: "updates"`; explicit `reasoning.summary: "concise"` or `"detailed"`
   selects `"summarized"` without the updates beta. See [Opus 5.5 progress updates](/guides/providers/#claude-opus-55-progress-updates).
   The provider or exact-model `thinkingDisplay` setting overrides that default:
