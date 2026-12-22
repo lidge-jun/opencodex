@@ -1,11 +1,13 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { generateKeyPairSync, createHash, sign } from "node:crypto";
-import { mkdtempSync, rmSync } from "node:fs";
+import { mkdtempSync, readFileSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { decodePublicKey } from "../../src/update/minisign.mjs";
+import { MODEL_FEED_TRUSTED_COMMENT_FORMAT } from "../../src/model-feed/envelope";
 import { MODEL_FEED_ENVELOPE_MAX_BYTES, resetModelFeedForTests } from "../../src/model-feed/reader";
-import { MODEL_FEED_COMMENT, MODEL_FEED_URL, refreshModelFeed } from "../../src/model-feed/refresh";
+import { MODEL_FEED_URL, refreshModelFeed } from "../../src/model-feed/refresh";
+import { repoPath } from "../helpers/repo-root";
 
 const dirs: string[] = [];
 afterEach(() => {
@@ -21,7 +23,7 @@ function keyAndEnvelope(revision: number): { key: ReturnType<typeof decodePublic
   const payload = new TextEncoder().encode(JSON.stringify({ schema: "ocx.model-feed/1", revision, issuedAt: "2027-02-10T09:00:00Z", models: [], prices: [] }));
   const digest = createHash("blake2b512").update(payload).digest();
   const sig = sign(null, digest, pair.privateKey);
-  const comment = MODEL_FEED_COMMENT(revision);
+  const comment = MODEL_FEED_TRUSTED_COMMENT_FORMAT.replace("{revision}", String(revision));
   const box = ["untrusted comment: signature", Buffer.concat([Buffer.from("ED"), id, sig]).toString("base64"), `trusted comment: ${comment}`, sign(null, Buffer.concat([sig, Buffer.from(comment)]), pair.privateKey).toString("base64")].join("\n") + "\n";
   return { key, envelope: new TextEncoder().encode(JSON.stringify({ schema: "ocx.model-feed.envelope/1", payload: Buffer.from(payload).toString("base64"), signature: Buffer.from(box).toString("base64") })) };
 }
@@ -97,5 +99,27 @@ describe("model feed refresh", () => {
     current = false;
     const stopped = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async () => response(200, keyAndEnvelope(4).envelope), isCurrent: () => current, now: () => 13_000_000 });
     expect(stopped.status).toBe("stopped");
+  });
+
+  test("backs off after a failed attempt even when an earlier attempt succeeded", async () => {
+    const signed = keyAndEnvelope(5);
+    const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
+    let calls = 0;
+    const fetchImpl = async () => {
+      calls++;
+      return calls === 1 ? response(200, signed.envelope) : response(503, new Uint8Array());
+    };
+    const firstAt = 1_000_000;
+    expect((await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl, now: () => firstAt })).status).toBe("updated");
+    const failedAt = firstAt + 60 * 60 * 1000 + 1;
+    expect((await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl, now: () => failedAt })).status).toBe("failed");
+    expect(await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl, now: () => failedAt + 5_000 })).toEqual({ status: "skipped", reason: "backoff" });
+    expect(calls).toBe(2);
+  });
+
+  test("uses the envelope trust defaults and trusted-comment format", () => {
+    const source = readFileSync(repoPath("src", "model-feed", "refresh.ts"), "utf8");
+    expect(source).toContain("MODEL_FEED_TRUSTED_KEYS");
+    expect(source).not.toContain("MODEL_FEED_COMMENT");
   });
 });

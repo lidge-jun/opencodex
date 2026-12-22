@@ -365,8 +365,9 @@ export const configSchema = z.object({
   quotaResetNotify: quotaResetNotifySchema.optional().catch(undefined),
   // Same rationale: a bad auto-refresh section must not cost the operator their providers.
   catalogAutoRefresh: catalogAutoRefreshSchema.optional().catch(undefined),
-  // A malformed hand edit disables only the signed model-feed reader; the stored file remains.
-  modelFeed: modelFeedSchema.optional().catch(undefined),
+  // An absent section is default-on; a malformed hand edit disables only the signed reader and
+  // leaves the rest of the operator's configuration usable. The stored file remains.
+  modelFeed: modelFeedSchema.optional().catch({ enabled: false }),
   // Same rationale again, with the failure direction stated: a malformed spend section
   // degrades to "no ceiling", which means observe-only accounting rather than an outage. That
   // is the safe degrade for traffic and the dangerous one for the operator, so the write path

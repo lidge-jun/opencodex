@@ -1,6 +1,7 @@
 import { constants, closeSync, fstatSync, lstatSync, openSync, readSync } from "node:fs";
 import { join } from "node:path";
 import { atomicWriteFileNoFollow } from "../config/atomic-write";
+import { ConfigMutationLockError, withConfigMutationLockSync } from "../config/mutation-lock";
 import { getConfigDir } from "../config/paths";
 import type { OcxConfig } from "../types";
 import {
@@ -20,7 +21,7 @@ export const MODEL_FEED_MIN_REVISION = 1;
 export const MODEL_FEED_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type ModelFeedConfig = Pick<NonNullable<OcxConfig["modelFeed"]>, "enabled"> | { enabled?: boolean };
-export type ModelFeedStatusState = "off" | "no-key" | "none" | "current" | "stale";
+export type ModelFeedStatusState = "off" | "no-key" | "none" | "current" | "stale" | "unchecked";
 export type ModelFeedErrorCode =
   | ModelFeedEnvelopeError
   | "replay"
@@ -161,30 +162,43 @@ export function acceptModelFeedEnvelope(
     state.lastError = "replay";
     return { ok: false, error: "replay" };
   }
-  if (state.feed && result.feed.revision < state.feed.revision) {
-    state.lastError = "replay";
-    return { ok: false, error: "replay" };
-  }
-  if (state.feed && result.feed.revision === state.feed.revision) {
-    if (compareBytes(state.payloadBytes, result.payloadBytes)) {
-      state.lastError = null;
-      return { ok: true, changed: false, feed: state.feed };
-    }
-    state.lastError = "same-revision-conflict";
-    return { ok: false, error: "same-revision-conflict" };
-  }
+  const targetPath = options.filePath ?? modelFeedFilePath(configDir);
   try {
-    atomicWriteFileNoFollow(
-      options.filePath ?? modelFeedFilePath(configDir),
-      Buffer.from(result.envelopeBytes).toString("utf8"),
-    );
-  } catch {
+    return withConfigMutationLockSync(() => {
+      // The in-memory snapshot can be older than a copy published by another process. Read and
+      // verify the file while the same transaction that will publish a replacement is held.
+      const storedBytes = readBoundedRegularFile(targetPath, MODEL_FEED_ENVELOPE_MAX_BYTES);
+      const stored = storedBytes ? verifyModelFeedEnvelope(storedBytes, trustedKeys) : null;
+      if (stored?.ok && stored.feed.revision >= MODEL_FEED_MIN_REVISION
+        && (!state.feed || stored.feed.revision > state.feed.revision)) {
+        publishInMemory(state, stored);
+      }
+      const newestFeed = state.feed;
+      if (newestFeed && result.feed.revision < newestFeed.revision) {
+        state.lastError = "replay";
+        return { ok: false, error: "replay" };
+      }
+      if (newestFeed && result.feed.revision === newestFeed.revision) {
+        if (compareBytes(state.payloadBytes, result.payloadBytes)) {
+          state.lastError = null;
+          return { ok: true, changed: false, feed: newestFeed };
+        }
+        state.lastError = "same-revision-conflict";
+        return { ok: false, error: "same-revision-conflict" };
+      }
+      atomicWriteFileNoFollow(targetPath, Buffer.from(result.envelopeBytes).toString("utf8"));
+      publishInMemory(state, result);
+      state.lastError = null;
+      return { ok: true, changed: true, feed: result.feed };
+    }, configDir);
+  } catch (error) {
+    if (error instanceof ConfigMutationLockError) {
+      state.lastError = "write-failed";
+      return { ok: false, error: "write-failed" };
+    }
     state.lastError = "write-failed";
     return { ok: false, error: "write-failed" };
   }
-  publishInMemory(state, result);
-  state.lastError = null;
-  return { ok: true, changed: true, feed: result.feed };
 }
 
 function enabledValue(config: ModelFeedConfig | undefined): boolean {

@@ -1,11 +1,12 @@
 import { describe, expect, test, afterEach } from "bun:test";
 import { createHash, generateKeyPairSync, sign } from "node:crypto";
-import { chmodSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { decodePublicKey } from "../../src/update/minisign.mjs";
 import {
   MODEL_FEED_ENVELOPE_SCHEMA,
+  MODEL_FEED_TRUSTED_COMMENT_FORMAT,
   MODEL_FEED_TRUSTED_KEYS,
   modelFeedEnvelopeBytes,
   verifyModelFeedEnvelope,
@@ -17,8 +18,9 @@ import {
   resetModelFeedForTests,
   saveModelFeedEnvelopeForTests,
 } from "../../src/model-feed/reader";
+import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 
-const MODEL_FEED_COMMENT = (revision: number): string => `OpenCodex model feed ocx.model-feed/1 revision ${revision}`;
+const modelFeedComment = (revision: number): string => MODEL_FEED_TRUSTED_COMMENT_FORMAT.replace("{revision}", String(revision));
 const dirs: string[] = [];
 
 function payload(revision: number, id = "claude-opus-5-9"): Uint8Array {
@@ -40,7 +42,7 @@ function signer() {
   return { pair, key: decodePublicKey(publicText), keyText: publicText };
 }
 
-function envelope(revision: number, signerInfo = signer(), comment = MODEL_FEED_COMMENT(revision), bytes = payload(revision)): Uint8Array {
+function envelope(revision: number, signerInfo = signer(), comment = modelFeedComment(revision), bytes = payload(revision)): Uint8Array {
   const digest = createHash("blake2b512").update(bytes).digest();
   const signature = sign(null, digest, signerInfo.pair.privateKey);
   const packet = Buffer.concat([Buffer.from("ED"), Buffer.from(signerInfo.key.keyId, "hex"), signature]);
@@ -86,7 +88,7 @@ describe("model feed envelope trust", () => {
     expect(verifyModelFeedEnvelope(envelope(42, signed), [other.key])).toEqual({ ok: false, error: "untrusted-key" });
     expect(verifyModelFeedEnvelope(envelope(42, signed), [])).toEqual({ ok: false, error: "no-trusted-key" });
     expect(verifyModelFeedEnvelope(envelope(42, signed, "not a model feed"), [signed.key]).ok).toBe(false);
-    expect(verifyModelFeedEnvelope(envelope(42, signed, MODEL_FEED_COMMENT(41)), [signed.key])).toEqual({ ok: false, error: "trusted-comment-mismatch" });
+    expect(verifyModelFeedEnvelope(envelope(42, signed, modelFeedComment(41)), [signed.key])).toEqual({ ok: false, error: "trusted-comment-mismatch" });
     expect(verifyModelFeedEnvelope(envelope(42, signed), [signed.key], { maxEnvelopeBytes: 8 }).error).toBe("envelope-too-large");
     expect(MODEL_FEED_TRUSTED_KEYS).toEqual([]);
   });
@@ -100,7 +102,7 @@ describe("model feed storage and synchronous reader", () => {
     const before = readFileSync(modelFeedFilePath(dir));
     expect(saveModelFeedEnvelopeForTests(envelope(42, signed), dir, [signed.key])).toMatchObject({ ok: true, changed: false });
     expect(readFileSync(modelFeedFilePath(dir))).toEqual(before);
-    expect(saveModelFeedEnvelopeForTests(envelope(42, signed, MODEL_FEED_COMMENT(42), payload(42, "different")), dir, [signed.key])).toEqual({ ok: false, error: "same-revision-conflict" });
+    expect(saveModelFeedEnvelopeForTests(envelope(42, signed, modelFeedComment(42), payload(42, "different")), dir, [signed.key])).toEqual({ ok: false, error: "same-revision-conflict" });
     expect(saveModelFeedEnvelopeForTests(envelope(41, signed), dir, [signed.key])).toEqual({ ok: false, error: "replay" });
     expect(saveModelFeedEnvelopeForTests(envelope(43, signed), dir, [signed.key]).changed).toBe(true);
   });
@@ -129,5 +131,98 @@ describe("model feed storage and synchronous reader", () => {
     expect(modelFeedStatus({ enabled: true }, dir, [])).toMatchObject({ state: "no-key", revision: null });
     expect(modelFeedStatus({ enabled: false }, dir, [signed.key]).state).toBe("off");
     expect(modelFeedStatus({ enabled: true }, dir, [signed.key], Date.now() + 8 * 24 * 60 * 60 * 1000)).toMatchObject({ state: "stale", revision: 42 });
+  });
+
+  test("rechecks the stored revision across real Bun processes before writing", async () => {
+    const signed = signer();
+    const dir = tempDir();
+    const ready = join(dir, "old-ready");
+    const release = join(dir, "old-release");
+    const childSource = `
+      import { existsSync, writeFileSync } from "node:fs";
+      import { decodePublicKey } from ${JSON.stringify(new URL("../../src/update/minisign.mjs", import.meta.url).href)};
+      import { acceptModelFeedEnvelope, currentModelFeed } from ${JSON.stringify(new URL("../../src/model-feed/reader.ts", import.meta.url).href)};
+      const key = decodePublicKey(process.env.TEST_KEY_TEXT);
+      const dir = process.env.TEST_DIR;
+      const first = acceptModelFeedEnvelope(new Uint8Array(Buffer.from(process.env.TEST_FIRST, "base64")), { configDir: dir, trustedKeys: [key] });
+      writeFileSync(process.env.TEST_READY, JSON.stringify(first));
+      while (!existsSync(process.env.TEST_RELEASE)) await Bun.sleep(5);
+      const result = acceptModelFeedEnvelope(new Uint8Array(Buffer.from(process.env.TEST_SECOND, "base64")), { configDir: dir, trustedKeys: [key] });
+      console.log(JSON.stringify({ result, memoryRevision: currentModelFeed(dir, [key])?.revision ?? null }));
+    `;
+    const env = { ...process.env, TEST_KEY_TEXT: signed.keyText, TEST_DIR: dir, TEST_READY: ready, TEST_RELEASE: release,
+      TEST_FIRST: Buffer.from(envelope(5, signed)).toString("base64"), TEST_SECOND: Buffer.from(envelope(6, signed)).toString("base64") };
+    const older = Bun.spawn([process.execPath, "-e", childSource], { env, stdout: "pipe", stderr: "pipe" });
+    try {
+      for (let i = 0; i < 200 && !existsSync(ready); i++) await Bun.sleep(5);
+      expect(existsSync(ready)).toBe(true);
+      const newer = Bun.spawn([process.execPath, "-e", childSource.replace("const first = acceptModelFeedEnvelope(new Uint8Array(Buffer.from(process.env.TEST_FIRST, \"base64\")), { configDir: dir, trustedKeys: [key] });", "const first = acceptModelFeedEnvelope(new Uint8Array(Buffer.from(process.env.TEST_NEWER, \"base64\")), { configDir: dir, trustedKeys: [key] });").replace("while (!existsSync(process.env.TEST_RELEASE)) await Bun.sleep(5);", "" ).replace("console.log(JSON.stringify(acceptModelFeedEnvelope(new Uint8Array(Buffer.from(process.env.TEST_SECOND, \"base64\")), { configDir: dir, trustedKeys: [key] }));", "console.log(JSON.stringify(first));")], {
+        env: { ...env, TEST_NEWER: Buffer.from(envelope(7, signed)).toString("base64") }, stdout: "pipe", stderr: "pipe",
+      });
+      await newer.exited;
+      writeFileSync(release, "release");
+      await older.exited;
+      const output = await new Response(older.stdout).text();
+      expect(JSON.parse(output)).toEqual({ result: { ok: false, error: "replay" }, memoryRevision: 7 });
+      const stored = verifyModelFeedEnvelope(new Uint8Array(readFileSync(modelFeedFilePath(dir))), [signed.key]);
+      expect(stored.ok && stored.feed.revision).toBe(7);
+    } finally {
+      older.kill();
+    }
+  });
+
+  test("uninstall removes the owned model-feed file from the OpenCodex home", () => {
+    const signed = signer();
+    const dir = tempDir();
+    const previous = process.env.OPENCODEX_HOME;
+    process.env.OPENCODEX_HOME = dir;
+    try {
+      expect(saveModelFeedEnvelopeForTests(envelope(9, signed), dir, [signed.key]).ok).toBe(true);
+      expect(existsSync(modelFeedFilePath(dir))).toBe(true);
+      expect(removeOwnedConfigState(dir)).toMatchObject({ status: "removed" });
+      expect(existsSync(modelFeedFilePath(dir))).toBe(false);
+    } finally {
+      if (previous === undefined) delete process.env.OPENCODEX_HOME;
+      else process.env.OPENCODEX_HOME = previous;
+    }
+  });
+
+  test("fails without writing while another process holds the mutation lock", async () => {
+    const signed = signer();
+    const dir = tempDir();
+    expect(saveModelFeedEnvelopeForTests(envelope(5, signed), dir, [signed.key]).ok).toBe(true);
+    const ready = join(dir, "lock-ready");
+    const release = join(dir, "lock-release");
+    const holderSource = `
+      import { existsSync, writeFileSync } from "node:fs";
+      import { withConfigMutationLockSync } from ${JSON.stringify(new URL("../../src/config/mutation-lock.ts", import.meta.url).href)};
+      withConfigMutationLockSync(() => {
+        writeFileSync(process.env.TEST_READY, "ready");
+        while (!existsSync(process.env.TEST_RELEASE)) Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 10);
+      }, process.env.TEST_DIR);
+    `;
+    const writerSource = `
+      import { decodePublicKey } from ${JSON.stringify(new URL("../../src/update/minisign.mjs", import.meta.url).href)};
+      import { acceptModelFeedEnvelope } from ${JSON.stringify(new URL("../../src/model-feed/reader.ts", import.meta.url).href)};
+      const key = decodePublicKey(process.env.TEST_KEY_TEXT);
+      console.log(JSON.stringify(acceptModelFeedEnvelope(new Uint8Array(Buffer.from(process.env.TEST_ENVELOPE, "base64")), { configDir: process.env.TEST_DIR, trustedKeys: [key] })));
+    `;
+    const env = { ...process.env, TEST_DIR: dir, TEST_READY: ready, TEST_RELEASE: release, TEST_KEY_TEXT: signed.keyText,
+      TEST_ENVELOPE: Buffer.from(envelope(6, signed)).toString("base64") };
+    const holder = Bun.spawn([process.execPath, "-e", holderSource], { env, stdout: "pipe", stderr: "pipe" });
+    try {
+      for (let i = 0; i < 200 && !existsSync(ready); i++) await Bun.sleep(5);
+      expect(existsSync(ready)).toBe(true);
+      const writer = Bun.spawn([process.execPath, "-e", writerSource], { env, stdout: "pipe", stderr: "pipe" });
+      await writer.exited;
+      expect(JSON.parse(await new Response(writer.stdout).text())).toEqual({ ok: false, error: "write-failed" });
+      writeFileSync(release, "release");
+      await holder.exited;
+      const stored = verifyModelFeedEnvelope(new Uint8Array(readFileSync(modelFeedFilePath(dir))), [signed.key]);
+      expect(stored.ok && stored.feed.revision).toBe(5);
+    } finally {
+      writeFileSync(release, "release");
+      holder.kill();
+    }
   });
 });

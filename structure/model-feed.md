@@ -37,12 +37,15 @@ allows one in-flight request per config directory, enforces the hourly interval 
 uses `If-None-Match` only for a verified in-memory copy, and rechecks `isCurrent` before publishing.
 Failures retain the last good snapshot and return fixed error codes without URL, path or row data.
 
-`modelFeed.enabled` is default-on and changes only the feed reader/downloader policy. Until the
-trusted key list is populated, status is `no-key` and no request or stored copy is used. Status is a
-pure projection with state `off`, `no-key`, `none`, `current` or `stale`; it reports revision, issue
-time, last successful check, a fixed last-error code and ignored counters. Stale data stays in use.
-The projection is included in `ocx status`, `ocx status --json`, `ocx models feed status` and
-`GET /api/model-feed/status`.
+`modelFeed.enabled` is default-on and changes only the feed reader/downloader policy. A malformed
+section is treated as disabled while the rest of the configuration remains usable. Until the trusted
+key list is populated, status is `no-key` and no request or stored copy is used. The running proxy
+owns the status projection; `ocx status` and `ocx models feed status` read it through the runtime API.
+If the proxy is unavailable, those CLI commands report a stored revision as `unchecked`, never
+`stale`. The projection has state `off`, `no-key`, `none`, `current`, `stale` or `unchecked`; it
+reports revision, issue time, last successful check, a fixed last-error code and ignored counters.
+Stale data stays in use. The projection is included in `ocx status`, `ocx status --json`,
+`ocx models feed status` and `GET /api/model-feed/status`.
 
 When the setting becomes user-facing, update these docs-site pages together:
 `docs-site/src/content/docs/reference/configuration.md`,

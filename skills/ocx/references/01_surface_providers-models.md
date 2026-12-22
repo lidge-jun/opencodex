@@ -1207,7 +1207,7 @@ State-changing: yes. JSON mode: `envelope`.
 
 Usage: `ocx models feed status [--json]`
 
-Read the signed model-feed status without downloading it.
+Read the signed model-feed status from the running proxy without downloading it.
 
 State-changing: no. JSON mode: `envelope`.
 
@@ -1219,5 +1219,5 @@ State-changing: no. JSON mode: `envelope`.
 |---|---|---|
 | `--json` | boolean | Emit the model-feed status envelope as JSON. |
 
-- Reads only the verified in-memory or local model-feed snapshot. It never starts a refresh.
-- The status reports off, no-key, none, current or stale, plus revision, issue time, last successful check, a fixed last-error code and ignored counters.
+- Reads the running proxy's model-feed projection and never starts a refresh. If the proxy is unavailable, it reports the local stored revision as unchecked.
+- The status reports off, no-key, none, current, stale or unchecked, plus revision, issue time, last successful check, a fixed last-error code and ignored counters.

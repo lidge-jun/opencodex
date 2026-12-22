@@ -1,5 +1,6 @@
 import { readBoundedResponseBytes } from "../lib/bounded-body";
 import type { MinisignKey } from "../update/minisign.mjs";
+import { MODEL_FEED_TRUSTED_KEYS } from "./envelope";
 import {
   acceptModelFeedEnvelope,
   currentModelFeed,
@@ -12,7 +13,6 @@ import {
 import { getConfigDir } from "../config/paths";
 
 export const MODEL_FEED_URL = "https://github.com/lidge-jun/opencodex/releases/download/model-feed/model-feed.json";
-export const MODEL_FEED_COMMENT = (revision: number): string => `OpenCodex model feed ocx.model-feed/1 revision ${revision}`;
 export const MODEL_FEED_REFRESH_INTERVAL_MS = 60 * 60 * 1000;
 export const MODEL_FEED_FAILURE_BACKOFF_MS = 60 * 1000;
 export const MODEL_FEED_MAX_REDIRECTS = 3;
@@ -77,7 +77,7 @@ function failure(
 
 async function runRefresh(options: ModelFeedRefreshOptions): Promise<ModelFeedRefreshResult> {
   const configDir = options.configDir ?? getConfigDir();
-  const keys = options.trustedKeys ?? [];
+  const keys = options.trustedKeys ?? MODEL_FEED_TRUSTED_KEYS;
   if (options.config?.enabled === false) return { status: "off" };
   if (keys.length === 0) return { status: "no-key" };
   const now = options.now ?? Date.now;
@@ -86,7 +86,7 @@ async function runRefresh(options: ModelFeedRefreshOptions): Promise<ModelFeedRe
   if (state.lastSuccessfulCheck !== null && at - state.lastSuccessfulCheck < MODEL_FEED_REFRESH_INTERVAL_MS) {
     return { status: "skipped", reason: "rate-limited" };
   }
-  if (state.lastError !== null && state.lastSuccessfulCheck === null && state.lastAttemptAt !== null && at - state.lastAttemptAt < MODEL_FEED_FAILURE_BACKOFF_MS) {
+  if (state.lastError !== null && state.lastAttemptAt !== null && at - state.lastAttemptAt < MODEL_FEED_FAILURE_BACKOFF_MS) {
     return { status: "skipped", reason: "backoff" };
   }
   setModelFeedCheckState(configDir, { attemptedAt: at });

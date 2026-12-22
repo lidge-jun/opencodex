@@ -1377,5 +1377,6 @@
   "provider-header-env-refs.test.ts": "providers",
   "generation-fence.test.ts": "lib",
   "model-feed-import-boundary.test.ts": "ci-workflows",
-  "model-feed-config.test.ts": "config"
+  "model-feed-config.test.ts": "config",
+  "model-feed-runtime-status.test.ts": "cli"
 }
