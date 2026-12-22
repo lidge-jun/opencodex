@@ -181,13 +181,33 @@ test("the real shared discovery path admits arrivals without probing or writing 
   expect(snapshotTree(codexHome)).toEqual(beforeCodexHome);
 });
 
-test("explicit enabled:true keeps the existing unmanaged Codex convergence after own discovery", async () => {
+test("explicit enabled:true keeps the existing unmanaged Codex convergence, which gathers models itself", async () => {
   writeConfig({ catalogAutoRefresh: { enabled: true, intervalMinutes: 60 } });
 
   await runCatalogAutoRefreshTickForTests();
 
-  expect(fetchAllModelsSpy).toHaveBeenCalledTimes(1);
+  expect(fetchAllModelsSpy).not.toHaveBeenCalled();
   expect(convergenceSpy).toHaveBeenCalledTimes(1);
+});
+
+test("a sibling and a connected client that opted in still converge as before", async () => {
+  siblingSpy.mockReturnValue(43123);
+  writeConfig({ catalogAutoRefresh: { enabled: true, intervalMinutes: 60 } });
+  await runCatalogAutoRefreshTickForTests();
+  expect(convergenceSpy).toHaveBeenCalledTimes(1);
+
+  siblingSpy.mockReturnValue(null);
+  writeConfig({ runtimeRole: "client", catalogAutoRefresh: { enabled: true, intervalMinutes: 60 } });
+  await runCatalogAutoRefreshTickForTests();
+  expect(convergenceSpy).toHaveBeenCalledTimes(2);
+  expect(fetchAllModelsSpy).not.toHaveBeenCalled();
+});
+
+test("a connected client that manages Codex keeps its default refresh", async () => {
+  writeConfig({ runtimeRole: "client", clientIntegrations: { codex: true } });
+  await runCatalogAutoRefreshTickForTests();
+  expect(convergenceSpy).toHaveBeenCalledTimes(1);
+  expect(fetchAllModelsSpy).not.toHaveBeenCalled();
 });
 
 test.each([
@@ -212,7 +232,7 @@ test("a sibling and a connected client never run own-provider discovery", async 
   expect(fetchAllModelsSpy).not.toHaveBeenCalled();
 
   siblingSpy.mockReturnValue(null);
-  writeConfig({ runtimeRole: "client", catalogAutoRefresh: { enabled: true, intervalMinutes: 60 } });
+  writeConfig({ runtimeRole: "client" });
   await runCatalogAutoRefreshTickForTests();
   expect(fetchAllModelsSpy).not.toHaveBeenCalled();
   expect(convergenceSpy).not.toHaveBeenCalled();

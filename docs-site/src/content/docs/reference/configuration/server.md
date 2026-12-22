@@ -628,12 +628,13 @@ runs as a hub, or is a standalone instance whose Codex integration is turned off
 `enabled` may be absent. Refresh runs every 60 minutes, with one initial refresh about three minutes
 after startup. A standalone instance in that last group refreshes its OpenCodex provider roster
 through the same path as `/api/models`, without reading Codex credentials, probing the Codex
-runtime, or writing `CODEX_HOME`. Explicit `"enabled": true` keeps the existing local catalog
-convergence after that discovery. A hub without a managed local client discovers native models using
+runtime, or writing `CODEX_HOME`. Explicit `"enabled": true` updates the local Codex catalog as well.
+A hub without a managed local client discovers native models using
 its stored ChatGPT Pool accounts, without reading the host's native Codex login, probing its runtime,
 or writing its local client catalog/config by default. Hub catalog downloads include discovered models
-without writing the host catalog, so connected clients receive them on their next sync. Instances
-beside another live proxy and connected clients do not run provider discovery.
+without writing the host catalog, so connected clients receive them on their next sync. When their
+Codex integration is off, instances beside another live proxy and connected clients do nothing unless
+you set `"enabled": true`.
 
 Catalog downloads still require an existing persisted catalog; without one, the endpoint returns 404. Automatic discovery does not bootstrap a complete client catalog.
 
