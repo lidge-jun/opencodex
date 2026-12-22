@@ -29,6 +29,19 @@ export function projectStartupConfigRepairs(config: OcxConfig): ReturnType<typeo
   };
 }
 
+/** A contended lock or failed write is reported like a missing file; its error text may hold private paths. */
+function persistProjection(deps: ModelRenameStartupDeps) {
+  try {
+    return mutatePersistedConfig(fresh => {
+      const next = deps.project(fresh);
+      if (next.changed) adoptConfig(fresh, next.config);
+      return { changed: next.changed, value: next };
+    });
+  } catch {
+    return { status: "unavailable" as const, reason: "write failed" };
+  }
+}
+
 export interface ModelRenameStartupDeps {
   project: typeof projectModelRenames;
   /** Injected writer for tests and callers that own their own persistence. */
@@ -99,11 +112,7 @@ export function runModelRenameStartupMigration(
     for (const warning of projection.warnings) console.warn(`[model-rename-migration] ${warning}`);
     return config;
   }
-  const outcome = mutatePersistedConfig(fresh => {
-    const next = deps.project(fresh);
-    if (next.changed) adoptConfig(fresh, next.config);
-    return { changed: next.changed, value: next };
-  });
+  const outcome = persistProjection(deps);
   if (outcome.status === "unavailable") {
     console.warn(
       `[model-rename-migration] persistence unavailable (${outcome.reason}); applying the renames `
