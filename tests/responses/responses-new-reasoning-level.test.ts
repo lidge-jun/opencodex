@@ -3,7 +3,7 @@ import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
-import { clampCatalogModelsToObservedCodexSupport } from "../../src/codex/catalog/effort";
+import { applyCatalogModelMetadata, clampCatalogModelsToObservedCodexSupport } from "../../src/codex/catalog/effort";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
 import { keepReasoningLevels, mapReasoningEffort } from "../../src/reasoning-effort";
@@ -139,6 +139,15 @@ describe.each(["openai-responses", "openai-chat"] as const)("a level OpenCodex d
   });
 });
 
+test("choosing one also turns thinking on for a model with a separate switch", async () => {
+  live.a = { nova: ["low", NEW] };
+  await start({ a: provider("a", { adapter: "openai-chat", thinkingToggleModels: ["nova"], modelCapabilities: { nova: { supportsThinkingToggle: true, supportsReasoningEffort: true, defaultThinkingEnabled: false } } }) });
+  for (const level of ["low", NEW]) {
+    const effort = await ask("a/nova", level);
+    expect({ effort, thinking: sent.at(-1)?.body.thinking }).toEqual({ effort: level, thinking: { type: "enabled" } });
+  }
+});
+
 test("a Chat Completions request to a Chat Completions provider gets the same answer", async () => {
   live.a = { nova: ["low", NEW], older: ["low", "high"], bare: undefined };
   await start({ a: provider("a", { adapter: "openai-chat" }) });
@@ -265,6 +274,17 @@ describe("new levels in lists", () => {
     expect(mapReasoningEffort(route, "nova", "max")).toBe("low");
     expect(mapReasoningEffort(route, "only", "high")).toBeUndefined();
     expect(mapReasoningEffort(route, "nova", "other")).toBeUndefined();
+  });
+
+  test.each([
+    { toggle: false, efforts: ["low", NEW], expected: ["low", NEW] },
+    { toggle: true, efforts: ["low", NEW], expected: ["none", "low", NEW] },
+    { toggle: true, efforts: [NEW], expected: ["none", NEW] },
+  ])("the catalog keeps them for a model that declares its thinking switch: $toggle, $efforts", ({ toggle, efforts, expected }) => {
+    const entry: Record<string, any> = { slug: "vendor/nova" };
+    applyCatalogModelMetadata(entry, { id: "nova", provider: "vendor", supportsThinkingToggle: toggle, reasoningEfforts: efforts, defaultReasoningEffort: NEW });
+    expect(entry.supported_reasoning_levels.map((level: { effort: string }) => level.effort)).toEqual(expected);
+    expect(entry.default_reasoning_level).toBe(NEW);
   });
 
   test("the catalog for this machine keeps them from Codex 0.138.0", () => {

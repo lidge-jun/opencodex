@@ -1,7 +1,7 @@
 import { resolveThinkingEnabled } from "../../clients/reasoning-controls";
 import { declaredModelCapabilities, resolveReasoningCapabilities } from "../../providers/reasoning-capabilities";
 import { registryEntryForProviderDestination } from "../../providers/registry";
-import { configuredReasoningEfforts, isDeclaredReasoningEffort, isReasoningEffortOmitted, mapReasoningEffort, reasoningEffortMapFor, resolveEffortAtOrBelow } from "../../reasoning-effort";
+import { configuredReasoningEfforts, isListableReasoningLevel, isReasoningEffortOmitted, mapReasoningEffort, reasoningEffortMapFor, resolveEffortAtOrBelow } from "../../reasoning-effort";
 import { modelInList, type OcxProviderConfig } from "../../types";
 import type { AdapterRequest } from "../base";
 import { declaresThinkingToggleWire, reasoningControlsAreUnsupported } from "../reasoning-controls";
@@ -115,7 +115,7 @@ export function applyExplicitChatReasoningWirePolicy(options: {
   }
   const resolvedThinkingEnabled = toggleWire && !toggleDisabled
     ? resolveThinkingEnabled(provider, modelId, {
-      thinkingEnabled: thinkingEnabled ?? (omitIndependentEffort && requestedStrength !== undefined && isDeclaredReasoningEffort(requestedStrength)
+      thinkingEnabled: thinkingEnabled ?? (omitIndependentEffort && requestedStrength !== undefined && isListableReasoningLevel(requestedStrength)
         ? requestedStrength !== "none" : undefined),
       reasoning: requestedEffort,
     })

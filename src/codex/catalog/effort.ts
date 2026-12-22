@@ -295,14 +295,16 @@ function applyClientReasoningCapabilities(entry: RawEntry, model: CatalogModel):
   // independent controls or opt that model out of the existing max/ultra synthesis.
   if (model.supportsThinkingToggle === undefined && model.supportsReasoningEffort !== false
     && model.supportsReasoning !== false) return;
-  const efforts = exportReasoningEfforts(model);
+  // The gate on Codex's version comes later, for all levels at once.
+  const readable = (levels: readonly string[]) => keepReasoningLevels(levels) ?? [];
+  const efforts = exportReasoningEfforts(model, readable);
   if (efforts === undefined && model.supportsReasoningEffort === undefined) {
     // A negative toggle declaration says nothing about an unknown effort capability.
     const legacy = catalogEntryEfforts(entry).filter(effort => effort !== "none");
     applyReasoningLevels(entry, legacy, typeof entry.default_reasoning_level === "string" ? entry.default_reasoning_level : undefined, true);
     return;
   }
-  const declaredDefault = exportDefaultReasoningEffort(model);
+  const declaredDefault = exportDefaultReasoningEffort(model, readable);
   applyReasoningLevels(entry, efforts ?? [], declaredDefault, true);
   if (model.supportsThinkingToggle === true && declaredDefault === undefined) {
     delete entry.default_reasoning_level;
