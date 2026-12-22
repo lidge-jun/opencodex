@@ -85,12 +85,20 @@ describe("model feed refresh", () => {
     const secret = "unknown-content-should-not-escape";
     const signed = keyAndEnvelope(1, [{ vendor: "anthropic", id: "m", source: "vendor-docs", verifiedAt: "2027-02-10", baseUrl: secret, headers: { nested: secret }, apiKey: secret, instructions: secret }]);
     const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
-    const result = await refreshModelFeed({ configDir: dir, trustedKeys: [signed.key], fetchImpl: async () => response(200, signed.envelope) });
-    expect(result.status).toBe("updated");
-    const status = JSON.stringify(modelFeedStatus(undefined, dir, [signed.key]));
-    expect(status).not.toContain(secret);
-    expect(status).not.toContain("baseUrl");
-    expect(status).not.toContain("instructions");
+    const logs: unknown[] = [];
+    const oldLog = console.log, oldWarn = console.warn, oldError = console.error;
+    console.log = console.warn = console.error = (...args: unknown[]) => { logs.push(args); };
+    try {
+      const result = await refreshModelFeed({ configDir: dir, trustedKeys: [signed.key], fetchImpl: async () => response(200, signed.envelope) });
+      expect(result.status).toBe("updated");
+      const status = JSON.stringify(modelFeedStatus(undefined, dir, [signed.key]));
+      expect(status).not.toContain(secret);
+      expect(status).not.toContain("baseUrl");
+      expect(status).not.toContain("instructions");
+      expect(JSON.stringify(logs)).not.toContain(secret);
+    } finally {
+      console.log = oldLog; console.warn = oldWarn; console.error = oldError;
+    }
   });
 
   test("does not fetch when disabled or when the trusted key list is empty", async () => {

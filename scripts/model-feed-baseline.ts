@@ -1,6 +1,7 @@
 import { readFileSync } from "node:fs";
 import { MODEL_FEED_BASELINE_KEY_IDS, MODEL_FEED_MIN_REVISION } from "../src/model-feed/baseline";
 import { MODEL_FEED_TRUSTED_KEYS, verifyModelFeedEnvelope } from "../src/model-feed/envelope";
+import type { MinisignKey } from "../src/update/minisign.mjs";
 
 export function checkModelFeedBaseline(trustedIds: readonly string[], recordedIds: readonly string[], minimum: number, publishedRevision: number | null): { ok: boolean; message: string } {
   if (JSON.stringify([...trustedIds].sort()) !== JSON.stringify([...recordedIds].sort())) return { ok: false, message: "Update MODEL_FEED_BASELINE_KEY_IDS for the trusted keys" };
@@ -10,23 +11,31 @@ export function checkModelFeedBaseline(trustedIds: readonly string[], recordedId
   return { ok: true, message: "Model feed baseline is current" };
 }
 
+
+export function checkPublishedModelFeedBaseline(bytes: Uint8Array, keys: readonly MinisignKey[], recordedIds: readonly string[], minimum: number): { ok: boolean; message: string } {
+  const ids = keys.map(key => key.keyId);
+  if (keys.length === 0) return checkModelFeedBaseline(ids, recordedIds, minimum, null);
+  const verified = verifyModelFeedEnvelope(bytes, keys);
+  if (!verified.ok) return { ok: false, message: "Published model feed could not be verified" };
+  return checkModelFeedBaseline(ids, recordedIds, minimum, verified.feed.revision);
+}
+
 if (import.meta.main) {
   const args = process.argv.slice(2);
   const index = args.indexOf("--published");
-  if (!args.includes("--check") || args.some((arg, i) => arg !== "--check" && arg !== "--published" && i !== index + 1) || (index !== -1 && !args[index + 1])) {
+  if (args.filter(arg => arg === "--check").length !== 1 || args.filter(arg => arg === "--published").length > 1
+    || args.length !== (index === -1 ? 1 : 3) || (index !== -1 && (!args[index + 1] || args[index + 1]!.startsWith("--")))) {
     console.error("Usage: bun scripts/model-feed-baseline.ts --check [--published <file>]");
     process.exitCode = 1;
   } else {
-    let revision: number | null = null;
-    let invalid = false;
+    let result: { ok: boolean; message: string };
     if (index !== -1 && MODEL_FEED_TRUSTED_KEYS.length > 0) {
       try {
-        const result = verifyModelFeedEnvelope(readFileSync(args[index + 1]!), MODEL_FEED_TRUSTED_KEYS);
-        if (result.ok) revision = result.feed.revision;
-        else invalid = true;
-      } catch { invalid = true; }
+        result = checkPublishedModelFeedBaseline(readFileSync(args[index + 1]!), MODEL_FEED_TRUSTED_KEYS, MODEL_FEED_BASELINE_KEY_IDS, MODEL_FEED_MIN_REVISION);
+      } catch { result = { ok: false, message: "Published model feed could not be verified" }; }
+    } else {
+      result = checkModelFeedBaseline(MODEL_FEED_TRUSTED_KEYS.map(key => key.keyId), MODEL_FEED_BASELINE_KEY_IDS, MODEL_FEED_MIN_REVISION, null);
     }
-    const result = invalid ? { ok: false, message: "Published model feed could not be verified" } : checkModelFeedBaseline(MODEL_FEED_TRUSTED_KEYS.map(key => key.keyId), MODEL_FEED_BASELINE_KEY_IDS, MODEL_FEED_MIN_REVISION, revision);
     (result.ok ? console.log : console.error)(result.message);
     if (!result.ok) process.exitCode = 1;
   }

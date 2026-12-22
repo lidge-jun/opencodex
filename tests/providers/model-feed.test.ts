@@ -46,12 +46,24 @@ function ignored(result: Extract<ModelFeedParseResult, { ok: true }>, reason: Mo
 describe("model feed payload parser", () => {
   test("ignores unknown data without exposing it, and refuses unknown or malformed requirements", () => {
     const secret = "sensitive-unknown-value";
-    const result = parsed({ ...base(), models: [model({ baseUrl: secret, headers: { nested: secret }, apiKey: secret, instructions: secret }), model({ id: "required", requires: ["newFeature"] }), model({ id: "malformed", requires: [42] })], prices: [price({ instructions: { nested: secret } })] });
+    const result = parsed({ ...base(), models: [model({ baseUrl: secret, headers: { nested: secret }, apiKey: secret, instructions: secret }), model({ id: "required", requires: ["newFeature"] }), model({ id: "malformed", requires: [42] })], prices: [price({ instructions: { nested: secret }, usdPerMillion: { input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, nested: { instructions: secret } } })] });
     expect(result.feed.models).toHaveLength(1);
     expect(result.feed.prices).toHaveLength(1);
     expect(result.ignored["model-unknown-field"]).toBe(4);
-    expect(result.ignored["price-unknown-field"]).toBe(1);
+    expect(result.ignored["price-unknown-field"]).toBe(2);
     expect(JSON.stringify([result, result.feed.findModel("anthropic", "claude-opus-5-9"), result.feed.pricesFor("anthropic", "claude-opus-5-9")])).not.toContain(secret);
+  });
+
+  test("bounds requirements and permits only known fields", () => {
+    for (const requires of [["id"], []]) {
+      expect(parsed({ ...base(), models: [model({ requires })], prices: [price({ requires })] }).feed.models).toHaveLength(1);
+      expect(parsed({ ...base(), models: [model({ requires })], prices: [price({ requires })] }).feed.prices).toHaveLength(1);
+    }
+    for (const requires of [["newField"], ["x".repeat(65)], Array(33).fill("id"), "id", [null]]) {
+      const result = parsed({ ...base(), models: [model({ requires })], prices: [price({ requires })] });
+      expect(result.feed.models).toHaveLength(0);
+      expect(result.feed.prices).toHaveLength(0);
+    }
   });
 
   test("accepts new vendor lookup keys but rejects malformed vendors", () => {

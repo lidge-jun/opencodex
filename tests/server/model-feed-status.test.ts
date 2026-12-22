@@ -17,7 +17,7 @@ describe("model feed status surfaces", () => {
     const response = handleModelFeedRoutes(context({ modelFeed: { enabled: true } }));
     expect(response?.status).toBe(200);
     const body = await response!.json() as Record<string, unknown>;
-    expect(body).toEqual({ ok: true, modelFeed: { state: "no-key", revision: null, issuedAt: null, lastSuccessfulCheck: null, lastError: null, ignored: {} } });
+    expect(body).toEqual({ ok: true, modelFeed: { state: "no-key", revision: null, issuedAt: null, ageMs: null, lastSuccessfulCheck: null, lastError: null, ignored: {} } });
     expect(JSON.stringify(body)).not.toMatch(/url|path|model row|payload/i);
   });
 });

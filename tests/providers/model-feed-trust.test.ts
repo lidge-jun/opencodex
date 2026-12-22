@@ -19,7 +19,7 @@ import {
   setModelFeedCheckState,
   saveModelFeedEnvelopeForTests,
 } from "../../src/model-feed/reader";
-import { checkModelFeedBaseline } from "../../scripts/model-feed-baseline";
+import { checkModelFeedBaseline, checkPublishedModelFeedBaseline } from "../../scripts/model-feed-baseline";
 import { DESKTOP_UPDATER_PUBKEY } from "../../src/desktop-update/trust";
 import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 
@@ -75,6 +75,16 @@ afterEach(() => {
 });
 
 describe("model feed envelope trust", () => {
+  test("release baseline verifies the published envelope before using its revision", () => {
+    const signed = signer();
+    const bytes = envelope(42, signed);
+    expect(checkPublishedModelFeedBaseline(bytes, [signed.key], [signed.key.keyId], 41)).toEqual({ ok: false, message: "Set MODEL_FEED_MIN_REVISION to at least 42" });
+    expect(checkPublishedModelFeedBaseline(bytes, [signed.key], [signed.key.keyId], 42).ok).toBe(true);
+    const altered = JSON.parse(new TextDecoder().decode(bytes)) as { payload: string; signature: string; schema: string };
+    altered.payload = Buffer.from(payload(43)).toString("base64");
+    expect(checkPublishedModelFeedBaseline(new TextEncoder().encode(JSON.stringify(altered)), [signed.key], [signed.key.keyId], 43).ok).toBe(false);
+  });
+
   test("release baseline binds key ids and published revision", () => {
     expect(checkModelFeedBaseline([], [], 1, null).ok).toBe(true);
     expect(checkModelFeedBaseline(["a"], [], 1, null).ok).toBe(false);
