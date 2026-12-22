@@ -122,7 +122,7 @@ describe("a header deadline before the physical send is an ordinary timeout", ()
       expect((await response.json()).error.code).toBe("upstream_reset_replay_refused");
       expect(turnReplayRefusal(state)).toBe("non-replayable");
       expect(dispatches).toBe(1);
-    } finally { deadline.restore(); finish?.(new Response(null, { status: 499 })); await server.stop(true); }
+    } finally { finish?.(new Response(null, { status: 499 })); await server.stop(true); }
   });
 
   test("a WS-eligible dispatch override still preparing remains unsent", async () => {

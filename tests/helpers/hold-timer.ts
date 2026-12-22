@@ -1,9 +1,10 @@
-import { spyOn } from "bun:test";
+import { onTestFinished, spyOn } from "bun:test";
 
 /**
  * Takes hold of the timer that is armed with exactly `delayMs`, so a test can expire it at a
  * chosen moment instead of racing a short real deadline against work in its own process. Pick a
- * delay no other timer uses. `expire()` does nothing once the code under test cleared the timer.
+ * delay no other timer uses. The real timers return when the test ends, even after a timeout.
+ * `expire()` does nothing once the code under test cleared the timer.
  */
 export function holdTimer(delayMs: number) {
   const realSetTimeout = globalThis.setTimeout;
@@ -19,6 +20,7 @@ export function holdTimer(delayMs: number) {
     live.delete(timer);
     realClearTimeout(timer);
   }) as typeof clearTimeout);
+  onTestFinished(() => { setSpy.mockRestore(); clearSpy.mockRestore(); });
   return {
     armedCount: () => armed,
     expire(): void {
@@ -28,6 +30,5 @@ export function holdTimer(delayMs: number) {
         fire();
       }
     },
-    restore(): void { setSpy.mockRestore(); clearSpy.mockRestore(); },
   };
 }

@@ -299,7 +299,6 @@ test("native Anthropic passthrough clears the header deadline before streaming t
     finishBody();
     expect(await response.text()).toContain("message_stop");
   } finally {
-    deadline.restore();
     await server.stop(true);
     upstream.stop(true);
   }
