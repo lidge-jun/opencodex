@@ -1,6 +1,6 @@
 //! Request log ring, usage summaries, and restart persistence.
 //!
-//! Every logical request is appended to `usage.jsonl` by the writer thread. At
+//! The writer thread appends replayable requests to `usage.jsonl`. At
 //! startup the file is read back so `/api/logs` and `/api/usage` survive a restart.
 //! Usage is also kept per UTC day for the last 30 days, which answers `range=today`,
 //! `7d` and `30d` exactly: like `rangeWindow` in `src/usage/summary.ts`, a window
@@ -24,10 +24,42 @@ use crate::state::{MAX_IN_MEMORY_LOGS, RequestLogEntry, UsageSummary};
 
 const DAY_MS: i64 = 86_400_000;
 const RETAINED_DAYS: i64 = 30;
-/// Longest `usage.jsonl` line read back; longer lines are skipped.
-const MAX_RELOAD_LINE_BYTES: usize = 4 * 1024 * 1024;
+/// Serialized UTF-8 bytes per request, excluding the LF, on both write and replay.
+pub(crate) const MAX_RELOAD_LINE_BYTES: usize = 4 * 1024 * 1024;
 /// A best-effort warning in the ledger, never a request or a usage estimate.
 pub(crate) const PERSISTENCE_GAP: &str = r#"{"usagePersistenceWarning":true}"#;
+
+/// Count escaped bytes for the live ring even when the row cannot be persisted.
+/// Never build an unbounded JSON string from a large field or attempt list.
+#[derive(Default)]
+struct UsageEncoder {
+    bytes: usize,
+    json: Vec<u8>,
+}
+
+impl Write for UsageEncoder {
+    fn write(&mut self, chunk: &[u8]) -> io::Result<usize> {
+        self.bytes = self.bytes.saturating_add(chunk.len());
+        if self.bytes <= MAX_RELOAD_LINE_BYTES {
+            self.json.extend_from_slice(chunk);
+        }
+        Ok(chunk.len())
+    }
+
+    fn flush(&mut self) -> io::Result<()> {
+        Ok(())
+    }
+}
+
+pub(crate) fn encode_usage_entry(entry: &RequestLogEntry) -> (usize, Option<String>) {
+    let mut encoder = UsageEncoder::default();
+    if serde_json::to_writer(&mut encoder, entry).is_err() {
+        return (usize::MAX, None);
+    }
+    let line = (encoder.bytes <= MAX_RELOAD_LINE_BYTES)
+        .then(|| String::from_utf8(encoder.json).expect("serde_json emits UTF-8"));
+    (encoder.bytes, line)
+}
 
 /// Owned by the sole writer. A failed marker holds no lock while idle.
 #[derive(Clone, Copy, PartialEq, Eq)]

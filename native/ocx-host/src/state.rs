@@ -14,7 +14,9 @@ use crate::combo_cooldown::ComboCooldowns;
 use crate::config::HostConfig;
 use crate::diagnostics;
 use crate::peer_scope::ProxyDeclaration;
-use crate::usage_store::{GapState, LogStore, UsageRange};
+use crate::usage_store::{
+    GapState, LogStore, MAX_RELOAD_LINE_BYTES, UsageRange, encode_usage_entry,
+};
 pub use crate::usage_store::{now_iso8601_utc, unix_now_ms};
 
 /// P1-S2: Upper bound on retained in-memory request log rows (FIFO eviction).
@@ -308,16 +310,23 @@ impl UsageLogWriter {
     }
 
     pub fn enqueue_line(&self, request_id: String, line: String) {
-        let bytes = request_id.capacity().saturating_add(line.capacity());
+        self.enqueue(UsageLine::Request(request_id, line));
+    }
+
+    fn enqueue(&self, item: UsageLine) {
         {
             let mut q = self.shared.queue();
             let active = !q.shutdown && !q.retired && !q.worker_exited;
-            let room = bytes <= MAX_PENDING_LOG_BYTES.saturating_sub(q.pending_bytes);
-            if active && q.lines.len() < USAGE_WRITER_QUEUE_CAP && room {
-                q.pending_bytes += bytes;
+            if active
+                && q.lines.len() < USAGE_WRITER_QUEUE_CAP
+                && let UsageLine::Request(id, line) = &item
+                && line.len() <= MAX_RELOAD_LINE_BYTES
+                && id.capacity().saturating_add(line.capacity())
+                    <= MAX_PENDING_LOG_BYTES.saturating_sub(q.pending_bytes)
+            {
+                q.pending_bytes += id.capacity() + line.capacity();
                 let home = q.home.clone();
-                q.lines
-                    .push_back((UsageLine::Request(request_id, line), home));
+                q.lines.push_back((item, home));
                 q.enqueued_seq = q.enqueued_seq.saturating_add(1);
                 self.shared.work_cv.notify_one();
                 return;
@@ -334,9 +343,14 @@ impl UsageLogWriter {
         }
         // The failure is counted first; the diagnostic is queued after the lock is released.
         self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
-        diagnostics::emit(format!(
-            "usage.jsonl writer dropped entry for request_id={request_id}"
-        ));
+        diagnostics::emit(match item {
+            UsageLine::Request(id, _) => {
+                format!("usage.jsonl writer dropped entry for request_id={id}")
+            }
+            UsageLine::Gap => {
+                "usage.jsonl entry could not be encoded within the replay limit".into()
+            }
+        });
     }
 
     fn record_failure(&self) {
@@ -692,8 +706,7 @@ impl HostState {
     /// After an ownership attempt, including a failed bind, direct recording
     /// requires the home lock. Serialize retirement with both accounting and enqueue.
     pub fn record_request(&self, entry: RequestLogEntry) {
-        let req_id = entry.request_id.clone();
-        let json_line = serde_json::to_string(&entry);
+        let (bytes, line) = encode_usage_entry(&entry);
         let mut store = self.logs.lock().unwrap_or_else(|e| e.into_inner());
         if self.usage_writer.shared.queue().retired {
             self.usage_writer.record_failure();
@@ -701,17 +714,12 @@ impl HostState {
             return;
         }
         store.has_local_records = true;
-        let bytes = json_line.as_ref().map_or(usize::MAX, String::len);
+        let item = match line {
+            Some(line) => UsageLine::Request(entry.request_id.clone(), line),
+            None => UsageLine::Gap,
+        };
         store.record(entry, unix_now_ms(), bytes, MAX_RETAINED_LOG_BYTES);
-        match json_line {
-            Ok(line) => self.usage_writer.enqueue_line(req_id, line),
-            Err(err) => {
-                self.usage_writer.record_failure();
-                diagnostics::emit(format!(
-                    "failed to serialize usage.jsonl entry for request_id={req_id}: {err}"
-                ));
-            }
-        }
+        self.usage_writer.enqueue(item);
     }
 
     pub async fn flush_usage_log_bounded(&self, timeout: Duration) -> bool {
@@ -788,10 +796,13 @@ pub fn compute_spend(attempts: &[AttemptLog]) -> SpendSummary {
 }
 
 #[cfg(test)]
+mod ledger_tests;
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn row(id: &str) -> RequestLogEntry {
+    pub(super) fn row(id: &str) -> RequestLogEntry {
         RequestLogEntry {
             request_id: id.to_owned(),
             logical_request_id: id.to_owned(),
@@ -824,85 +835,6 @@ mod tests {
         assert_eq!(store.entries[1].0.request_id, "d");
         assert_eq!(store.total_count, 5);
         assert_eq!(store.summary.total_tokens, 15);
-    }
-
-    fn ledger_path(prefix: &str) -> PathBuf {
-        let pid = std::process::id();
-        let now = SystemTime::now().duration_since(UNIX_EPOCH).unwrap();
-        std::env::temp_dir().join(format!("{prefix}-{pid}-{}.jsonl", now.as_nanos()))
-    }
-
-    #[test]
-    fn reloaded_rows_obey_the_same_byte_budget_and_keep_all_usage() {
-        let path = ledger_path("reload");
-        let mut file = fs::File::create_new(&path).unwrap();
-        let mut last_len = 0;
-        let case: serde_json::Value =
-            serde_json::from_str(include_str!("../tests/usage-retention-case.json")).unwrap();
-        let ids = case["ids"].as_array().unwrap();
-        for value in case["ledger"].as_array().unwrap() {
-            let line = serde_json::to_string(value).unwrap();
-            writeln!(file, "{line}").unwrap();
-            if line == crate::usage_store::PERSISTENCE_GAP {
-                continue;
-            }
-            let entry: RequestLogEntry = serde_json::from_value(value.clone()).unwrap();
-            let usage = entry.usage.as_ref().unwrap();
-            assert_eq!(usage.input_tokens, case["inputTokens"]);
-            assert_eq!(usage.output_tokens, case["outputTokens"]);
-            last_len = serde_json::to_string(&entry).unwrap().len();
-        }
-        drop(file);
-        let (store, skipped) =
-            LogStore::load_jsonl_with_limit(&path, unix_now_ms(), last_len).unwrap();
-        fs::remove_file(path).unwrap();
-        assert_eq!(skipped, 0);
-        assert!(store.persistence_warning);
-        assert_eq!(store.retained_bytes, last_len);
-        let retained: Vec<_> = store
-            .entries
-            .iter()
-            .map(|(row, _)| &row.request_id)
-            .collect();
-        assert_eq!(
-            serde_json::json!(retained),
-            case["rustRetainedAtLastRowBudget"]
-        );
-        assert_eq!(store.total_count, ids.len() as u64);
-        assert_eq!(store.summary.total_tokens, case["totalTokens"]);
-    }
-
-    #[test]
-    fn retiring_a_writer_keeps_ownership_until_the_last_admitted_write() {
-        let path = std::env::temp_dir().join(format!("usage-drain-{}.lock", std::process::id()));
-        let file = fs::File::create_new(&path).unwrap();
-        file.try_lock().unwrap();
-        let next = fs::File::options().write(true).open(&path).unwrap();
-        let (started, ready) = std::sync::mpsc::channel();
-        let (advance, resume) = std::sync::mpsc::channel();
-        let writer = UsageLogWriter::spawn_with_sink(move |id, _| {
-            started.send(id.to_owned()).unwrap();
-            resume.recv_timeout(Duration::from_secs(5)).unwrap();
-            Ok(())
-        });
-        writer.set_home(Some(file));
-        writer.enqueue_line("first".into(), "{}".into());
-        writer.enqueue_line("last".into(), "{}".into());
-        let timeout = Duration::from_secs(2);
-        assert_eq!(ready.recv_timeout(timeout).unwrap(), "first");
-        assert!(!writer.flush_bounded(Duration::ZERO));
-        writer.set_home(None);
-        writer.enqueue_line("late".into(), "{}".into());
-        assert_eq!(writer.failures(), 2); // flush timeout and late admission
-        assert!(matches!(next.try_lock(), Err(fs::TryLockError::WouldBlock)));
-        advance.send(()).unwrap();
-        assert_eq!(ready.recv_timeout(timeout).unwrap(), "last");
-        assert!(matches!(next.try_lock(), Err(fs::TryLockError::WouldBlock)));
-        advance.send(()).unwrap();
-        assert!(writer.flush_bounded(timeout));
-        next.try_lock().unwrap();
-        drop(next);
-        fs::remove_file(path).unwrap();
     }
 
     #[test]
@@ -970,28 +902,5 @@ mod tests {
         .unwrap_err();
         assert_eq!(err.kind(), std::io::ErrorKind::PermissionDenied);
         assert_eq!(errors, 1);
-    }
-
-    #[test]
-    fn append_budget_counts_the_newline_and_preserves_prior_rows() {
-        let path = ledger_path("usage-budget");
-        let open = || crate::usage_store::open_usage_log(&path).unwrap();
-        fs::File::create_new(&path).unwrap();
-        append_usage_line(&mut open(), "{}", 6).unwrap();
-        append_usage_line(&mut open(), "{}", 6).unwrap();
-        assert!(append_usage_line(&mut open(), "{}", 6).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n{}\n");
-        // Simulate a short write, followed by a complete row missing its newline.
-        open().write_all(b"{").unwrap();
-        assert!(append_usage_line(&mut open(), "{}", 10).is_err());
-        assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n{}\n{\n");
-        append_usage_line(&mut open(), "{}", 11).unwrap();
-        open().write_all(b"{}").unwrap();
-        append_usage_line(&mut open(), "{}", 17).unwrap();
-        assert_eq!(
-            fs::read_to_string(&path).unwrap(),
-            "{}\n{}\n{\n{}\n{}\n{}\n"
-        );
-        fs::remove_file(path).unwrap();
     }
 }

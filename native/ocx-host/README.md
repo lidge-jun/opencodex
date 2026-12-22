@@ -5,7 +5,10 @@ directory. The in-memory request list can evict old rows, but the ledger never
 rolls over automatically. The writer refuses an append that would exceed
 128 MiB including its newline. Smaller rows may still fit. The host continues
 serving and counting requests in memory, so a restart can lose totals for rows
-that never reached disk.
+that never reached disk. Each serialized JSON row must also fit the 4 MiB
+replay limit, excluding the newline. A larger row counts toward live usage,
+raises a warning and queues a best-effort gap marker. A fresh file cannot
+fix oversized rows. Check the size of the source fields in that case.
 
 ## Recovering append capacity
 
@@ -14,16 +17,29 @@ diagnostics. A warning can also indicate other write or replay problems. On
 startup the host warns conservatively from 112 MiB because a large row may
 already have been refused.
 
-1. Stop new traffic, drain active requests and check the live usage totals
-   against your accounting records. Preserve any discrepancies for reconciliation.
-   A warning cannot reconstruct a refused row.
-2. Shut down the host and confirm all writers for this home have exited. Never
-   rotate the file while a writer is active.
-3. Archive the complete ledger to a protected, unused path outside the active
-   home. Verify the archive's byte count and checksum against the original
-   before removing the original from the active path. If verification fails,
-   leave the original in place and keep traffic stopped.
-4. Restart with the same home. The first successful append creates a fresh
-   `usage.jsonl`. Confirm the new row persists and check the warning again.
-   The APIs report only the new ledger's history. Keep the verified archive
-   for earlier periods and reconcile missing rows separately.
+1. Stop incoming traffic and direct producers. Drain active turns and confirm
+   `activeTurnCount` is zero on `/api/system/memory`. Save the live
+   `/api/usage?range=all` summary and warning before shutting down.
+2. Check the flush result. Embedders should await `flush_usage_log_bounded`
+   and check `usage_write_failures()`. A true result means the queue drained,
+   even if an append failed. The HTTP snapshot can fall back to memory and
+   the CLI does not return the flush result. Check diagnostics for failures
+   and timeouts, and treat any unconfirmed writes as pending reconciliation.
+3. Request normal shutdown. Confirm all writers have exited and released the
+   home before rotating. A bounded shutdown can return while an admitted turn
+   or blocked write still holds the home lock in a running process. Let it
+   finish, restore storage access or free space elsewhere and recheck. If
+   still blocked, keep traffic stopped and the ledger in place. Do not kill
+   the writer, delete the lock file or start a competing host.
+4. Copy the complete ledger to a protected, unused archive path outside the
+   active home. Verify its byte count and checksum against the original.
+   Compare request counts and token totals from the archived rows with the
+   saved live summary before restarting. Exclude warning markers. Reconcile
+   differences with independent accounting records and retain any unresolved
+   discrepancy. A warning cannot reconstruct a refused row.
+5. Only after verifying the archive and accounting for any differences, move
+   the original out of the active path. Otherwise keep the original in place
+   and traffic stopped. Restart with the same home. The first successful append
+   creates a fresh `usage.jsonl`. Confirm the new row persists and check the
+   warning again. The APIs report only the new ledger's history. Retain the
+   verified archive for earlier periods.
