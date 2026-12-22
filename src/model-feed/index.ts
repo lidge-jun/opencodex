@@ -77,12 +77,14 @@ export type ModelFeedIgnoredReason =
   | "unknown-top-level-field"
   | "unknown-top-level-list"
   | "model-unknown-field"
+  | "model-unknown-requirement"
   | "model-unknown-rule-name"
   | "model-unknown-rule-value"
   | "model-invalid-type"
   | "model-invalid-number"
   | "model-invalid-value"
   | "price-unknown-field"
+  | "price-unknown-requirement"
   | "price-invalid-type"
   | "price-invalid-number"
   | "price-invalid-value"
@@ -108,9 +110,9 @@ export type ModelFeedParseResult =
 
 const MODEL_FIELDS = new Set([
   "vendor", "id", "aliases", "successorOf", "contextWindow", "maxInputTokens", "maxOutputTokens",
-  "inputModalities", "reasoningEfforts", "defaultReasoningEffort", "requestRules", "source", "verifiedAt",
+  "inputModalities", "reasoningEfforts", "defaultReasoningEffort", "requestRules", "source", "verifiedAt", "requires",
 ]);
-const PRICE_FIELDS = new Set(["vendor", "id", "usdPerMillion", "effectiveFrom", "source", "verifiedAt"]);
+const PRICE_FIELDS = new Set(["vendor", "id", "usdPerMillion", "effectiveFrom", "source", "verifiedAt", "requires"]);
 const RULE_VALUES = new Map<string, ReadonlySet<string>>(
   Object.entries(MODEL_FEED_RULE_VALUES).map(([name, values]) => [name, new Set(values)]),
 );
@@ -118,8 +120,6 @@ const validVendor = (value: unknown): value is string => typeof value === "strin
 const SOURCES = new Set<string>(MODEL_FEED_SOURCES);
 const MODALITIES = new Set<string>(MODEL_FEED_INPUT_MODALITIES);
 const REASONING_EFFORTS = new Set<string>(CODEX_REASONING_LEVELS.map(level => level.effort));
-const RESERVED_KEYS = new Set(["__proto__", "constructor", "prototype"]);
-
 function plainObject(value: unknown): value is Record<string, unknown> {
   if (value === null || typeof value !== "object" || Array.isArray(value)) return false;
   const prototype = Object.getPrototypeOf(value);
@@ -154,11 +154,12 @@ function increment(counts: Map<ModelFeedIgnoredReason, number>, reason: ModelFee
   counts.set(reason, (counts.get(reason) ?? 0) + 1);
 }
 
-function unknownFieldReason(value: Record<string, unknown>, allowed: ReadonlySet<string>, kind: "model" | "price"): ModelFeedIgnoredReason | undefined {
-  for (const key of Object.keys(value)) {
-    if (!allowed.has(key)) return `${kind}-unknown-field`;
-    if (RESERVED_KEYS.has(key)) return `${kind}-unknown-field`;
-  }
+function checkRowFields(value: Record<string, unknown>, allowed: ReadonlySet<string>, kind: "model" | "price", counts: Map<ModelFeedIgnoredReason, number>): ModelFeedIgnoredReason | undefined {
+  for (const key of Object.keys(value)) if (!allowed.has(key)) increment(counts, `${kind}-unknown-field`);
+  if (value.requires === undefined) return undefined;
+  if (!Array.isArray(value.requires) || value.requires.length > 32
+    || !value.requires.every((name: unknown) => typeof name === "string" && /^[A-Za-z][A-Za-z0-9_.-]{0,63}$/.test(name))) return `${kind}-invalid-value`;
+  if (value.requires.some((name: string) => !allowed.has(name) || name === "requires")) return `${kind}-unknown-requirement`;
   return undefined;
 }
 
@@ -171,9 +172,9 @@ function validPositiveToken(value: unknown): "ok" | "type" | "number" {
   return Number.isSafeInteger(value) && value > 0 && value <= MODEL_FEED_MAX_TOKEN_LIMIT ? "ok" : "number";
 }
 
-function parseModelRow(value: unknown): { row?: ModelFeedModel; reason?: ModelFeedIgnoredReason } {
+function parseModelRow(value: unknown, counts: Map<ModelFeedIgnoredReason, number>): { row?: ModelFeedModel; reason?: ModelFeedIgnoredReason } {
   if (!plainObject(value)) return { reason: "model-invalid-type" };
-  const unknown = unknownFieldReason(value, MODEL_FIELDS, "model");
+  const unknown = checkRowFields(value, MODEL_FIELDS, "model", counts);
   if (unknown) return { reason: unknown };
   if (typeof value.vendor !== "string" || typeof value.id !== "string" || typeof value.source !== "string"
     || typeof value.verifiedAt !== "string") return { reason: "model-invalid-type" };
@@ -235,18 +236,19 @@ function parseModelRow(value: unknown): { row?: ModelFeedModel; reason?: ModelFe
   return { row: Object.freeze(row) };
 }
 
-function parsePriceRow(value: unknown): { row?: ModelFeedPrice; reason?: ModelFeedIgnoredReason } {
+function parsePriceRow(value: unknown, counts: Map<ModelFeedIgnoredReason, number>): { row?: ModelFeedPrice; reason?: ModelFeedIgnoredReason } {
   if (!plainObject(value)) return { reason: "price-invalid-type" };
-  const unknown = unknownFieldReason(value, PRICE_FIELDS, "price");
+  const unknown = checkRowFields(value, PRICE_FIELDS, "price", counts);
   if (unknown) return { reason: unknown };
   if (!validVendor(value.vendor) || !validId(value.id)
     || !validDate(value.effectiveFrom) || typeof value.source !== "string" || !SOURCES.has(value.source)
     || !validDate(value.verifiedAt)) return { reason: "price-invalid-value" };
   if (!plainObject(value.usdPerMillion)) return { reason: "price-invalid-type" };
-  if (Object.keys(value.usdPerMillion).some(key => !COST4_RATE_KEYS.includes(key as typeof COST4_RATE_KEYS[number]))) {
-    return { reason: "price-invalid-value" };
+  for (const key of Object.keys(value.usdPerMillion)) {
+    if (!COST4_RATE_KEYS.includes(key as typeof COST4_RATE_KEYS[number])) increment(counts, "price-unknown-field");
   }
-  if (!validCost4(value.usdPerMillion) || value.usdPerMillion.input === 0 && value.usdPerMillion.output === 0) {
+  const ratesOnly = Object.fromEntries(COST4_RATE_KEYS.map(key => [key, (value.usdPerMillion as Record<string, unknown>)[key]]));
+  if (!validCost4(ratesOnly) || ratesOnly.input === 0 && ratesOnly.output === 0) {
     const rates = value.usdPerMillion as Record<string, unknown>;
     if (COST4_RATE_KEYS.some(key => typeof rates[key] !== "number")) return { reason: "price-invalid-type" };
     return { reason: "price-invalid-number" };
@@ -351,13 +353,13 @@ export function parseModelFeedPayload(bytes: Uint8Array): ModelFeedParseResult {
     }
     const models: ModelFeedModel[] = [];
     for (const row of (parsed.models as unknown[] | undefined) ?? []) {
-      const result = parseModelRow(row);
+      const result = parseModelRow(row, counts);
       if (result.row) models.push(result.row);
       else increment(counts, result.reason!);
     }
     const prices: ModelFeedPrice[] = [];
     for (const row of (parsed.prices as unknown[] | undefined) ?? []) {
-      const result = parsePriceRow(row);
+      const result = parsePriceRow(row, counts);
       if (result.row) prices.push(result.row);
       else increment(counts, result.reason!);
     }

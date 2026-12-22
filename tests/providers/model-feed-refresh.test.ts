@@ -5,7 +5,7 @@ import { join } from "node:path";
 import { tmpdir } from "node:os";
 import { decodePublicKey } from "../../src/update/minisign.mjs";
 import { MODEL_FEED_TRUSTED_COMMENT_FORMAT } from "../../src/model-feed/envelope";
-import { MODEL_FEED_ENVELOPE_MAX_BYTES, resetModelFeedForTests } from "../../src/model-feed/reader";
+import { MODEL_FEED_ENVELOPE_MAX_BYTES, modelFeedStatus, resetModelFeedForTests } from "../../src/model-feed/reader";
 import { MODEL_FEED_URL, refreshModelFeed } from "../../src/model-feed/refresh";
 import { repoPath } from "../helpers/repo-root";
 
@@ -15,12 +15,12 @@ afterEach(() => {
   while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
 });
 
-function keyAndEnvelope(revision: number): { key: ReturnType<typeof decodePublicKey>; envelope: Uint8Array } {
+function keyAndEnvelope(revision: number, models: unknown[] = [], prices: unknown[] = []): { key: ReturnType<typeof decodePublicKey>; envelope: Uint8Array } {
   const pair = generateKeyPairSync("ed25519");
   const raw = Buffer.from(pair.publicKey.export({ format: "der", type: "spki" })).subarray(-32);
   const id = Buffer.from("FDKEY002");
   const key = decodePublicKey(`untrusted comment: minisign public key: test\n${Buffer.concat([Buffer.from("Ed"), id, raw]).toString("base64")}\n`);
-  const payload = new TextEncoder().encode(JSON.stringify({ schema: "ocx.model-feed/1", revision, issuedAt: "2027-02-10T09:00:00Z", models: [], prices: [] }));
+  const payload = new TextEncoder().encode(JSON.stringify({ schema: "ocx.model-feed/1", revision, issuedAt: "2027-02-10T09:00:00Z", models, prices }));
   const digest = createHash("blake2b512").update(payload).digest();
   const sig = sign(null, digest, pair.privateKey);
   const comment = MODEL_FEED_TRUSTED_COMMENT_FORMAT.replace("{revision}", String(revision));
@@ -33,6 +33,18 @@ function response(status: number, body: Uint8Array | ReadableStream<Uint8Array>,
 }
 
 describe("model feed refresh", () => {
+  test("status never exposes ignored feed data", async () => {
+    const secret = "unknown-content-should-not-escape";
+    const signed = keyAndEnvelope(1, [{ vendor: "anthropic", id: "m", source: "vendor-docs", verifiedAt: "2027-02-10", baseUrl: secret, headers: { nested: secret }, apiKey: secret, instructions: secret }]);
+    const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
+    const result = await refreshModelFeed({ configDir: dir, trustedKeys: [signed.key], fetchImpl: async () => response(200, signed.envelope) });
+    expect(result.status).toBe("updated");
+    const status = JSON.stringify(modelFeedStatus(undefined, dir, [signed.key]));
+    expect(status).not.toContain(secret);
+    expect(status).not.toContain("baseUrl");
+    expect(status).not.toContain("instructions");
+  });
+
   test("does not fetch when disabled or when the trusted key list is empty", async () => {
     let calls = 0;
     const fetchImpl = async () => { calls++; return response(200, new Uint8Array()); };

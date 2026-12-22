@@ -44,6 +44,16 @@ function ignored(result: Extract<ModelFeedParseResult, { ok: true }>, reason: Mo
 }
 
 describe("model feed payload parser", () => {
+  test("ignores unknown data without exposing it, and refuses unknown or malformed requirements", () => {
+    const secret = "sensitive-unknown-value";
+    const result = parsed({ ...base(), models: [model({ baseUrl: secret, headers: { nested: secret }, apiKey: secret, instructions: secret }), model({ id: "required", requires: ["newFeature"] }), model({ id: "malformed", requires: [42] })], prices: [price({ instructions: { nested: secret } })] });
+    expect(result.feed.models).toHaveLength(1);
+    expect(result.feed.prices).toHaveLength(1);
+    expect(result.ignored["model-unknown-field"]).toBe(4);
+    expect(result.ignored["price-unknown-field"]).toBe(1);
+    expect(JSON.stringify([result, result.feed.findModel("anthropic", "claude-opus-5-9"), result.feed.pricesFor("anthropic", "claude-opus-5-9")])).not.toContain(secret);
+  });
+
   test("accepts new vendor lookup keys but rejects malformed vendors", () => {
     const result = parsed({ ...base(), models: [model({ vendor: "new-vendor2" })], prices: [price({ vendor: "new-vendor2" })] });
     expect(result.feed.findModel("new-vendor2", "claude-opus-5-9")).toBeDefined();
@@ -137,28 +147,28 @@ describe("model feed payload parser", () => {
     const result = parsed({
       ...base(),
       models: [
-        model({ extra: true }),
+        model({ id: "with-extra", extra: true }),
         model({ requestRules: { unknownRule: "accepted" } }),
         model({ requestRules: { thinking: "unknown" } }),
         model({ id: 7 }),
         model({ contextWindow: MODEL_FEED_MAX_TOKEN_LIMIT + 1 }),
         model({ inputModalities: ["text", "telepathy"] }),
         model({ reasoningEfforts: ["low", "low"] }),
-        model({ defaultReasoningEffort: "unknown" }),
+        model({ defaultReasoningEffort: "Bad" }),
         model({ verifiedAt: "2027-02-29" }),
       ],
       prices: [
-        price({ extra: true }),
+        price({ id: "with-extra", extra: true }),
         price({ usdPerMillion: 7 }),
         price({ usdPerMillion: { input: MODEL_FEED_MAX_TOKEN_LIMIT, output: 0, cacheRead: 0, cacheWrite: 0 } }),
         price({ usdPerMillion: { input: 0, output: 0, cacheRead: 0, cacheWrite: 0 } }),
-        price({ vendor: "unknown-vendor" }),
+        price({ vendor: "Invalid-vendor" }),
         price({ effectiveFrom: "2027-02-30" }),
         price(),
       ],
     });
-    expect(result.feed.models).toHaveLength(0);
-    expect(result.feed.prices).toHaveLength(1);
+    expect(result.feed.models).toHaveLength(1);
+    expect(result.feed.prices).toHaveLength(2);
     expect(ignored(result, "model-unknown-field")).toBe(1);
     expect(ignored(result, "model-unknown-rule-name")).toBe(1);
     expect(ignored(result, "model-unknown-rule-value")).toBe(1);
@@ -185,7 +195,7 @@ describe("model feed payload parser", () => {
       models: [
         model({ id: "x".repeat(129) }),
         model({ aliases: Array.from({ length: 17 }, (_value, index) => `alias-${index}`) }),
-        model({ reasoningEfforts: ["ultra-unknown"] }),
+        model({ reasoningEfforts: ["invalid level"] }),
       ],
     });
     expect(result.feed.models).toEqual([]);
@@ -213,7 +223,7 @@ describe("model feed payload parser", () => {
       `{"schema":"${MODEL_FEED_SCHEMA}","revision":1,"issuedAt":"2027-02-10T09:00:00Z","__proto__":{},"constructor":{},"prototype":{},"models":[{"vendor":"anthropic","id":"safe","source":"vendor-docs","verifiedAt":"2027-02-10","constructor":true}],"prices":[${JSON.stringify(price())}]}`,
     ));
     if (!result.ok) throw new Error(result.error);
-    expect(result.feed.models).toEqual([]);
+    expect(result.feed.models.map(row => row.id)).toEqual(["safe"]);
     expect(result.feed.prices).toHaveLength(1);
     expect(ignored(result, "unknown-top-level-field")).toBe(3);
     expect(ignored(result, "model-unknown-field")).toBe(1);
@@ -259,7 +269,7 @@ describe("model feed review regressions", () => {
   });
 
   test("allows a known default without a list, but checks it against a present list", () => {
-    const result = parsed({ ...base(), models: [model({ id: "a", defaultReasoningEffort: "high" }), model({ id: "b", defaultReasoningEffort: "bogus" }), model({ id: "c", reasoningEfforts: ["low"], defaultReasoningEffort: "high" })] });
+    const result = parsed({ ...base(), models: [model({ id: "a", defaultReasoningEffort: "high" }), model({ id: "b", defaultReasoningEffort: "Bad" }), model({ id: "c", reasoningEfforts: ["low"], defaultReasoningEffort: "high" })] });
     expect(result.feed.models.map(row => row.id)).toEqual(["a"]);
     expect(ignored(result, "model-invalid-value")).toBe(2);
   });
