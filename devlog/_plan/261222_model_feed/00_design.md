@@ -189,7 +189,13 @@ The loaded registry has 21 providers with a fixed list, out of 126. A text searc
 | Subscription plans whose live list is missing, wrong or includes models outside the plan | `dsh-account`, `meta-muse`, `cline-pass`, `morph`, `zhipu-bigmodel-responses`, `volcengine-coding-plan`, `volcengine-agent-plan`, `alibaba-token-plan`, `alibaba-token-plan-intl` | Useful, after checking that the plan includes the model |
 | API services whose public list mixes in other model types or cannot check a key | `meta-model`, `volcengine`, `abliteratedllm`, `notholy`, `nodecode`, `nodehelix` | Useful for chat models only |
 | Already adds models from the signed-in account | `kiro` | Rarely needed |
-| One fixed choice by design | `jev`, `mistral-vibe-acp`, `mimo-free` | Stay fixed. They offer a decision service, the model set in Vibe itself and one automatic model |
+| One fixed choice by design | `jev`, `mistral-vibe-acp`, `mimo-free` | Stay fixed, for the reasons below |
+
+Three providers stay fixed.
+
+- `jev` is a decision service. It has no model a user can select, so an offered id could not be used.
+- `mistral-vibe-acp` runs the model configured in Vibe itself. OpenCodex cannot switch it, so an offered id would run the same model under another name.
+- `mimo-free` is deprecated and its requests fail. The entry only keeps old saved settings readable, so new models should not be added to it.
 
 The group of each provider follows the comments in the registry. Before publishing the first offer for a provider, its current documentation has to be checked.
 
