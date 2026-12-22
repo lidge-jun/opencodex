@@ -22,6 +22,9 @@ const LABELS_STEP_TRIES = 72;
 const CANCEL_TRIES = 48;
 const FORCE_CANCEL_AFTER = 6;
 const HEAD_TRIES = 3;
+// GitHub runs a run again only within 30 days and at most 50 times. An hour is left for this job itself.
+const RERUN_AGE_MS = (30 * 24 - 1) * 60 * 60 * 1000;
+const RERUN_ATTEMPTS = 50;
 
 async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)) }) {
   const params = { owner, repo };
@@ -86,6 +89,16 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
     }
   };
 
+  // This job is a check of the pull request. When it fails, an older green 'ci' does not stand alone.
+  const tooOld = id => new Error('GitHub does not start run ' + id + ' again (older than 30 days, or run too often), so the changed label has no effect yet. Push a commit to start a new run');
+  const rerun = async id => {
+    try {
+      await github.rest.actions.reRunWorkflow({ ...params, run_id: id });
+    } catch (error) {
+      throw error.status === 403 ? tooOld(id) : error;
+    }
+  };
+
   // The newest change of any of the three labels, so that one job answers for all of them.
   const events = await github.paginate(github.rest.issues.listEvents, { ...params, issue_number: pull.number, per_page: 100 });
   const changed = Math.max(Date.parse(pull.updated_at), ...events
@@ -108,11 +121,13 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
 
   const isLive = live => live.state === 'open' && live.head.sha === sha;
   if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
+  // Asked before the cancel, so that a run which cannot start again is not lost as well.
+  if (now() - Date.parse(run.created_at) > RERUN_AGE_MS || run.run_attempt >= RERUN_ATTEMPTS) throw tooOld(run.id);
   await stop(run.id);
 
   for (let attempt = 0; attempt < HEAD_TRIES; attempt++) {
     if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
-    await github.rest.actions.reRunWorkflow({ ...params, run_id: run.id });
+    await rerun(run.id);
     await sleep(POLL_MS);
     const live = await livePull();
     if (isLive(live)) return done('restarted', `Run ${run.id} starts again with the changed label.`, 'notice');

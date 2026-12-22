@@ -16,7 +16,8 @@ permissions:
 jobs:
   apply-ci-labels:
     runs-on: ubuntu-latest
-    timeout-minutes: 15
+    # Up to 6 minutes for the labels step and 4 for each stop, of which there are up to 7 when pushes come in between.
+    timeout-minutes: 40
     # Never cancel this job: it could stop between the cancel and the restart of a run. Each job answers
     # for the newest change of all three labels, so only the last waiting one is needed.
     concurrency:

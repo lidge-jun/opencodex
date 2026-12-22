@@ -15,7 +15,7 @@ const forkRun = over => run(1, { status: 'completed', head_repository: { id: 2 }
 const changes = (status, labelsAt) => [{ name: 'gates', status: 'queued' }, { name: CHANGES_JOB, status, steps: labelsAt === undefined ? [] : [{ name: LABELS_STEP, started_at: labelsAt }] }];
 
 /** `heads` answers one call each, and `jobs` too for each run. The last answer repeats. */
-function world({ runs = [run(1)], jobs = {}, heads = [HEAD], state = 'open', cancelError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
+function world({ runs = [run(1)], jobs = {}, heads = [HEAD], state = 'open', cancelError, rerunError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
   const calls = [];
   const next = list => list.length > 1 ? list.shift() : list[0];
   const live = new Map(runs.map(item => [item.id, { ...item }]));
@@ -39,6 +39,7 @@ function world({ runs = [run(1)], jobs = {}, heads = [HEAD], state = 'open', can
     },
     reRunWorkflow: async ({ run_id }) => {
       calls.push(['rerun', run_id]);
+      if (rerunError) throw Object.assign(new Error('refused'), { status: rerunError });
       Object.assign(live.get(run_id), { status: 'queued', conclusion: null, cancelled: false });
     },
   };
@@ -95,6 +96,19 @@ test('a finished run, green or cancelled before it read any label, runs again wi
   for (const jobs of [[changes('completed', at(-600))], [changes('completed')], [[]]]) {
     assert.deepEqual(await outcome({ runs: [run(1, { status: 'completed' })], jobs: { 1: jobs } }), ['restarted', [['rerun', 1]]]);
   }
+});
+
+test('a run that GitHub does not start again fails with the way out, and is not cancelled', async () => {
+  const day = 24 * 60 * 60;
+  for (const over of [{ created_at: at(-30 * day) }, { run_attempt: 50 }]) {
+    const it = world({ runs: [run(1, over)] });
+    await assert.rejects(it.apply(), /Push a commit to start a new run/);
+    assert.deepEqual(it.acted(), []);
+  }
+  assert.deepEqual(await outcome({ runs: [run(1, { created_at: at(-29 * day), run_attempt: 49 })] }), RESTARTED);
+  // GitHub has the last word. Other errors stay as they are.
+  await assert.rejects(world({ rerunError: 403 }).apply(), /Push a commit to start a new run/);
+  await assert.rejects(world({ rerunError: 500 }).apply(), /refused/);
 });
 
 test('a label never starts a fork run that nobody has approved', async () => {
