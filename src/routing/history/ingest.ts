@@ -211,7 +211,10 @@ export function ingestSourceTail(
   try {
     const commitBatch = () => {
       dbHandle.transaction((rows: PendingRow[]) => {
+        const before = inserted;
         for (const row of rows) insertRow(row);
+        // With the rows, because an append that is cut off repeats them and then inserts nothing.
+        setMeta(dbHandle, HISTORY_META_KEYS.indexedRows, metaNumber(dbHandle, HISTORY_META_KEYS.indexedRows) + inserted - before);
       })(pending);
       pending = [];
     };
@@ -280,9 +283,7 @@ export function ingestSourceTail(
       options.onProgress?.(position, size);
     }
     if (pending.length > 0) commitBatch();
-    const indexedRows = metaNumber(dbHandle, HISTORY_META_KEYS.indexedRows);
     setMeta(dbHandle, HISTORY_META_KEYS.indexedOffset, nextOffset);
-    setMeta(dbHandle, HISTORY_META_KEYS.indexedRows, indexedRows + inserted);
     setMeta(dbHandle, HISTORY_META_KEYS.sourceSize, size);
     setMeta(dbHandle, HISTORY_META_KEYS.sourceMtimeMs, Number(stat.mtimeNs) / 1_000_000);
     setMeta(dbHandle, HISTORY_META_KEYS.builtAtMs, Date.now());
