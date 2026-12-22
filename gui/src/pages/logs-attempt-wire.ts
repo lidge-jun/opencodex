@@ -21,6 +21,7 @@ const FALLBACK_KEYS: Record<string, TKey> = {
   "send-failed": "logs.detail.wire.fallback.send-failed",
   "frame-too-large": "logs.detail.wire.fallback.frame-too-large",
   "session-unavailable": "logs.detail.wire.fallback.session-unavailable",
+  "recent-disconnects": "logs.detail.wire.fallback.recent-disconnects",
 };
 const CODED_BODIES = new Set(["gzip", "zstd", "deflate", "br"]);
 /** Protocol names, printed as written in every locale like byte unit symbols. */

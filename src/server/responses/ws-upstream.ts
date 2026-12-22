@@ -179,7 +179,7 @@ export interface CodexWsCooldownOptions {
   enabled: boolean;
   provider: { adapter?: string; authMode?: string; baseUrl?: string; codexAccountMode?: string };
   account?: () => PoolAccountRoute | undefined;
-  turn?: CodexWsCooldownTurn;
+  turn: CodexWsCooldownTurn;
 }
 
 /**
@@ -191,22 +191,6 @@ function codexWsConversationWindow(headers: Record<string, string>): string | un
   if (!entry) return undefined;
   const value = entry[1].trim();
   return value.length > 0 && value.length <= 256 && !/[\u0000-\u001f\u007f]/.test(value) ? value : undefined;
-}
-
-/** Only a complete, replayable canonical create may be redirected to HTTP/SSE. */
-function viableCompleteCodexHttpBody(init: RequestInit): boolean {
-  if (typeof init.body !== "string") return false;
-  try {
-    const parsed: unknown = JSON.parse(init.body);
-    if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) return false;
-    const body = parsed as Record<string, unknown>;
-    if (body.stream !== true) return false;
-    if (body.previous_response_id != null || body.conversation != null || Object.hasOwn(body, "stream_id")
-      || Object.hasOwn(body, "generate") || body.background === true) return false;
-    return true;
-  } catch {
-    return false;
-  }
 }
 
 /** Select the bounded WS lane or HTTP fallback, forwarding receipts at physical dispatch. */
@@ -280,7 +264,7 @@ export async function codexWsUpstreamFetch(
     && control === undefined
     && isCanonicalOpenAiForwardProvider(cooldown.provider)
     && cooldown.provider.codexAccountMode !== "direct"
-    && viableCompleteCodexHttpBody(init);
+    && prepared.replayableOverHttp;
   let cooldownDecision: CodexWsCooldownDecision | undefined;
   let cooldownSettled = false;
   const settleCooldown = (outcome: CodexWsCooldownOutcome): void => {
@@ -310,13 +294,16 @@ export async function codexWsUpstreamFetch(
       if (account && typeof account.id === "string" && account.id.trim().length > 0) {
         const window = codexWsConversationWindow(headers);
         const key = codexWsCooldownKey({
+          caller: cooldown.turn.caller,
           ...(window !== undefined ? { window } : {}),
           account: account.id,
           destination: url,
           egress: JSON.stringify([dial.url, dial.proxy ?? null]),
         });
-        const decision = cooldown.turn?.decide(key, codexWsCooldown) ?? codexWsCooldown.begin(key);
-        if (decision.transport === "https") return Promise.resolve().then(() => sseFallback(url, init));
+        const decision = cooldown.turn.decide(key, codexWsCooldown);
+        if (decision.transport === "https") {
+          return wsFellBack(Promise.resolve().then(() => sseFallback(url, init)), "recent-disconnects");
+        }
         cooldownDecision = decision;
       }
     }

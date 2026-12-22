@@ -159,7 +159,8 @@ owns completed-state, retention limits, counters and fallback behavior.
 (`openai` forward provider in pool mode) WebSocket lane. It applies after ordinary
 WebSocket eligibility passes and before a socket is acquired. Explicit HTTP
 (`upstreamWebsocket: false`, `httpOnly`, egress/pacing downgrades and other ordinary
-fallbacks) wins. Only a complete string JSON body with root `stream: true` and no
+fallbacks) wins. Only a complete string JSON body, judged once by
+`prepareCodexWsRequest` (`replayableOverHttp`), with root `stream: true` and no
 `previous_response_id`, `stream_id`, `generate` or `background: true` may be redirected;
 WS-only continuations and active native steering or injection are never redirected.
 Ordinary turns served during an HTTP preference cannot use WebSocket-only native
@@ -170,8 +171,10 @@ and not persisted.
 Two distinct qualifying WS turns within a rolling 300 seconds (a failure exactly 300
 seconds old has aged out) open a 120-second HTTP/SSE preference for a client conversation
 window when the bounded `x-codex-window-id` is present, otherwise for the account partition;
-both include the canonical destination and effective egress partition (rewritten dial URL
-plus resolved proxy). A missing or malformed window id therefore never invents a narrower
+both include the admitted caller, the canonical destination and the effective egress partition
+(rewritten dial URL plus resolved proxy). The caller is the same key that scopes pooled sockets
+(`codexWsCallerKey`) and stays with the submission across account retries. Local requests without
+an API key have no caller and share one partition. A missing or malformed window id therefore never invents a narrower
 partition. A qualifying failure is a transport close or error after
 the frame was sent and before any upstream application event (responses events; metadata
 or quota control frames do not count). Dial failures, caller aborts, local deadlines,
@@ -203,6 +206,8 @@ older generation are ignored. Settlement is recorded once per exchange: the firs
 application response settles success, a qualifying post-send disconnect before it settles
 failure, and fallback, cancellation, local deadlines, protocol refusals and other neutral
 outcomes settle neutrally; setup exceptions before ownership release the lease neutrally.
+A turn sent over HTTP this way records the attempt fallback `recent-disconnects`. An upstream plugin
+that rewrites only the WebSocket transport does not see it, as with every other HTTP fallback.
 Emitted diagnostics contain only bounded `transport`, `reason`, `stage` and numeric
 `closeCode` fields.
 `tests/responses/ws-upstream-cooldown.test.ts` covers the deterministic state machine,

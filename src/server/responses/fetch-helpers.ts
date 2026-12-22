@@ -586,7 +586,7 @@ export function providerFetch(
         options.onPhysicalDispatch?.(body);
         notified = true;
       };
-      const cooldownTurn = options.codexWsCooldown ?? new CodexWsCooldownTurn();
+      const cooldownTurn = options.codexWsCooldown ?? new CodexWsCooldownTurn(options.codexWsCaller);
       const fallback = ((url: Parameters<typeof globalThis.fetch>[0], fallbackInit?: RequestInit) =>
         httpFetch(url, { ...fallbackInit, [WS_FALLBACK_RECEIPT]: notifyOnce } as RequestInit, reacquirePacing, null)) as typeof globalThis.fetch;
       // History slimming runs on the final URL and init of every WS send, including an init a

@@ -17,8 +17,9 @@ import {
   type CodexWsCooldownEvent,
 } from "../../src/server/responses/codex-ws-cooldown";
 import { providerFetch } from "../../src/server/responses/fetch-helpers";
+import { readAttemptWire } from "../../src/server/responses/attempt-wire-marks";
 import { handleResponses } from "../../src/server/responses";
-import { setCodexWsIncrementalUpload } from "../../src/server/responses/codex-ws-incremental";
+import { codexWsCallerKey, setCodexWsIncrementalUpload } from "../../src/server/responses/codex-ws-incremental";
 import { setCodexWsReuseAcrossTurns } from "../../src/config/codex-ws-reuse-setting";
 import { codexWsPool } from "../../src/server/responses/codex-ws-pool";
 import { codexWsExchange } from "../../src/server/responses/codex-ws-exchange";
@@ -133,6 +134,7 @@ async function sendTurn(options: {
   body?: Record<string, unknown>;
   init?: RequestInit;
   window?: string;
+  caller?: string;
 } = {}) {
   if (options.proxy === undefined) delete process.env.HTTPS_PROXY;
   else process.env.HTTPS_PROXY = options.proxy;
@@ -142,6 +144,7 @@ async function sendTurn(options: {
       id: options.account!, scope: `codexAccounts.${options.account}.egress`,
     }),
     codexWsCooldown: options.turn,
+    codexWsCaller: codexWsCallerKey(options.caller),
   });
   const init = options.init ?? streamingInit(options.body);
   if (options.window !== undefined) {
@@ -391,7 +394,8 @@ describe("Codex WebSocket cooldown policy state", () => {
     const account = "stored-account-6f1a";
     const destination = "https://private-destination.example/backend?tenant=secret";
     const egress = "http://user:secret-pass@proxy.example.test:8443";
-    const key = codexWsCooldownKey({ window: "private-window-7b2c", account, destination, egress });
+    const caller = codexWsCallerKey("private-principal-9c3d");
+    const key = codexWsCooldownKey({ caller, window: "private-window-7b2c", account, destination, egress });
     expect(key).toMatch(/^[0-9a-f]{64}$/);
     let now = 0;
     const events: CodexWsCooldownEvent[] = [];
@@ -402,7 +406,7 @@ describe("Codex WebSocket cooldown policy state", () => {
     expect(probe.transport).toBe("wss");
     policy.settle(probe, { kind: "failure", closeCode: 1011, stage: "no-upstream-frame" }, now);
     const exposed = JSON.stringify({ key, events, snapshot: policy.snapshot(now) });
-    for (const secret of ["private-window-7b2c", account, destination, egress, "secret-pass", "private-destination"]) {
+    for (const secret of ["private-principal-9c3d", "private-window-7b2c", account, destination, egress, "secret-pass", "private-destination"]) {
       expect(exposed).not.toContain(secret);
     }
     expect(events.every(event =>
@@ -678,6 +682,72 @@ describe("providerFetch cooldown integration", () => {
     installFakeWebSocket(openAndSucceed);
     expect((await sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window: "healthy-window" })).status).toBe(200);
     expect(FakeWebSocket.instances).toHaveLength(4);
+  });
+
+  test.each([
+    ["the same window id", "shared-window"], ["no window id", undefined], ["an invalid window id", "x".repeat(257)],
+  ])("one caller's disconnects never move another caller on the same account to HTTP (%s)", async (_case, window) => {
+    const http = installHttpStub(completedSse);
+    const turn = (caller?: string) => sendTurn({ account: "A", proxy: "http://proxy-1.test:8080", window, caller });
+    installFakeWebSocket(openAndFail());
+    at(0);
+    for (let i = 0; i < 2; i++) expect((await turn("key-1")).status).toBe(502);
+    installFakeWebSocket(openAndSucceed);
+    // Another key and a request without a key both stay on WebSocket, and their success clears nothing.
+    for (const other of ["key-2", undefined]) expect((await turn(other)).status).toBe(200);
+    expect({ sockets: FakeWebSocket.instances.length, http: http.length }).toEqual({ sockets: 4, http: 0 });
+    expect((await turn("key-1")).status).toBe(200);
+    expect({ sockets: FakeWebSocket.instances.length, http: http.length }).toEqual({ sockets: 4, http: 1 });
+  });
+
+  test("the caller stays with a submission that retries on another account", async () => {
+    installHttpStub(completedSse);
+    installFakeWebSocket(openAndFail());
+    at(0);
+    for (let i = 0; i < 2; i++) {
+      // As the alternate-account retry does: it passes the shared turn, but no caller of its own.
+      const turn = new CodexWsCooldownTurn(codexWsCallerKey("key-1"));
+      expect((await sendTurn({ account: "B", proxy: "http://proxy-1.test:8080", turn })).status).toBe(502);
+    }
+    installFakeWebSocket(openAndSucceed);
+    await sendTurn({ account: "B", proxy: "http://proxy-1.test:8080" });
+    expect(FakeWebSocket.instances).toHaveLength(3);
+    await sendTurn({ account: "B", proxy: "http://proxy-1.test:8080", caller: "key-1" });
+    expect(FakeWebSocket.instances).toHaveLength(3);
+  });
+
+  test("an HTTP turn after repeated disconnects records why, and its body is sent once", async () => {
+    const http = installHttpStub(completedSse);
+    installFakeWebSocket(openAndFail());
+    at(0);
+    for (let i = 0; i < 2; i++) await sendTurn({ account: "A" });
+    const sentBefore = totalWsSends();
+    const turn = await sendTurn({ account: "A" });
+    expect(readAttemptWire(turn.response)).toMatchObject({ transport: "https", wsFallback: "recent-disconnects" });
+    expect({ http: http.length, ws: totalWsSends() - sentBefore }).toEqual({ http: 1, ws: 0 });
+  });
+
+  test("a refused or failed HTTP turn is not sent again", async () => {
+    const http = installHttpStub(() => { throw new TypeError("fixture network error"); });
+    installFakeWebSocket(openAndFail());
+    at(0);
+    for (let i = 0; i < 2; i++) await sendTurn({ account: "A" });
+    const sentBefore = totalWsSends();
+    expect((await sendOutcome({ account: "A" })).textError).toMatchObject({ message: "fixture network error" });
+    expect({ http: http.length, ws: totalWsSends() - sentBefore }).toEqual({ http: 1, ws: 0 });
+  });
+
+  test("the setting adds no second parse of the request body", async () => {
+    installFakeWebSocket(openAndSucceed);
+    const parses = async (upstreamWebsocketCooldown: boolean) => {
+      const init = streamingInit({ input: "single-parse-marker" });
+      const spy = spyOn(JSON, "parse");
+      try {
+        expect((await sendTurn({ account: "A", init, provider: { upstreamWebsocketCooldown } })).status).toBe(200);
+        return spy.mock.calls.filter(([text]) => typeof text === "string" && text.includes("single-parse-marker")).length;
+      } finally { spy.mockRestore(); }
+    };
+    expect(await parses(true)).toBe(await parses(false));
   });
 
   test("a new generation window probes while the prior window remains on HTTP", async () => {
@@ -1249,21 +1319,23 @@ describe("canonical pooled Codex integration", () => {
     } as OcxConfig;
   }
 
-  function poolRequest(body: Record<string, unknown> = {}): Request {
+  function poolRequest(body: Record<string, unknown> = {}, apiKey?: string): Request {
     return new Request("http://localhost/v1/responses", {
       method: "POST",
-      headers: { "content-type": "application/json", "x-codex-window-id": "pool-window" },
+      headers: { "content-type": "application/json", "x-codex-window-id": "pool-window",
+        ...(apiKey ? { "x-opencodex-api-key": apiKey } : {}) },
       body: JSON.stringify({ model: "gpt-5.5", input: "hello", stream: true, store: false, ...body }),
     });
   }
 
-  async function sendPool(config: OcxConfig, body: Record<string, unknown> = {}) {
+  async function sendPool(config: OcxConfig, body: Record<string, unknown> = {}, apiKey?: string) {
     const beforeWs = FakeWebSocket.instances.length;
     const beforeSends = totalWsSends();
     const http = (globalThis.fetch as typeof fetch & { calls?: RequestInit[] }).calls ?? [];
     const beforeHttp = http.length;
-    const response = await handleResponses(poolRequest(body), config, { model: "", provider: "openai" } as never, {
+    const response = await handleResponses(poolRequest(body, apiKey), config, { model: "", provider: "openai" } as never, {
       codexWsRuntimeIdentity: BOUNDED_WS_RUNTIME,
+      ...(apiKey ? { admission: { kind: "loopback" } as const } : {}),
     });
     let text = "";
     let textError: unknown;
@@ -1409,6 +1481,19 @@ describe("canonical pooled Codex integration", () => {
     expect(other).toMatchObject({ status: 200, ws: 1, http: 0 });
     expect(FakeWebSocket.instances.at(-1)!.options?.proxy).toBeUndefined();
     expect(FakeWebSocket.instances.at(-1)!.options?.headers?.authorization).toBe("Bearer other-access");
+  });
+
+  test("two API keys on one account and window keep separate preferences through the whole request", async () => {
+    installPoolHttpStub(completedSse);
+    installFakeWebSocket(openAndFail());
+    const config = poolConfig();
+    config.apiKeys = ["one", "two"].map(id => ({ id, name: id, key: "fixture-api-key-" + id, createdAt: "2026-01-01T00:00:00.000Z" }));
+    at(0);
+    for (let i = 0; i < 2; i++) expect(await sendPool(config, {}, "fixture-api-key-one")).toMatchObject({ status: 502, ws: 1, http: 0 });
+    installFakeWebSocket(openAndSucceed);
+    expect(await sendPool(config, {}, "fixture-api-key-two")).toMatchObject({ status: 200, ws: 1, http: 0 });
+    expect(await sendPool(config)).toMatchObject({ status: 200, ws: 1, http: 0 });
+    expect(await sendPool(config, {}, "fixture-api-key-one")).toMatchObject({ status: 200, ws: 0, http: 1 });
   });
 
   test("a successful probe turn clears the HTTP preference and returns the next turn to WebSocket", async () => {
