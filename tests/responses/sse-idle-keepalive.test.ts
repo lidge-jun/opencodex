@@ -1,4 +1,4 @@
-import { expect, test } from "bun:test";
+import { afterEach, expect, test } from "bun:test";
 import { withSseIdleKeepalive, type SseKeepaliveClock } from "../../src/lib/sse-idle-keepalive";
 
 class FakeClock implements SseKeepaliveClock {
@@ -22,6 +22,14 @@ class FakeClock implements SseKeepaliveClock {
 const enc = new TextEncoder();
 const dec = new TextDecoder();
 const flush = async () => { for (let i = 0; i < 5; i++) await Promise.resolve(); };
+
+// Bun skips the finally of a case that times out, so the servers and homes are released here.
+let releaseServerCase: (() => Promise<void>) | undefined;
+afterEach(async () => {
+  const release = releaseServerCase;
+  releaseServerCase = undefined;
+  await release?.();
+});
 
 test("idle comments preserve bytes, reset on data, and reuse one pending read", async () => {
   const clock = new FakeClock();
@@ -121,48 +129,48 @@ test("translated Chat route sends a comment while the Responses upstream is sile
     }), { headers: { "content-type": "text/event-stream" } });
   } });
   const { startServer, stopLeftoverServers } = createServerTracker();
-  try {
-    saveConfig({ port: 0, defaultProvider: "mock", providers: { mock: {
-      adapter: "openai-responses", baseUrl: `${upstream.url.toString().replace(/\/$/, "")}/v1`, apiKey: "k", allowPrivateNetwork: true,
-    } } } as import("../../src/types").OcxConfig);
-    const proxy = startServer(0);
-    const response = await fetch(new URL("/v1/chat/completions", proxy.url), {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "mock/test-model", stream: true, messages: [{ role: "user", content: "hi" }] }),
-    });
-    expect(response.status).toBe(200);
-    const reader = response.body!.getReader();
-    const timeout = setTimeout(() => { void reader.cancel("test timeout"); }, 17_000);
-    const decoder = new TextDecoder();
-    let pending = "";
-    let sawAssistantRole = false;
-    let sawKeepalive = false;
-    try {
-      while (!sawAssistantRole || !sawKeepalive) {
-        const next = await reader.read();
-        if (next.done) break;
-        pending += decoder.decode(next.value, { stream: true });
-        while (true) {
-          const separator = /\r?\n\r?\n/.exec(pending);
-          if (!separator || separator.index === undefined) break;
-          const frame = pending.slice(0, separator.index);
-          pending = pending.slice(separator.index + separator[0].length);
-          if (frame.includes('"role":"assistant"')) sawAssistantRole = true;
-          if (frame.includes(": opencodex keepalive")) sawKeepalive = true;
-        }
-      }
-      expect(sawAssistantRole).toBe(true);
-      expect(sawKeepalive).toBe(true);
-    } finally {
-      clearTimeout(timeout);
-      await reader.cancel();
+  releaseServerCase = async () => {
+    try { await stopLeftoverServers(); } finally {
+      upstream.stop(true);
+      codexHome.restore();
+      if (oldHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldHome;
+      rmSync(dir, { recursive: true, force: true });
     }
+  };
+  saveConfig({ port: 0, defaultProvider: "mock", providers: { mock: {
+    adapter: "openai-responses", baseUrl: `${upstream.url.toString().replace(/\/$/, "")}/v1`, apiKey: "k", allowPrivateNetwork: true,
+  } } } as import("../../src/types").OcxConfig);
+  const proxy = startServer(0);
+  const response = await fetch(new URL("/v1/chat/completions", proxy.url), {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "mock/test-model", stream: true, messages: [{ role: "user", content: "hi" }] }),
+  });
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  const timeout = setTimeout(() => { void reader.cancel("test timeout"); }, 17_000);
+  const decoder = new TextDecoder();
+  let pending = "";
+  let sawAssistantRole = false;
+  let sawKeepalive = false;
+  try {
+    while (!sawAssistantRole || !sawKeepalive) {
+      const next = await reader.read();
+      if (next.done) break;
+      pending += decoder.decode(next.value, { stream: true });
+      while (true) {
+        const separator = /\r?\n\r?\n/.exec(pending);
+        if (!separator || separator.index === undefined) break;
+        const frame = pending.slice(0, separator.index);
+        pending = pending.slice(separator.index + separator[0].length);
+        if (frame.includes('"role":"assistant"')) sawAssistantRole = true;
+        if (frame.includes(": opencodex keepalive")) sawKeepalive = true;
+      }
+    }
+    expect(sawAssistantRole).toBe(true);
+    expect(sawKeepalive).toBe(true);
   } finally {
-    await stopLeftoverServers();
-    upstream.stop(true);
-    codexHome.restore();
-    if (oldHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldHome;
-    rmSync(dir, { recursive: true, force: true });
+    clearTimeout(timeout);
+    await reader.cancel();
   }
 }, 45_000);
 
@@ -183,31 +191,33 @@ test("Responses passthrough sends idle comments after response.created", async (
     } }), { headers: { "content-type": "text/event-stream" } });
   } });
   const { startServer, stopLeftoverServers } = createServerTracker();
+  releaseServerCase = async () => {
+    try { await stopLeftoverServers(); } finally {
+      upstream.stop(true);
+      codexHome.restore();
+      if (oldHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldHome;
+      rmSync(dir, { recursive: true, force: true });
+    }
+  };
+  saveConfig({ port: 0, defaultProvider: "mock", providers: { mock: {
+    adapter: "openai-responses", baseUrl: `${upstream.url.toString().replace(/\/$/, "")}/v1`, apiKey: "k", allowPrivateNetwork: true,
+  } } } as import("../../src/types").OcxConfig);
+  const proxy = startServer(0);
+  const response = await fetch(new URL("/v1/responses", proxy.url), {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model: "mock/test-model", stream: true, input: "hi" }),
+  });
+  expect(response.status).toBe(200);
+  const reader = response.body!.getReader();
+  const timeout = setTimeout(() => { void reader.cancel("test timeout"); }, 17_000);
+  let received = "";
   try {
-    saveConfig({ port: 0, defaultProvider: "mock", providers: { mock: {
-      adapter: "openai-responses", baseUrl: `${upstream.url.toString().replace(/\/$/, "")}/v1`, apiKey: "k", allowPrivateNetwork: true,
-    } } } as import("../../src/types").OcxConfig);
-    const proxy = startServer(0);
-    const response = await fetch(new URL("/v1/responses", proxy.url), {
-      method: "POST", headers: { "content-type": "application/json" },
-      body: JSON.stringify({ model: "mock/test-model", stream: true, input: "hi" }),
-    });
-    expect(response.status).toBe(200);
-    const reader = response.body!.getReader();
-    const timeout = setTimeout(() => { void reader.cancel("test timeout"); }, 17_000);
-    let received = "";
-    try {
-      while (!received.includes(": opencodex keepalive")) {
-        const next = await reader.read();
-        if (next.done) break;
-        received += dec.decode(next.value, { stream: true });
-      }
-      expect(received).toContain("response.created");
-      expect(received).toContain(": opencodex keepalive");
-    } finally { clearTimeout(timeout); await reader.cancel(); }
-  } finally {
-    await stopLeftoverServers(); upstream.stop(true); codexHome.restore();
-    if (oldHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldHome;
-    rmSync(dir, { recursive: true, force: true });
-  }
+    while (!received.includes(": opencodex keepalive")) {
+      const next = await reader.read();
+      if (next.done) break;
+      received += dec.decode(next.value, { stream: true });
+    }
+    expect(received).toContain("response.created");
+    expect(received).toContain(": opencodex keepalive");
+  } finally { clearTimeout(timeout); await reader.cancel(); }
 }, 45_000);
