@@ -623,15 +623,17 @@ There is no dashboard control for this yet; set it in `config.json` or with
 
 ## Catalog auto-refresh (`catalogAutoRefresh`)
 
-Enabled by default when OpenCodex manages your local Codex client or runs as a hub:
-the section or `enabled` may be absent. Refresh runs every 60 minutes, with one initial refresh
-about three minutes after startup. A hub without a managed local client discovers native models
-using its stored ChatGPT Pool accounts, without reading the host's native Codex login, probing
-its runtime, or writing its local client catalog/config by default. Explicit `"enabled": true`
-keeps the existing local catalog convergence after discovery. Hub catalog downloads include discovered
-models without writing the host catalog, so connected clients receive them on their next sync. Other instances with the Codex integration
-turned off, or instances beside another live proxy, retain opt-in refresh (`"enabled": true`)
-without reading Codex sources.
+Provider model discovery is enabled by default when OpenCodex manages your local Codex client,
+runs as a hub, or is a standalone instance whose Codex integration is turned off. The section or
+`enabled` may be absent. Refresh runs every 60 minutes, with one initial refresh about three minutes
+after startup. A standalone instance in that last group refreshes its OpenCodex provider roster
+through the same path as `/api/models`, without reading Codex credentials, probing the Codex
+runtime, or writing `CODEX_HOME`. Explicit `"enabled": true` keeps the existing local catalog
+convergence after that discovery. A hub without a managed local client discovers native models using
+its stored ChatGPT Pool accounts, without reading the host's native Codex login, probing its runtime,
+or writing its local client catalog/config by default. Hub catalog downloads include discovered models
+without writing the host catalog, so connected clients receive them on their next sync. Instances
+beside another live proxy and connected clients do not run provider discovery.
 
 Catalog downloads still require an existing persisted catalog; without one, the endpoint returns 404. Automatic discovery does not bootstrap a complete client catalog.
 
