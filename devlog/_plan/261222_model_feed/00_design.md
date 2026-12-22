@@ -101,7 +101,7 @@ All values above are invented for the example. `gpt-6.4` has no price row on pur
 - In a model row, only `vendor`, `id`, `source` and `verifiedAt` are required. A missing field means the next authority answers. A default reasoning level may come without a list of levels. The client uses it only if the levels it ends up with include it.
 - A price row is complete or it is ignored. It needs all four rates and `effectiveFrom`. Input and output cannot both be zero, because the cost code already reads that as no price.
 - `source` is one of `vendor-docs`, `vendor-api`, `vendor-announcement` or `measured`. The source link lives in the repository's authoring file and is removed when the feed is built, because the feed carries no URLs.
-- `aliases` lists extra spellings, such as a dated id. The client never guesses that a dated id equals its base model.
+- `aliases` lists extra spellings, such as a dated id. The client never guesses that a dated id equals its base model. IDs, aliases and successor IDs cannot be URLs.
 - Ids are compared the way existing lookups compare them, ignoring upper and lower case and treating `.` and `-` as equal. Two rows that differ only in that way claim the same model.
 - The payload is compact JSON exactly as the builder writes it. The client writes the parsed value out again and refuses the file if the text differs. This rules out repeated keys, which JSON parsers silently resolve.
 - `successorOf` is information only. The drafting command uses it to prefill a row. The client never follows a chain of successors.

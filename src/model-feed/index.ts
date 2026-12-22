@@ -147,6 +147,7 @@ function validId(value: unknown): value is string {
   return typeof value === "string"
     && value.length > 0
     && value.length <= MODEL_FEED_MAX_ID_LENGTH
+    && !/^[A-Za-z][A-Za-z0-9.-]*:\/\//.test(value)
     && /^[A-Za-z0-9._:/-]+$/.test(value);
 }
 

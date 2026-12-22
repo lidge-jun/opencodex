@@ -54,6 +54,14 @@ describe("model feed payload parser", () => {
     expect(JSON.stringify([result, result.feed.findModel("anthropic", "claude-opus-5-9"), result.feed.pricesFor("anthropic", "claude-opus-5-9")])).not.toContain(secret);
   });
 
+  test("does not accept URLs as model ids or aliases", () => {
+    const url = "https://example.invalid/secret";
+    const result = parsed({ ...base(), models: [model({ id: url }), model({ id: "safe", aliases: [url] }), model({ id: "safe2", successorOf: url })], prices: [price({ id: url })] });
+    expect(result.feed.models).toHaveLength(0);
+    expect(result.feed.prices).toHaveLength(0);
+    expect(JSON.stringify(result)).not.toContain(url);
+  });
+
   test("bounds requirements and permits only known fields", () => {
     for (const requires of [["id"], []]) {
       expect(parsed({ ...base(), models: [model({ requires })], prices: [price({ requires })] }).feed.models).toHaveLength(1);
