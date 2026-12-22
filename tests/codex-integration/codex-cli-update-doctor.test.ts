@@ -4,13 +4,14 @@ import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync 
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkCodexUpdateLeftovers } from "../../src/cli/doctor-codex-update";
+import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
 
 const TOKEN = "11111111-2222-4333-8444-555555555555", JOB = "Global\\ocx-cli-" + TOKEN;
 const roots: string[] = [];
 afterEach(() => { for (const root of roots.splice(0)) rmSync(root, { recursive: true, force: true }); });
 
 function setup() {
-  const root = mkdtempSync(join(tmpdir(), "ocx-update-left-'")); roots.push(root);
+  const root = mkdtempSync(join(tmpdir(), "ocx-update-left-'\u2018\u2019\u201a\u201b")); roots.push(root);
   const config = join(root, "home"), prefix = join(root, "npm"), records = join(config, "codex-cli-update-recovery"), lock = join(prefix, ".ocx-codex-cli-apply.lock");
   mkdirSync(config); mkdirSync(prefix);
   return { config, prefix, records, lock, command: join(prefix, "codex.cmd"),
@@ -42,7 +43,7 @@ describe("ocx doctor after an unfinished Codex update", () => {
     expect(text).toContain("It is not recorded whether that update is still running.");
     expect(text).toContain("Run 'codex --version'. The installed version shows whether the update worked.");
     expect(text).not.toContain(RESTART);
-    expect(report.lines.filter(line => REMOVE.test(line))).toEqual(["         Remove-Item -Recurse -Force -LiteralPath '" + s.lock.replaceAll("'", "''") + "'"]);
+    expect(report.lines.filter(line => REMOVE.test(line))).toEqual(["         Remove-Item -Recurse -Force -LiteralPath '" + s.lock.replace("'\u2018\u2019\u201a\u201b", "''\u2018\u2018\u2019\u2019\u201a\u201a\u201b\u201b") + "'"]);
     expect(readdirSync(s.lock)).toEqual(["stage"]);
   });
 
@@ -77,12 +78,16 @@ describe("ocx doctor after an unfinished Codex update", () => {
     expect(lines.filter(line => REMOVE.test(line)).map(line => line.includes(".lock'"))).toEqual([true, false]);
   });
 
-  test.skipIf(process.platform === "win32")("the printed command removes exactly the leftovers, also with a quote in the path", () => {
+  test("the printed command removes exactly the leftovers, also with every kind of quote in the path", () => {
+    const windows = process.platform === "win32";
     const s = setup(); mkdirSync(join(s.lock, "stage"), { recursive: true }); s.record({ phase: "armed" });
-    const { lines } = checkCodexUpdateLeftovers(s.config, [join(s.prefix, "bin", "codex")], probes({ platform: "linux" }))!;
+    const { lines } = checkCodexUpdateLeftovers(s.config, [windows ? s.command : join(s.prefix, "bin", "codex")], probes({ platform: windows ? "win32" : "linux" }))!;
     const commands = lines.filter(line => REMOVE.test(line));
     expect(commands).toHaveLength(2);
-    for (const command of commands) expect(spawnSync("sh", ["-c", command.trim()]).status).toBe(0);
+    for (const command of commands) {
+      const run = windows ? spawnSync(resolveTrustedWindowsPowerShellExe(), ["-NoProfile", "-NonInteractive", "-Command", command.trim()]) : spawnSync("sh", ["-c", command.trim()]);
+      expect({ status: run.status, error: String(run.stderr) }).toEqual({ status: 0, error: "" });
+    }
     expect([s.lock, s.records, s.prefix, s.config].map(path => existsSync(path))).toEqual([false, false, true, true]);
-  });
+  }, 60_000);
 });

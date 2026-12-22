@@ -75,8 +75,9 @@ function storedCommand(configDir: string): string | null {
   } catch { return null; }
 }
 
+/** PowerShell also ends a quoted text at a typographic quote, as in a user folder named O’Brien. Doubled, it stands for itself. */
 function removal(path: string, platform: NodeJS.Platform): string {
-  return platform === "win32" ? "Remove-Item -Recurse -Force -LiteralPath '" + path.replaceAll("'", "''") + "'"
+  return platform === "win32" ? "Remove-Item -Recurse -Force -LiteralPath '" + path.replace(/['\u2018-\u201b]/g, "$&$&") + "'"
     : "rm -r '" + path.replaceAll("'", "'\\''") + "'";
 }
 
