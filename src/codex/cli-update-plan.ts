@@ -1,7 +1,7 @@
 import { execFile, type ExecFileException } from "node:child_process";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { createHash } from "node:crypto";
-import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
+import { mkdtempSync, realpathSync, rmSync, writeFileSync } from "node:fs";
 import { homedir, tmpdir } from "node:os";
 import { join, resolve, win32 } from "node:path";
 
@@ -583,10 +583,17 @@ export async function resolveCodexCliUpdateTarget(
   }
 }
 
+/** One spelling for a path: no extended prefix, and long names instead of short ones such as JANE~1. */
+function longSpelling(path: string): string {
+  const plain = win32.normalize(path.replace(/^\\\\\?\\(?=[A-Za-z]:)/, ""));
+  if (!/~\d/.test(plain)) return plain;
+  try { return realpathSync.native(plain); } catch { return plain.replace(/[^\\]*~\d[^\\]*/g, "[SHORT]"); }
+}
 /** The folder of the user becomes ~, also where Windows does not keep it below C:\Users. */
-function shownNodePath(node: string, env: NodeJS.ProcessEnv | undefined): string {
+function shownNodePath(path: string, env: NodeJS.ProcessEnv | undefined): string {
+  const node = longSpelling(path);
   for (const folder of [env?.HOME, homedir()]) {
-    const home = folder ? win32.normalize(folder).replace(/\\+$/, "") : "";
+    const home = folder ? longSpelling(folder).replace(/\\+$/, "") : "";
     if (home.length > 3 && node.toLowerCase() === home.toLowerCase()) return "~";
     if (home.length > 3 && node.toLowerCase().startsWith(home.toLowerCase() + "\\")) return redactUserPath("~" + node.slice(home.length));
   }

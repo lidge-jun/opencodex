@@ -72,6 +72,9 @@ test("the path of that Node does not show the name of the user", async () => {
   expect(await shown("d:\\profiles\\jane\\node\\node.exe", "D:\\Profiles\\Jane\\")).toBe("~\\node\\node.exe");
   expect(await shown("D:\\Profiles\\Janet\\node.exe", "D:\\Profiles\\Jane")).toBe("D:\\Profiles\\Janet\\node.exe");
   expect(await shown("C:\\Program Files\\nodejs\\node.exe", "C:\\")).toBe("C:\\Program Files\\nodejs\\node.exe");
+  expect(await shown("\\\\?\\D:\\Profiles\\Jane\\node.exe", "D:\\Profiles\\Jane")).toBe("~\\node.exe");
+  // A short name that Windows can no longer resolve is left out, because it still starts with the name.
+  expect(await shown("D:\\Profiles\\JANE~1\\node.exe", "D:\\Profiles\\Jane")).toBe("D:\\Profiles\\[SHORT]\\node.exe");
 });
 
 const at = { version: "v22.14.0", path: "C:\\Program Files\\nodejs\\node.exe" };

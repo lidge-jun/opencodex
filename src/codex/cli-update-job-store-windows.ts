@@ -141,6 +141,8 @@ function loadNative(): Promise<Native> {
 }
 
 const unsafe = (): Error => new Error("unsafe_store");
+/** A link, a limit or a kind of path that is refused as it is. Every other unsafe_store may be gone at the next look. */
+class UnsafeLayoutError extends Error { constructor() { super("unsafe_store"); } }
 const enoent = (): NodeJS.ErrnoException => Object.assign(new Error("ENOENT"), { code: "ENOENT" });
 
 // General ledger callers retain their existing best-effort close contract.
@@ -250,8 +252,8 @@ function inspect(ctx: Ctx, handle: bigint, directory: boolean): StoreInspection 
   if (ctx.kernel.symbols.GetFileType!(handle) !== 1) throw unsafe(); // FILE_TYPE_DISK
   const basic = info(ctx, handle, 0, 40); // FILE_BASIC_INFO: 4 LARGE_INTEGERs, attributes.
   const attributes = basic.readUInt32LE(32);
-  if (attributes & REPARSE) throw unsafe();
-  if (Boolean(attributes & DIRECTORY_ATTR) !== directory) throw unsafe();
+  if (attributes & REPARSE) throw new UnsafeLayoutError();
+  if (Boolean(attributes & DIRECTORY_ATTR) !== directory) throw new UnsafeLayoutError();
   const id = info(ctx, handle, 18, 24); // FILE_ID_INFO: volume serial and 128-bit file ID.
   const standard = info(ctx, handle, 1, 24); // FILE_STANDARD_INFO.
   const size = standard.readBigInt64LE(8);
@@ -268,8 +270,8 @@ function sameIdentity(a: StoreIdentity, b: StoreIdentity): boolean {
 function assertCanonicalPath(ctx: Ctx, handle: bigint, path: string): void {
   const output = Buffer.alloc(32768 * 2);
   const length = ctx.kernel.symbols.GetFinalPathNameByHandleW!(handle, ctx.ffi.ptr(output), 32768, 0);
-  if (!length || length >= 32768
-    || !windowsCanonicalPathMatches(path, output.toString("utf16le", 0, length * 2))) throw unsafe();
+  if (!length || length >= 32768) throw unsafe();
+  if (!windowsCanonicalPathMatches(path, output.toString("utf16le", 0, length * 2))) throw new UnsafeLayoutError();
 }
 
 /** Handle-relative open of one component below an already-pinned parent. */
@@ -313,7 +315,7 @@ function openVolumeRoot(ctx: Ctx, drive: string): bigint {
   const mount = wide(drive);
   const name = Buffer.alloc(100 * 2);
   if (![2, 3, 5, 6].includes(Number(ctx.kernel.symbols.GetDriveTypeW!(ctx.ffi.ptr(mount))))) {
-    throw unsafe();
+    throw new UnsafeLayoutError();
   }
   if (!ctx.kernel.symbols.GetVolumeNameForVolumeMountPointW!(ctx.ffi.ptr(mount), ctx.ffi.ptr(name), 100)) {
     throw unsafe();
@@ -414,7 +416,7 @@ interface ChainEntry {
  */
 function pinChain(ctx: Ctx, absolutePath: string, leafAccess: number): ChainEntry[] {
   const parsed = components(absolutePath);
-  if (!parsed) throw unsafe();
+  if (!parsed) throw new UnsafeLayoutError();
   const chain: ChainEntry[] = [];
   let parent = openVolumeRoot(ctx, parsed.drive);
   let current = parsed.drive;
@@ -979,16 +981,16 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
     const length = kernel.symbols.GetFinalPathNameByHandleW(handle, ffi.ptr(buffer), 32768, 0);
     if (!length || length >= 32768) throw unsafe();
     const path = buffer.toString("utf16le", 0, length * 2);
-    if (!/^\\\\\?\\[a-z]:\\/i.test(path)) throw unsafe();
+    if (!/^\\\\\?\\[a-z]:\\/i.test(path)) throw new UnsafeLayoutError();
     return path.slice(4);
   };
   const add = (handle: bigint, directory: boolean, policy: WindowsAclEntry["policy"]) => {
     const identity = inspect(ctx, handle, directory), path = canonical(handle);
     entries.push({ path, directory, policy });
-    if (entries.length > 8192) throw unsafe();
+    if (entries.length > 8192) throw new UnsafeLayoutError();
     if (!directory) {
       total += identity.size;
-      if (identity.links !== 1 || identity.size > 128 * 1024 * 1024 || total > 512 * 1024 * 1024) throw unsafe();
+      if (identity.links !== 1 || identity.size > 128 * 1024 * 1024 || total > 512 * 1024 * 1024) throw new UnsafeLayoutError();
       observations.push([path.toLowerCase(), identity, content ? createHash("sha256").update(readAll(ctx, handle, identity.size)).digest("hex") : ""]);
     } else observations.push([path.toLowerCase(), identity.volumeSerial, identity.fileId]);
     return path;
@@ -1032,7 +1034,7 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
       if (await verifyWindowsEntriesAclAsync(aclTargets(batch), ACL_VERIFY_TIMEOUT_MS)) continue;
       const refused = windowsOwnerAclTimedOut() ? undefined : refusedWindowsEntry(aclTargets(batch), ACL_VERIFY_TIMEOUT_MS);
       if (typeof refused === "number") throw new WindowsToolchainRefusedError(batch[refused]!.path);
-      throw new Error("unsafe_store", { cause: "permissions_unread" });
+      throw unsafe();
     }
     const digest = createHash("sha256").update(JSON.stringify(observations)).digest("hex");
     transferred = true;
@@ -1043,11 +1045,7 @@ export async function openWindowsCliToolchainAuthority(node: string, npmRoot: st
       retainedToolchains.delete(acquisition); return true;
     } };
   } catch (error) {
-    // With a cause, Windows could not open or read something just now. Without one, a link, a limit or the path is refused.
-    if (error instanceof Error && error.message === "unsafe_store" && !error.cause && !(error instanceof WindowsToolchainRefusedError)) {
-      throw new WindowsToolchainRefusedError(looking);
-    }
-    throw error;
+    throw error instanceof UnsafeLayoutError ? new WindowsToolchainRefusedError(looking) : error;
   } finally { if (!transferred) {
     pins.closeAll(kernel);
     if (pins.remaining) throw new WindowsCliToolchainCleanupError(acquisition);
