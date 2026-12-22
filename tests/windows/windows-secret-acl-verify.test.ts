@@ -43,7 +43,7 @@ function privateAcl(directory = false, extras: readonly string[] = []): WindowsP
     list: "present",
     entries: [
       { type: 0, flags: directory ? 3 : 0, mask: 0x1f01ff, sid: USER },
-      ...extras.map(sid => ({ type: 0, flags: directory ? 3 : 0, mask: 0x120089, sid })),
+      ...extras.map(sid => ({ type: 0, flags: directory ? 3 : 0, mask: directory ? 0x1200a9 : 0x120089, sid })),
     ],
   };
 }
@@ -189,6 +189,20 @@ describe("what counts as a correct result", () => {
     else expect(() => hardenSecretDir(target, { required: true })).toThrow(/EACLVERIFY/);
     // Only a list without any other entry lets the commands be skipped.
     expect(commands.filter(args => args.includes("/grant:r"))).toHaveLength(accepted ? 1 : 2);
+  });
+
+  test.each([
+    ["read on a file", false, 0x120089, true],
+    ["read without entering on a folder", true, 0x120089, false],
+    ["read and enter on a folder", true, 0x1200a9, true],
+    ["generic read on a file", false, 0x80000000, true],
+    ["generic read on a folder", true, 0x80000000, false],
+    ["generic read and enter on a folder", true, 0xa0000000, true],
+    ["generic full control on a folder", true, 0x10000000, true],
+  ] as const)("a requested reader: %s", (_name, directory, mask, accepted) => {
+    const list = withEntry({ sid: BACKUP, flags: directory ? 3 : 0, mask }, directory);
+    const ace = "*" + BACKUP + (directory ? ":(OI)(CI)(RX)" : ":(R)");
+    expect(judgeWindowsAclStepResult(list, directory, USER, [ace])).toBe(accepted ? "private" : "other");
   });
 
   test("a list that is no longer protected is not accepted", () => {

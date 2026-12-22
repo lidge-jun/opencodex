@@ -279,6 +279,8 @@ const SUBSTITUTED_DIAGNOSTIC =
 export interface HardenResult {
   ok: boolean;
   diagnostics?: string;
+  /** mayChange refused, so nothing was changed. */
+  leftAlone?: boolean;
 }
 
 export interface HardenOptions {
@@ -306,6 +308,8 @@ export interface HardenOptions {
   retryTimedOutOnce?: boolean;
   /** "dev:ino" the caller has inspected. Another object at the path is refused before any command. */
   expectedObject?: string;
+  /** For a repair: asked with the current permissions right before the first command. False changes nothing. */
+  mayChange?: (read: WindowsPermissionRead, userSid: string) => boolean;
 }
 
 /**
@@ -1017,6 +1021,17 @@ export function readWindowsSecretPermissionsAsync(targetPath: string, userSid: s
   return readWindowsPermissionsAsync(targetPath, userSid, timeoutMs, awaitAsyncIcaclsRunner);
 }
 
+function mayChange(targetPath: string, opts: HardenOptions, deadline: number): boolean {
+  if (!opts.mayChange) return true;
+  const user = currentWindowsPrincipal(deadline);
+  return opts.mayChange(readWindowsSecretPermissions(targetPath, user, deadline - nowFn()), user);
+}
+async function mayChangeAsync(targetPath: string, opts: HardenOptions, deadline: number): Promise<boolean> {
+  if (!opts.mayChange) return true;
+  const user = await resolveCurrentWindowsPrincipalAsync(deadline - nowFn());
+  return opts.mayChange(await readWindowsSecretPermissionsAsync(targetPath, user, deadline - nowFn()), user);
+}
+
 function permissionReadBackSkippedForInjectedRunner(asyncMode: boolean): boolean {
   return !windowsPermissionReaderIsInjectedForTests() && (asyncMode ? asyncIcaclsRunnerInjectedForTests : icaclsRunnerInjectedForTests);
 }
@@ -1406,6 +1421,7 @@ function hardenEntry(
       // Captured BEFORE the sequence: this is the file we are about to harden.
       const before = observe(targetPath);
       assertExpectedObject(before, opts);
+      if (attempt === 0 && !mayChange(targetPath, opts, deadline)) return { ok: true, leftAlone: true };
       const principal = runIcacls(targetPath, directory, deadline, extraReadAces);
       if (!permissionReadBackSkippedForInjectedRunner(false)) {
         requireWindowsAclStepResult(readWindowsSecretPermissions(targetPath, principal, deadline - nowFn()), directory, principal, extraReadAces);
@@ -1509,6 +1525,7 @@ async function runHardenEntryAsync(
     try {
       const before = observe(targetPath);
       assertExpectedObject(before, opts);
+      if (attempt === 0 && !await mayChangeAsync(targetPath, opts, deadline)) return { ok: true, leftAlone: true };
       const principal = await runIcaclsAsync(targetPath, directory, deadline, extraReadAces);
       if (!permissionReadBackSkippedForInjectedRunner(true)) {
         requireWindowsAclStepResult(await readWindowsSecretPermissionsAsync(targetPath, principal, deadline - nowFn()), directory, principal, extraReadAces);
