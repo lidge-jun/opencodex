@@ -37,6 +37,8 @@ type QuotaDiskFile = {
   version: 1;
   quotas: Record<string, StoredAccountQuota>;
   poolShortWindowEvidence?: Record<string, PoolShortWindowEvidence>;
+  /** Only brings a topology read forward, so it needs no credential identity. */
+  poolTopologyUnknownAt?: Record<string, number>;
   mainPolicyQuota?: MainPolicyQuota;
   history?: ReturnType<CodexQuotaHistory["serialize"]>;
 };
@@ -479,7 +481,10 @@ export function setAccountQuotaFromParsed(
         accountQuota.set(accountId, unproven);
         if (!isMain) poolTopologyUnknownAt.set(unproven, Date.now());
         schedulePersistAccountQuotas();
-      } else if (previous && poolTopologyUnknownAt.has(previous)) poolTopologyUnknownAt.set(previous, Date.now());
+      } else if (previous && poolTopologyUnknownAt.has(previous)) {
+        poolTopologyUnknownAt.set(previous, Date.now());
+        schedulePersistAccountQuotas();
+      }
     }
     return acceptedTopology;
   }
@@ -1112,6 +1117,8 @@ function hydrateAccountQuotasFromDisk(): void {
       if (retained.shortWindowAbsent === true && typeof evidence?.identity === "string" && Number.isFinite(evidence.observedAt)) {
         poolShortWindowEvidence.set(retained, evidence);
       }
+      const unknownAt = parsed.poolTopologyUnknownAt?.[accountId];
+      if (typeof unknownAt === "number" && Number.isFinite(unknownAt)) poolTopologyUnknownAt.set(retained, unknownAt);
       if (!accountQuota.has(accountId)) accountQuota.set(accountId, retained);
     }
   } catch {
@@ -1136,15 +1143,19 @@ function schedulePersistAccountQuotas(): void {
       if (generation !== persistGeneration) return;
       const quotas: Record<string, StoredAccountQuota> = {};
       const shortEvidence: Record<string, PoolShortWindowEvidence> = {};
+      const topologyUnknownAt: Record<string, number> = {};
       for (const [accountId, quota] of accountQuota.entries()) {
         quotas[accountId] = quota;
         const evidence = poolShortWindowEvidence.get(quota);
         if (evidence !== undefined) shortEvidence[accountId] = evidence;
+        const unknownAt = poolTopologyUnknownAt.get(quota);
+        if (unknownAt !== undefined) topologyUnknownAt[accountId] = unknownAt;
       }
       const body: QuotaDiskFile = {
         version: 1,
         quotas,
         ...(Object.keys(shortEvidence).length > 0 ? { poolShortWindowEvidence: shortEvidence } : {}),
+        ...(Object.keys(topologyUnknownAt).length > 0 ? { poolTopologyUnknownAt: topologyUnknownAt } : {}),
         ...(mainPolicyQuota ? { mainPolicyQuota } : {}),
         history: quotaHistory.serialize(),
       };
