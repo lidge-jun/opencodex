@@ -85,7 +85,7 @@ We never log what the helper printed, even when it fails. The error has the prov
 
 `Credential helper for provider "example" exited with code 1. Run it in a terminal to sign in, then retry.`
 
-Tokens we've sent are already covered by `outbound-credential-registry.ts`. One we've fetched but not sent yet isn't, so it has to be added in `configured-credentials.ts`.
+`outbound-credential-registry.ts` covers tokens we've sent, as long as the sender records them. Images, model discovery and the provider test will have to do that too. A token we've fetched but not sent yet has to be added in `configured-credentials.ts`.
 
 `ocx config export` will still show the command, so the docs should say not to put secrets in it.
 
