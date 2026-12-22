@@ -29,6 +29,6 @@ On headless Linux hosts (`cliFirstParty: true`, `desktopMode: "gateway"`), SSH-s
 
 ## Unified 1P doctor diagnostics
 
-- `src/cli/claude-first-party-doctor.ts` provides the observe-only "Claude Desktop / CLI 1P & SSH Remote" section wired into `src/cli/doctor.ts`.
+- `src/cli/claude-first-party-doctor.ts` provides the observe-only "Claude Desktop / CLI 1P & SSH Remote" section wired into `src/cli/doctor-command.ts`.
 - It probes local CONNECT proxy and TLS listener liveness (authenticated CONNECT + TLS handshake when a local proxy token exists), inspects `~/.claude/settings.json` ownership/token/port/loopback `NO_PROXY`, checks Desktop `configLibrary/_meta.json` mode consistency and read-only picker CA trust, and audits configured SSH remote hosts for tunnel liveness, remote port forward reachability, and CA/`settings.json` drift with actionable remediation hints.
 - Coverage: `tests/cli/cli-doctor-claude-first-party.test.ts`.

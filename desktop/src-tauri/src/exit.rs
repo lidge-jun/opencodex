@@ -22,8 +22,8 @@
 //! while they believe they are on the new one.
 
 use crate::{
-    proxy::ProxyClient, runtime_stop, sidecar, tray_availability::TrayAvailability, window,
-    AppState,
+    proxy::ProxyClient, runtime_stop, sidecar, tray_availability::TrayAvailability, update_drain,
+    window, AppState,
 };
 use std::sync::{Mutex, MutexGuard, PoisonError};
 use tauri::{AppHandle, ExitRequestApi, Manager};
@@ -504,7 +504,7 @@ pub fn request_stop(app: &AppHandle) {
         if !claimed {
             return;
         }
-        let verdict = drain_current(&app).await;
+        let verdict = drain_current(&app, false).await;
         if verdict == DrainVerdict::Drained {
             if let Some(state) = app.try_state::<AppState>() {
                 state.release();
@@ -581,7 +581,7 @@ pub fn drain_now(app: &AppHandle, reason: ExitReason) {
 }
 
 async fn finish_and_exit_after(app: &AppHandle, reason: ExitReason) {
-    let verdict = drain_current(app).await;
+    let verdict = drain_current(app, false).await;
     if let Some(coordinator) = app.try_state::<ExitCoordinator>() {
         coordinator.finish_drain(verdict);
     }
@@ -598,9 +598,8 @@ async fn finish_and_exit_after(app: &AppHandle, reason: ExitReason) {
 
 /// Prepare for an update's restart: confirm ownership, drain, and confirm the child is gone.
 ///
-/// This is awaited rather than fired and forgotten, because the pinned updater's Windows install
-/// ends the process itself. A restart asked for after `install` returns is a restart that never
-/// happens there, so the stop has to be finished before the installer is started at all.
+/// Awaited, because the pinned updater's Windows install ends this process itself: the stop has to
+/// be finished before the installer is started at all.
 pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
     let Some(reason) = app
         .try_state::<ExitCoordinator>()
@@ -614,7 +613,7 @@ pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
         drain_now(app, reason);
         return RestartReadiness::Busy;
     }
-    let drained = drain_current(app).await;
+    let drained = drain_current(app, true).await;
     let verdict = with_service_stopped(drained, || async {
         let deadline = Instant::now() + runtime_stop::DEADLINE;
         crate::service_resume::stop_for_update(app, deadline).await
@@ -671,7 +670,7 @@ pub fn complete_restart(app: &AppHandle) -> ! {
 /// and systemd can terminate the request handler during self-unload. Nothing kills the child either
 /// — the original path did, with `CommandChild::kill()`, a SIGKILL on Unix that cut off exactly the
 /// work the CLI's stop exists to finish.
-pub async fn drain_current(app: &AppHandle) -> DrainVerdict {
+async fn drain_current(app: &AppHandle, for_update: bool) -> DrainVerdict {
     let Some((proxy, child_pid, watch)) = app
         .try_state::<AppState>()
         .map(|state| (state.proxy(), state.child_pid(), state.watch.clone()))
@@ -695,7 +694,9 @@ pub async fn drain_current(app: &AppHandle) -> DrainVerdict {
         Ownership::Ours => {
             let deadline = Instant::now() + runtime_stop::DEADLINE;
             let result = runtime_stop::run(app, deadline).await;
-            if result.is_stopped() {
+            if result.is_stopped()
+                || (for_update && update_drain::settled(&result, &proxy, &watch, deadline).await)
+            {
                 DrainVerdict::Drained
             } else {
                 // The CLI's own outcome and exit code, carried rather than reinterpreted. A stop

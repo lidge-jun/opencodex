@@ -77,6 +77,29 @@ Routed rows advertise Persistent only when the provider's per-model ladder expli
 and the matching native pin supplies valid Persistent metadata. Only the two Persistent message
 fields are copied, and the runtime compatibility clamp removes the level on older clients.
 
+## Claude Code Persistent turns
+
+Claude Code has no Persistent effort, so `src/claude/persistent-mode.ts` gives the Claude ingress
+two ways to ask for it: a `<selector>--persistent` model id and `persistent` in the generated-agent
+effort directive. The suffix is decoded only when the full id names no real model (a model-map
+entry, a Desktop alias, a native catalog row, or an id `knownEffortRowIds` in
+`src/server/effort-row.ts` reserves from the synthetic suffix grammars, model aliases included) and
+the router's destination for the base (`previewRouteModel`, with the same
+`resolveWireProtocolOverride` the Messages send path applies) can run Persistent by the same rule as
+`supportsPersistent`, `noReasoningModels` included. Discovery lists
+the sibling only for readable native ids that the catalog pins with Persistent.
+
+The Persistent texts are added per physical attempt, not at ingress. On an Anthropic Messages turn
+(`_anthropicInbound`) bound for the canonical ChatGPT destination,
+`src/adapters/openai-responses/persistent-mode-input.ts` adds the pinned `persistent_instructions`
+and turn-budget developer messages after the leading developer messages only when the final wire
+effort is `disabled`. A combo child or policy-fallback hop therefore receives the texts exactly when
+it sends Persistent. The deadline starts at the current refresh window so the prefix stays
+cacheable, and `count_tokens` appends the same texts when the destination supports Persistent.
+`tests/claude-integration/claude-persistent-mode.test.ts`,
+`tests/claude-integration/claude-messages-persistent-effort.test.ts` and
+`tests/responses/persistent-mode-input.test.ts` cover decoding, collisions, placement and parity.
+
 `persistEffortClamp` in `src/codex/runtime.ts` compares the existing diagnostic's runtime path and
 version and the order-independent sets of removed efforts and affected models before writing.
 An unchanged observation preserves file bytes and its timestamp and returns false; a new nonempty

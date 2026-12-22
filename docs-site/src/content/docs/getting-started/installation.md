@@ -181,3 +181,5 @@ opencodex preserves your Codex configuration. On the owning standalone instance,
 
 Continue to the [Quickstart](/getting-started/quickstart/) to configure your first provider,
 or read [How It Works](/getting-started/how-it-works/) for the architecture.
+
+For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).

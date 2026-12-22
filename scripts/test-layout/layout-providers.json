@@ -1,4 +1,5 @@
 {
+  "reasoning-effort-diagnostic-boundary.test.ts": "providers",
   "generic-oauth-exhausted-sibling.test.ts": "oauth",
   "resolved-model-policy-catalog-reuse.test.ts": "providers",
   "m365-copilot-security.test.ts": "providers",
@@ -100,6 +101,10 @@
   "abliteratedllm-provider.test.ts": "providers",
   "modapi-provider.test.ts": "providers",
   "nodecode-provider.test.ts": "providers",
+  "cometapi-provider.test.ts": "providers",
+  "nodehelix-provider.test.ts": "providers",
+  "atlara-provider.test.ts": "providers",
+  "notholy-provider.test.ts": "providers",
   "free-directory-llmtr.test.ts": "providers",
   "free-directory-runcrate.test.ts": "providers",
   "jembatanai-provider.test.ts": "providers",
@@ -115,6 +120,9 @@
   "claude-cli-fixture-stdout-flush.test.ts": "providers",
   "claude-cli-hardening.test.ts": "providers",
   "claude-cli-sdk-parity.test.ts": "providers",
+  "claude-cli-sdk-structured-output.test.ts": "providers",
+  "claude-cli-structured-output.test.ts": "providers",
+  "claude-cli-structured-output-http.test.ts": "providers",
   "alibaba-token-plan-developer-role.test.ts": "providers",
   "provider-quota-probe-isolation.test.ts": "providers",
   "api-key-cooldown-store.test.ts": "providers",
@@ -123,5 +131,6 @@
   "volcengine-ark-plan-quota.test.ts": "providers",
   "opencode-go-deepseek-v4-pro.test.ts": "providers",
   "commandcode-provider-session.test.ts": "providers",
-  "provider-header-env-refs.test.ts": "providers"
+  "provider-header-env-refs.test.ts": "providers",
+  "subq-provider.test.ts": "providers"
 }

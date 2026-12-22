@@ -458,7 +458,7 @@ pub fn check(path: &Path, directory: bool) -> Result<()> {
             return Err("unsafe-file".into());
         }
     }
-    if m.permissions().readonly() {
+    if (!directory || cfg!(not(windows))) && m.permissions().readonly() {
         return Err("read-only".into());
     }
     Ok(())
