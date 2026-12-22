@@ -138,6 +138,22 @@ describe("remembered ids are only a last resort for decoding", () => {
     expect(decoded()).toEqual([]);
   });
 
+  test("after an API key change the request keeps its server and key, and only the spelling comes from the old list", () => {
+    const next = config({ apiKey: "fixture-key-2" });
+    const sent = () => {
+      const route = routeModel(next, `${PROVIDER}/${ENCODED}`);
+      return [route.provider.baseUrl, route.provider.apiKey, route.modelId];
+    };
+    // The new key may not offer this model, and then the provider refuses the request.
+    expect(sent()).toEqual([URL_A, "fixture-key-2", NEW_ID]);
+    expect(routed(next, "never-listed")).toBe("never-listed");
+    live(ENCODED);
+    expect(sent()).toEqual([URL_A, "fixture-key-2", ENCODED]);
+    // Both spellings on one server have one name in Codex. Discovery then refuses to pick one.
+    live(ENCODED, NEW_ID);
+    expect(sent).toThrow("ambiguous model id");
+  });
+
   test("a live list, a fixed list and a configured id each win", () => {
     expect(routed(config({ liveModels: false }), ENCODED)).toBe(ENCODED);
     expect(routed(config({ models: [ENCODED] }), ENCODED)).toBe(ENCODED);
