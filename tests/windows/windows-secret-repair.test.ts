@@ -238,6 +238,22 @@ describe.skipIf(!refusable)("repair of a private file without permissions", () =
   });
 });
 
+test.each(["SQLITE_BUSY", "SQLITE_LOCKED", "EBUSY", "ENOENT"])("%s is no refusal, so nothing is repaired or opened again", async code => {
+  const path = join(root, "claim.sqlite");
+  writeFileSync(path, "");
+  let reads = 0;
+  setWindowsPermissionReaderForTests(target => { reads++; return read(target); });
+  for (const open of [openWithSecretRepairSync, openWithSecretRepair]) {
+    const error = Object.assign(new Error("busy"), { code });
+    let opens = 0, thrown: unknown;
+    try { await open(path, () => { opens++; throw error; }); } catch (cause) { thrown = cause; }
+    expect(thrown).toBe(error);
+    expect(opens).toBe(1);
+  }
+  expect(reads).toBe(0);
+  expect(commands).toEqual([]);
+});
+
 describe.skipIf(!refusable)("ocx doctor", () => {
   const codexHome = () => join(root, "codex");
   const check = () => checkPrivateFiles(root, codexHome())!;

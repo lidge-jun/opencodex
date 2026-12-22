@@ -116,9 +116,12 @@ export async function repairOwnedSecretPath(path: string, options: SecretRepairO
   } catch { return failure(read, options); }
 }
 
+function codeOf(error: unknown): unknown {
+  return error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
+}
+
 /** SQLite reports a refused open without its cause, so only the permission read can decide there. */
-function refusedOpen(error: unknown): SecretRepairOptions | undefined {
-  const code = error && typeof error === "object" && "code" in error ? (error as { code?: unknown }).code : undefined;
+function refusedOpen(code: unknown): SecretRepairOptions | undefined {
   if (code === "EPERM" || code === "EACCES") return { accessRefused: true };
   return typeof code === "string" && code.startsWith("SQLITE_CANTOPEN") ? {} : undefined;
 }
@@ -128,15 +131,19 @@ function mayOpenAgain(outcome: SecretRepairOutcome): boolean {
   return outcome === "repaired" || outcome === "not-needed";
 }
 
-/** Open a private file; when that is refused, repair it once and open it once more. */
+/**
+ * Open a private file; when that is refused, repair it once and open it once more.
+ * A caller that decides on the error's code afterwards passes its own reader, so both see one value.
+ */
 export async function openWithSecretRepair<T>(
   path: string,
   open: () => T,
   onOutcome?: (outcome: SecretRepairOutcome) => void,
+  readCode: (error: unknown) => unknown = codeOf,
 ): Promise<T> {
   try { return open(); }
   catch (error) {
-    const refused = windowsSecretAclApplies() ? refusedOpen(error) : undefined;
+    const refused = windowsSecretAclApplies() ? refusedOpen(readCode(error)) : undefined;
     if (!refused) throw error;
     const outcome = await repairOwnedSecretPath(path, refused);
     onOutcome?.(outcome);
@@ -149,7 +156,7 @@ export async function openWithSecretRepair<T>(
 export function openWithSecretRepairSync<T>(path: string, open: () => T): T {
   try { return open(); }
   catch (error) {
-    const refused = windowsSecretAclApplies() ? refusedOpen(error) : undefined;
+    const refused = windowsSecretAclApplies() ? refusedOpen(codeOf(error)) : undefined;
     if (!refused || !mayOpenAgain(repairOwnedSecretPathSync(path, refused))) throw error;
     return open();
   }
