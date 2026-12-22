@@ -55,7 +55,7 @@
  * empirical cross-user proof.
  */
 import { createHash, randomUUID } from "node:crypto";
-import { closeSync, fsyncSync, mkdirSync, openSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
+import { closeSync, fsyncSync, lstatSync, mkdirSync, openSync, readdirSync, rmSync, unlinkSync, writeFileSync } from "node:fs";
 import { basename, join, resolve, toNamespacedPath } from "node:path";
 import type { Library, Symbols } from "bun:ffi";
 import * as recoveryFfi from "bun:ffi";
@@ -877,13 +877,14 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
     }
     const entries: WindowsAclEntry[] = chain.map((entry, index) => ({ path: entry.path, directory: true,
       policy: index >= prefixDepth - 2 ? "write-private" : "trusted-ancestry" }));
-    let stage: { path: string; handle: bigint; identity: StoreInspection } | undefined;
+    // Without a handle, a removal has begun and did not finish. The next one opens the folder again.
+    let stage: { path: string; handle: bigint | null; identity: StoreInspection } | undefined;
     const verifyIdentitySync = () => {
       for (const entry of chain) if (!sameIdentity(entry.inspection, inspect(ctx, entry.handle, true))) throw unsafe();
       if (held && (!sameIdentity(held.dirIdentity, inspect(ctx, held.dir, true))
         || !sameIdentity(held.ownerIdentity, inspect(ctx, held.owner, false))
         || !readAll(ctx, held.owner, Buffer.byteLength(held.record)).equals(Buffer.from(held.record)))) throw unsafe();
-      if (stage && !sameIdentity(stage.identity, inspect(ctx, stage.handle, true))) throw unsafe();
+      if (stage && stage.handle !== null && !sameIdentity(stage.identity, inspect(ctx, stage.handle, true))) throw unsafe();
     };
     const verifyHeld = async () => {
       verifyIdentitySync();
@@ -915,12 +916,18 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
         return path;
       },
       async removeStaging(): Promise<void> {
-        if (closed || !stage) throw unsafe();
+        if (closed || !held || !stage) throw unsafe();
+        if (stage.handle === null) {
+          try { lstatSync(stage.path); }
+          catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; stage = undefined; return; }
+          stage.handle = relOpen(ctx, held.dir, "stage", true, ACCESS_READ, SHARE_DIR);
+        }
         await verify();
-        if (!sameIdentity(stage.identity, inspect(ctx, stage.handle, true))) throw unsafe();
         await verifyAcl([{ path: stage.path, directory: true, policy: "private" }]);
         if (closed) throw unsafe();
+        if (!sameIdentity(stage.identity, inspect(ctx, stage.handle, true))) throw unsafe();
         if (!pins.release(stage.handle, kernel)) throw unsafe();
+        stage.handle = null;
         // Ancestors remain pinned and all writers are within the verified trust boundary.
         rmSync(stage.path, { recursive: true });
         stage = undefined;

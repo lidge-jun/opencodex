@@ -912,7 +912,9 @@ admitidas en Windows usan el Node/npm observado con handles coincidentes manteni
 Windows x64 solo puede producir un plan aplicable para un prefijo npm acotado con permisos de
 escritura verificados; otros prefijos observados conservan `windows_apply_disabled`. Las sesiones
 activas o desconocidas siguen causando rechazo antes. Los diseños de Windows no admitidos devuelven
-`windows_inspection_deferred` antes de consultar el registro o los procesos. Un rechazo termina con 0:
+`windows_inspection_deferred` antes de consultar el registro o los procesos. Si Windows tarda demasiado en
+comprobar los permisos, el plan y la aplicación informan `permission_check_timeout`: inténtalo de nuevo cuando el
+equipo esté menos ocupado. Un rechazo termina con 0:
 inspecciona `applicable` y `refusal`. Los argumentos de instalación mostrados son orientativos.
 Este comando no instala nada, no cambia el estado de la aplicación ni envía señales a las sesiones.
 Un identificador de plan por sí solo no autoriza instalar: aplicar exige una confirmación explícita adicional.
@@ -938,7 +940,10 @@ La observación incluye paquetes y shims ajenos, con límites de 4096 entradas, 
 y 384 MiB por archivo. Deben conservarse sus bytes e identidades. Los prefijos mayores o inseguros,
 ARM64, la reparación de shims, las aplicaciones nativas y otros gestores de instalación siguen sin
 admitirse. Si no se conoce la duración de los hijos o la limpieza de handles queda incompleta,
-se conservan la preparación y el bloqueo de instalación; no borres el bloqueo para reintentar.
+se conservan la preparación y el bloqueo de instalación. No borres el bloqueo mientras pueda seguir activo
+un proceso de esa actualización: si después se rechaza otra actualización o un ajuste de Codex, `ocx doctor`
+indica qué ha quedado y da los pasos para eliminarlo. Si la actualización usó un `CODEX_CLI_PATH` explícito,
+usa el mismo valor con `ocx doctor` para que examine la misma instalación.
 La lectura posterior incluye archivos auxiliares, raíces de respaldo nuevas o ausentes y el archivo
 de bloqueo oculto de npm. `not_applied` significa que se observó sin cambios el estado de instalación
 dentro del ámbito inspeccionado, no que npm no haya hecho E/S en ningún lugar.

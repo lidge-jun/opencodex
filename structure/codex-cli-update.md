@@ -480,7 +480,12 @@ joins the observer before staging cleanup, for at most 60 seconds counted from t
 own deadline does not include that wait. An observer that ended with an error does not change the result,
 because the updater has seen the end of the child itself; one that does not end in time, or whose state
 cannot be read, makes the result ambiguous and keeps the lock, also when the observer ends later: nothing
-releases such a lock by itself. The log names the step and a fixed code for each of these.
+releases such a lock by itself. If the recovery record cannot be armed before a child is created, no process
+exists, so the lock and the record are released; before npm the result is then refused. Removing the staging
+folder is tried three times with all checks repeated, and only then leaves the lock.
+`src/cli/doctor-codex-update.ts` lets `ocx doctor` name a leftover lock and open records with the steps to clear them. It
+removes nothing, because a lock without a record can belong to an update that is still preparing. A
+permission check that ran out of time is reported as `permission_check_timeout` once nothing is retained. The log names the step and a fixed code for each of these.
 The observer loads the module of `Add-Type` by its path below `$PSHOME`, since finding it by name with the
 empty analysis cache took over 20 seconds, and falls back to the name. Its HOME/profile/AppData, compiler temp and PowerShell analysis-cache paths all
 resolve inside that private staging root. Access/query failure, missing identity and
