@@ -1,6 +1,5 @@
 import { expect, test } from "bun:test";
 import { detachJson } from "../../src/lib/detached-json";
-import { jsonUtf8Bytes } from "../../src/lib/json-byte-size";
 
 const roundTrip = (value: unknown) => JSON.parse(JSON.stringify(value)) as unknown;
 
@@ -31,11 +30,28 @@ test("mutating either side leaves the other unchanged, including a container use
   expect(detached.tools.length).toBe(2);
 });
 
-test("admission covers everything except the shared string contents and runs before the copy", () => {
-  const value = { a: "shared text", b: [1, -2.5, null, true, false], "ké\n": { c: "x" }, skipped: undefined };
-  let admitted = 0;
-  detachJson(value, bytes => { admitted += bytes; });
-  expect(admitted).toBe(jsonUtf8Bytes(value) - "shared text".length - "x".length);
+test("admission covers the memory of many small containers, not their JSON size", () => {
+  const count = 100_000;
+  const shapes: Array<() => unknown[]> = [
+    () => Array.from({ length: count }, () => []),
+    () => Array.from({ length: count }, () => ({})),
+    () => Array.from({ length: count }, (_, index) => ({ [`key${index}`]: 1 })),
+  ];
+  for (const shape of shapes) {
+    const source = shape();
+    let admitted = 0;
+    Bun.gc(true);
+    const before = process.memoryUsage().heapUsed;
+    const detached = detachJson(source, bytes => { admitted += bytes; });
+    Bun.gc(true);
+    const grown = process.memoryUsage().heapUsed - before;
+    expect(detached.length).toBe(source.length);
+    expect(grown).toBeGreaterThan(count * 40);
+    expect(admitted).toBeGreaterThanOrEqual(grown);
+  }
+});
+
+test("admission runs before each container is copied", () => {
   const refusal = new Error("refused");
   let calls = 0;
   expect(() => detachJson([[1], [2]], () => { if (++calls === 2) throw refusal; })).toThrow(refusal);

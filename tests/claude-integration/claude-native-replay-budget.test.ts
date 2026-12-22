@@ -56,3 +56,16 @@ test("an oversized request without native replay keeps the generic message", asy
   expect(payload.error).toMatchObject({ type: "request_too_large", code: "translation_buffer_limit",
     message: "request translation buffer exceeded the safe limit" });
 }, 60000);
+
+test("a tool schema made of many tiny containers is refused before it is copied", async () => {
+  const before = dispatches;
+  const schema = async (count: number) => handleClaudeMessages(new Request("http://offline.invalid/v1/messages", {
+    method: "POST", headers: { "content-type": "application/json" },
+    body: JSON.stringify({ model, max_tokens: 16, stream: false, messages: [{ role: "user", content: "hello" }],
+      tools: [{ name: "tool", input_schema: { type: "object", examples: Array.from({ length: count }, () => []) } }] }),
+  }), config, {});
+  expect((await schema(1_000)).status).toBe(200);
+  expect(dispatches - before).toBe(1);
+  expect((await schema(1_000_000)).status).toBe(413);
+  expect(dispatches - before).toBe(1);
+}, 60000);
