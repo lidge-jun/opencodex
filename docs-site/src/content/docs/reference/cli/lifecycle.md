@@ -427,7 +427,10 @@ replacing the file.
 Stop the service and proxy, remove the service and Codex shim, restore native Codex, then remove
 opencodex local config only if all restore steps succeeded. `remove` is an alias of `uninstall`.
 Config cleanup requires ownership metadata created by a fresh install; legacy or shared directories
-are left in place.
+are left in place. OpenCodex 2.100.30 and earlier could also create a config directory without that
+metadata, usually when `ocx start` or `ocx sync` was the first command. OpenCodex cannot tell such a
+directory from one that holds your own files, so uninstall leaves it in place, explains why, and
+prints a command that renames it. Check the contents before you delete the renamed copy.
 
 When `ocx uninstall` runs as root or from an elevated (administrator) Windows prompt, it first
 checks that no other account can change the config directory, the directories above it, or any

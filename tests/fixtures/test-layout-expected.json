@@ -485,6 +485,7 @@
   "config-opencode-go-upgrade.test.ts": "config",
   "config-opencode-zen-upgrade.test.ts": "config",
   "config-ownership-concurrent-record.test.ts": "config",
+  "config-ownership-first-command.test.ts": "config",
   "config-ownership-removal.test.ts": "config",
   "config-ownership-uninstall.test.ts": "config",
   "config-rebase-provenance-writers.test.ts": "config",

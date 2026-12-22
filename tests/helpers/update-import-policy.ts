@@ -302,6 +302,8 @@ const baseStaticImports: Readonly<Record<string, readonly string[]>> = {
     'import { serviceStateFilesFor } from "../service/install-state-contract.mjs";',
     // Pre-mutation test-home assertion and read-only test detection.
     'import { assertNotRealHomeUnderTest, isTestHomeGuardArmed } from "./test-home-guard.mjs";',
+    // Pre-mutation: writes the uninstall ownership record, only into an absent or empty home, before the mutex.
+    'import { claimEmptyHome } from "../lib/config-ownership-create.mjs";',
     // Read-only: judges a recorded worker or installer by its creation identity before any signal-zero answer.
     'import { observeRecordedHolder } from "../lib/process-holder.mjs";',
   ],

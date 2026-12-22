@@ -1,0 +1,37 @@
+/**
+ * What `ocx uninstall` says about a config directory it will not remove because no valid ownership
+ * record vouches for it.
+ *
+ * Such a directory cannot be recognized as OpenCodex's own afterwards. A home whose first command took
+ * a lock before ownership was claimed (possible through 2.100.30), a home older than the ownership
+ * record, and a directory that already held someone's files when OpenCodex was pointed at it all look
+ * the same: OpenCodex file names, no record. Names such as `config.json`, `auth.json` or `artifacts` are
+ * common, and timestamps change with every rewrite, copy or restore. So nothing is adopted; the
+ * message gives the one step that is safe in every case, a rename the user can undo.
+ */
+import { basename } from "node:path";
+
+/** A paste-safe rename of `configDir` to a sibling name, or null when no single command is safe to print. */
+export function setAsideCommand(configDir: string, platform: NodeJS.Platform = process.platform): string | null {
+  if (/[\x00-\x1f\x7f-\x9f]/.test(configDir)) return null;
+  if (platform === "win32") {
+    // cmd.exe and PowerShell quote differently, so only a path both read literally gets a command.
+    if (!/^[\x20-\x7e]+$/.test(configDir) || /[$`%"![\]]/.test(configDir)) return null;
+    return `ren "${configDir}" "${configDir.split(/[\\/]/).filter(Boolean).at(-1)}.removed"`;
+  }
+  const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
+  return `mv -n ${quote(configDir)} ${quote(`${configDir}.removed`)}`;
+}
+
+export function unownedConfigRefusal(configDir: string, metadata: "missing" | "invalid", platform: NodeJS.Platform = process.platform): string {
+  const command = setAsideCommand(configDir, platform);
+  const why = metadata === "missing"
+    ? "OpenCodex 2.100.30 and earlier could create a config directory without it, and a directory that already held files never gets it"
+    : "The files are present but not valid for this directory, for example because it was moved or restored from a copy";
+  return [
+    `config ownership metadata is missing or invalid. ${why}. OpenCodex cannot tell its own files from yours here, so it removed nothing from this directory.`,
+    "   Check that it holds nothing you want to keep in place, then rename it:",
+    `     ${command ?? `rename it by hand, for example to ${JSON.stringify(`${basename(configDir)}.removed`)}`}`,
+    "   Delete the renamed copy once you no longer need it",
+  ].join("\n");
+}
