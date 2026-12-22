@@ -17,8 +17,11 @@ is not followed.
 
 Labels add heavier lanes to a pull request: `ci:full` (full Linux, for any path), `ci:windows` and
 `ci:macos`. `scripts/ci/pull-request-labels.sh` reads them from the API when the run starts, because a re-run
-repeats the old event. An API error fails the run. Every label change starts a new run, so an older green
-result cannot answer a later request. No job condition reads the draft state: the readiness gate marks a pull
+repeats the old event. An API error fails the run. A label starts no run by itself. When one of the three
+changes, `.github/workflows/pr-ci-labels.yml` compares the time with the step that read the labels. If the
+run had read them before, it is cancelled and run again, so an older green result cannot answer a later
+request. Labels set together with a new pull request need no second run, and other labels touch nothing. A
+fork run that waits for a maintainer's approval is never started this way. No job condition reads the draft state: the readiness gate marks a pull
 request ready with `GITHUB_TOKEN`, which starts no workflow, so a job skipped on a draft would never run.
 
 A full `lane=all` dispatch from `dev` provides evidence for its exact source SHA; a PR green, with or without

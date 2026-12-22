@@ -14,7 +14,7 @@ on:
   # apply the former path allowlist through the `changes` job below, so a
   # docs-only PR receives explicit positive evidence instead of no check at all.
   pull_request:
-    types: [opened, reopened, synchronize, labeled, unlabeled]
+    types: [opened, reopened, synchronize]
     # No base-branch filter on purpose. GitHub matches `branches:` against the
     # BASE ref, so even `[dev]` would silently exclude stacked child PRs — whose
     # base is another open PR's head branch, an intentional review workflow per
@@ -30,7 +30,8 @@ on:
     # widen here because this workflow is `pull_request` (not `pull_request_target`),
     # declares `contents: read`, and reads no secrets.
     #
-    # A label change starts a run, so an older green result cannot answer it.
+    # Labels are left out on purpose: every label would cancel the run in progress. When an opt-in label
+    # changes, pr-ci-labels.yml runs this pull request's run again if it had read the labels already.
   workflow_dispatch:
     inputs:
       lane:
@@ -440,6 +441,7 @@ jobs:
               - 'LICENSE'
               - 'scripts/prepare-package.ts'
 
+      # .github/scripts/pr-ci-labels.cjs finds this step by its name and start time.
       - name: Read the opt-in labels
         id: labels
         shell: bash

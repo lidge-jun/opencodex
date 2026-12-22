@@ -93,8 +93,9 @@ const ci = Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", "ci.yml"
 };
 
 describe("ci.yml", () => {
-  test("a label change starts a run, and no job looks at the draft state", () => {
-    expect([...(ci.on.pull_request.types ?? [])].sort()).toEqual(["labeled", "opened", "reopened", "synchronize", "unlabeled"]);
+  test("a label change starts no run of its own, and no job looks at the draft state", () => {
+    // pr-ci-labels.yml restarts the run for the three CI labels. Any other label would only cancel it.
+    expect([...(ci.on.pull_request.types ?? [])].sort()).toEqual(["opened", "reopened", "synchronize"]);
     // The readiness gate marks a pull request ready with GITHUB_TOKEN, which starts no workflow, so a
     // job skipped on a draft would never run.
     for (const [name, job] of Object.entries(ci.jobs)) expect(`${name}:${/draft/.test(job.if ?? "")}`).toBe(`${name}:false`);

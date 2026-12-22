@@ -67,7 +67,8 @@ when a maintainer steps down.
   label or touches the CI/test harness, fixtures, toolchain or dependency set
   (`scripts/ci/select-test-lane.sh`). `ci:windows` and `ci:macos` add those platforms. Add a label
   when a change reaches shared contracts in ways the selection cannot see (subprocesses, files a
-  script reads as data, generated output) or is risky on one platform. A label change starts a new run.
+  script reads as data, generated output) or is risky on one platform. Changing one of these labels restarts the
+  pull request's CI run if it had already read them.
   Merge green pull requests one at a time; after roughly every five merges, run
   `gh workflow run ci.yml --ref dev` (the default `lane=all`). If that run is red, stop merging,
   fix `dev` from the batch it covers, and resume once it is green. A complete successful
