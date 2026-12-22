@@ -39,16 +39,33 @@ type RelocatedTurn = CapturedTurn & { priorCaptures?: string[] };
 // JSON serialization does not. Never retire a different incarnation of the same request.
 export const movedFrom = Symbol("movedFrom");
 export type Move = Origin & {
-  source: string; token?: symbol; recovered?: string;
+  source: string; token?: symbol; tag: string; exact?: boolean; saved: boolean;
 };
 export type MovingTurn = CapturedTurn & { [movedFrom]?: Move[] };
 
+export type MoveProtection = { token: symbol; count: number; abandoned?: Set<string> };
+
+/** A discarded destination no longer owns a live move. Retain only an identity,
+ * bounded by the per-session limit, so a full window can rotate it if necessary. */
+export function abandonMoves(
+  turn: MovingTurn, guards: ReadonlyMap<string, MoveProtection | null>, limit: number,
+): void {
+  for (const move of turn[movedFrom] ?? []) {
+    const guard = guards.get(move.source);
+    if (!guard || guard.token !== move.token) continue;
+    guard.count--;
+    const abandoned = guard.abandoned ??= new Set();
+    if (abandoned.size < limit) abandoned.add(move.tag);
+  }
+}
+
 export function rememberLoadedMove(source: string, old: CapturedTurn, destination: MovingTurn, tag: string, token?: symbol): boolean {
-  // Only two matching loaded sessions qualify. A receipt alone never authorizes a disk edit.
+  // An unsaved startup split can retry on save, but cannot edit its parent on DELETE.
   if (!canRetireCopy(old, destination)) return false;
   const moves = destination[movedFrom] ??= [];
   if (moves.length >= MAX_SNAPSHOT_SOURCES) return false;
-  moves.push({ source, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource, recovered: tag, token });
+  moves.push({ source, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource,
+    tag, exact: true, saved: token === undefined, token });
   return true;
 }
 
@@ -310,19 +327,35 @@ export function savedTurnsCovered(saved: CapturedTurn[], live: CapturedTurn[], s
   });
 }
 
-/** Keep disk-only originals when an abandoned move outlives its live owner.
- * Rotate only completed siblings, following their order in the live window. */
-function fitGuardedTurns(turns: CapturedTurn[], live: CapturedTurn[], limit: number): CapturedTurn[] | null {
+/** Rotate completed live siblings first. If old moves have lost their
+ * destinations, only their exact originals can yield additional slots. */
+function fitGuardedTurns(
+  merged: ReturnType<typeof mergeSavedTurns>, live: CapturedTurn[], limit: number,
+  source: string, abandoned?: ReadonlySet<string>,
+): CapturedTurn[] | null {
+  const { turns, survivors } = merged;
   if (turns.length <= limit) return turns;
   const records = new Map(turns.map(t => [t.id, t]));
-  const evict = new Set<string>();
+  const evict = new Set<CapturedTurn>();
   for (const current of live) {
     const saved = records.get(current.id);
     if (saved && sameRecord(saved, current) && !current.inFlight && Number.isFinite(current.completedAt)
-      && saved.completedAt === current.completedAt) evict.add(current.id);
-    if (turns.length - evict.size <= limit) return turns.filter(t => !evict.has(t.id));
+      && saved.completedAt === current.completedAt) evict.add(saved);
+    if (turns.length - evict.size <= limit) break;
   }
-  return null;
+  const kept = turns.slice(0, survivors).filter(t => !evict.has(t));
+  const additions = turns.slice(survivors).filter(t => !evict.has(t));
+  if (abandoned?.size && kept.length + additions.length > limit) {
+    const active = new Set(live.map(t => t.id));
+    for (const turn of kept) {
+      if (!active.has(turn.id) && abandoned.has(fingerprint(source, turn))) evict.add(turn);
+      if (turns.length - evict.size <= limit) break;
+    }
+  }
+  const originals = kept.filter(t => !evict.has(t));
+  if (originals.length > limit) return null;
+  // Keep partial rotations. Only unsaved additions may wait for a later save.
+  return originals.concat(additions.slice(0, limit - originals.length));
 }
 
 /** Reconcile against the actual file on every attempt, including a partial prior cleanup. */
@@ -361,6 +394,7 @@ export type SavedEdit = "merge" | { move: Move; destination: CapturedTurn };
 /** Only an explicit limit reduction may expire records solely by disk order. */
 export function planSavedEdit(
   source: string, saved: CapturedTurn[], live: CapturedTurn[], limit: number, edit?: SavedEdit,
+  abandoned?: ReadonlySet<string>,
 ) {
   if (!edit) {
     // Apply an explicit shrink to both windows before the live store rotates.
@@ -375,9 +409,9 @@ export function planSavedEdit(
   const move = edit === "merge" ? undefined : edit.move;
   if (edit !== "merge") {
     const matches = (t: CapturedTurn) => sameRecord(t, edit.move)
-      && (!edit.move.recovered || fingerprint(source, t) === edit.move.recovered);
+      && fingerprint(source, t) === edit.move.tag;
     if (saved.some(t => matches(t) && lostRawInput(t, edit.destination))) return null;
-    if (edit.move.recovered) {
+    if (edit.move.exact) {
       const turns = saved.filter(t => !matches(t));
       return {
         turns, changed: turns.length !== saved.length,
@@ -386,12 +420,7 @@ export function planSavedEdit(
     }
   }
   const result = mergeSavedTurns(saved, live, source, move);
-  let turns = fitGuardedTurns(result.turns, live, limit);
-  if (!turns && move && result.survivors <= limit) {
-    // The saved survivors are the prefix. When every sibling is active, defer
-    // only unsaved additions. The next save can bring them in as space opens.
-    turns = result.turns.slice(0, limit);
-  }
+  const turns = fitGuardedTurns(result, live, limit, source, abandoned);
   if (!turns) return null;
   return {
     turns,

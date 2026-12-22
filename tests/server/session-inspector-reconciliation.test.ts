@@ -372,6 +372,29 @@ test.skipIf(!removal.supportsSnapshotRemoval())("moving a sole turn at the count
   expect(siblings.filter(existsSync)).toEqual(siblings);
 });
 
+test.skipIf(!removal.supportsSnapshotRemoval())("deleting an unsaved split child never edits its saved parent", () => {
+  capture("earlier", "sibling");
+  finish("sibling");
+  capture("earlier", "first");
+  const original = saved("earlier");
+  Reflect.deleteProperty(original.session, "lineageResolved");
+  original.session.turns[1]!.requestMetadata._headers = {
+    "x-codex-parent-thread-id": "earlier", "thread-id": "child",
+  };
+  const fileData = gzipSync(JSON.stringify(original));
+  writeFileSync(file("earlier"), fileData);
+  persist(false);
+  resetSessionInspectorForTests();
+  const child = listCapturedSessions().find(s => s.isSubagent)!;
+  expect(child?.subagentThreadId).toBe("child");
+  expect(existsSync(file(child.id))).toBe(false);
+  expect(deleteCapturedSession(child.id)).toBe(true);
+  expect(readFileSync(file("earlier"))).toEqual(fileData);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn(child.id, "first")?.id).toBe("first");
+  expect(getCapturedSessionTurn("earlier", "sibling")?.status).toBe(200);
+});
+
 test.skipIf(!removal.supportsSnapshotRemoval())("a deferred legacy subagent split retires its saved source", () => {
   capture("earlier", "first");
   const original = saved("earlier");
@@ -688,6 +711,70 @@ test("a second deferred move retires the intermediate copy despite unresolved fi
   expect(getCapturedSessionTurn("B", "stay-B")?.id).toBe("stay-B");
   expect(getCapturedSessionTurn("B", "later")?.id).toBe("later");
   expect(getCapturedSessionTurn("C", "moving")?.blocks[0]?.text).toBe("final");
+});
+
+test("a full window of abandoned moves rotates only when unrelated work needs space", () => {
+  updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
+  const ids = Array.from({ length: 10 }, (_, i) => "old-" + i);
+  for (const id of ids) capture("A", id, "fallback", true);
+  const before = readFileSync(file("A"));
+  persist(false);
+  for (const id of ids) capture("B", id, "wire");
+  for (const id of ids) capture("B", "next-" + id);
+  expect(getCapturedSessionTurn("B", ids[9]!)).toBeNull();
+  expect(readFileSync(file("A"))).toEqual(before);
+  persist(true);
+  capture("A", "later");
+  finish("later");
+  const turns = saved("A").session.turns;
+  expect(turns.map(t => t.id)).toEqual([...ids.slice(1), "later"]);
+  expect(turns[9]?.status).toBe(200);
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("A", "later")?.status).toBe(200);
+});
+
+test("source rotation releases old claims across repeated full windows without sacrificing live moves", () => {
+  updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
+  for (const batch of ["first", "second"]) {
+    const ids = Array.from({ length: 10 }, (_, i) => batch + "-" + i);
+    for (const id of ids) capture("A", id, "fallback", true);
+    expect(saved("A").session.turns.map(t => t.id)).toEqual(ids);
+    persist(false);
+    for (const id of ids) capture(batch, id, "wire");
+    persist(true);
+    capture("A", "waiting-" + batch);
+    expect(saved("A").session.turns.map(t => t.id)).toEqual(ids);
+    expect(saved("A").session.turns[0]?.inFlight).toBe(true);
+    finish("waiting-" + batch);
+    expect(saved("A").session.turns.map(t => t.id)).toEqual(ids);
+    persist(false);
+    for (const id of ids) capture(batch, "drop-" + id);
+    persist(true);
+  }
+  capture("A", "latest");
+  finish("latest");
+  expect(saved("A").session.turns.find(t => t.id === "latest")?.status).toBe(200);
+});
+
+test("a partially sufficient rotation makes room before new additions are deferred", () => {
+  updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
+  for (let i = 0; i < 7; i++) {
+    capture("A", "old-" + i);
+    finish("old-" + i);
+  }
+  for (const id of ["B", "C", "D"]) capture("A", id, "fallback", true);
+  persist(false);
+  for (const id of ["B", "C", "D"]) capture(id, id, "wire");
+  for (let i = 0; i < 6; i++) capture("A", "new-" + i);
+  persist(true);
+  finish("B");
+  const ids = saved("A").session.turns.map(t => t.id);
+  expect(ids).toHaveLength(10);
+  expect(ids).toContain("C");
+  expect(ids).toContain("D");
+  for (let i = 3; i < 7; i++) expect(ids).not.toContain("old-" + i);
+  expect(ids).toContain("new-4");
+  expect(ids).not.toContain("new-5");
 });
 
 for (const order of [["first", "second"], ["second", "first"]] as const) {

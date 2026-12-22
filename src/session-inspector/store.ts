@@ -36,9 +36,10 @@ import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, support
 import { parsePromptPayload } from "./parser";
 import { expandedRetainedBytes, memoryVictims, MEMORY_LIMIT_DEFAULTS } from "./retained-size";
 import {
-  automaticCountPolicy, deferSplit, hasSnapshotSlot, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom,
+  abandonMoves, automaticCountPolicy, deferSplit, fingerprint, hasSnapshotSlot, lostRawInput,
+  markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom,
   newestSessionFiles, planSavedEdit, reconcileLoadedCopies, rememberLoadedMove, safeSessionStem, savedFilesPastLimit,
-  savedRecord, savedTurnsCovered, snapshotStem, splitCovered, splitLoadedTurns, type Move, type MovingTurn, type SavedEdit,
+  savedRecord, savedTurnsCovered, snapshotStem, splitCovered, splitLoadedTurns, type Move, type MoveProtection, type MovingTurn, type SavedEdit,
 } from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
@@ -142,7 +143,6 @@ const pendingByRequestId = new Map<string, PendingTurnCapture>();
 const turnSessionIndex = new Map<string, string>();
 // null protects independent memory loss. Each deferred move owns one release
 // within its source's generation. Removing a file invalidates every old release.
-type MoveProtection = { token: symbol; count: number };
 const memoryDivergedDiskSessions = new Map<string, MoveProtection | null>();
 let sessionsLoaded = false;
 let retainedTurnBytes = new WeakMap<CapturedTurn, number>();
@@ -853,7 +853,7 @@ function returningSourceCovered(id: string): boolean {
 
 function releaseMove(move: Move, complete: boolean): void {
   const guard = memoryDivergedDiskSessions.get(move.source);
-  if (!guard || guard.token !== move.token || --guard.count > 0) return;
+  if (!guard || guard.token !== move.token || --guard.count > 0 || guard.abandoned?.size) return;
   if (complete) memoryDivergedDiskSessions.delete(move.source);
   else memoryDivergedDiskSessions.set(move.source, null);
 }
@@ -863,13 +863,16 @@ function editSavedTurns(id: string, budget: ReadBudget, edit?: SavedEdit): boole
   const live = sessions.get(id)?.turns ?? [];
   try {
     if (!snapshotDirectory(sessionsDir())) return false;
+    const guard = memoryDivergedDiskSessions.get(id);
+    const retired = new Set(guard?.abandoned);
     let reconciled = true;
     for (const path of [sessionGzPath(id), legacySessionJsonPath(id)]) {
       if (!existsSync(path)) continue;
       const saved = deserializeSession(readSavedPayload(path, id, budget), false);
       if (!saved || saved.id !== id) return false;
-      const plan = planSavedEdit(id, saved.turns, live, cachedSettings.maxTurnsPerSession, edit);
+      const plan = planSavedEdit(id, saved.turns, live, cachedSettings.maxTurnsPerSession, edit, guard?.abandoned);
       if (!plan) return false;
+      if (retired.size) for (const t of plan.turns) retired.delete(fingerprint(id, t));
       if (!plan.complete) reconciled = false;
       if (!plan.changed) continue;
       const { turns } = plan;
@@ -888,7 +891,9 @@ function editSavedTurns(id: string, budget: ReadBudget, edit?: SavedEdit): boole
         atomicWriteGzipJson(path, Bun.gzipSync(Buffer.from(JSON.stringify(serializeSessionV2(saved)))));
       } else atomicWriteJson(path, saved);
     }
+    for (const tag of retired) guard?.abandoned?.delete(tag);
     if (move) releaseMove(move, reconciled);
+    else if (edit === "merge" && guard?.count === 0 && reconciled) memoryDivergedDiskSessions.delete(id);
     return true;
   } catch { return false; }
 }
@@ -973,7 +978,10 @@ function persistSession(session: StoredSession, source?: string): boolean {
     const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
     for (const turn of session.turns as MovingTurn[]) {
       if (!turn[movedFrom]) continue;
-      const pending = turn[movedFrom].filter(move => !editSavedTurns(move.source, budget, { move, destination: turn }));
+      const pending = turn[movedFrom].filter(move => {
+        move.saved = true;
+        return !editSavedTurns(move.source, budget, { move, destination: turn });
+      });
       if (pending.length) turn[movedFrom] = pending;
       else delete turn[movedFrom];
     }
@@ -984,7 +992,8 @@ function persistSession(session: StoredSession, source?: string): boolean {
   return true;
 }
 
-function forgetTurn(turn: CapturedTurn): void {
+function forgetTurn(turn: CapturedTurn, removed = true): void {
+  if (removed) abandonMoves(turn, memoryDivergedDiskSessions, cachedSettings.maxTurnsPerSession);
   pendingByRequestId.delete(turn.id);
   turnSessionIndex.delete(turn.id);
 }
@@ -1023,6 +1032,7 @@ interface MemoryAdmissionPlan {
   drafts: Map<string, StoredSession>;
   evicted: Set<string>;
   memoryAdjusted: Set<string>;
+  discarded?: MovingTurn[];
 }
 
 function indexSessionTurns(session: StoredSession): void {
@@ -1052,6 +1062,7 @@ function planMemoryAdmission(
   const virtual = new Map(sessions);
   const evicted = new Set<string>();
   const memoryAdjusted = new Set<string>();
+  const discarded: MovingTurn[] = [];
   const dirty = new Set<string>();
   for (const [id, draft] of drafts) {
     retainedSessionBytes.delete(draft);
@@ -1088,6 +1099,7 @@ function planMemoryAdmission(
   };
   const removeTurn = (session: StoredSession, turn: CapturedTurn): boolean => {
     if (!dropTurn(session, turn)) return false;
+    if ((turn as MovingTurn)[movedFrom]) discarded.push(turn);
     markChanged(session, true);
     if (session.turns.length === 0) {
       virtual.delete(session.id);
@@ -1177,17 +1189,18 @@ function planMemoryAdmission(
     if (!changed) return { admitted: false, drafts, evicted, memoryAdjusted };
     if (!settleSessionLimits()) return { admitted: false, drafts, evicted, memoryAdjusted };
   }
-  return { admitted: true, drafts, evicted, memoryAdjusted };
+  return { admitted: true, drafts, evicted, memoryAdjusted, discarded };
 }
 
 function applyMemoryPlan(plan: MemoryAdmissionPlan): void {
+  for (const t of plan.discarded ?? []) abandonMoves(t, memoryDivergedDiskSessions, cachedSettings.maxTurnsPerSession);
   for (const id of plan.memoryAdjusted) {
     protectSavedSnapshot(id);
   }
   const affected = new Set([...plan.evicted, ...plan.drafts.keys()]);
   for (const id of affected) {
     const session = sessions.get(id);
-    if (session) for (const turn of session.turns) forgetTurn(turn);
+    if (session) for (const turn of session.turns) forgetTurn(turn, false);
   }
   for (const id of plan.evicted) {
     sessions.delete(id);
@@ -1674,7 +1687,7 @@ export function captureSessionTurn(input: CaptureTurnInput): void {
           const guard = memoryDivergedDiskSessions.get(previous.id);
           if (guard) guard.count++;
           const move: Move = { source: previous.id, id: old.id, timestamp: old.timestamp,
-            payloadSource: old.payloadSource, token: guard?.token };
+            payloadSource: old.payloadSource, token: guard?.token, tag: fingerprint(previous.id, old), saved };
           if (!saved || !editSavedTurns(previous.id, { remaining: loadLimits.maxTotalDecompressedBytes }, { move, destination: moved })) {
             moved[movedFrom] = [...(moved[movedFrom] ?? []), move];
           }
@@ -1921,7 +1934,7 @@ export function deleteCapturedSession(sessionId: string): boolean {
   const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
   for (const turn of session.turns as MovingTurn[]) {
     for (const move of turn[movedFrom] ?? []) {
-      if (move.recovered && !editSavedTurns(move.source, budget, { move, destination: turn })) return false;
+      if (move.exact && move.saved && !editSavedTurns(move.source, budget, { move, destination: turn })) return false;
     }
   }
   discardSession(session);
