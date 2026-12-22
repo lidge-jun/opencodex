@@ -430,6 +430,7 @@ export function captureProviderGather(
   const policy = detachedFrozen({
     provider: name,
     registryTransportMatch,
+    reserveReasoningOutputHeadroom: registryEntryForProviderDestination(provider)?.reserveReasoningOutputHeadroom === true,
     location: {
       spec: discovery.spec ? "present" as const : "absent" as const,
       url: capturedField(discovery.spec, "url"),

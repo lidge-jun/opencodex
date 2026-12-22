@@ -14,6 +14,7 @@ import {
   compressUpstreamRequestBody,
   currentUpstreamRequestCompression,
   NANOGPT_AUTO_COMPRESSION_MIN_BYTES,
+  MAX_COMPRESSIBLE_BODY_BYTES,
   resolveUpstreamRequestCompression,
   setUpstreamRequestCompressionForTests,
 } from "../../src/server/responses/request-compression";
@@ -361,5 +362,13 @@ describe("final HTTP send compression", () => {
     expect(compressUpstreamRequestBody("https://api.nano-gpt.com/api/v1/responses", above, new Headers(), "zstd")?.encoding).toBe("gzip");
     expect(compressUpstreamRequestBody("https://gateway.example/v1/chat/completions", above, new Headers(), "off")).toBeNull();
     expect(compressUpstreamRequestBody(nanoEndpoint, above, new Headers({ "content-encoding": "gzip" }), "off")).toBeNull();
+    for (const host of ["nano-gpt.com", "api.nano-gpt.com"]) {
+      for (const path of ["chat/completions", "responses"]) {
+        expect(compressUpstreamRequestBody(`https://${host}/api/v1/${path}`, above, new Headers(), "off")?.encoding).toBe("gzip");
+      }
+    }
+    expect(compressUpstreamRequestBody(endpoint, above, new Headers(), "off")).toBeNull();
+    expect(compressUpstreamRequestBody(nanoEndpoint, "a".repeat(MAX_COMPRESSIBLE_BODY_BYTES), new Headers(), "off")?.encoding).toBe("gzip");
+    expect(compressUpstreamRequestBody(nanoEndpoint, "a".repeat(MAX_COMPRESSIBLE_BODY_BYTES + 1), new Headers(), "off")).toBeNull();
   });
 });

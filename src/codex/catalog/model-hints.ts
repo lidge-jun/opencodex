@@ -291,9 +291,12 @@ export function withVisionSidecarInput(
     : copyReasoningHintSource(model, { ...model, inputModalities: [...modalities, "image"] });
 }
 
+const capturedHeadroomPolicies = new WeakMap<OcxProviderConfig, boolean>();
+
 const capturedModelPolicies = new WeakMap<OcxProviderConfig, ReturnType<typeof prepareModelPolicy>>();
 
 export function captureCatalogModelPolicy(name: string, provider: OcxProviderConfig): void {
+  capturedHeadroomPolicies.set(provider, registryEntryForProviderDestination(provider)?.reserveReasoningOutputHeadroom === true);
   capturedModelPolicies.set(provider, prepareModelPolicy({
     providerName: name,
     provider,
@@ -303,6 +306,7 @@ export function captureCatalogModelPolicy(name: string, provider: OcxProviderCon
 }
 
 const reasoningHintSources = new WeakMap<CatalogModel, Partial<CatalogModel>>();
+const rawHeadroomLimits = new WeakMap<CatalogModel, Pick<CatalogModel, "contextWindow" | "maxInputTokens">>();
 
 /** Forward discovery provenance only across transparent clones, never custom reasoning overrides. */
 export function copyReasoningHintSource(source: CatalogModel, clone: CatalogModel): CatalogModel {
@@ -410,12 +414,15 @@ export function applyProviderConfigHints(
     webSearchToolType: _staleWebSearchToolType,
     ...modelWithoutServiceTier
   } = model;
+  // Retain observed limits when this object is projected again in the same gather.
+  // The discovery cache separately stores raw rows, so this also survives cache reloads.
+  const observedLimits = rawHeadroomLimits.get(model) ?? model;
   // 已发现窗口只允许被配置值压低；缺窗口时，已开的 Context cap 就是实际窗口。
   const discoveredWindow = githubCopilotCatalogContextWindow(name, prov, model.id,
-    !model.contextWindowInference && typeof model.contextWindow === "number" && model.contextWindow > 0 ? model.contextWindow : undefined);
+    !model.contextWindowInference && typeof observedLimits.contextWindow === "number" && observedLimits.contextWindow > 0 ? observedLimits.contextWindow : undefined);
   const projectedLimits = clampObservedModelLimits(staticPolicy.model, {
     ...(discoveredWindow !== undefined ? { contextWindow: discoveredWindow } : {}),
-    ...(typeof model.maxInputTokens === "number" && model.maxInputTokens > 0 ? { maxInputTokens: model.maxInputTokens } : {}),
+    ...(typeof observedLimits.maxInputTokens === "number" && observedLimits.maxInputTokens > 0 ? { maxInputTokens: observedLimits.maxInputTokens } : {}),
   });
   const azureWindow = positiveSafeInteger(azureMetadata?.contextWindow);
   const inferredWindow = projectedLimits.contextWindow === undefined && azureWindow === undefined && canInferVendorContext(name, prov)
@@ -427,7 +434,7 @@ export function applyProviderConfigHints(
   const reasoningModel = reasoningCapabilities.supportsReasoning === true
     || (reasoningCapabilities.supportsReasoning !== false
       && ((reasoningEfforts?.length ?? 0) > 0 || model.capabilities?.includes("reasoning") === true));
-  const reserveReasoningOutputHeadroom = registryEntryForProviderDestination(prov)?.reserveReasoningOutputHeadroom === true
+  const reserveReasoningOutputHeadroom = (capturedHeadroomPolicies.get(prov) ?? (registryEntryForProviderDestination(prov)?.reserveReasoningOutputHeadroom === true))
     && reasoningModel
     && maxOutputTokens !== undefined
     && maxOutputTokens > 0
@@ -501,6 +508,9 @@ export function applyProviderConfigHints(
       Math.min(...softCandidates),
     ),
   };
+  if (reserveReasoningOutputHeadroom || rawHeadroomLimits.has(model)) {
+    rawHeadroomLimits.set(result, { contextWindow: observedLimits.contextWindow, maxInputTokens: observedLimits.maxInputTokens });
+  }
   reasoningHintSources.set(result, Object.fromEntries([
     ...REASONING_CAPABILITY_FIELDS, "reasoningEfforts", "defaultReasoningEffort",
   ].map(field => [field, reasoningSource[field as keyof CatalogModel]])));

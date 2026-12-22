@@ -16,7 +16,7 @@ export { isCanonicalCodexResponsesUrl };
  * itself sends `content-encoding: zstd` there (see `src/server/request-decompress.ts`).
  *
  * Applied only at the final HTTP send (`sendWithConnectionPolicy`), after the WebSocket decision
- * and plugin rewrites, so WebSocket frames and every other destination are untouched.
+ * and plugin rewrites, so WebSocket frames and destinations other than canonical Codex and NanoGPT are untouched.
  *
  * Compression is synchronous on purpose. An await at the physical-send boundary would open a gap
  * between dispatch admission (credential selection, attempt receipts, live reserve policy) and the
@@ -32,8 +32,8 @@ export const MAX_COMPRESSIBLE_BODY_BYTES = 16 * 1024 * 1024;
 
 /**
  * NanoGPT runs behind Vercel, whose request-body ceiling rejects image-heavy histories with HTTP
- * 413 `FUNCTION_PAYLOAD_TOO_LARGE` well before the model's token window is full. Gzip keeps the
- * lossless JSON under that wire ceiling; NanoGPT accepts gzip but not zstd.
+ * 413 `FUNCTION_PAYLOAD_TOO_LARGE` well before the model's token window is full. Gzip can reduce the
+ * lossless JSON below that wire ceiling; NanoGPT accepts gzip but not zstd.
  */
 const NANOGPT_CHAT_RESPONSES = /^https:\/\/(?:api\.)?nano-gpt\.com\/api\/v1\/(?:chat\/completions|responses)$/;
 export const NANOGPT_AUTO_COMPRESSION_MIN_BYTES = 4 * 1024 * 1024;
