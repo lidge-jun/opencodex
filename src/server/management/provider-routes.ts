@@ -849,9 +849,10 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       else if (!submittedModelContextTiers) delete candidate.modelContextTiers;
       preserveOmittedLiveProviderFields(candidate, rawProvider, config.providers[name]);
       const preset = getProviderRegistryEntry(name);
-      carryUserReasoningLadders(candidate, rawProvider,
+      validationError = carryUserReasoningLadders(candidate, rawProvider,
         providerOverwriteKeepsDestination(prov, config.providers[name], overwriteSample) ? config.providers[name] : undefined,
         preset && providerConfigSeed(preset).modelReasoningEfforts);
+      if (validationError) return;
       const draft = { ...(registrationDraft ?? config), providers: { ...config.providers, [name]: candidate }, ...(body.setDefault === true ? { defaultProvider: name } : {}) };
       const validation = validateConfigCandidate(draft); if (!validation.ok) { validationError = validation.error; return; }
       commitProviderPatch(config, () => {
