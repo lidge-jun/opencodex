@@ -4,6 +4,10 @@
 efforts. This projection runs on each sync; its diagnostic is an observation, not a heartbeat.
 
 The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
+For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort names; earlier
+versions and unknown versions use the observed closed ladder. Empty names are always refused.
+A prerelease of 0.138.0 is older than the release. Each recovery candidate uses its own version.
+This check does not change the clamp used for catalogs written locally.
 Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
 GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `persistent` for
 both sync and client compatibility checks. Accepting `persistent` in the supported set does not

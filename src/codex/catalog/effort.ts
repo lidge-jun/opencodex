@@ -45,6 +45,7 @@ import { isReserveCatalogProjection } from "./reserve";
 import { loadBundledCatalogObservation } from "./bundled";
 import type { BundledCatalogDeps, ReadonlyRawCatalog } from "./bundled";
 import {
+  codexVersionSupportsCustomEfforts,
   codexVersionSupportsPersistent,
   formatClampLogLines,
   formatRuntimeLogLine,
@@ -546,22 +547,25 @@ const CODEX_PARSER_SENTINEL_EFFORTS = new Set(["none", "minimal"]);
  * changing anything.
  *
  * The clamp above is mutate-and-continue, which is right when this process owns the file it
- * is about to write. It is wrong for a catalog downloaded from a hub: rewriting it locally
- * would make the client disagree with hub truth, and #4207 asks for the opposite — establish
- * compatibility first, and refuse rather than materialise a catalog the local CLI cannot
- * parse. `supported` of null means the runtime ladder could not be observed, which is not
- * evidence of incompatibility, so nothing is reported.
+ * is about to write. A catalog downloaded from a hub is checked first and never changed silently
+ * (#4207). Codex 0.138.0 and newer read any nonempty level name, so only older or unknown versions
+ * are held to the observed ladder. `supported` of null means the runtime ladder could not be
+ * observed, which is not evidence of incompatibility, so nothing is reported.
  */
 export function catalogEffortCompatibility(
   models: readonly RawEntry[],
   supported: ReadonlySet<string> | null,
+  version: string | null = null,
 ): CatalogEffortCompatibility {
   if (!supported) return { compatible: true, unsupportedEfforts: [], affectedModels: [] };
   const unsupported = new Set<string>();
   const affected: string[] = [];
   for (const entry of models) {
-    const accepts = (effort: string): boolean => supported.has(effort)
-      || CODEX_PARSER_SENTINEL_EFFORTS.has(effort);
+    // "persistent" is in the observed ladder whenever this runtime can use it. Older versions only
+    // read it as a name, so the custom-level rule does not cover it.
+    const accepts = (effort: string): boolean => effort.length > 0 && (supported.has(effort)
+      || CODEX_PARSER_SENTINEL_EFFORTS.has(effort)
+      || (effort !== "persistent" && codexVersionSupportsCustomEfforts(version)));
     const rejected = catalogEntryEfforts(entry).filter(effort => !accepts(effort));
     const fallback = typeof entry.default_reasoning_level === "string"
       && !accepts(entry.default_reasoning_level)

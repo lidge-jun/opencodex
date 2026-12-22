@@ -494,10 +494,11 @@ function runTransactionScenario(
     ${CLIENT_TRANSACTION_EVAL_IMPORT_PROLOGUE}
     ${CATALOG_SELECTION_FIXTURE}
     const stage = ${JSON.stringify(stage)};
+    if (stage === "success") observation.observedVersion = "0.138.0";
     markTransaction("module_ready");
     let commitFaultTriggered = false;
     let uninstallDuringCatalog = null;
-    const catalog = '{"models":[]}';
+    const catalog = stage === "success" ? '{ "models": [ { "slug": "future", "supported_reasoning_levels": [{"effort":"future"}] } ] }' : '{"models":[]}';
     const etag = '"sha256-' + createHash("sha256").update(catalog).digest("base64url") + '"';
     const calls = [];
     const paired = stage === "paired";
@@ -594,11 +595,12 @@ function runTransactionScenario(
         catalog: existsSync(DEFAULT_CATALOG_PATH),
         credentialZeroed: credential.every(value => value === 0),
       };
+      const catalogBefore = existsSync(DEFAULT_CATALOG_PATH) ? readFileSync(DEFAULT_CATALOG_PATH, "utf8") : null;
       let disconnected = null;
       if ((stage === "success" || stage === "prior-catalog" || paired) && connected) disconnected = await disconnectClient({}, { fetchImpl, lifecycleLockDeps: { lockPath: process.env.OPENCODEX_HOME + "/lifecycle.sqlite" } });
       const catalogAfter = existsSync(DEFAULT_CATALOG_PATH) ? readFileSync(DEFAULT_CATALOG_PATH, "utf8") : null;
       const hubStateCacheAfter = existsSync(hubStateCachePath());
-      writeSync(1, JSON.stringify({ connected, error, selection, coordinatorUnavailable, beforeDisconnect, artifacts, disconnected, catalogAfter, hubStateCacheBefore, hubStateCacheAfter, hubSessionBeforeDisconnect, hubSessionKind, hubCredentialOnly, hubSessionRemoved: !existsSync(hubSessionFilePath()), after: readClientConnectionState(), calls, commitFaultTriggered, uninstallDuringCatalog, pendingAtResult: existsSync(process.env.OPENCODEX_HOME + "/client-connect-pending") }) + "\\n");
+      writeSync(1, JSON.stringify({ connected, error, selection, coordinatorUnavailable, beforeDisconnect, artifacts, disconnected, catalogBefore, catalogAfter, hubStateCacheBefore, hubStateCacheAfter, hubSessionBeforeDisconnect, hubSessionKind, hubCredentialOnly, hubSessionRemoved: !existsSync(hubSessionFilePath()), after: readClientConnectionState(), calls, commitFaultTriggered, uninstallDuringCatalog, pendingAtResult: existsSync(process.env.OPENCODEX_HOME + "/client-connect-pending") }) + "\\n");
       markTransaction("result_published");
     })();
   `;
@@ -747,6 +749,7 @@ describe("connect transaction and offline disconnect", () => {
       expect(run.parsed.hubSessionBeforeDisconnect).toBe(true);
       expect(run.parsed.connected.apiKeyId).toBe("issued-id");
       expect(run.parsed.selection).toEqual({ confirmed: 1, restored: 0 });
+      expect(run.parsed.catalogBefore).toBe('{ "models": [ { "slug": "future", "supported_reasoning_levels": [{"effort":"future"}] } ] }');
       expect(run.parsed.beforeDisconnect).toMatchObject({ kind: "connected", value: { apiKeyId: "issued-id" } });
       expect(run.parsed.artifacts).toEqual({ token: true, catalog: true, credentialZeroed: true });
       expect(run.parsed.disconnected).toMatchObject({ apiKeyId: "issued-id", tokenRemoved: true, catalogRemoved: true });

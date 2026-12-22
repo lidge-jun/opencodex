@@ -34,6 +34,57 @@ function catalogBody(levels: string[], slug = "gpt-5.6-sol", defaultLevel?: stri
 const OLD_CLI = new Set(["none", "minimal", "low", "medium", "high", "xhigh"]);
 const NEW_CLI = new Set([...OLD_CLI, "max", "ultra"]);
 
+test("the injected ladder and its own version stay paired", () => {
+  const deps = { supportedEfforts: () => new Set(["high"]), observedVersion: () => "0.138.0" };
+  expect(() => assertClientCatalogCompatible(catalogBody(["future"]), deps)).not.toThrow();
+  expect(inspectClientCatalogReadiness("present", catalogBody(["future"]), deps).kind).toBe("ready");
+});
+
+test("an unversioned observation does not borrow a different observation's version", () => {
+  const deps = { observeForWrite: () => ({ observedCatalog: { models: [{ slug: "native", supported_reasoning_levels: [{ effort: "high" }] }] },
+    observedVersion: null }), observedVersion: () => "0.179.0" };
+  expect(inspectClientCatalogReadiness("present", catalogBody(["future"]), deps).kind).toBe("incompatible");
+});
+
+test("empty levels are rejected even without a runtime observation", () => {
+  const deps = { supportedEfforts: () => null, recoverRuntime: () => false };
+  expect(() => assertClientCatalogCompatible(catalogBody([""]), deps)).toThrow(ClientCatalogIncompatibleError);
+  expect(inspectClientCatalogReadiness("present", catalogBody([""]), deps).kind).toBe("incompatible");
+  expect(inspectClientCatalogReadiness("present", catalogBody(["future"]), deps).kind).toBe("unverified");
+});
+
+test("observed runtime version governs custom reasoning levels", () => {
+  const observation = (version: string | null) => ({
+    observedCatalog: { models: [{ slug: "native", supported_reasoning_levels: [{ effort: "high" }] }] },
+    observedVersion: version,
+  });
+  for (const version of ["0.138.0", "0.179.0"]) {
+    const deps = { observeForWrite: () => observation(version) };
+    expect(() => assertClientCatalogCompatible(catalogBody(["future"]), deps)).not.toThrow();
+    expect(inspectClientCatalogReadiness("present", catalogBody(["future"]), deps).kind).toBe("ready");
+  }
+  for (const version of ["0.137.0", "0.138.0-rc.1", null]) {
+    expect(() => assertClientCatalogCompatible(catalogBody(["future"]), {
+      observeForWrite: () => observation(version), recoverRuntime: () => false,
+    })).toThrow(ClientCatalogIncompatibleError);
+  }
+  for (const [version, accepted] of [["0.176.0", false], ["0.177.0", true]] as const) {
+    const check = () => assertClientCatalogCompatible(catalogBody(["persistent"]), {
+      observeForWrite: () => observation(version), recoverRuntime: () => false,
+    });
+    if (accepted) expect(check).not.toThrow(); else expect(check).toThrow(ClientCatalogIncompatibleError);
+  }
+  expect(() => assertClientCatalogCompatible(catalogBody([""]), {
+    observeForWrite: () => observation("0.179.0"), recoverRuntime: () => false,
+  })).toThrow(ClientCatalogIncompatibleError);
+});
+
+test("a runtime whose own catalog lists persistent accepts it before 0.177.0", () => {
+  const models = JSON.parse(catalogBody(["low", "persistent"])).models;
+  expect(catalogEffortCompatibility(models, new Set(["low", "persistent"]), "0.177.0-alpha.2").compatible).toBe(true);
+  expect(catalogEffortCompatibility(models, new Set(["low"]), "0.177.0-alpha.2").unsupportedEfforts).toEqual(["persistent"]);
+});
+
 describe("#4207 catalog effort compatibility", () => {
   test("reports the levels an older runtime would reject, without changing the catalog", () => {
     const models = JSON.parse(catalogBody(["low", "high", "max"])).models;
