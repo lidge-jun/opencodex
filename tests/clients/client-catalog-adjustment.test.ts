@@ -18,6 +18,11 @@ const row = (slug: string, levels: string[], defaultLevel?: string) => ({
   ...(defaultLevel ? { default_reasoning_level: defaultLevel } : {}), context_window: 1000,
 });
 const CHILD_IMPORT = `const { disconnectClient, syncConnectedClient } = require("./src/client/connect");`;
+const mockLimit = (bytes: number) => `
+  const path = "./src/server/catalog-download";
+  const real = require(path);
+  require("bun:test").mock.module(path, () => ({ ...real, MAX_REMOTE_CATALOG_BYTES: ${bytes} }));
+`;
 const catalog = (...models: object[]) => JSON.stringify({ models });
 type Row = ReturnType<typeof row>;
 const levels = (model: Row) => model.supported_reasoning_levels.map(level => level.effort);
@@ -85,6 +90,27 @@ describe("a catalog with a level this Codex cannot use (#10018)", () => {
     const many = Array.from({ length: 5_000 }, (_, i) => `new-${i}`);
     const { adjustment } = adjustCatalogForCodex(catalog(row("vendor/a", ["low", ...many])), OLD, null)!;
     expect(catalogAdjustmentNotice(adjustment, join(tmpdir(), "ocx-no-such-catalog.json"))!.length).toBeLessThan(300);
+  });
+
+  test("only the displayed names are shortened, including defaults and refusal reasons", () => {
+    const name = "a".repeat(95) + "🧑" + "한".repeat(2_000);
+    const effort = "\u001b" + "x".repeat(2_000);
+    const body = catalog(row(name, ["low", effort], effort));
+    const { adjustment, body: copy } = adjustCatalogForCodex(body, OLD, "0.137.0")!;
+    expect(JSON.parse(copy).models[0].slug).toBe(name);
+    expect(adjustment.changedModels).toEqual([{ model: name, defaultLevel: "low" }]);
+    expect(adjustment.removedLevels).toEqual([effort]);
+    const notice = catalogAdjustmentNotice(adjustment, join(tmpdir(), "ocx-no-such-catalog.json"))!;
+    const refusal = new ClientCatalogIncompatibleError([effort], [name]);
+    const ready = inspectClientCatalogReadiness("present", body, { supportedEfforts: () => OLD });
+    if (ready.kind !== "incompatible") throw new Error("expected the installed catalog to be incompatible");
+    for (const line of [notice, refusal.message, ready.reason]) {
+      expect(line.length).toBeLessThan(900);
+      expect(line).toContain("a".repeat(95) + "…");
+      expect(line).not.toMatch(/[\u001b\uD800-\uDBFF]/);
+    }
+    expect(notice).toContain("… (low)");
+    expect(ready.affectedModels).toEqual([name]);
   });
 
   test("a name from the Hub cannot control the terminal", () => {
@@ -213,6 +239,27 @@ beforeAll(async () => {
   await warmModuleGraph({ graph: "client-connect/adjustment-eval", source: CHILD_IMPORT, cwd: repoRoot() });
 }, COLD_SPAWN_WARMUP_HOOK_BUDGET_MS);
 
+test("an adjusted copy must fit before recovery changes the selected runtime", () => {
+  const body = catalog(row("vendor/new", ["low", "future"]), { slug: "vendor/malformed" });
+  const child = spawnSync(process.execPath, ["--eval", `
+    ${mockLimit(Buffer.byteLength(body))}
+    const { assertClientCatalogCompatible } = require("./src/client/catalog-compatibility");
+    let probed = false, selected = false, written = false;
+    try {
+      assertClientCatalogCompatible(${JSON.stringify(body)}, {
+        supportedEfforts: () => new Set(["low"]), observedVersion: () => "0.137.0",
+        recoverRuntime: accepts => {
+          probed = true;
+          selected = accepts(new Set(["low"]), "0.138.0");
+          return selected;
+        },
+      }, () => { written = true; });
+    } catch (error) { console.log(JSON.stringify({ code: error.code, probed, selected, written })); }
+  `], { cwd: repoRoot(), encoding: "utf8", timeout: INTERNAL_DEADLINE_MS });
+  expect(child.status).toBe(0);
+  expect(JSON.parse(child.stdout.trim())).toEqual({ code: "body_too_large", probed: true, selected: false, written: false });
+}, SPAWN_BUDGET_MS);
+
 test("a connected client is told once per change and gets the full catalog after an upgrade", () => {
   const home = mkdtempSync(join(tmpdir(), "ocx-adjust-home-"));
   const codexHome = mkdtempSync(join(tmpdir(), "ocx-adjust-codex-"));
@@ -233,8 +280,9 @@ test("a connected client is told once per change and gets the full catalog after
   writeFileSync(file, installed);
   writeFileSync(join(codexHome, "config.toml"), 'model_provider = "openai"\n');
   /** Each run is a new process, as it is for the command line. */
-  const run = (operation: "sync" | "disconnect", body = "", version: string | null = "0.137.0") => {
+  const run = (operation: "sync" | "disconnect", body = "", version: string | null = "0.137.0", limit?: number) => {
     const child = spawnSync(process.execPath, ["--eval", `
+      ${limit === undefined ? "" : mockLimit(limit)}
       ${CHILD_IMPORT}
       const lifecycleLockDeps = { lockPath: process.env.OPENCODEX_HOME + "/lifecycle.sqlite" };
       const body = ${JSON.stringify(body)};
@@ -245,7 +293,7 @@ test("a connected client is told once per change and gets the full catalog after
             catalogCompatibility: { supportedEfforts: () => ${version === null ? "null" : `new Set(${JSON.stringify([...OLD])})`},
               observedVersion: () => ${JSON.stringify(version)}, recoverRuntime: () => false } });
         console.log(JSON.stringify(result));
-      })().catch(error => { console.log(JSON.stringify({ error: String(error) })); });
+      })().catch(error => { console.log(JSON.stringify({ error: String(error), code: error.code })); });
     `], {
       cwd: repoRoot(), encoding: "utf8", timeout: INTERNAL_DEADLINE_MS,
       env: { ...process.env, HOME: home, OPENCODEX_HOME: home, CODEX_HOME: codexHome, OPENCODEX_CLAUDE_DESKTOP_CONFIG_DIR: join(home, "desktop") },
@@ -255,6 +303,22 @@ test("a connected client is told once per change and gets the full catalog after
   };
   const fingerprint = () => JSON.parse(readFileSync(join(home, "config.json"), "utf8")).client.catalogFingerprint;
   try {
+    const wide = catalog(row('한글/"\\'.repeat(20), ["low", "future"], "future"));
+    const expected = adjustCatalogForCodex(wide, OLD, "0.137.0")!.body;
+    const bytes = Buffer.byteLength(expected);
+    expect(Buffer.byteLength(wide)).toBeLessThan(bytes);
+    expect(expected.length).toBeLessThan(bytes);
+    for (const version of ["0.137.0", null]) {
+      const oversized = run("sync", wide, version, bytes - 1);
+      expect(oversized.result.code).toBe("body_too_large");
+      expect(oversized.told).toEqual([]);
+      expect(readFileSync(file, "utf8")).toBe(installed);
+      expect(fingerprint()).toBe(base64(installed));
+    }
+    expect(run("sync", wide, "0.137.0", bytes).result.error).toBeUndefined();
+    expect(readFileSync(file, "utf8")).toBe(expected);
+    expect(fingerprint()).toBe(base64(expected));
+
     const one = catalog(row("vendor/a", ["low"]), row("vendor/new", ["low", "high", "max"], "max"));
     const first = run("sync", one);
     expect(first.result.error).toBeUndefined();

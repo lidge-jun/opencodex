@@ -17,7 +17,7 @@
  * Every other incompatible catalog is refused.
  */
 import { loadBundledCatalogObservation, type ConfirmCatalogSelection } from "../codex/catalog/bundled";
-import { adjustCatalogForCodex, readableCatalogRow, type CatalogAdjustment } from "./catalog-adjustment";
+import { adjustCatalogForCodex, catalogNames, readableCatalogRow, type CatalogAdjustment } from "./catalog-adjustment";
 import { catalogEffortCompatibility, codexSupportedReasoningEfforts, EVERY_KNOWN_EFFORT } from "../codex/catalog/effort";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import type { RestoreRuntimeSelection } from "../codex/runtime";
@@ -116,7 +116,7 @@ export function assessClientCatalogCompatibility(
   };
 }
 
-const namedEfforts = (efforts: readonly string[]): string => efforts.map(effort => effort || "(missing or malformed)").join(", ");
+const namedEfforts = (efforts: readonly string[]): string => catalogNames(efforts, "(missing or malformed)");
 
 /**
  * Raised instead of writing an incompatible catalog. It names what the operator can do, because
@@ -128,9 +128,7 @@ export class ClientCatalogIncompatibleError extends Error {
   readonly affectedModels: readonly string[];
 
   constructor(unsupportedEfforts: readonly string[], affectedModels: readonly string[]) {
-    const models = affectedModels.length > 3
-      ? `${affectedModels.slice(0, 3).join(", ")} and ${affectedModels.length - 3} more`
-      : affectedModels.join(", ");
+    const models = catalogNames(affectedModels);
     super(
       `catalog_incompatible: the hub catalog uses reasoning ${unsupportedEfforts.length === 1 ? "level" : "levels"} `
       + `${namedEfforts(unsupportedEfforts)}, which the selected local Codex CLI rejects${models ? ` (${models})` : ""}. `
@@ -202,13 +200,18 @@ export function assertClientCatalogCompatible(
   const models = onAdjusted ? all.filter(readableCatalogRow) : all;
   const readsAll = (supported: ReadonlySet<string> | null, version: string | null) =>
     catalogEffortCompatibility(models, supported, version).compatible;
-  const recovered = models.length > 0 && !readsAll(judged, incumbentVersion) && recover?.(readsAll, onConfirmed);
+  let recoveredCopy: ReturnType<typeof adjustCatalogForCodex>;
+  const recovered = models.length > 0 && !readsAll(judged, incumbentVersion) && recover?.((supported, version) => {
+    if (!readsAll(supported, version)) return false;
+    if (models.length === all.length) return true;
+    // Recovery may persist a new selection. Prepare the copy before consenting to the switch.
+    // All matching runtimes keep every readable row, so repeated probes can reuse these bytes.
+    recoveredCopy ??= adjustCatalogForCodex(body, supported, version);
+    return !!recoveredCopy;
+  }, onConfirmed);
   if (recovered && models.length === all.length) return restore;
-  const adjusted = onAdjusted && (recovered
-    // The Codex that was found reads every level, so only the unreadable rows go.
-    ? adjustCatalogForCodex(body, EVERY_KNOWN_EFFORT, "0.138.0")
-    : adjustCatalogForCodex(body, judged, incumbentVersion));
-  if (adjusted) {
+  const adjusted = recovered ? recoveredCopy : onAdjusted && adjustCatalogForCodex(body, judged, incumbentVersion);
+  if (onAdjusted && adjusted) {
     onAdjusted(adjusted.body, adjusted.adjustment);
     return recovered ? restore : judged ? confirmFor(adjusted.body) : undefined;
   }
@@ -225,9 +228,7 @@ function installedCatalogRejectionReason(
   unsupportedEfforts: readonly string[],
   affectedModels: readonly string[],
 ): string {
-  const models = affectedModels.length > 3
-    ? `${affectedModels.slice(0, 3).join(", ")} and ${affectedModels.length - 3} more`
-    : affectedModels.join(", ");
+  const models = catalogNames(affectedModels);
   return `the installed catalog uses reasoning ${unsupportedEfforts.length === 1 ? "level" : "levels"} `
     + `${namedEfforts(unsupportedEfforts)}, which the selected local Codex CLI rejects`
     + `${models ? ` (${models})` : ""}. Codex exits before its first request until `
