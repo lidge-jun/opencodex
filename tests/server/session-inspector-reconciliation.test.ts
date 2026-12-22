@@ -6,6 +6,7 @@ import { gunzipSync, gzipSync } from "node:zlib";
 import {
   attachSessionTurnResponse, captureSessionTurn, finalizeSessionTurn, getCapturedSessionTurn,
   deleteCapturedSession, getCapturedSessionDetail,
+  clearCapturedSessions, listCapturedSessions,
   getSessionInspectorMemoryUsageForTests, resetSessionInspectorForTests,
   setSessionInspectorLoadLimitsForTests, setSessionInspectorMemoryLimitsForTests, updateSessionInspectorSettings,
   type CapturedTurn,
@@ -223,13 +224,84 @@ test("a deferred merge applies the reduced turn limit to both views together", (
   expect(saved("A").session.turns.map(t => t.id)).toEqual(recent);
 });
 
+test.each(["session", "total"] as const)("admit structured input before duplicate raw under %s pressure", scope => {
+  const text = "x".repeat(8_000);
+  capture("measure", "measure", text);
+  const usage = getSessionInspectorMemoryUsageForTests();
+  expect(getCapturedSessionTurn("measure", "measure")?.rawBodyJson).toBeDefined();
+  clearCapturedSessions();
+  setSessionInspectorMemoryLimitsForTests(scope === "session"
+    ? { maxSessionBytes: usage.sessionBytes.measure! - 4_000 }
+    : { maxTotalBytes: usage.totalBytes - 4_000 });
+  capture("fitting", "fitting", text);
+  const kept = getCapturedSessionTurn("fitting", "fitting");
+  expect(kept?.blocks[0]?.text).toBe(text);
+  expect(kept?.rawBodyJson).toBeUndefined();
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("moving a sole turn at the count limit replaces only the source", () => {
+  const siblings = populate(4);
+  capture("A", "moving", "initial", true);
+  reduceCount();
+  persist(false);
+  capture("B", "moving");
+  persist(true);
+  finish("moving");
+  expect(existsSync(file("A"))).toBe(false);
+  expect(existsSync(file("B"))).toBe(true);
+  expect(siblings.filter(existsSync)).toEqual(siblings);
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("a deferred legacy subagent split retires its saved source", () => {
+  capture("earlier", "first");
+  const original = saved("earlier");
+  Reflect.deleteProperty(original.session, "lineageResolved");
+  original.session.turns[0]!.requestMetadata._headers = {
+    "x-codex-parent-thread-id": "earlier", "thread-id": "child",
+  };
+  writeFileSync(file("earlier"), gzipSync(JSON.stringify(original)));
+  persist(false);
+  resetSessionInspectorForTests();
+  const child = listCapturedSessions().find(s => s.isSubagent)!;
+  expect(child?.subagentThreadId).toBe("child");
+  expect(existsSync(file("earlier"))).toBe(true);
+  persist(true);
+  captureSessionTurn({
+    conversationId: "earlier", requestId: "later", provider: "provider", model: "model",
+    headers: { "x-codex-parent-thread-id": "earlier", "thread-id": "child" },
+    body: { input: "later" }, payloadSource: "outbound",
+  });
+  expect(getCapturedSessionTurn(child.id, "later")?.id).toBe("later");
+  expect(existsSync(file("earlier"))).toBe(false);
+  expect(deleteCapturedSession(child.id)).toBe(true);
+  resetSessionInspectorForTests();
+  expect(listCapturedSessions()).toHaveLength(0);
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("tied activity times do not let a new file exceed the disk count", () => {
+  const clock = spyOn(Date, "now").mockReturnValue(1_780_000_000_000);
+  try {
+    const paths = populate(6);
+    reduceCount();
+    const total = getSessionInspectorMemoryUsageForTests().totalBytes;
+    setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: total - 1 });
+    updateSessionInspectorSettings({ enabled: true });
+    setSessionInspectorMemoryLimitsForTests(null);
+    capture("fresh", "more");
+    expect(existsSync(file("fresh"))).toBe(true);
+    expect(paths.filter(existsSync)).toHaveLength(4);
+  } finally {
+    clock.mockRestore();
+  }
+});
+
 test.skipIf(!removal.supportsSnapshotRemoval())("a new file respects the count after a memory-only eviction", () => {
   const paths = populate(6);
   reduceCount();
-  const total = getSessionInspectorMemoryUsageForTests().totalBytes;
-  setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: total - 1 });
+  setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: 64 });
   updateSessionInspectorSettings({ enabled: true });
   setSessionInspectorMemoryLimitsForTests(null);
+  expect(listCapturedSessions()).toHaveLength(0);
   expect(paths.filter(existsSync)).toHaveLength(5);
   capture("fresh", "more");
   expect(existsSync(file("fresh"))).toBe(true);

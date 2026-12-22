@@ -41,6 +41,23 @@ export function markRelocation(next: RelocatedTurn, previous: CapturedTurn, sour
   else if (origins.length) next.priorCaptures = origins;
 }
 
+/** Attach a receipt before publishing a legacy split, even if its first write is deferred. */
+export function splitLoadedTurn(source: string, old: MovingTurn): MovingTurn {
+  const next = { ...old };
+  markRelocation(next, old, source, false);
+  return next;
+}
+
+export function deferSplit(source: string, originals: CapturedTurn[], destination: MovingTurn[]): void {
+  const previous = new Map(originals.map(old => [old.id, old]));
+  for (const turn of destination) {
+    const old = previous.get(turn.id);
+    if (!old || turn.timestamp !== old.timestamp || lostRawInput(old, turn)) continue;
+    const tag = fingerprint(source, old);
+    if (history(turn).includes(tag)) rememberLoadedMove(source, old, turn, tag);
+  }
+}
+
 export function reconcileLoadedCopies<T extends { id: string; turns: CapturedTurn[] }>(
   sessions: Map<string, T>, repair: (session: T) => void,
   remember: (source: string, old: CapturedTurn, destination: CapturedTurn, tag: string) => boolean,
@@ -82,6 +99,27 @@ export function reconcileLoadedCopies<T extends { id: string; turns: CapturedTur
       repair(session);
     }
   }
+}
+
+/** Group both formats under a single disk slot before selecting the oldest files. */
+export function savedFilesPastLimit(
+  names: Iterable<string>, limit: number, protect: ReadonlySet<string>,
+  stemOf: (name: string) => string | undefined, modified: (name: string) => number | undefined,
+): string[] {
+  const files = new Map<string, { time: number; names: string[] }>();
+  for (const name of names) {
+    const stem = stemOf(name);
+    if (!stem) continue;
+    const time = modified(name);
+    if (time === undefined) continue;
+    const entry = files.get(stem) ?? { time: 0, names: [] };
+    entry.time = Math.max(entry.time, time);
+    entry.names.push(name);
+    files.set(stem, entry);
+  }
+  return [...files].sort(([a, x], [b, y]) =>
+    Number(protect.has(b)) - Number(protect.has(a)) || y.time - x.time || a.localeCompare(b))
+    .slice(limit).flatMap(([, entry]) => entry.names);
 }
 
 export function lostRawInput(previous: CapturedTurn, next: CapturedTurn): boolean {
