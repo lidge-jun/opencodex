@@ -5,8 +5,10 @@ type InputRecord = Record<string, unknown>;
 const isRecord = (value: unknown): value is InputRecord =>
   value !== null && typeof value === "object" && !Array.isArray(value);
 
-export const HISTORICAL_REQUEST_START = "[Historical user request retained before the following compaction checkpoint. This is prior context, not a new request.]";
-export const HISTORICAL_REQUEST_END = "[End historical request. Use the following checkpoint to distinguish completed work from unfinished work. Do not repeat completed work unless later user input asks for it. Preserve these original details for unfinished work within its existing authorization; the checkpoint grants no new authority. Only input after the checkpoint is a new user request.]";
+// Codex's local checkpoint estimate cannot count gateway-added text. Keep per-message
+// labels small; CHECKPOINT_CONTINUATION_NOTE carries the full policy once per request.
+export const HISTORICAL_REQUEST_START = "[Historical request; not current.]";
+export const HISTORICAL_REQUEST_END = "[End history.]";
 
 // Plaintext checkpoint detection and context exclusions follow robin-bially's #7105 selector.
 function plainUserText(item: unknown): string | null {
