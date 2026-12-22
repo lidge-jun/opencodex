@@ -50,7 +50,6 @@ function validateKeyName(
   if (typeof raw !== "string") return { error: "name must be a string" };
   // Check the RAW string: trimming first would silently accept "deploy\n" by
   // deleting the very character being rejected.
-  // eslint-disable-next-line no-control-regex
   if (/[\u0000-\u001f\u007f]/.test(raw)) return { error: "invalid name" };
   const value = raw.trim();
   if (opts.required && !value) return { error: "name required" };
