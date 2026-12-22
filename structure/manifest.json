@@ -239,7 +239,7 @@
       "tier": 3,
       "title": "Request Container Budget",
       "scope": "The shared limit on JSON objects and arrays of large client requests in progress, its owner, release and refusal.",
-      "documents": ["src/server/request-container-budget.ts", "src/server/admitted-http-turn.ts"]
+      "documents": ["src/server/request-container-budget.ts", "src/server/admitted-http-turn.ts", "src/server/index/websocket-handler.ts", "src/lib/json-container-count.ts"]
     },
     {
       "path": "transports/anthropic-thinking-recovery.md",

@@ -1,6 +1,6 @@
 import { markLocalRequestLogRefusal } from "../request-log";
 import { requestContainerBudget, RequestContainerCapacityError, UNCHARGED_REQUEST_CONTAINERS } from "../request-container-budget";
-import { requestContainerCapacityResponse } from "../inbound-body-admission";
+import { REQUEST_CONTAINER_RETRY_SECONDS, requestContainerCapacityResponse } from "../inbound-body-admission";
 import { nativeSteeringUnavailableReason, nativeResponseControlMode, type NativeResponseControl } from "../responses/native-response-control";
 import { proxyErrorCode } from "../../lib/client-error-body";
 import { NativeInjectionChannel } from "../responses/native-injection";
@@ -252,6 +252,18 @@ export function createWebsocketHandler(
           return;
         }
         if (frame.type === "response.inject" || frame.type === "response.steer" || (frame.type === "response.create" && ws.data.nativeControl)) {
+          // Only a create with a previous response can continue the running turn. Any other one is a new turn and is
+          // charged as such below.
+          const charge = ws.data.nativeControl && (frame.type !== "response.create" || frame.previous_response_id != null)
+            ? requestContainerBudget.tryCharge(containers) : undefined;
+          if (charge === null) {
+            // Only this frame is refused. The turn it belongs to keeps running, and the client can send the frame again.
+            const busy = new RequestContainerCapacityError();
+            sendJsonFrame(ws, buildWsErrorFrame(503, { type: "server_error", code: busy.code, message: busy.message },
+              new Headers({ "Retry-After": String(REQUEST_CONTAINER_RETRY_SECONDS) })));
+            return;
+          }
+          let accepted = false;
           try {
             // Remote Link sockets never carry native control (design T4 1.1); the link wrapper has
             // already re-checked this frame's authorization before it reached the shared handler.
@@ -259,15 +271,18 @@ export function createWebsocketHandler(
             if (frame.type === "response.inject") {
               if (!ws.data.nativeControl?.inject) throw new NativeSteeringError("injection_not_supported", "Native injection is disabled or unavailable on this route.");
               ws.data.nativeControl.inject(frame);
+              accepted = true;
               ws.data.responsesActivity?.acceptResults(frame.input);
               return;
             }
             if (frame.type === "response.steer") {
               if (!ws.data.nativeControl) throw new NativeSteeringError("steering_not_supported", ws.data.nativeSteeringUnavailable ?? "Native steering transport is unavailable; the route may be unsupported or using HTTP fallback.");
               ws.data.nativeControl.steer(frame);
+              accepted = true;
               return;
             }
             if (ws.data.nativeControl?.continue(frame)) {
+              accepted = true;
               ws.data.responsesActivity?.acceptResults(frame.input);
               return;
             }
@@ -278,6 +293,9 @@ export function createWebsocketHandler(
               message: error instanceof NativeSteeringError ? error.message : "Native steering transport failed; delivery may be unknown. Do not automatically replay input.",
             }));
             return;
+          } finally {
+            if (charge && accepted && ws.data.nativeControlTurn) ws.data.nativeControlTurn.attach(charge);
+            else charge?.release();
           }
         }
         if (frame.type === "response.processed") return; // ack — no-op
@@ -442,6 +460,7 @@ export function createWebsocketHandler(
             }
             if (workflow?.admitted) turnAdmissionLease.attach(workflow.lease);
             ws.data.nativeControl = nativeControl;
+            ws.data.nativeControlTurn = nativeControl && turnAdmissionLease;
             let terminalRecorder: ((status: ResponsesTerminalStatus, httpStatusOverride?: number) => void) | undefined;
             const retainedPrincipal = ws.data.replayPrincipal;
             const replayPrincipal = retainedPrincipal && (isContextPrincipalCurrent(retainedPrincipal.clientPrincipalId, config)
@@ -557,6 +576,7 @@ export function createWebsocketHandler(
             finishActivity?.();
             turnAdmissionLease.release();
             if (ws.data.nativeControl === nativeControl) ws.data.nativeControl = undefined;
+            if (ws.data.nativeControlTurn === turnAdmissionLease) ws.data.nativeControlTurn = undefined;
             if (!logged && turnAbort.signal.aborted) finalizeLog(499);
             ws.data.linkTurnEnded?.(turnId);
             if (ws.data.cancel === cancelTurn) ws.data.cancel = undefined;
