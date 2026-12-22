@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Read the labels that ask for more than the default pull request checks.
 #
-#   ci:full     the five full Ubuntu shards instead of `test changed`
+#   ci:full     the five full Ubuntu shards instead of `test changed`, for any changed path
 #   ci:windows  the Windows shards
 #   ci:macos    the macOS shards
 #

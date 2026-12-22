@@ -112,6 +112,27 @@ describe("ci.yml", () => {
     expect(ci.jobs.changes?.outputs?.want_macos).toBe("${{ steps.labels.outputs.macos }}");
   });
 
+  test("ci:full brings an out-of-scope pull request into scope, for every job and the aggregate", () => {
+    const steps = ci.jobs.changes?.steps ?? [];
+    const scope = steps.findIndex(step => step.id === "scope");
+    expect(steps.findIndex(step => step.id === "labels")).toBeLessThan(scope);
+    // Actions evaluates && and || on strings the way JavaScript does.
+    const scopeOf = (event_name: string, label: string, paths: string): string => {
+      const expression = steps[scope]!.env!.CI_SCOPE!.replace(/^\$\{\{|\}\}$/g, "");
+      return new Function("github", "steps", "return (" + expression + ");")(
+        { event_name, event: { inputs: { lane: "all" } } },
+        { labels: { outputs: { full: label } }, filter: { outputs: { ci: paths } } },
+      ) as string;
+    };
+    expect(scopeOf("pull_request", "true", "false")).toBe("true");
+    expect(scopeOf("pull_request", "false", "false")).toBe("false");
+    expect(scopeOf("pull_request", "false", "true")).toBe("true");
+    expect(scopeOf("workflow_dispatch", "false", "false")).toBe("true");
+    // A broken filter output still reaches the validation instead of reading as false.
+    expect(scopeOf("pull_request", "false", "")).toBe("");
+    expect(ci.jobs.test?.if).toBe("github.event_name != 'pull_request' || (needs.changes.outputs.ci == 'true' && needs.changes.outputs.fast != 'true')");
+  });
+
   test("the requested platform jobs gain no permission", () => {
     expect(ci.permissions).toEqual({ contents: "read" });
     expect(ci.jobs.changes?.permissions).toEqual({ contents: "read", "pull-requests": "read" });

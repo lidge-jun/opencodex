@@ -4,7 +4,7 @@
 
 | Label | Adds to the pull request |
 |---|---|
-| `ci:full` | the five Linux shards instead of `test changed` |
+| `ci:full` | the five Linux shards instead of `test changed`, also when no changed path needs them |
 | `ci:windows` | the Windows release set from wp4 |
 | `ci:macos` | the four macOS shards |
 
