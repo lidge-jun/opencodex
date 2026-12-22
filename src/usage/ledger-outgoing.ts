@@ -117,23 +117,24 @@ function countArrivedRows(path: string, from: number, rows: Buffer[]): { arrived
  * program's row would continue it and be lost with it. What the append reported says little about that, so
  * this looks at the file. Without room for a line feed it takes the started row back, which the old file has.
  */
-function endCutOffRow(fd: number, ledgerPath: string, before: number, bytes: Buffer): void {
+function endCutOffRow(fd: number, ledgerPath: string, before: number, written: Buffer): void {
   const { size, dev, ino } = fstatSync(fd, { bigint: true });
-  const added = readExactly(fd, before, Math.max(0, Number(size) - before));
-  const rowStart = added.lastIndexOf(LF) + 1;
-  if (rowStart === added.length) return;
+  const end = Number(size);
+  if (end <= before || readExactly(fd, end - 1, 1)[0] === LF) return;
   try {
     writeSync(fd, "\n");
     return;
   } catch { /* not even one byte */ }
-  // Only the start of a row of this append, and only while nothing follows it. Whole rows stay: an index may
-  // know them.
-  const started = added.subarray(rowStart);
-  if (!bytes.subarray(0, started.length).equals(started) && !bytes.includes(Buffer.concat([Buffer.from("\n"), started]))) return;
+  // Only if the file ends exactly where this append ended, and only the row it started. Whole rows stay: an
+  // index may know them.
+  const started = written.length - (written.lastIndexOf(LF) + 1);
+  if (started === 0 || end - written.length < before || !readExactly(fd, end - written.length, written.length).equals(written)) return;
   const writable = openSync(ledgerPath, "r+");
   try {
+    // What another program appends between this check and the shortening goes as well. Its first row continues
+    // the cut-off one, so nobody could read that anyway. Only a second one in the same instant would be lost.
     const now = fstatSync(writable, { bigint: true });
-    if (now.dev === dev && now.ino === ino && now.size === size) ftruncateSync(writable, before + rowStart);
+    if (now.dev === dev && now.ino === ino && now.size === size) ftruncateSync(writable, end - started);
   } finally {
     closeSync(writable);
   }
@@ -165,7 +166,7 @@ export function moveRows(fd: number, from: number, to: number, ledgerPath: strin
     try {
       while (written < bytes.length) written += writeSync(target, bytes, written, bytes.length - written);
     } catch (error) {
-      try { endCutOffRow(target, ledgerPath, before, bytes); } catch { /* the first error says why */ }
+      try { endCutOffRow(target, ledgerPath, before, bytes.subarray(0, written)); } catch { /* the first error says why */ }
       throw error;
     }
     // Also when nothing was missing: an earlier try may have ended before its flush.

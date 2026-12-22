@@ -331,6 +331,92 @@ describe.each(Object.keys(scenarios))("%s", name => {
   }, 600_000);
 });
 
+/** What happens around the one operation that removes bytes from usage.jsonl. */
+describe("a disk that fills up while late rows are moved", () => {
+  /** Runs until the move is cut off and calls `at` before each operation of the repair. Returns those operations. */
+  async function cutOff(world: World, at: (operation: string) => void): Promise<string[]> {
+    const scenario = scenarios["compressing it and deleting the plain file, with rows after the last rename"]!;
+    const repair: string[] = [];
+    let moving = false;
+    almostFull = false;
+    await scenario.prepare(world);
+    let bursts = 1;
+    after = () => {
+      if (bursts === 0 || !world.heldIsOutgoing()) return;
+      bursts = 0;
+      for (let count = 0; count < 3; count += 1) world.appendHeld();
+    };
+    before = operation => {
+      const stack = new Error().stack!;
+      if (stack.includes("endCutOffRow")) {
+        repair.push(operation);
+        at(operation);
+      } else if (!moving && operation === "writeSync" && stack.includes("moveRows")) {
+        moving = true;
+        room = "cut";
+      }
+      return false;
+    };
+    try { await expect(scenario.run(world)).rejects.toThrow(); } finally { before = null; after = null; room = null; }
+    world.letGo();
+    return repair;
+  }
+  const outgoing = (world: World): string => {
+    const folder = layouts.usageSegmentsDir(world.ledger);
+    return real.readFileSync(join(folder, real.readdirSync(folder).find(name => name.endsWith(".retired"))!), "utf8");
+  };
+  const everyRowOnce = async (world: World): Promise<void> => {
+    await world.compact();
+    expect(world.seen().filter(line => world.written.includes(line)).toSorted()).toEqual(world.written.toSorted());
+  };
+
+  test("a row that another program appends before the file is shortened stays, whenever it comes", async () => {
+    const world = new World();
+    const steps = await cutOff(world, () => {});
+    expect(steps).toEqual(["fstatSync", "readSync", "writeSync", "readSync", "openSync", "fstatSync", "ftruncateSync"]);
+    // The row that was moved as a whole stays, because an index may know it. Only the started one is gone.
+    expect(real.readFileSync(world.ledger, "utf8")).toBe(world.written.at(-3) + "\n");
+    await everyRowOnce(world);
+    world.remove();
+    for (let step = 0; step < steps.length; step += 1) {
+      const other = new World();
+      try {
+        const foreign = JSON.stringify({ requestId: "foreign" + step, timestamp: 2 }) + "\n";
+        let seen = 0;
+        const done = await cutOff(other, () => { if (seen++ === step) real.appendFileSync(other.ledger, foreign); });
+        const text = real.readFileSync(other.ledger, "utf8");
+        // The gap between the last check and the shortening cannot be closed. All others are.
+        expect([step, text.endsWith(foreign)]).toEqual([step, steps[step] !== "ftruncateSync"]);
+        if (steps[step] !== "ftruncateSync") expect(done).not.toContain("ftruncateSync");
+        // It continues the cut-off row either way, so no reader could have shown it.
+        if (text.endsWith(foreign)) expect(text.split("\n").includes(foreign.trim())).toBe(false);
+        // The late rows are still in the old file, and the next run moves them once.
+        await everyRowOnce(other);
+      } finally { other.remove(); }
+    }
+  });
+
+  test.each(["fails", "is the last thing that happens"] as const)("if the shortening %s, the late rows are still in the old file and are moved once", async how => {
+    const world = new World();
+    try {
+      let ended = false;
+      const steps = await cutOff(world, operation => {
+        if (ended) throw new Stopped();
+        if (operation !== "ftruncateSync") return;
+        if (how === "fails") throw ERROR(operation);
+        const file = real.readFileSync(world.ledger);
+        real.truncateSync(world.ledger, file.lastIndexOf(0x0a) + 1);
+        ended = true;
+        throw new Stopped();
+      });
+      expect(steps.at(-1)).toBe("ftruncateSync");
+      expect(real.readFileSync(world.ledger, "utf8").endsWith("\n") || real.statSync(world.ledger).size === 0).toBe(how !== "fails");
+      for (const row of world.written.slice(-3)) expect(outgoing(world)).toContain(row);
+      await everyRowOnce(world);
+    } finally { world.remove(); }
+  });
+});
+
 /** The manifest says whether a restore has switched files. Without it, readers must refuse or be right. */
 describe.each(Object.keys(scenarios).filter(name => name.startsWith("restoring")))("%s, cut off at every operation", name => {
   test.each(["deleted", "damaged"] as const)("with a %s manifest no row is read twice and no older row is missing", async state => {
