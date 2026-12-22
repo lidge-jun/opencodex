@@ -1693,6 +1693,12 @@ export function latestCodexQuotaObservationSource(accountId: string): "wham" | "
   return quotaHistory.peekLatestSource(accountId, poolQuotaHistoryIdentity(accountId));
 }
 
+/** No quota probe, pruning or generation stripping. Only the latest pair is needed. */
+export function recentPoolActivationSamples(accountId: string, record: CodexAccountCredentialRecord) {
+  hydrateAccountQuotasFromDisk();
+  return quotaHistory.peekSamples(accountId, poolQuotaHistoryIdentityOf(record)).slice(-2);
+}
+
 /**
  * Live weekly windows the current credential generation has reported in contradiction (#8574),
  * read from the cached history only. Display evidence: admission, routing and credit consent

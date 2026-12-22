@@ -80,6 +80,19 @@ export function adoptPersistedCodexAccountSelection(
   if (baseline) clearConfigTopLevelDeletionIntent(baseline, keys);
 }
 
+/** A worker's durable receipt must not look like a pending edit at the next unrelated save. */
+export function adoptQuotaActivationBaseline(
+  config: OcxConfig, id: string, row: NonNullable<OcxConfig["codexQuotaAutoRefresh"]>[string],
+  holds?: NonNullable<OcxConfig["codexQuotaActivationHolds"]>[string],
+): void {
+  const baseline = liveConfigBaseline.get(config);
+  if (!baseline) return;
+  baseline.codexQuotaAutoRefresh = { ...baseline.codexQuotaAutoRefresh, [id]: { ...row } };
+  if (holds?.weekly || holds?.fiveHour) {
+    baseline.codexQuotaActivationHolds = { ...baseline.codexQuotaActivationHolds, [id]: { ...holds } };
+  }
+}
+
 type ModelCostReplacement = { provider: string; modelId: string; cost: ProviderCostOverlay | null };
 const modelCostReplacements = new WeakMap<OcxConfig, ModelCostReplacement>();
 
@@ -698,6 +711,8 @@ export function saveConfigPreservingClaudeCode(config: OcxConfig): void {
             ...RESERVE_CAPABILITY_KEYS,
             // The CLI can enable recovery while the server still has no recovery section.
             "compactionRecovery",
+            // A cooperating worker can reserve the first idle window after server startup.
+            "codexQuotaActivationHolds",
             // The CLI can opt in to Antigravity task delegation while the server still has no agyDelegation section.
             "agyDelegation",
           ]);
