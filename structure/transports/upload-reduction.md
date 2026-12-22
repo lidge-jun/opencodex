@@ -183,7 +183,8 @@ quota failures and disconnects after an application event are neutral. The first
 application response (a responses event or `error`, including an error event; metadata or
 quota control frames do not count) settles success and clears state without waiting for
 terminal completion, except that a success from a turn started before the preference cannot
-release an active probe lease. HTTP success or failure supplies no WS evidence. The process-local map
+release an active probe lease. A rate limit that arrives as a plain error event inside the stream
+is such an answer: it says nothing about disconnects, and only the wrapped 4xx form is neutral. HTTP success or failure supplies no WS evidence. The process-local map
 is keyed by an HMAC over those identity components, never a display label or raw window id;
 it is capped at
 512 entries, evicts idle expired records first and then idle LRU records, and bypasses new

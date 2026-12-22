@@ -1242,6 +1242,17 @@ describe("providerFetch cooldown integration", () => {
     expect(accepted).toEqual([{ kind: "success", closeCode: null }]);
   });
 
+  test("a rate limit reported inside the stream proves that the socket answered, and is delivered once", async () => {
+    const outcomes: unknown[] = [];
+    const limited = await directExchange(ws => {
+      ws.emit("open", {});
+      ws.emit("message", { data: JSON.stringify({ type: "error", error: { type: "rate_limit_error", code: "rate_limit_exceeded", message: "slow" } }) });
+    }, { onSettlement: outcome => outcomes.push(outcome) });
+    expect(limited.text.split("rate_limit_exceeded")).toHaveLength(2);
+    expect(outcomes).toEqual([{ kind: "success", closeCode: null }]);
+    expect(totalWsSends()).toBe(1);
+  });
+
   test("a correlation-rejected first response never records cooldown success", async () => {
     const outcomes: unknown[] = [];
     installFakeWebSocket(ws => {
