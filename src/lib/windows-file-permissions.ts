@@ -105,6 +105,35 @@ export function windowsFileLostItsUserEntry(read: WindowsPermissionRead, userSid
     || (read.protected && read.entries.every(entry => isDefaultEntry(entry) && entry.sid.toUpperCase() !== user));
 }
 
+const BROAD_GROUP_SID = /^S-1-(?:1-0|5-11|5-32-545)$/;
+
+/**
+ * Whether the list itself keeps the user from the content, without administrator rights.
+ *
+ * Opening the file cannot answer that for an elevated process: it may pass because of its
+ * privileges or an Administrators entry. Entries count in their order, as in Windows. An account
+ * whose members are unknown here may include the user: what it allows may be his, and what it denies
+ * proves nothing by itself.
+ */
+export function windowsListRefusesUser(read: WindowsSecurityDescriptor, userSid: string): { read: boolean; write: boolean } {
+  if (read.list === "missing") return { read: false, write: false };
+  const user = userSid.replace(/^\*/, "").toUpperCase();
+  const refuses = (bit: number, generic: number): boolean => {
+    for (const entry of read.entries) {
+      if ((entry.flags & 8) !== 0 || ((entry.mask & bit) === 0 && (entry.mask & (generic | 0x10000000)) === 0)) continue;
+      const sid = entry.sid.toUpperCase(), allows = entry.type === 0;
+      if (sid === user || BROAD_GROUP_SID.test(sid)) return !allows;
+      // SYSTEM is somebody else, a session ends, and Administrators only helps an elevated process.
+      // The built-in Administrator account is always elevated.
+      if (sid === "S-1-5-18" || (allows && /^S-1-5-5-/.test(sid))) continue;
+      if (allows && sid === "S-1-5-32-544" && !/^S-1-5-21-.*-500$/.test(user)) continue;
+      if (allows) return false;
+    }
+    return true;
+  };
+  return { read: refuses(1, 0x80000000), write: refuses(2, 0x40000000) };
+}
+
 const SDDL_FLAGS: Readonly<Record<string, number>> = { OI: 1, CI: 2, NP: 4, IO: 8, ID: 0x10 };
 const SDDL_RIGHTS: Readonly<Record<string, number>> = {
   GA: 0x10000000, GX: 0x20000000, GW: 0x40000000, GR: 0x80000000,

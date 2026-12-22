@@ -4,8 +4,12 @@ import { nativeMainClaimPath } from "../codex/native-main-claim";
 import { NATIVE_MAIN_OWNER_DB } from "../codex/native-main-owner";
 import type { NativeProfileContext } from "../codex/native-profile-store";
 import { listOwnedConfigPaths } from "../lib/config-ownership";
-import { windowsSecretAclApplies } from "../lib/windows-secret-acl";
+import { windowsFileLostItsUserEntry, windowsListRefusesUser } from "../lib/windows-file-permissions";
+import { readWindowsSecretPermissions, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { repairOwnedSecretPathSync, type SecretRepairOutcome } from "../lib/windows-secret-repair";
+import { resolveCurrentWindowsPrincipal } from "../lib/windows-user-principal";
+
+const READ_TIMEOUT_MS = 5_000;
 
 /** Written by OpenCodex in its own home. Checked even when an older home has no ownership list. */
 const KNOWN_PRIVATE_FILES = [
@@ -18,16 +22,21 @@ export interface PrivateFileReport {
   readonly failed: boolean;
 }
 
-/** Only an actual refusal counts; a missing, busy or linked file is not this check's business. */
-function openIsRefused(path: string, mode: "r" | "r+" = "r"): boolean {
-  try {
-    if (!lstatSync(path).isFile()) return false;
-    closeSync(openSync(path, mode));
-    return false;
-  } catch (error) {
+type OpenPrivateFile = (path: string, mode: "r" | "r+") => void;
+const openAndClose: OpenPrivateFile = (path, mode) => { closeSync(openSync(path, mode)); };
+
+/** Only an actual refusal counts; a missing or busy file is not this check's business. */
+function openIsRefused(open: OpenPrivateFile, path: string, mode: "r" | "r+"): boolean {
+  try { open(path, mode); return false; }
+  catch (error) {
     const code = (error as NodeJS.ErrnoException).code;
     return code === "EPERM" || code === "EACCES";
   }
+}
+
+function isPlainFile(path: string): boolean {
+  try { return lstatSync(path).isFile(); }
+  catch { return false; }
 }
 
 /** The read-only attribute refuses writing whatever the permissions say. It is the user's choice. */
@@ -92,35 +101,73 @@ function uniqueCandidates(configDir: string, codexHome: string): { folder: strin
   ];
 }
 
+interface PrivateFileAccess {
+  /** Refused to this process, or by the list to the user's account without administrator rights. */
+  readonly read: boolean;
+  readonly write: boolean;
+  /** This process was refused itself, so only the owner could still set the permissions of an empty list. */
+  readonly process: boolean;
+  /** The list is damaged, even if this account gets in another way. */
+  readonly lost: boolean;
+  /** Whether the list could be read. Without it a successful open proves nothing for an elevated process. */
+  readonly listed: boolean;
+}
+
 /**
- * Repair private files Windows no longer lets their owner open, and explain the ones left over.
+ * The permission list decides. An elevated doctor can open files the same user cannot open later,
+ * so opening only adds what the list does not show.
+ */
+function refusedAccess(path: string, open: OpenPrivateFile): PrivateFileAccess {
+  const read = openIsRefused(open, path, "r");
+  const write = openIsRefused(open, path, "r+") && !isReadOnly(path);
+  let list = { read: false, write: false }, lost = false, listed = false;
+  try {
+    const user = resolveCurrentWindowsPrincipal(READ_TIMEOUT_MS);
+    const permissions = readWindowsSecretPermissions(path, user, READ_TIMEOUT_MS);
+    if (typeof permissions !== "string") {
+      list = windowsListRefusesUser(permissions, user);
+      lost = windowsFileLostItsUserEntry(permissions, user);
+      listed = true;
+    }
+  } catch { /* the open attempts still count */ }
+  return { read: read || list.read, write: write || list.write, process: read || write, lost, listed };
+}
+
+/**
+ * Repair private files their owner can no longer open, and explain the ones left over.
  * Null outside Windows. Names are relative to their home: the folders are listed under "Paths" in the same output.
  */
-export function checkPrivateFiles(configDir: string, codexHome: string): PrivateFileReport | null {
+export function checkPrivateFiles(configDir: string, codexHome: string, open: OpenPrivateFile = openAndClose): PrivateFileReport | null {
   if (!windowsSecretAclApplies()) return null;
   const lines: string[] = [];
   let failed = false;
   for (const { folder, root, files } of uniqueCandidates(configDir, codexHome)) {
     for (const path of files) {
-      const readable = !openIsRefused(path);
-      const cannotWrite = () => openIsRefused(path, "r+") && !isReadOnly(path);
-      if (readable && !openIsRefused(path, "r+")) continue;
+      if (!isPlainFile(path)) continue;
+      const before = refusedAccess(path, open);
+      if (!before.read && !before.write && !before.lost) continue;
       const name = relative(root, path);
-      const outcome = repairOwnedSecretPathSync(path, { accessRefused: true, allowAdministratorsOwner: true });
-      if (readable && (outcome === "not-needed" || outcome === "unknown-state")) {
-        // Somebody may want it that way, and most files are replaced and not written, so this is no failure.
-        if (cannotWrite()) lines.push(`  !!  ${name} (${folder}) can be read but not written. OpenCodex left its permissions alone.`);
-        continue;
-      }
-      // "not-needed" too: another process may have repaired the file since the refusal.
-      if ((outcome === "repaired" || outcome === "not-needed") && !openIsRefused(path) && (!readable || !cannotWrite())) {
+      const outcome = repairOwnedSecretPathSync(path, { accessRefused: before.process, allowAdministratorsOwner: true });
+      const seen = refusedAccess(path, open);
+      // A repair has checked its result. Otherwise a list that cannot be read any more changes nothing about the first look.
+      const after = seen.listed || !before.listed || outcome === "repaired" ? seen
+        : { ...seen, read: seen.read || before.read, write: seen.write || before.write, lost: before.lost };
+      if (!after.read && !after.write && !after.lost) {
         lines.push(outcome === "repaired"
           ? `  ok  ${name} (${folder}) had lost its permissions and was repaired. Its content is unchanged.`
+          // Another process may have repaired the file since the first look.
           : `  ok  ${name} (${folder}) can be opened again.`);
         continue;
       }
+      if (!after.read && !after.lost && (outcome === "not-needed" || outcome === "unknown-state")) {
+        // Somebody may want it that way, and most files are replaced and not written, so this is no failure.
+        lines.push(`  !!  ${name} (${folder}) can be read but not written. OpenCodex left its permissions alone.`);
+        continue;
+      }
       failed = true;
-      lines.push(`  !!  ${name} (${folder}) cannot be ${readable ? "written" : "opened"} and was not repaired.`);
+      const problem = after.read ? "opened" : "written";
+      const elevatedOnly = after.process ? "" : " without administrator rights";
+      lines.push(`  !!  ${name} (${folder}) cannot be ${problem}${elevatedOnly} and was not repaired.`);
       for (const line of advice(name, outcome)) lines.push(`      ${line}`);
     }
   }

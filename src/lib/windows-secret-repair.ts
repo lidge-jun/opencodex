@@ -143,6 +143,10 @@ function mayOpenAgain(outcome: SecretRepairOutcome): boolean {
 
 /**
  * Open a private file; when that is refused, repair it once and open it once more.
+ * A process that can open a damaged file, for example an elevated one, needs no repair to go on. The
+ * file stays as it is until the user is refused, who then gets the repair here or from ocx doctor.
+ * Code that only reads a file without this function, such as readServiceApiTokenState, reports it as
+ * unusable and leaves the repair to ocx doctor.
  * A caller that decides on the error's code afterwards passes its own reader, so both see one value.
  */
 export async function openWithSecretRepair<T>(

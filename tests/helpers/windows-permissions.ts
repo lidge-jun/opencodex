@@ -1,4 +1,6 @@
 import { spawnSync } from "node:child_process";
+import { readFileSync, rmSync, writeFileSync } from "node:fs";
+import { join } from "node:path";
 import { resolveWindowsCurrentSid } from "../../src/codex/windows-current-sid";
 import { judgeWindowsFilePermissions, readWindowsFilePermissions } from "../../src/lib/windows-file-permissions";
 import type { IcaclsResult } from "../../src/lib/windows-secret-acl";
@@ -29,6 +31,24 @@ export function expectPermissionState(path: string, kind: "file" | "folder", wan
   const judged = judgeWindowsFilePermissions(readWindowsFilePermissions(path), currentSid(), kind);
   if (judged.state !== wanted || !judged.ownerIsUser) {
     throw new Error("expected " + wanted + ", got " + judged.state + ": " + listedPermissions(path));
+  }
+}
+
+/**
+ * Whether Windows applies a permission list to this process at all. An elevated one, such as the
+ * built-in Administrator on hosted CI runners, may open a file although the list gives it nothing.
+ */
+export function boundByPermissions(folder: string): boolean {
+  const probe = join(folder, "permission-probe.txt");
+  writeFileSync(probe, "probe");
+  startWithPermissions(probe, []);
+  try { readFileSync(probe); return false; }
+  catch (error) {
+    if (!["EPERM", "EACCES"].includes((error as NodeJS.ErrnoException).code ?? "")) throw error;
+    return true;
+  } finally {
+    mustIcacls(probe, "/grant:r", "*" + currentSid() + ":(F)");
+    rmSync(probe);
   }
 }
 

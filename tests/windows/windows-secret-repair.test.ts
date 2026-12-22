@@ -22,7 +22,7 @@ import { writeServiceApiTokenFile } from "../../src/service/guards";
 import { checkPrivateFiles } from "../../src/cli/doctor-private-files";
 import { doctorFailed, runDoctor } from "../../src/cli/doctor-command";
 import { listOwnedConfigPaths, recordOwnedConfigPath } from "../../src/lib/config-ownership";
-import type { WindowsPermissionRead } from "../../src/lib/windows-file-permissions";
+import { windowsListRefusesUser, type WindowsPermissionRead } from "../../src/lib/windows-file-permissions";
 import {
   resetWindowsPrincipalForTests,
   setAsyncWindowsPrincipalRunnerForTests,
@@ -309,6 +309,121 @@ test.each(["SQLITE_BUSY", "SQLITE_LOCKED", "EBUSY", "ENOENT"])("%s is no refusal
   }
   expect(reads).toBe(0);
   expect(commands).toEqual([]);
+});
+
+// An elevated process can open a file whatever its list says. These cases run on every platform.
+describe("ocx doctor in a process that can open everything", () => {
+  type Entry = { type: number; flags: number; mask: number; sid: string };
+  const entry = (sid: string, mask = 0x1f01ff, more: Partial<Entry> = {}): Entry => ({ type: 0, flags: 0, mask, sid, ...more });
+  const SYSTEM_ENTRY = entry("S-1-5-18"), ADMIN_ENTRY = entry(ADMINISTRATORS), SESSION_ENTRY = entry("S-1-5-5-0-1234567", 0x1200a9);
+  const HEALTHY = "  ok  Every private file can be opened.";
+  const REPAIRED = "  ok  auth.json (OpenCodex home) had lost its permissions and was repaired. Its content is unchanged.";
+  function doctor(list: { entries: Entry[]; protected?: boolean; list?: "present" | "missing" }, owner: string | null = USER, grantWorks = true) {
+    let current = { ownerSid: owner, protected: true, list: "present" as "present" | "missing", ...list };
+    writeFileSync(join(root, "auth.json"), "made-up");
+    commands = [];
+    setWindowsPermissionReaderForTests(() => current);
+    setIcaclsRunnerForTests(args => {
+      commands.push(args);
+      if (args.includes("/grant:r") && grantWorks) current = { ...current, entries: [...current.entries, entry(USER)] };
+      return OK;
+    });
+    const opened: string[] = [];
+    const report = checkPrivateFiles(root, join(root, "codex"), (path, mode) => { opened.push(basename(path) + " " + mode); })!;
+    expect(opened).toContain("auth.json r");
+    return report;
+  }
+
+  test.each([
+    ["an empty list", []],
+    ["only system entries", [SYSTEM_ENTRY, ADMIN_ENTRY]],
+    ["only the entries of SYSTEM and the session", [SYSTEM_ENTRY, SESSION_ENTRY]],
+  ] as const)("repairs a file with %s, whether the user or Administrators own it", (_name, entries) => {
+    for (const owner of [USER, ADMINISTRATORS]) {
+      expect(doctor({ entries: [...entries] }, owner)).toEqual({ lines: [REPAIRED], failed: false });
+      expect(grants()).toBe(1);
+    }
+  });
+
+  test.each([
+    ["the user's own entry", { entries: [entry(USER)] }, USER],
+    ["the user's own entry and Administrators as owner", { entries: [entry(USER)] }, ADMINISTRATORS],
+    ["an entry of a group the user is in", { entries: [SYSTEM_ENTRY, entry("S-1-5-32-545")] }, USER],
+    ["an entry of an account it cannot judge", { entries: [entry("S-1-5-21-9-9-9-2002")] }, USER],
+    ["no list at all", { entries: [], list: "missing" as const }, USER],
+  ] as const)("finds nothing wrong with %s", (_name, list, owner) => {
+    expect(doctor({ ...list, entries: [...list.entries] }, owner)).toEqual({ lines: [HEALTHY], failed: false });
+    expect(commands).toEqual([]);
+  });
+
+  test("mentions a file the user may only read", () => {
+    for (const entries of [[entry(USER, 0x120089)], [SYSTEM_ENTRY, entry("S-1-5-32-545", 0x1200a9)]]) {
+      expect(doctor({ entries })).toEqual({
+        lines: ["  !!  auth.json (OpenCodex home) can be read but not written. OpenCodex left its permissions alone."], failed: false });
+      expect(commands).toEqual([]);
+    }
+  });
+
+  test.each([
+    ["a deny entry", { entries: [entry(USER, 0x1f01ff, { type: 1 }), entry(USER)] }, USER],
+    ["entries of the folder for system accounts only", { entries: [SYSTEM_ENTRY, ADMIN_ENTRY], protected: false }, USER],
+    ["another owner", { entries: [] }, "S-1-5-21-9-9-9-2002"],
+    ["an unknown owner", { entries: [SYSTEM_ENTRY, ADMIN_ENTRY] }, null],
+  ] as const)("reports a file the user cannot open later and changes nothing: %s", (_name, list, owner) => {
+    const report = doctor({ ...list, entries: [...list.entries] }, owner);
+    expect(report.failed).toBe(true);
+    expect(report.lines[0]).toBe("  !!  auth.json (OpenCodex home) cannot be opened without administrator rights and was not repaired.");
+    expect(commands).toEqual([]);
+  });
+
+  test("a repair that did not help is a failure even though this process can open the file", () => {
+    const report = doctor({ entries: [SYSTEM_ENTRY] }, USER, false);
+    expect(report.failed).toBe(true);
+    expect(report.lines[0]).toContain("cannot be opened without administrator rights and was not repaired.");
+  });
+
+  test("a list that cannot be read after a failed repair is no proof that the file is fine", () => {
+    writeFileSync(join(root, "auth.json"), "made-up");
+    for (const entries of [[], [entry(USER, 0x1f01ff, { type: 1 })]]) {
+      let looks = 0;
+      setWindowsPermissionReaderForTests(() => looks++ === 0 ? { ownerSid: USER, protected: true, list: "present", entries } : "unknown");
+      setIcaclsRunnerForTests(() => ({ ...OK, success: false, exitCode: 5 }));
+      const report = checkPrivateFiles(root, join(root, "codex"), () => {})!;
+      expect(report.failed).toBe(true);
+      expect(report.lines[0]).toContain("auth.json (OpenCodex home) cannot be opened without administrator rights and was not repaired.");
+    }
+  });
+
+  test("the order of the entries counts, and the built-in Administrator is always elevated", () => {
+    const list = (entries: Entry[]) => ({ ownerSid: USER, protected: true, list: "present" as const, entries });
+    const deny = entry(USER, 0x1f01ff, { type: 1 });
+    expect(windowsListRefusesUser(list([entry(USER), deny]), USER)).toEqual({ read: false, write: false });
+    expect(windowsListRefusesUser(list([deny, entry(USER)]), "*" + USER)).toEqual({ read: true, write: true });
+    // Whether the user belongs to the other account is unknown. The entries after its deny decide.
+    const unknownDeny = entry("S-1-5-21-9-9-9-3003", 0x1f01ff, { type: 1 });
+    expect(windowsListRefusesUser(list([unknownDeny, deny, entry(USER)]), USER)).toEqual({ read: true, write: true });
+    expect(windowsListRefusesUser(list([unknownDeny]), USER)).toEqual({ read: true, write: true });
+    expect(windowsListRefusesUser(list([unknownDeny, entry(USER)]), USER)).toEqual({ read: false, write: false });
+    expect(windowsListRefusesUser(list([entry("S-1-5-21-9-9-9-3003"), deny]), USER)).toEqual({ read: false, write: false });
+    expect(windowsListRefusesUser(list([entry(USER, 0x1f01ff, { flags: 8 })]), USER)).toEqual({ read: true, write: true });
+    expect(windowsListRefusesUser(list([entry(USER, 0x80000000)]), USER)).toEqual({ read: false, write: true });
+    expect(windowsListRefusesUser(list([ADMIN_ENTRY]), USER)).toEqual({ read: true, write: true });
+    expect(windowsListRefusesUser(list([ADMIN_ENTRY]), "S-1-5-21-9-9-9-500")).toEqual({ read: false, write: false });
+  });
+});
+
+test("a process that can open a damaged file uses it, and the user it locks out gets the repair", () => {
+  const path = join(root, "auth.json"); writeFileSync(path, "made-up");
+  let entries: { type: number; flags: number; mask: number; sid: string }[] = [];
+  setWindowsPermissionReaderForTests(() => ({ ownerSid: USER, protected: true, list: "present", entries }));
+  onGrant = () => { entries = [{ type: 0, flags: 0, mask: 0x1f01ff, sid: USER }]; };
+  expect(openWithSecretRepairSync(path, () => "elevated")).toBe("elevated");
+  expect(commands).toEqual([]);
+  expect(openWithSecretRepairSync(path, () => {
+    if (entries.length === 0) throw Object.assign(new Error("refused"), { code: "EPERM" });
+    return "normal";
+  })).toBe("normal");
+  expect(grants()).toBe(1);
 });
 
 describe.skipIf(!refusable)("ocx doctor", () => {

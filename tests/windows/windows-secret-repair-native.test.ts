@@ -19,7 +19,7 @@ import { repairOwnedSecretPath, repairOwnedSecretPathSync } from "../../src/lib/
 import { checkPrivateFiles } from "../../src/cli/doctor-private-files";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import {
-  ADMINISTRATORS, currentSid, expectPermissionState, icacls, listedPermissions, mustIcacls, startWithPermissions, SYSTEM, USERS,
+  ADMINISTRATORS, boundByPermissions, currentSid, expectPermissionState, icacls, listedPermissions, mustIcacls, startWithPermissions, SYSTEM, USERS,
 } from "../helpers/windows-permissions";
 
 const windowsX64 = process.platform === "win32" && process.arch === "x64";
@@ -35,10 +35,11 @@ function cleanUp(root: string, files: readonly string[]): void {
 test.skipIf(!windowsX64)("a private file without permissions is repaired by its owner", async () => {
   const root = mkdtempSync(join(tmpdir(), "ocx-secret-repair-native-"));
   const files: string[] = [];
+  const bound = boundByPermissions(root);
   const damage = (path: string) => {
     startWithPermissions(path, []);
     expectPermissionState(path, "file", "no-access");
-    expect(() => readFileSync(path)).toThrow(/EPERM|EACCES/);
+    if (bound) expect(() => readFileSync(path)).toThrow(/EPERM|EACCES/);
   };
   try {
     for (const repair of [repairOwnedSecretPathSync, repairOwnedSecretPath]) {
@@ -142,8 +143,17 @@ test.skipIf(!windowsX64)("doctor mentions a file that cannot be written and igno
     chmodSync(path, 0o666);
     startWithPermissions(path, [[sid, "(R)"]]);
     const before = listedPermissions(path);
+    // The list decides, so an elevated doctor says the same.
     expect(check()).toEqual({ lines: ["  !!  config.json (OpenCodex home) can be read but not written. OpenCodex left its permissions alone."], failed: false });
     expect(listedPermissions(path)).toBe(before);
+
+    for (const entries of [[], [[SYSTEM, "(F)"], [ADMINISTRATORS, "(F)"]]] as const) {
+      startWithPermissions(path, entries);
+      expect(check()).toEqual({ lines: ["  ok  config.json (OpenCodex home) had lost its permissions and was repaired. Its content is unchanged."], failed: false });
+      if (judgeWindowsAclStepResult(readWindowsFilePermissions(path), false, sid) !== "private") throw new Error("not usable after the repair: " + listedPermissions(path));
+      expect(readFileSync(path, "utf8")).toBe("{}");
+      expect(check()).toEqual(healthy);
+    }
   } finally { cleanUp(root, [path]); }
 }, 60_000);
 

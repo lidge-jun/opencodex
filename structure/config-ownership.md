@@ -212,9 +212,12 @@ folder and holds only explicit entries of SYSTEM, Administrators and a logon ses
 which Windows puts on a new file when its folder passes nothing on. The longer list also needs an
 owner that can be read. All of this and the file's identity are checked again right before the first
 command. The repair never changes owner or content and never elevates. A list with any other entry is left alone, even if none gives access. The native main claim, the owner lock, the installation secret, the service token and the
-Windows service lock use it when an open is refused, then open once more. A caller that hardens before
+Windows service lock use it when an open is refused, then open once more. For the service token that is the
+service install only. readServiceApiTokenState never changes permissions and reports the file as unusable. A caller that hardens before
 it opens needs no repair. `src/cli/doctor-private-files.ts` applies it in `ocx doctor` to the files the
 ownership manifest lists, a fixed list for homes without one, and the two lock files in CODEX_HOME.
+It judges a file by what the list gives the user's own account, because an elevated process can open
+files the user cannot open later. Trying to open the file only adds a refusal the list does not show.
 Only that command may also try a file owned by the Administrators group, which succeeds in an elevated
 terminal. Codex's own `auth.json` is never touched, also when both homes are one folder.
 
