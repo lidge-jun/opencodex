@@ -739,6 +739,7 @@
   "messages-native-key-selection.test.ts": "claude-integration",
   "messages-native-oauth.test.ts": "claude-integration",
   "messages-native-opaque-state.test.ts": "claude-integration",
+  "messages-active-tools-translation.test.ts": "claude-integration",
   "messages-native-scope.test.ts": "claude-integration",
   "messages-native-stream-parity.test.ts": "claude-integration",
   "messages-native.test.ts": "claude-integration",

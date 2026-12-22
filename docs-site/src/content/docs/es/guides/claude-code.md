@@ -88,6 +88,8 @@ Un grupo de cuentas Anthropic habilitado prefiere Messages nativo para rutas Ant
 
 Las solicitudes nativas CLI y de código de escritorio reconocidas conservan su preámbulo de facturación/identidad y los encabezados beta de características compatibles. Las solicitudes generadas mantienen la forma de identidad SDK. Las herramientas personalizadas declaradas usan nombres consistentes en referencias diferidas y adiciones/eliminaciones en línea, mientras que los argumentos, esquemas y marcadores de caché permanecen sin cambios. Se rechazan las declaraciones ambiguas. Un conmutador de cuenta puede iniciar una caché en frío; esto no transfiere cachés ni garantiza accesos de caché. Para los cambios de herramientas en línea en los mensajes del sistema, envíe la versión beta `inline-tools-2026-09-15` requerida; el constructor nativo de origen la conserva con bloques tipados independientemente del reconocimiento del cliente. Véase [el contrato de herramienta en línea de Claude](https://platform.claude.com/docs/en/build-with-claude/mid-conversation-system-messages).
 
+En una ruta traducida, el proveedor recibe la lista de herramientas resultante: se incluyen las añadidas en mensajes del sistema, una definición nueva sustituye a la anterior y se omiten las retiradas de forma permanente. Si se retiraron todas, la lista se conserva y `tool_choice` pasa a `none`. Forzar una herramienta retirada es una solicitud no válida.
+
 <a id="quickstart"></a>
 
 ## Inicio rápido

@@ -10,5 +10,5 @@ sends `auto`, and the trace reason says why the request was allowed through. The
 `forced-tool-choice`, so the bridge answers. For `auto` it stays native and replaces the choice there, because the bridge
 would drop Anthropic-defined tools such as `bash`. The ingress judges the original Messages body and passes
 the answer on, because translation drops those tools. An encrypted agent task is not recovered for a choice that will be refused. A Messages request forwarded with the caller's own Anthropic
-credential has no bridge, so `src/server/claude-messages.ts` applies the same rule before it forwards. Compaction turns and hosted tools are exempt.
+credential has no bridge, so `src/server/claude-messages.ts` applies the same rule before it forwards. Compaction turns and hosted tools are exempt, and a namespace entry is a group, so its own name never matches a selector.
 `tests/server/forced-tool-choice-refusal.test.ts` pins this.

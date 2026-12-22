@@ -1,4 +1,5 @@
 import { createTranslatedMessagesRequest } from "./claude-internal-request";
+import { withActiveMessagesTools } from "../claude/active-tools";
 import {
   anthropicNativePassthrough,
   callerSubscriptionObservationKey,
@@ -382,6 +383,7 @@ async function handleClaudeMessagesWithBudget(
 
   let anthropicBody: unknown;
   let anthropicHostedAdvisorSelection: HostedAdvisorSelection | undefined;
+  let translatedToolSource: Rec | undefined;
   let internalBody: Rec;
   let cacheKeySource: ClaudeCacheKeySource = null;
   let nativeReasoningReplay: ReadonlyMap<string, string> | undefined;
@@ -620,7 +622,9 @@ async function handleClaudeMessagesWithBudget(
       };
       delete anthropicBody.thinking;
     }
-    anthropicHostedAdvisorSelection = hostedAdvisorSelection(anthropicBody);
+    // The translated request offers the tools that system messages left active; the native lane sends the original.
+    translatedToolSource = isRec(anthropicBody) ? withActiveMessagesTools(anthropicBody) : undefined;
+    anthropicHostedAdvisorSelection = hostedAdvisorSelection(translatedToolSource);
     // On the direct lane the core receives only the request settings; the conversation is
     // already decoded into the IR. Without a plan the translation below runs as before.
     directPlan = planMessagesAntigravityDirect(anthropicBody, cc, config, translatorBudget);
@@ -1104,13 +1108,11 @@ async function handleClaudeMessagesWithBudget(
     // An explicit empty `tools` array is a deny-all declaration the translation drops with
     // the rest of the catalog; carried separately so the undeclared-tool guard can still
     // enforce it while partial and absent catalogs stay deferred.
-    clientDeclaredEmptyToolCatalog: isRec(anthropicBody)
-      && Array.isArray(anthropicBody.tools)
-      && anthropicBody.tools.length === 0,
+    clientDeclaredEmptyToolCatalog: Array.isArray(translatedToolSource?.tools) && translatedToolSource.tools.length === 0,
     nativeReasoningReplay,
     nativeReasoningMint,
     // Out of body like the replay above: the core hands these to an Anthropic destination only.
-    anthropicServerTools: declaredAnthropicServerTools(anthropicBody),
+    anthropicServerTools: declaredAnthropicServerTools(translatedToolSource),
     anthropicHostedAdvisorSelection,
     anthropicServerReplay: replayedAnthropicServerBlocks(anthropicBody),
     anthropicSystemCachePrefix: isRec(anthropicBody) ? systemCachePrefix(anthropicBody.system) : undefined,
@@ -1118,7 +1120,7 @@ async function handleClaudeMessagesWithBudget(
     anthropicToolLoadingSource: cacheKeySource === "metadata" && isRec(anthropicBody)
       && ((Array.isArray(cc?.appendOnlyToolLoadingModels) && cc.appendOnlyToolLoadingModels.length > 0)
         || (Array.isArray(cc?.chatToolDispatchModels) && cc.chatToolDispatchModels.length > 0))
-      ? { tools: anthropicBody.tools, messages: anthropicBody.messages, tool_choice: anthropicBody.tool_choice } : undefined,
+      ? { tools: translatedToolSource?.tools, messages: anthropicBody.messages, tool_choice: translatedToolSource?.tool_choice } : undefined,
     claudeGoAffinity: { sessionLane: claudeGoSessionLane },
     claudeNativeSessionId,
     ...(claudeBridgePoolSession ? { claudeBridgePoolSession } : {}),
