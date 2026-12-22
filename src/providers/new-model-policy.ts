@@ -1,3 +1,4 @@
+import { createHash } from "node:crypto";
 import type { OcxConfig } from "../types";
 import { hasRoutedSlug, routedSlug, slugEquals } from "./slug-codec";
 import {
@@ -58,6 +59,7 @@ function baselineDiffers(prior: KnownModelBaseline | undefined, next: KnownModel
   if (next.separateLimits === true && frozenByCombinedLimit(prior, next.ids)) return true;
   const sameList = (a: readonly string[], b: readonly string[]) =>
     a.length === b.length && a.every((value, index) => value === b[index]);
+  if (prior.endpoint !== next.endpoint) return true;
   if (!sameList(prior.ids, next.ids) || !sameList(prior.removed, next.removed)) return true;
   const priorMissing = prior.missing ?? {};
   const nextMissing = next.missing ?? {};
@@ -175,6 +177,45 @@ export function applyNewModelPolicy(options: {
   };
 }
 
+/** A digest, because the path of a configured base URL can itself be a credential. */
+function endpointDigest(baseUrl: string | undefined): string | undefined {
+  if (!baseUrl) return undefined;
+  return createHash("sha256").update(baseUrl.trim().replace(/\/+$/, "")).digest("hex");
+}
+
+/**
+ * After a base URL change, ids only the old endpoint listed become history at once. They are not
+ * models the new endpoint stopped listing, so they get no removal grace. Both lists already count
+ * as known, so this announces, hides and admits nothing.
+ */
+function baselineForEndpoint(
+  baseline: KnownModelBaseline | undefined,
+  endpoint: string | undefined,
+  discoveredIds: readonly string[],
+): KnownModelBaseline | undefined {
+  if (!baseline?.endpoint || baseline.endpoint === endpoint) return baseline;
+  const listed = new Set(discoveredIds);
+  return {
+    ...baseline,
+    ids: baseline.ids.filter(id => listed.has(id)),
+    removed: [...new Set([...baseline.removed, ...baseline.ids.filter(id => !listed.has(id))])],
+  };
+}
+
+/**
+ * Ids the provider's current base URL returned in its last successful discovery. This is what the
+ * live roster held before a restart, so it leaves out ids that discovery had already missed.
+ */
+export function lastListedModelIds(
+  config: Pick<OcxConfig, "modelDiscovery">,
+  provider: string,
+  baseUrl: string,
+): string[] {
+  const baseline = config.modelDiscovery?.knownModels?.[provider];
+  if (!baseline?.endpoint || baseline.endpoint !== endpointDigest(baseUrl)) return [];
+  return baseline.ids.filter(id => baseline.missing?.[id] === undefined);
+}
+
 export function effectiveNewModelPolicy(config: OcxConfig, provider: string): NewModelPolicy {
   const local = config.providers[provider]?.newModelPolicy;
   if (local === "on" || local === "off" || local === "admit") return local;
@@ -231,9 +272,11 @@ export function reconcileSuccessfulModelDiscoveries(options: {
   for (const provider of options.authoritativeProviders) {
     const configured = options.config.providers[provider];
     if (!configured || configured.liveModels === false) continue;
-    const { discoveredIds, baseline, inheritedDisables } = normalizeEffortFamilies(
+    const { discoveredIds, baseline: saved, inheritedDisables } = normalizeEffortFamilies(
       options.config, provider, byProvider.get(provider) ?? [],
     );
+    const endpoint = endpointDigest(configured.baseUrl);
+    const baseline = baselineForEndpoint(saved, endpoint, discoveredIds);
     const discovery = options.config.modelDiscovery ??= {};
     const known = discovery.knownModels ??= {};
     const result = applyNewModelPolicy({
@@ -247,8 +290,9 @@ export function reconcileSuccessfulModelDiscoveries(options: {
     });
     if (result.overflow) continue;
     const priorBaseline = known[provider];
-    const baselineChanged = baselineDiffers(priorBaseline, result.nextBaseline);
-    known[provider] = result.nextBaseline;
+    const nextBaseline = { ...result.nextBaseline, ...(endpoint ? { endpoint } : {}) };
+    const baselineChanged = baselineDiffers(priorBaseline, nextBaseline);
+    known[provider] = nextBaseline;
     // Keep the previous timestamp when nothing else moved, so a steady-state roster does not
     // make the baseline look dirty on the next comparison either.
     if (!baselineChanged && priorBaseline) known[provider] = priorBaseline;

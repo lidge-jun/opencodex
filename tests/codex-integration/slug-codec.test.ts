@@ -18,12 +18,15 @@ import {
 import { knownModelIdsForProvider, routeModel } from "../../src/router";
 import { buildCatalogEntries, resetCatalogRuntimeStateForTests } from "../../src/codex/catalog";
 import { clearModelCache, setCached } from "../../src/codex/model-cache";
+import { loadConfig, saveConfig } from "../../src/config";
+import { reconcileSuccessfulModelDiscoveries } from "../../src/providers/new-model-policy";
 import { NEUTRAL_IDENTITY_LINE } from "../../src/adapters/identity";
 import { getModelMetadata } from "../../src/generated/model-metadata";
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { registryModelIdKeys } from "../../src/providers/registry/model-ids";
 import type { RawEntry } from "../../src/codex/catalog";
 import type { OcxConfig } from "../../src/types";
+import { createTempHome } from "../helpers/temp-home";
 
 beforeEach(() => {
   clearModelCache();
@@ -389,6 +392,74 @@ describe("routeModel decode (proxy layer)", () => {
       },
     };
     expect(routeModel(config, "other/opus").modelId).toBe("vendor/claude-opus-5");
+  });
+
+  describe("with a cold live cache after a restart (#10017)", () => {
+    const gateway = (overrides: Partial<OcxConfig["providers"][string]> = {}): OcxConfig => ({
+      port: 10100,
+      defaultProvider: "gw",
+      providers: { gw: { adapter: "openai-chat", baseUrl: "https://gateway.example/v1", apiKey: "k", ...overrides } },
+    });
+    const discover = (config: OcxConfig, ids: string[], mode?: "converge" | "discovery") => reconcileSuccessfulModelDiscoveries({
+      config, models: ids.map(id => ({ provider: "gw", id })), authoritativeProviders: ["gw"], now: "2026-12-22T00:00:00Z", mode,
+    });
+
+    test("the saved model list decodes a slug the provider listed before", () => {
+      const home = createTempHome("ocx-saved-slug-decode-");
+      try {
+        const config = gateway();
+        discover(config, ["newvendor/nova-9", "plain"]);
+        saveConfig(config);
+        const restarted = loadConfig();
+        expect(routeModel(restarted, "gw/newvendor-nova-9").modelId).toBe("newvendor/nova-9");
+        expect(routeModel(restarted, "gw/newvendor/nova-9").modelId).toBe("newvendor/nova-9");
+        expect(routeModel(restarted, "gw/newvendor-nova-10").modelId).toBe("newvendor-nova-10");
+        expect(knownModelIdsForProvider("gw", restarted.providers.gw!, restarted)).not.toContain("newvendor/nova-9");
+      } finally { home.remove(); }
+    });
+
+    test("an id the provider stopped listing does not claim its replacement's slug", () => {
+      const config = gateway();
+      discover(config, ["a/b"]);
+      discover(config, ["a-b"]);
+      expect(config.modelDiscovery!.knownModels!.gw!.ids).toEqual(["a-b", "a/b"]);
+      expect(routeModel(config, "gw/a-b").modelId).toBe("a-b");
+    });
+
+    test("a list saved from another base URL is not used, before or after the new one is listed", () => {
+      const config = gateway();
+      discover(config, ["a/b"]);
+      config.providers.gw!.baseUrl = "https://gateway.example/v1/";
+      expect(routeModel(config, "gw/a-b").modelId).toBe("a/b");
+      config.providers.gw!.baseUrl = "https://elsewhere.example/v1";
+      expect(routeModel(config, "gw/a-b").modelId).toBe("a-b");
+      discover(config, ["a-b"], "discovery");
+      expect(routeModel(config, "gw/a-b").modelId).toBe("a-b");
+    });
+
+    test("a list an older build saved is used once the provider has been listed again", () => {
+      const config = gateway();
+      config.modelDiscovery = { knownModels: { gw: { ids: ["a/b"], removed: [], updatedAt: "2026-01-01T00:00:00Z" } } };
+      expect(routeModel(config, "gw/a-b").modelId).toBe("a-b");
+      expect(discover(config, ["a/b"])).toBe(true);
+      expect(routeModel(config, "gw/a-b").modelId).toBe("a/b");
+      expect(discover(config, ["a/b"])).toBe(false);
+    });
+
+    test("two saved ids that share a slug are refused the way the live list refuses them", () => {
+      const config = gateway();
+      discover(config, ["a/b", "a-b"]);
+      expect(() => routeModel(config, "gw/a-b")).toThrow('ambiguous model id "a-b"');
+      expect(routeModel(config, "gw/a/b").modelId).toBe("a/b");
+      setCached("gw", [{ provider: "gw", id: "a/b" }, { provider: "gw", id: "a-b" }]);
+      expect(() => routeModel(config, "gw/a-b")).toThrow('ambiguous model id "a-b"');
+    });
+
+    test.each([{ retainModels: ["a-b"] }, { modelDisplayNames: { "a-b": "A B" } }])("an id the operator declared wins over the saved list: %o", declared => {
+      const config = gateway(declared);
+      discover(config, ["a/b"]);
+      expect(routeModel(config, "gw/a-b").modelId).toBe("a-b");
+    });
   });
 
   test("knownModelIdsForProvider unions config, registry, and hint-map ids", () => {

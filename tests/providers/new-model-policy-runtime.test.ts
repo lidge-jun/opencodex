@@ -128,11 +128,12 @@ test("failed persistence refuses publication and does not advance in-memory disc
 test("repeated discovery of a partial roster does not write or advance removal grace", () => {
   saveConfig(fixture());
   const config = loadConfig();
+  const poll = () => expect(finalizeModelDiscovery(config, captureModelDiscoveryBaseline(config),
+    [{ provider: "vendor", id: "a" }], ["vendor"], new Map())).toBe(true);
+  // The first read records the base URL on a baseline an older build saved.
+  poll();
   const before = bytes();
-  for (let poll = 0; poll < 4; poll++) {
-    expect(finalizeModelDiscovery(config, captureModelDiscoveryBaseline(config),
-      [{ provider: "vendor", id: "a" }], ["vendor"], new Map())).toBe(true);
-  }
+  for (let i = 0; i < 4; i++) poll();
   expect(bytes()).toBe(before);
   expect(config.modelDiscovery?.knownModels?.vendor.ids).toEqual(["a", "b"]);
   expect(config.modelDiscovery?.knownModels?.vendor.missing).toBeUndefined();

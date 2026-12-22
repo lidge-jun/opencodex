@@ -41,6 +41,7 @@ import {
   LEGACY_OPENAI_MULTI_PROVIDER_ID,
   OPENAI_CODEX_PROVIDER_ID,
 } from "./providers/openai-tiers";
+import { lastListedModelIds } from "./providers/new-model-policy";
 import { decodeRoutedModelId, decodeRoutedModelIdOrThrow, encodeRoutedModelId } from "./providers/slug-codec";
 import { effectiveProviderAliasDecision, resolveModelAlias } from "./providers/default-aliases";
 import { resolveBlockedModelRedirect } from "./lib/shadow-call";
@@ -200,8 +201,8 @@ export function routedCatalogAuthority(provName: string, prov: OcxProviderConfig
 /**
  * Known native model ids for a provider — the decode source for the Codex slug codec
  * (src/providers/slug-codec.ts). Union of static config ids, registry seeds, and the
- * last-known-good live /models cache (may be empty on a cold start; decode then passes
- * unknown ids through unchanged for an honest upstream error).
+ * last-known-good live /models cache (may be empty on a cold start; a direct request then goes
+ * through `decodeColdRosterFallback`, and an id nothing claims passes through unchanged).
  */
 export function knownModelIdsForProvider(
   provName: string,
@@ -238,15 +239,25 @@ const compactionFallbackWarnings = new Set<string>();
 /**
  * Last-resort decode for a direct provider-qualified slug the live roster cannot resolve yet.
  * Retained ids win (an encoded slash-valued retained id included), then the operator-declared
- * modelDisplayNames keys. Neither list feeds alias generation.
+ * modelDisplayNames keys, then the ids this provider listed before a restart emptied the live
+ * cache. None of these lists feeds alias generation.
  */
-function decodeDisplayNameFallback(prov: OcxProviderConfig, decoded: string): string {
-  const retained = prov.retainModels ?? [];
-  // Any retained claim, even an ambiguous one the codec refuses to guess, ends the fallback.
-  if (retained.some(id => id === decoded || encodeRoutedModelId(id) === decoded)) {
-    return decodeRoutedModelId(decoded, retained);
+function decodeColdRosterFallback(
+  config: Pick<OcxConfig, "modelDiscovery">,
+  provName: string,
+  prov: OcxProviderConfig,
+  decoded: string,
+): string {
+  for (const declared of [prov.retainModels ?? [], Object.keys(prov.modelDisplayNames ?? {})]) {
+    // Any declared claim, even an ambiguous one the codec refuses to guess, ends the fallback.
+    if (declared.some(id => id === decoded || encodeRoutedModelId(id) === decoded)) {
+      return decodeRoutedModelId(decoded, declared);
+    }
   }
-  return decodeRoutedModelId(decoded, Object.keys(prov.modelDisplayNames ?? {}));
+  // A slug never keeps an inner slash, so this is already a native id.
+  if (decoded.includes("/")) return decoded;
+  // Two listed ids can share one slug. The live roster refuses that request, so this does too.
+  return decodeRoutedModelIdOrThrow(decoded, lastListedModelIds(config, provName, prov.baseUrl));
 }
 
 function warnCompactionDefaultProviderFallbackOnce(providerName: string): void {
@@ -618,10 +629,11 @@ function routeModelInternal(
         ? decoded
         : resolveModelAlias(config, prov, known, requestedModel, provName)
           // Last resort for direct requests while the live roster is cold: display-name keys are
-          // operator-declared native ids, consulted only here so they never claim aliases or shadow
-          // known or retained ids. Concrete policy/combo/redirect targets (bypassCombos) keep the
-          // exact model their evaluator selected, so evidence and eligibility describe what is sent.
-          ?? (bypassCombos ? decoded : decodeDisplayNameFallback(prov, decoded));
+          // operator-declared native ids and the saved list is what this provider returned last,
+          // both consulted only here so they never claim aliases or shadow known or retained ids.
+          // Concrete policy/combo/redirect targets (bypassCombos) keep the exact model their
+          // evaluator selected, so evidence and eligibility describe what is sent.
+          ?? (bypassCombos ? decoded : decodeColdRosterFallback(config, provName, prov, decoded));
       return routeResult(
         config,
         provName,
