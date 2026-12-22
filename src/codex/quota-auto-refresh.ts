@@ -484,10 +484,11 @@ export async function runCodexQuotaAutoRefresh(
         const record = accountId === MAIN_CODEX_ACCOUNT_ID ? null : readCodexAccountRecord(accountId);
         let historyOwner = poolQuotaHistoryIdentityOf(record);
         const setting = config.codexQuotaAutoRefresh![accountId]!;
-        const evidence = record ? recentPoolActivationSamples(accountId, record) : [];
+        const evidence = recentPoolActivationSamples(accountId, historyOwner);
         const decisionAt = clock();
         const { start, anchored } = observedActivation(evidence, record?.generation ?? -1, current,
-          setting, scheduledByAccount.get(accountId) ?? {}, decisionAt, config.codexQuotaActivationHolds?.[accountId]);
+          setting, scheduledByAccount.get(accountId) ?? {}, decisionAt, config.codexQuotaActivationHolds?.[accountId],
+          liveCompletion(accountId)?.readBefore);
         rememberWindows(config, accountId, current, anchored, undefined, decisionAt);
         // Backoff from a replaced credential is dropped here, so reauthenticating or rotating an
         // account never waits out the failures of the credential it replaced.
@@ -513,9 +514,10 @@ export async function runCodexQuotaAutoRefresh(
           historyOwner = owner; // Capturing a writer can initialize an older record's identity.
           generation = `pool:${live.generation}`;
           const observed = quotaFor(accountId);
-          const pair = recentPoolActivationSamples(accountId, live);
+          const pair = recentPoolActivationSamples(accountId, owner);
           const check = observedActivation(pair, live.generation, observed, config.codexQuotaAutoRefresh![accountId]!,
-            scheduledByAccount.get(accountId) ?? {}, at, config.codexQuotaActivationHolds?.[accountId]);
+            scheduledByAccount.get(accountId) ?? {}, at, config.codexQuotaActivationHolds?.[accountId],
+            liveCompletion(accountId)?.readBefore);
           // A single header from the new generation cannot anchor a pair.
           // Retain its running reset so the next sweep cannot revive the old deadline.
           const latest = pair.at(-1);
@@ -530,7 +532,7 @@ export async function runCodexQuotaAutoRefresh(
           due = dueCodexQuotaAutoRefreshWindows(config, accountId, observed, at);
           const unchanged = (policy: OcxConfig) => eligible(accountId, policy)
             && credentialGeneration(accountId) === generation
-            && sameHistory(accountId, owner) && recentPoolActivationSamples(accountId, live).at(-1) === latest
+            && sameHistory(accountId, owner) && recentPoolActivationSamples(accountId, owner).at(-1) === latest
             && !isCodexAccountHeldForCredits(policy, accountId, observed,
               policy.codexAccounts?.find(account => account.id === accountId)?.plan, at);
           if (!unchanged(config)) return false;
@@ -568,11 +570,15 @@ export async function runCodexQuotaAutoRefresh(
           const priorReceipt = liveCompletion(accountId);
           const completed = { ...priorReceipt?.windows, ...windows };
           const claims = { ...priorReceipt?.claims };
+          const readBefore = { ...priorReceipt?.readBefore };
+          // The verified owner needs no further account read, which could fail here.
+          const newestReading = recentPoolActivationSamples(accountId, historyOwner).at(-1)?.observedAt;
           const after = quotaFor(accountId);
           const rearmed: CodexQuotaAutoRefreshWindows = { ...priorReceipt?.rearmed };
           for (const key of activationWindows) {
             const reset = normalizeResetAt(key === "weekly" ? after?.weeklyResetAt : after?.shortResetAt);
             if (windows[key] !== undefined) {
+              readBefore[key] = newestReading;
               delete claims[key];
               delete rearmed[key];
             }
@@ -582,7 +588,7 @@ export async function runCodexQuotaAutoRefresh(
             }
           }
           if (ownerReplaced(accountId, historyOwner)) return;
-          completedByAccount.set(accountId, { windows: completed, historyOwner, rearmed, claims });
+          completedByAccount.set(accountId, { windows: completed, historyOwner, rearmed, claims, readBefore });
           const finishedAt = clock();
           const saved = persist(config, accountId, completed, rearmed, historyOwner, finishedAt);
           if (saved || !historyOwner) {
