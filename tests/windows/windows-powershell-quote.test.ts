@@ -5,6 +5,7 @@ import { readdirSync, readFileSync } from "node:fs";
 import { join, relative } from "node:path";
 import { windowsAdapter } from "../../desktop/scripts/installed-gate-platforms";
 import { remoteWorkspacePairingCommands } from "../../gui/src/remote-workspace-command";
+import { withDesktopSkewRemedy } from "../../src/cli/desktop-runtime-skew";
 import { windowsDesktopAppAdapter } from "../../src/codex/desktop-app/windows";
 import { buildWindowsPowerShellCodexShim } from "../../src/codex/shim-templates";
 import { agyBlock } from "../../src/integrations/gateway-clients/agy";
@@ -18,7 +19,8 @@ import { repoPowerShellValues, unquotedPowerShellValues } from "../helpers/power
 import { repoPath, repoRoot } from "../helpers/repo-root";
 
 const MARKS = "'\u2018\u2019\u201a\u201b";
-const PLAIN = "C:\\Users\\OBrien", QUOTED = "C:\\Users\\O" + MARKS + "Brien " + MARKS;
+// A dollar sign and a backtick have a meaning only between double quotation marks.
+const PLAIN = "C:\\Users\\OBrien", QUOTED = "C:\\Users\\O" + MARKS + "Brien $HOME $(1) `n " + MARKS;
 /** The last argument is the script. */
 type Script = (home: string) => { text: string; values: string[] };
 
@@ -68,6 +70,10 @@ const scripts: Record<string, Script> = {
   },
   "installed app search": home => ({ text: windowsAdapter({ run() { throw new Error("nothing is run"); } } as unknown as Parameters<typeof windowsAdapter>[0]).appProcessProbe(home)!.args.at(-1)!, values: ["ExecutablePath LIKE '" + home + "%'"] }),
   "pairing command": home => ({ text: remoteWorkspacePairingCommands("ABCD-EFGH-JKLM", "https://hub.test/" + home).powershell, values: ["https://hub.test/" + home] }),
+  "desktop advice": home => ({ text: withDesktopSkewRemedy({ relation: "cli-newer", cliVersion: "2.0.1", proxyVersion: "2.0.0", warning: "" }, {
+    bundle: { ocx: home + "\\ocx.exe", desktop: home + "\\opencodex-desktop.exe", platform: "win32" }, liveSource: "runtime",
+    ownership: { kind: "none", revision: 0 }, service: { kind: "none", revision: 0, needsRepair: false }, supervision: { kind: "none" },
+  }).remedy!, values: [home + "\\ocx.exe"] }),
 };
 
 const PARSER = "$ErrorActionPreference='Stop'; foreach ($line in [Console]::In.ReadToEnd().Split([char]10)) { $line = $line.Trim(); if (!$line) { continue };"
@@ -179,6 +185,8 @@ const PLAIN_VALUES: Record<string, Record<string, readonly string[]>> = {
 
 test("the search finds a value that is put in without the shared function", () => {
   const found = (text: string) => unquotedPowerShellValues("a.ts", text).map(({ value }) => value);
+  // The only sign of PowerShell in this file stands behind a quotation mark.
+  expect(found('run(`& "${app}" stop`)')).toEqual(["app"]);
   expect(found("run(`Start-Process 'shell:AppsFolder\\\\${install.relaunch}'`)")).toEqual(["install.relaunch"]);
   expect(found("run(\"Remove-Item -LiteralPath '\" + path + \"' -Force\")")).toEqual(["path"]);
   expect(found("run(String.raw\`$p = '${home}\\\\x'\`)")).toEqual(["home"]);

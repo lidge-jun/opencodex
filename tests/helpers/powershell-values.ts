@@ -19,7 +19,6 @@ export interface PowerShellValue { readonly file: string; readonly line: number;
  * It reads one expression at a time: a text that grows over several statements is seen only in its parts.
  */
 export function unquotedPowerShellValues(file: string, text: string): PowerShellValue[] {
-  if (!LOOKS_LIKE_POWERSHELL.test(text)) return [];
   const source = ts.createSourceFile(file, text, ts.ScriptTarget.Latest, true, /x$/.test(file) ? ts.ScriptKind.TSX : /js$/.test(file) ? ts.ScriptKind.JS : ts.ScriptKind.TS);
   const found: PowerShellValue[] = [];
   /** The array that is joined, also after filter or flat, and what stands between its items. */
