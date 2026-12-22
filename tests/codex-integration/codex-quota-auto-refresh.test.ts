@@ -13,6 +13,7 @@ import {
   type CodexQuotaAutoRefreshWindows,
 } from "../../src/codex/quota-auto-refresh";
 import { preparePoolStart } from "../../src/codex/quota-idle-activation";
+import { warmCodexAccount } from "../../src/codex/warmup";
 import { recordIdleQuotaStart, withConfigMutationLockSync } from "../../src/config/mutation-lock";
 import {
   clearAccountQuota,
@@ -492,6 +493,28 @@ describe("Codex quota window auto refresh", () => {
     expect(disk.codexQuotaActivationHolds).toBeUndefined();
   });
 
+  test("failure to reserve an idle week still permits the scheduled five-hour start", async () => {
+    const { cfg, first, now, retained, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    for (const at of [first, now]) {
+      publish(at, { ...zero(at), shortPercent: 1, shortWindowSeconds: 18_000, shortResetAt: now });
+    }
+    withConfigMutationLockSync(() => recordIdleQuotaStart("other-owner", "weekly", now + 60_000, now));
+    const db = new Database(join(testHome, "config-mutation.sqlite"));
+    try {
+      db.exec(`CREATE TRIGGER reject_weekly BEFORE INSERT ON codex_idle_quota_claims
+        WHEN NEW.window_kind = 'weekly' BEGIN SELECT RAISE(ABORT, 'fixture rejection'); END`);
+      await runCodexQuotaAutoRefresh(cfg, now, deps);
+      expect(calls.warm).toBe(1);
+      const after = loadConfig();
+      expect(after.codexQuotaAutoRefresh?.["pool-a"]).toMatchObject({
+        lastFiveHourResetAt: now, nextWeeklyResetAt: retained, lastWeeklyResetAt: now - 4 * 86_400_000,
+      });
+      expect(after.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBeUndefined();
+    } finally {
+      db.close();
+    }
+  });
+
   test("a failed second SQLite insert restores both clocks and the prior hold before retry", async () => {
     const { cfg, first, now, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
     cfg.codexQuotaAutoRefresh!["pool-a"]!.nextFiveHourResetAt = now + 3_600_000;
@@ -779,6 +802,50 @@ describe("Codex quota window auto refresh", () => {
     const after = loadConfig();
     expect(after.codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(same ? retained : now + week);
     expect(after.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBe(same ? retained : now + week);
+  });
+
+  test.each([400, 401, 403, 404, 429, 500])("a stalled HTTP %i error preserves only confirmed rejections", async status => {
+    const { cfg, now, first, retained, week, publish, zero } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    let sends = 0;
+    let cancelled = 0;
+    globalThis.fetch = Object.assign(async () => {
+      sends++;
+      return new Response(new ReadableStream<Uint8Array>({ cancel() { cancelled++; } }), { status });
+    }, { preconnect: previousFetch.preconnect });
+    await runCodexQuotaAutoRefresh(cfg, now, {
+      warmAccount: () => warmCodexAccount({
+        accessToken: "fixture", chatgptAccountId: "fixture", timeoutMs: 20, allowModelFallback: false,
+      }),
+    });
+    expect(sends).toBe(1);
+    expect(cancelled).toBe(1);
+    const expected = status === 500 ? now + week : retained;
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.nextWeeklyResetAt).toBe(expected);
+  });
+
+  test("explicit login changes history even for the same account and keeps an outstanding hold", async () => {
+    const { cfg, first, now, retained, week, publish, zero, calls, deps } = idleFixture();
+    publish(first, zero(first));
+    publish(now, zero(now));
+    const original = readCodexAccountRecord("pool-a")!;
+    globalThis.fetch = Object.assign(async () => {
+      writePoolCredential("reauthenticated");
+      return new Response("", { status: 403 });
+    }, { preconnect: previousFetch.preconnect });
+    await runCodexQuotaAutoRefresh(cfg, now);
+    const replacement = readCodexAccountRecord("pool-a")!;
+    expect(replacement.credential!.chatgptAccountId).toBe(original.credential!.chatgptAccountId);
+    expect(replacement.quotaHistoryIdentity).not.toBe(original.quotaHistoryIdentity);
+    const after = loadConfig();
+    expect(after.codexQuotaActivationHolds?.["pool-a"]?.weekly).toBe(now + week);
+    resetCodexQuotaAutoRefreshForTests();
+    clearAccountQuota();
+    await runCodexQuotaAutoRefresh(after, retained, deps);
+    expect(calls.warm).toBe(0);
+    await runCodexQuotaAutoRefresh(after, now + week, deps);
+    expect(calls.warm).toBe(1);
   });
 
   test("a local egress refusal restores the original deadline without retrying early", async () => {

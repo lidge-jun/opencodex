@@ -226,6 +226,9 @@ Each window is rechecked after token preparation. Both live and stored paid-cred
 An early-only start reserves its interval and makes one attempt. A due sibling keeps its regular model fallback.
 Only success records completion. A definite local route refusal or known upstream rejection restores the schedule
 for the same history, even after token refresh. Unknown delivery stays reserved across restart and refresh until reset.
+An explicit login starts a new history. Even for the same account, a late result from the previous login
+cannot release its slot's outstanding hold. The slot can wait until the reserved boundary.
+If an optional early claim fails, an independently due sibling still needs fresh persisted authorization.
 Two matching observations, including a response header, retire a stale deadline regardless of the active window's age.
 The worker publishes completion headers under the captured credential and identity.
 Known deadlines suppress activation-owned WHAM queries, including after a restart. Discovery of missing windows
@@ -589,6 +592,7 @@ expression: a preview that scored main differently would hand subagent fallback 
 than the one that serves, which is the divergence #4850 closed.
 
 > Decision record: [ADR-0086](../decisions/ADR-0086-public-provider-contract.md)
+> Decision record: [ADR-9977](../decisions/ADR-9977-observed-idle-activation.md)
 
 ```text
 gpt-5.6-sol                         # openai; Pool or Direct follows the provider option

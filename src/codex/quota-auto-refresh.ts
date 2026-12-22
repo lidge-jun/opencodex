@@ -459,7 +459,13 @@ export async function runCodexQuotaAutoRefresh(
               if (start[key] && start[key] === check.start[key]) idle[key] = start[key];
             }
           }
-          const ready = preparePoolStart(config, accountId, due, idle, at, unchanged, historyOwner);
+          let ready = preparePoolStart(config, accountId, due, idle, at, unchanged, historyOwner);
+          if (!ready && due && (idle.weekly || idle.fiveHour)) {
+            // No transport has started. An optional claim failure must not veto an
+            // independent deadline. Check persisted authorization again without a claim.
+            ready = preparePoolStart(config, accountId, due, {}, at, policy => unchanged(policy)
+              && poolQuotaHistoryIdentityOf(readCodexAccountRecord(accountId)) === historyOwner, historyOwner);
+          }
           if (!ready) return false;
           due = ready.accepted.weekly || ready.accepted.fiveHour ? ready.accepted : null;
           windows = { ...due };
@@ -491,7 +497,8 @@ export async function runCodexQuotaAutoRefresh(
           // The reservation belongs to a quota history. A token refresh can keep that
           // history even though backoff and authentication failures belong to the old token.
           if ((early.weekly || early.fiveHour) && error instanceof CodexWarmupError
-            && ((error.code === "http_status" && [400, 401, 403, 404, 429].includes(error.status ?? 0))
+            && ([400, 401, 403, 404, 429].includes(
+              (error.code === "http_status" ? error.status : error.statusBeforeTimeout) ?? 0)
               || (error.code === "transport" && error.cause instanceof CodexAccountRouteUnavailableError))) {
             restoreRejectedStart(config, accountId, early, prior, historyOwner);
           }
