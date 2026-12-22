@@ -32,7 +32,10 @@ for file in "${files[@]}"; do
   for (( round = 1; round <= rounds; round++ )); do
     echo "::group::$file, round $round of $rounds"
     status=0
-    "$BUN_BIN" test --isolate --timeout 60000 "./$file" || status=$?
+    # Dashboard tests read files relative to gui/, as in the gates job of ci.yml.
+    directory=.
+    if [[ "$file" == gui/* ]]; then directory=gui; fi
+    (cd "$directory" && "$BUN_BIN" test --isolate --timeout 60000 "./${file#gui/}") || status=$?
     echo "::endgroup::"
     echo "$file, round $round of $rounds: exit $status"
     (( status == 0 )) || failed+=("$file, round $round: exit $status")

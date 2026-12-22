@@ -6,7 +6,7 @@ import { describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
 import { mkdirSync, mkdtempSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
-import { dirname, join } from "node:path";
+import { basename, dirname, join } from "node:path";
 import { isWindowsSensitive, WINDOWS_DIRECTORIES } from "../../scripts/ci/windows-test-set";
 import { fixtureGitEnv } from "../helpers/git-fixture";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -162,6 +162,7 @@ describe("windows-files.yml", () => {
   test("runs by hand only, on a hosted runner, without extra permissions, and passes its input as data", () => {
     expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
     expect(workflow.permissions).toEqual({ contents: "read" });
+    expect(workflow.concurrency.group).toContain("github.run_id");
     expect(job["runs-on"]).toBe("windows-latest");
     expect(job.permissions).toBeUndefined();
     const text = readFileSync(repoPath(".github", "workflows", "windows-files.yml"), "utf8");
@@ -178,19 +179,26 @@ describe("windows-files.yml", () => {
     const directory = mkdtempSync(join(tmpdir(), "ocx-named-tests-"));
     try {
       mkdirSync(join(directory, "tests", "area"), { recursive: true });
+      mkdirSync(join(directory, "gui", "tests"), { recursive: true });
+      writeFileSync(join(directory, "gui", "tests", "panel.test.tsx"), "");
       for (const name of ["good", "bad"]) writeFileSync(join(directory, "tests", "area", name + ".test.ts"), "");
       const fake = join(directory, "fake-bun.sh");
-      writeFileSync(fake, '#!/usr/bin/env bash\necho "$*" >> calls.txt\n[[ "$*" != *bad.test.ts ]]\n', { mode: 0o755 });
+      writeFileSync(fake, '#!/usr/bin/env bash\necho "$(basename "$PWD"): $*" >> "$CALLS"\n[[ "$*" != *bad.test.ts ]]\n', { mode: 0o755 });
       const run = (files: string, rounds = "1") => {
         writeFileSync(join(directory, "calls.txt"), "");
         const result = spawnSync("bash", [RUNNER], { cwd: directory, encoding: "utf8", env: {
-          PATH: process.env.PATH, BUN_TEST_BIN: fake, NAMED_TEST_FILES: files, NAMED_TEST_ROUNDS: rounds, GITHUB_STEP_SUMMARY: join(directory, "summary.md"),
+          PATH: process.env.PATH, BUN_TEST_BIN: fake, NAMED_TEST_FILES: files, NAMED_TEST_ROUNDS: rounds, CALLS: join(directory, "calls.txt"), GITHUB_STEP_SUMMARY: join(directory, "summary.md"),
         } });
         return { status: result.status, output: result.stdout, calls: readFileSync(join(directory, "calls.txt"), "utf8").split("\n").filter(Boolean) };
       };
       const good = run("tests/area/good.test.ts", "3");
       expect(good.status).toBe(0);
-      expect(good.calls).toEqual(Array(3).fill("test --isolate --timeout 60000 ./tests/area/good.test.ts"));
+      expect(good.calls).toEqual(Array(3).fill(basename(directory) + ": test --isolate --timeout 60000 ./tests/area/good.test.ts"));
+      // Dashboard tests run in gui/, and the next file runs in the root again.
+      expect(run("gui/tests/panel.test.tsx tests/area/good.test.ts").calls).toEqual([
+        "gui: test --isolate --timeout 60000 ./tests/panel.test.tsx",
+        basename(directory) + ": test --isolate --timeout 60000 ./tests/area/good.test.ts",
+      ]);
 
       // A failure does not stop the files after it.
       const mixed = run("tests/area/bad.test.ts\n tests/area/good.test.ts");

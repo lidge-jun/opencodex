@@ -24,9 +24,9 @@ on:
 permissions:
   contents: read
 
+# Each run answers its own question, so a second one on the same branch does not cancel the first.
 concurrency:
-  group: windows-files-${{ github.ref }}
-  cancel-in-progress: true
+  group: windows-files-${{ github.run_id }}
 
 jobs:
   windows-files:
