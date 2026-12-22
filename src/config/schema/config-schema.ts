@@ -3,6 +3,7 @@ import { dashboardTrustedProxySchema } from "../dashboard-trusted-proxy";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { validRemainingQuotaAccountIds } from "../../codex/account-use-remaining";
 import * as z from "zod/v4";
+import { autoSpeedSchema } from "./auto-speed";
 import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
 import { anthropicAccountPoolSchema } from "./anthropic-account-pool";
@@ -89,6 +90,7 @@ import { MIN_USAGE_LEDGER_MAX_BYTES } from "../../usage/retention-contract";
 import { COMBO_NAMESPACE, comboConfigIssues, lexicalDecisionModelBase } from "../../combos/types";
 import { routingProfileIssues } from "../../routing/profile";
 import { agyAcpConfigIssues } from "./agy-acp-references";
+import { vibeAcpConfigIssues } from "./vibe-acp-references";
 import { POLICY_NAMESPACE } from "../../routing/profile-namespace";
 import { providerDestinationConfigError } from "../../lib/destination-policy";
 import { providerTlsProfileConfigError } from "../../lib/provider-tls-profile";
@@ -118,7 +120,14 @@ export const protocolConfigSchema = z.object({
   }).strict().optional(),
 }).strict();
 
-export const ultraFastAccountIdsSchema = z.array(z.string().min(1)).optional();
+export const ultraFastAccountIdsSchema = z.array(z.string().min(1).refine(value => value.trim() === value)).optional();
+
+export function salvageUltraFastAccountIds(value: unknown): string[] | undefined {
+  if (value === undefined) return undefined;
+  const values = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
+  return [...new Set(values.filter((item): item is string => typeof item === "string")
+    .map(item => item.trim()).filter(Boolean))];
+}
 
 export const configSchema = z.object({
   // Malformed hand edits disable only this opt-in. Candidate writes reject them.
@@ -145,6 +154,17 @@ export const configSchema = z.object({
   metricsExport: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
   // Same contract: a malformed hand edit leaves the Batch CLI off; live writes reject it.
   openaiBatch: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
+  // Older writers preserve unknown top-level keys but discard unfamiliar fields in openaiBatch.
+  openaiBatchAccess: z.literal("read-only").optional().catch(undefined),
+  // Malformed hand edits disable opt-in Antigravity task delegation; live writes reject them in diagnostics.ts.
+  agyDelegation: z.object({
+    enabled: z.boolean().optional(),
+    binaryPath: z.string().min(1).optional(),
+    allowedWorkspaces: z.array(z.string().min(1)).max(64).optional(),
+    defaultTimeoutMs: z.number().int().min(5_000).max(1_800_000).optional(),
+    maxConcurrentTasks: z.number().int().min(1).max(4).optional(),
+    executionMode: z.enum(["default", "plan", "accept-edits", "auto"]).optional(),
+  }).strict().optional().catch(undefined),
   telemetry: telemetryConfigSchema.optional().catch(undefined),
   // Same contract as metricsExport: a malformed hand edit leaves recovery off; live writes reject it.
   serviceHealthRecovery: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
@@ -253,6 +273,8 @@ export const configSchema = z.object({
   compactionAdditionalInstructions: compactionAdditionalInstructionsSchema.optional().catch(undefined),
   compactionRouting: compactionRoutingSchema.optional().catch(undefined),
   compactionRecovery: compactionRecoverySchema.optional().catch(undefined),
+  // Only a literal true enables the same-route overflow shrink; a bad hand edit leaves it off.
+  compactionOverflowShrink: z.boolean().optional().catch(undefined),
   // A bad hand edit disables only this block; writes validate the catch-free leaf first.
   reasoningRetention: reasoningRetentionSchema.optional().catch(undefined),
   nativeReasoningRetention: nativeReasoningRetentionSchema.optional().catch(undefined),
@@ -284,8 +306,9 @@ export const configSchema = z.object({
   // Ultra Fast is opt-in for the same reason and degrades the same way: a malformed hand
   // edit turns the tier off rather than rejecting the config that carries it.
   ultraFastTier: z.boolean().optional().catch(false),
+  autoSpeed: autoSpeedSchema.optional().catch(undefined),
   // An absent allowlist leaves the eligible pool unrestricted. An invalid one disables it.
-  ultraFastAccountIds: ultraFastAccountIdsSchema.catch(() => []),
+  ultraFastAccountIds: z.preprocess(salvageUltraFastAccountIds, ultraFastAccountIdsSchema),
   // Default-on policy (#5694): absence and malformed hand edits both mean "on", and only an
   // explicit `false` written by the settings PUT opts out.
   codexMainAccountHardLock: z.boolean().optional().catch(undefined),
@@ -960,6 +983,17 @@ export const configSchema = z.object({
         message: retainModelsError,
       });
     }
+    const embeddingModelsError = nonBlankStringArrayConfigError(
+      (provider as { embeddingModels?: unknown }).embeddingModels,
+      "embeddingModels",
+    );
+    if (embeddingModelsError) {
+      ctx.addIssue({
+        code: "custom",
+        path: ["providers", redactSecretString(name), "embeddingModels"],
+        message: embeddingModelsError,
+      });
+    }
     const toolReasoningOptOutError = nonBlankStringArrayConfigError(
       (provider as { omitReasoningEffortWithToolsModels?: unknown }).omitReasoningEffortWithToolsModels,
       "omitReasoningEffortWithToolsModels",
@@ -1023,7 +1057,8 @@ export const configSchema = z.object({
       }
     }
   }
-  for (const issue of agyAcpConfigIssues(config as Parameters<typeof agyAcpConfigIssues>[0])) {
+  const acpConfig = config as Parameters<typeof agyAcpConfigIssues>[0];
+  for (const issue of [...agyAcpConfigIssues(acpConfig), ...vibeAcpConfigIssues(acpConfig)]) {
     // Preserve non-provider identifiers for load-time salvage; diagnostics mask them at serialization.
     const path = issue.path[0] === "providers"
       ? issue.path.map(segment => typeof segment === "string" ? redactSecretString(segment) : segment)

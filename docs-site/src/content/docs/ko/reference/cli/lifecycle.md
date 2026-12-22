@@ -152,7 +152,9 @@ reload하지 않고 예전 프로세스가 계속 서비스합니다. 작업 스
 `ocx service restart`가 거부되므로, `ocx status`(`ocx doctor`는 아님)가 대신 동작하는 순서를 안내합니다. Home이 추가한
 링크라면 Home에서 `ocx link revoke --link-id <id>`(Home에 링크가 더 이상 없으면 Child에서 `ocx disconnect --expect-link <id>`),
 그다음 `ocx service restart`, 그리고 링크를 다시 추가합니다. Child가 시작한 링크라면 Child에서 `ocx disconnect`, 그다음
-`ocx service restart`, 그리고 다시 연결합니다. Child의 링크 기록을 읽을 수 없고 어느 기록도 그 링크를 가리키지 않으면 누가
+`ocx service restart`, 그리고 다시 연결합니다. Child의 `client-link.json`이 더 이상 그 링크를 가리키지 않으면 연결 해제가
+Home에서 링크를 취소하지 못하므로, 연결 해제 직후 Home에서 `ocx link revoke --link-id <id>`를 실행하라는 단계가 추가됩니다.
+Home에 링크가 남아 있는 동안 다시 연결하면 `link_exists`로 실패합니다. Child의 링크 기록을 읽을 수 없고 어느 기록도 그 링크를 가리키지 않으면 누가
 시작했는지 알 수 없고 `--expect-link`도 거부되므로, 연결 해제 단계를 안내하지 않고 먼저 Child에서 `ocx connect status --json`,
 Home에서 `ocx link status`로 링크를 확인하라고 안내합니다. Desktop 설치에서는 기존 Desktop 안내가 제시하는 해결 방법이 대신 유지됩니다. 프록시가 더 새로우면 CLI를 업그레이드하거나
 `PATH`가 원하는 설치를 가리키도록 수정하십시오. 이 진단은 서비스를 복구하거나 요청 허용
@@ -518,6 +520,53 @@ ocx update --tag preview
 
 새 버전은 [Release workflow](https://github.com/lidge-jun/opencodex/actions/workflows/release.yml)가
 npm에 게시하면 사용할 수 있게 됩니다.
+
+#### Windows에서 업데이트가 중단될 때
+
+**데스크톱 앱(MSI)**의 설치 버전과 대상 버전을 확인하려면 PowerShell에서 데스크톱 앱에 포함된
+`ocx.exe`를 직접 실행하세요. 기본 설치 경로의 명령은 다음과 같습니다.
+
+```powershell
+& "C:\Program Files\OpenCodex\ocx.exe" update --desktop --check --json
+```
+
+다른 폴더에 설치했다면 `opencodex-desktop.exe`와 같은 폴더의 `ocx.exe` 경로를 사용하세요.
+이 명령은 설치를 시작하지 않습니다. `outcome`이 `up-to-date`이면 현재 설치할 새 버전이 없습니다.
+
+**npm·pnpm·Bun 패키지** 업데이트에서 파일 교체 전에 프록시를 중지해야 할 때, Windows의 기본 중지 한도는
+75초입니다. 일반 `ocx stop`의 기본값은 60초입니다. 두 경우 모두 유효한 `OCX_STOP_DEADLINE_MS` 값이 있으면
+그 값을 사용하고, `ocx stop`에 직접 지정한 `--deadline-ms`가 최우선입니다.
+패키지 업데이트가 시작한 중지에서만 등록된 예약 작업의 프로세스 목록을 한 번 더 읽을 수 있습니다.
+첫 조회가 시간 초과나 접근 거부 없이 끝났지만 쓸 수 있는 목록이 없고, 이후 중지·검증 시간을 확보한 뒤에도
+조회에 쓸 시간이 5초 이상 남아 있어야 합니다. 직접 실행한 `ocx stop`에서는 이 조회를 재시도하지 않습니다.
+
+대시보드에서 중지 검증이 실패하면 표시된 사유를 확인하세요. 프록시를 설치한 Windows 계정에서 진행합니다.
+
+- **접근 거부(`access-denied`)**. 관리자 권한으로 등록된 예약 작업을 중지할 수 없다면 같은 계정으로
+  PowerShell을 관리자 권한으로 열고 `ocx stop`을 실행하세요. 중지가 확인된 뒤 업데이트를 다시 시도하세요.
+- **검증 시간 부족(`unverified-budget`)**. `ocx stop --deadline-ms <밀리초>`는 해당 중지 명령에만 적용됩니다.
+  `ocx update`가 실행하는 중지 명령에는 별도의 기본 한도 75초가 적용되므로 수동 중지가 성공해도 업데이트가
+  거부될 수 있습니다. 업데이트의 한도를 늘리려면 새 PowerShell 창에서 아래 예시처럼 환경 변수를 설정한 뒤
+  같은 창에서 업데이트하세요. 예시는 120초이며, 필요한 시간은 서비스 구성에 따라 달라집니다.
+- **프록시가 응답하지 않음**. [Windows 업데이트 복구 안내(영문)](/troubleshooting/update-failed/)에 따라
+  서비스 상태부터 확인하세요.
+
+검증 시간이 부족할 때만 다음 예시를 사용하세요.
+
+```powershell
+$env:OCX_STOP_DEADLINE_MS = "120000"
+ocx update
+```
+
+업데이트가 끝나면 예시에 사용한 창을 닫으세요. 업데이터가 직접 시작한 프록시는 창을 닫아도 상속받은 값을 유지합니다.
+서비스를 설치하지 않아 업데이트가 정상적으로 프록시를 다시 시작한 경우와 서비스 복구에 실패해 대신 직접 시작한 경우가
+모두 해당합니다. 이 값을 해제하려면 진행 중인 작업이 끝난 뒤 같은 계정으로 `OCX_STOP_DEADLINE_MS`가 설정되지 않은
+새 PowerShell 창을 여세요. `ocx service status`로 상태를 확인하고 해당 환경 변수 없이 프록시를 다시 시작하세요.
+
+- 서비스를 사용하지 않는 경우에는 기존 프록시의 중지를 확인한 뒤 원래 포트로 `ocx start`를 실행하세요.
+  중지에 더 많은 시간이 필요하면 `ocx stop --deadline-ms <밀리초>`를 사용하세요.
+- 서비스 복구 실패로 `UNSUPERVISED` 경고가 표시됐다면 `ocx service repair`로 서비스가 다시 프록시를 관리하게 하세요.
+  프록시를 하나 더 실행하지 말고 `ocx status`로 결과를 확인하세요.
 
 ## Remote Hub 클라이언트 라이프사이클
 

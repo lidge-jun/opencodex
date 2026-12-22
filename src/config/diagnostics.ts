@@ -1,4 +1,5 @@
 import { aliasTemplateError } from "../providers/alias-template";
+import { validateAgyDelegationConfigCandidate } from "../agy-delegation/config";
 import { CLAUDE_CLASSIFIER_EFFORTS, isClaudeClassifierEffort } from "../claude/classifier-routing";
 import { redactSecretString } from "../lib/redact";
 import { parseDashboardTrustedProxy } from "./dashboard-trusted-proxy";
@@ -9,6 +10,7 @@ import { createHash } from "node:crypto";
 import { lstatSync, readFileSync } from "node:fs";
 import { join } from "node:path";
 import * as z from "zod/v4";
+import { autoSpeedSchema } from "./schema/auto-speed";
 import { compactionRecoveryConfigError } from "./schema/compaction-recovery";
 import { nativeReasoningRetentionConfigError } from "./schema/native-reasoning-retention";
 import { WORKFLOW_BUDGET_SHAPE_HINT, workflowBudgetConfigError } from "./schema/workflow-budget";
@@ -36,6 +38,7 @@ import {
   sanitizeModelPinsForLoad,
   sanitizeAgyAcpForLoad,
   sanitizeRetryOn429ForLoad,
+  sanitizeBatchAccessForLoad,
   sanitizeCapabilityDeclarationsForLoad,
   sanitizeModelCostsForLoad,
   sanitizeCreditPriceForLoad,
@@ -74,7 +77,7 @@ import {
   inheritedFastWireConflictWarning,
   sanitizeModelDisplayNamesForLoad,
 } from "./load-degrade";
-import { configSchema, protocolConfigSchema, ultraFastAccountIdsSchema } from "./schema/config-schema";
+import { configSchema, protocolConfigSchema, ultraFastAccountIdsSchema, salvageUltraFastAccountIds } from "./schema/config-schema";
 import { multiAgentModeByModelProblem } from "./multi-agent-surface";
 import {
   agentTaskRecoverySchema,
@@ -774,6 +777,10 @@ export function metricsExportConfigError(value: unknown): string | null {
 /** Load degrades a malformed Batch CLI opt-in to off; live writes reject the same shape. */
 export function openaiBatchConfigError(value: unknown): string | null {
   const raw = rawConfigRecord(value);
+  if (raw && Object.hasOwn(raw, "openaiBatchAccess") && raw.openaiBatchAccess !== undefined) {
+    if (raw.openaiBatch !== undefined) return "schema_invalid: openaiBatch: choose either openaiBatch or openaiBatchAccess";
+    if (raw.openaiBatchAccess !== "read-only") return "schema_invalid: openaiBatchAccess: expected read-only";
+  }
   if (!raw || !Object.hasOwn(raw, "openaiBatch") || raw.openaiBatch === undefined) return null;
   const openaiBatch = rawConfigRecord(raw.openaiBatch);
   if (!openaiBatch) return "schema_invalid: openaiBatch: must be an object or omitted";
@@ -818,7 +825,26 @@ export function telemetryConfigError(value: unknown): string | null {
   return "schema_invalid: telemetry" + (field ? "." + field : "") + ": " + (issue?.message ?? "invalid configuration");
 }
 
+function agyDelegationConfigError(value: unknown): string | null {
+  const raw = rawConfigRecord(value)?.agyDelegation;
+  if (raw === undefined) return null;
+  const issues = validateAgyDelegationConfigCandidate(raw);
+  if (!issues.length) return null;
+  const first = issues[0]!;
+  return redactSecretString(`schema_invalid: ${first.path.join(".")}: ${first.message}`);
+}
+
 export function validateConfigCandidate(value: unknown): { ok: true; config: OcxConfig } | { ok: false; error: string } {
+  // The read schema tolerates hand-edited settings. A write must not silently erase them.
+  const autoSpeed = rawConfigRecord(value)?.autoSpeed;
+  if (autoSpeed !== undefined) {
+    const result = autoSpeedSchema.safeParse(autoSpeed);
+    if (!result.success) {
+      const issue = result.error.issues[0];
+      const field = issue?.path.join(".");
+      return { ok: false, error: redactSecretString(`schema_invalid: autoSpeed${field ? "." + field : ""}: ${issue?.message ?? "invalid configuration"}`) };
+    }
+  }
   if (!ultraFastAccountIdsSchema.safeParse(rawConfigRecord(value)?.ultraFastAccountIds).success) {
     return { ok: false, error: "schema_invalid: ultraFastAccountIds: expected an array of nonempty account IDs" };
   }
@@ -903,6 +929,7 @@ export function validateConfigCandidate(value: unknown): { ok: true; config: Ocx
     ?? dashboardTrustedProxyConfigError(value)
     ?? metricsExportConfigError(value)
     ?? openaiBatchConfigError(value)
+    ?? agyDelegationConfigError(value)
     ?? serviceHealthRecoveryConfigError(value)
     ?? telemetryConfigError(value)
     ?? skillsConfigError(value);
@@ -927,6 +954,11 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
       (warn ?? console.warn)(`⚠️  config.json ${message}`);
     };
     const parsed = JSON.parse(raw.replace(/^\uFEFF/, ""));
+    const rawAllowlist = rawConfigRecord(parsed)?.ultraFastAccountIds;
+    if (!ultraFastAccountIdsSchema.safeParse(rawAllowlist).success
+      || JSON.stringify(rawAllowlist) !== JSON.stringify(salvageUltraFastAccountIds(rawAllowlist))) {
+      repairs.push("ultraFastAccountIds contained invalid or recoverable entries");
+    }
     projectRemovedOpenCodeFreeSnapshot(parsed, file);
     sanitizeOpenCodeOverridesForLoad(parsed);
     sanitizeModelPinsForLoad(parsed, message => {
@@ -945,6 +977,7 @@ function configDiagnosticsFromText(raw: string, file?: { path: string; bytes: Ui
       repairs.push(message);
       (warn ?? console.warn)(message);
     });
+    sanitizeBatchAccessForLoad(parsed, warn);
     sanitizeCapabilityDeclarationsForLoad(parsed, warn);
     const result = configSchema.safeParse(parsed);
     if (result.success) {

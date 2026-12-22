@@ -62,6 +62,47 @@ export function stripOpenAiOnlyWebSearchFields(body: unknown): unknown {
   return changed ? next : body;
 }
 
+function stripSearchContentTypesFromTools(tools: unknown[]): { tools: unknown[]; changed: boolean } {
+  let changed = false;
+  const next = tools.map(tool => {
+    if (!isPlainObject(tool) || (tool.type !== "web_search" && tool.type !== "web_search_preview")
+      || !Object.hasOwn(tool, "search_content_types")) return tool;
+    const { search_content_types: _unsupported, ...rest } = tool;
+    changed = true;
+    return rest;
+  });
+  return { tools: changed ? next : tools, changed };
+}
+
+/** Remove the unsupported hosted-search selector while keeping the rest of the tool declaration. */
+export function stripUnsupportedSearchContentTypes(body: unknown): unknown {
+  if (!isPlainObject(body)) return body;
+  let next: Record<string, unknown> = body;
+  let changed = false;
+  if (Array.isArray(body.tools)) {
+    const stripped = stripSearchContentTypesFromTools(body.tools);
+    if (stripped.changed) {
+      next = { ...next, tools: stripped.tools };
+      changed = true;
+    }
+  }
+  if (Array.isArray(body.input)) {
+    let inputChanged = false;
+    const input = body.input.map(item => {
+      if (!isPlainObject(item) || item.type !== "additional_tools" || !Array.isArray(item.tools)) return item;
+      const stripped = stripSearchContentTypesFromTools(item.tools);
+      if (!stripped.changed) return item;
+      inputChanged = true;
+      return { ...item, tools: stripped.tools };
+    });
+    if (inputChanged) {
+      next = { ...next, input };
+      changed = true;
+    }
+  }
+  return changed ? next : body;
+}
+
 /**
  * Muse Spark ids whose Responses gateway refuses provider-specific fields on a plain
  * `web_search` tool. Membership, not equality: 1.3 shipped 2026-09-02 as the

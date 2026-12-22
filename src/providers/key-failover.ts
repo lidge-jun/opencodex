@@ -880,6 +880,7 @@ function rotateKeyAfterFailure(
   if (attemptedSelection?.distributed) {
     if (acceptsFreshProvider && !acceptsFreshProvider(provider)) return null;
     if (!recordDistributedKeyFailure(config, providerName, attemptedSelection, failureStatus, now, retryAfterHeader, quotaResetAt, quotaExhausted, concurrentLimit)) return null;
+    if (attemptedSelection.requestLocal) return null; // The scope walk owns the next pick, not the shared cursor.
     if (!(provider.apiKeyPool ?? []).some(entry => !entry.disabled && !isKeyInCooldown(providerName, entry.id, now))) return null;
     return allocateDistributedKey(providerName, provider, now);
   }
@@ -903,6 +904,9 @@ function rotateKeyAfterFailure(
       ? pool.find(entry => entry.id === attemptedSelection.entryId && entry.key === failedKey)
       : pool.find(entry => entry.key === failedKey);
 
+    // A scope hop can land on the saved key. Record its failure without publishing
+    // a sibling as the global preference, even if the saved key is now cooling.
+    if (attemptedSelection?.requestLocal) return { changed: false, value: { failedId: failedEntry?.id } };
     if (freshProvider.apiKey !== failedKey) {
       const activeEntry = pool.find(entry => entry.key === freshProvider.apiKey && !entry.disabled)
         ?? pool.find(entry => entry.key === freshProvider.apiKey);
@@ -932,7 +936,7 @@ function rotateKeyAfterFailure(
   }, attemptedSelection);
   if (outcome.status === "unavailable") return null;
   if (outcome.status === "superseded") {
-    if (attemptedSelection?.cacheAffinity) return null;
+    if (attemptedSelection?.cacheAffinity || attemptedSelection?.requestLocal) return null;
     // Billing authority is bound to the sent selection; a newer manual choice grants no replay.
     if (acceptsFreshProvider) return null;
     // A newer manual selection (including A→B→A) owns subsequent dispatch. Reusing the
@@ -1099,6 +1103,7 @@ function selectNextRequestLocalKeyTransport(
     excludedKeys?: ReadonlySet<string>;
     requireCanonicalMistral?: boolean;
     allowCoolingAttempt?: boolean;
+    queued?: boolean;
   },
 ): OcxProviderTransport | null {
   const configured = config.providers[providerName];
@@ -1140,15 +1145,32 @@ function selectNextRequestLocalKeyTransport(
       || rotated.apiKey === attemptedKey || options.excludedKeys?.has(rotated.apiKey)) continue;
     return rotated;
   }
+  if (options.queued) throw new QueuedMistralKeysExhaustedError("No eligible Mistral key remains after pacing");
   return null;
 }
 
-/**
- * When a request-local fallback key (for example after a Mistral `APIKeyScope.*` 403) subsequently
- * fails with 429/401, the saved active key stays untouched — so `rotateKeyAfterFailure` returns the
- * healthy saved key even though this request already excluded it. Walk remaining eligible pool keys
- * request-locally instead of stopping before an untried sibling can serve.
- */
+/** Only an owned, cooling selection can reach exhaustion. A stale selection returns null above. */
+export class QueuedMistralKeysExhaustedError extends Error {}
+
+/** A queued scope hop may lose its key to another request's cooldown. Recheck its
+ * revision and destination, keeping the same exclusions without recording a send. */
+export function reselectQueuedMistralKey(
+  config: OcxConfig,
+  providerName: string,
+  routedProvider: OcxProviderTransport,
+  excludedKeys: ReadonlySet<string>,
+  promptCacheKey?: string,
+): OcxProviderTransport | null {
+  const attempt = routedProvider._apiKeyAttempt;
+  if (!attempt?.requestLocal || !attempt.entryId || !isKeyInCooldown(providerName, attempt.entryId)
+    || turnReplayRefusal() !== undefined) return null;
+  return selectNextRequestLocalKeyTransport(config, providerName, routedProvider, {
+    excludedKeys, promptCacheKey, requireCanonicalMistral: true, allowCoolingAttempt: true, queued: true,
+  });
+}
+
+/** After a scope hop, keep walking eligible siblings even when the failure changes to 401/429.
+ * The saved selection can already be excluded and must never replace the request-local walk. */
 function resolveRotatedOrRequestLocalTransport(
   config: OcxConfig,
   providerName: string,
@@ -1157,12 +1179,16 @@ function resolveRotatedOrRequestLocalTransport(
   attemptedSelection: ProviderApiKeySelection | undefined,
   options: Pick<RotateProviderTransportOptions, "now" | "attemptedKey" | "promptCacheKey" | "excludedKeys">,
 ): OcxProviderTransport | null {
-  const applied = rotated ? applyRotatedTransport(providerName, routedProvider, rotated, options.promptCacheKey) : null;
-  if (!attemptedSelection?.requestLocal) return applied;
-  if (applied?.apiKey && !options.excludedKeys?.has(applied.apiKey)) return applied;
+  if (!attemptedSelection?.requestLocal) {
+    return rotated ? applyRotatedTransport(providerName, routedProvider, rotated, options.promptCacheKey) : null;
+  }
+  // Static pools return the confirmed provider even for a cooldown-only update.
+  // A null result leaves no authority to walk the old pool. Distributed hops skip that transaction.
+  if (!attemptedSelection.distributed && !rotated) return null;
   return selectNextRequestLocalKeyTransport(config, providerName, routedProvider, {
     ...options,
     attemptedSelection,
+    requireCanonicalMistral: true,
     allowCoolingAttempt: true,
   });
 }

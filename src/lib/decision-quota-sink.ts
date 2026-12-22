@@ -1,12 +1,10 @@
 /**
- * Core-owned slot for JEV advisory quota evidence.
+ * Core-owned slot for Auto speed and JEV advisory quota evidence.
  *
- * Credential stores and quota producers sit on every install's core path, while advisory quota
- * evidence is an opt-in JEV feature (`decisionQuotaSignals: true` on a JEV combo). Producers call
- * these helpers, never the decision snapshot. With no registered sink every helper returns
- * immediately: nothing is projected, hashed, retained or published. The JEV activation owner
- * (`src/combos/jev-quota-activation.ts`) registers a sink only while a live config enables
- * signals, so the snapshot is imported by that owner alone.
+ * Credential stores and quota producers call these helpers on every install. The activation
+ * owner (`src/combos/jev-quota-activation.ts`) alone imports the decision snapshot and registers
+ * its sink while Auto speed or a JEV combo's decisionQuotaSignals is enabled. Otherwise every
+ * helper returns immediately without projecting, hashing, retaining or publishing anything.
  *
  * Calls are synchronous and never throw: advisory evidence must not alter a store load, a persist
  * or a quota update. Same pattern as `src/lib/optional-shutdown-hooks.ts`.
@@ -17,7 +15,12 @@ import type { AuthStore } from "../oauth/store";
 import type { CodexAccountCredentialRecord } from "../types";
 
 export type DecisionPoolRead = readonly { id: string; usable: boolean; windows?: readonly DecisionQuotaWindow[] }[];
-export interface MainDecisionRow { generation: number; usable: boolean }
+export interface MainDecisionRow {
+  generation: number;
+  usable: boolean;
+  /** One-way digest naming the observed main account; stable across credential refresh. Pacing history is bound to it. */
+  lineage?: string;
+}
 /** Opaque, process-local producer receipt; only the active snapshot can validate it. */
 export interface AntigravityQuotaReceipt { readonly kind: "antigravity" }
 export interface AntigravityQuotaObservation { name: string; provider: OcxProviderConfig; receipt: AntigravityQuotaReceipt; windows: readonly DecisionQuotaWindow[] }

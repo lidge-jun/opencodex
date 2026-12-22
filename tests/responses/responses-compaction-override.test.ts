@@ -491,18 +491,20 @@ describe("manual compaction reuses existing handlers", () => {
     };
     settings.compactionRouting = { model: "openai-apikey/gpt-5.6-luna", reasoningEffort: "low" };
     settings.compactionAdditionalInstructions = "custom summary prompt";
+    settings.autoSpeed = { enabled: true };
     const calls: Array<{ url: string; body: Record<string, any> }> = [];
     globalThis.fetch = (async (input: unknown, init?: RequestInit) => {
       calls.push({ url: String(input), body: JSON.parse(String(init?.body)) });
       return Response.json({ output: [{ type: "compaction", encrypted_content: "native-summary" }] });
     }) as typeof fetch;
-    const input = { ...body(false), model: "openai-apikey/gpt-6-astra" };
+    const input = { ...body(false), model: "openai-apikey/gpt-6-astra", service_tier: "auto" };
     const response = await handleResponsesCompact(request(input, "manual", "responses/compact"), settings, { model: "", provider: "" });
     expect(response.status).toBe(200);
     expect(await response.json()).toMatchObject({ output: [{ type: "compaction", encrypted_content: "native-summary" }] });
     expect(calls).toHaveLength(1);
     expect(calls[0]!.url).toBe("https://api.openai.com/v1/responses/compact");
     expect(calls[0]!.body.model).toBe("gpt-5.6-luna");
+    expect(calls[0]!.body.service_tier).toBeUndefined();
     expect(calls[0]!.body.reasoning).toBeUndefined();
     expect(JSON.stringify(calls[0]!.body)).not.toContain(settings.compactionAdditionalInstructions);
     expect(JSON.stringify(calls[0]!.body)).not.toContain("CONTEXT CHECKPOINT COMPACTION");

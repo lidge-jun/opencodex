@@ -332,7 +332,7 @@ not reached the user and asks for an already complete reply to be resubmitted un
 the completion tool, rather than telling the model to continue an existing task, which it read as
 the user's next message and answered with "no active task to continue" in place of the real answer.
 Coverage: `tests/providers/kiro/kiro-completion-retry-wording.test.ts`.
-The retry snapshots cloneable request fields without top-level runtime callbacks, leaving the original request intact.
+When `completionMode === "required"`, `buildRequest` snapshots an explicit allowlist of Kiro-consumed fields (`modelId`, `previousResponseId`, `context`, `stream`, `options`, `_kiroAuthContext`, `_providerContinuation.kiro`, `_anthropicInbound`, `_structuredOutput`, and `_structuredOutputConformance`) for the bounded retry, keeping request-scoped runtime handles (such as `_acpResumeOwner`, `_advisorGuard`, and `_compactionRetention`) out of `structuredClone` and leaving the original request intact.
 
 A turn can carry a real tool call and the private completion call together, in either order.
 The turn then continues through the real tools: the parser drops the completion call, ends the
@@ -458,7 +458,7 @@ Spend arrives in `meteringEvent` as **credits, not tokens**. Kiro token usage st
 unless a `metadataEvent` carries a `tokenUsage` block; no captured response did. That block is the
 only frame that yields a measured count: the parser marks the usage `upstreamReported`,
 `mergeKiroUsage` keeps the mark only when both legs of a two-leg turn have it, and
-`usageForFinalLog` (`src/usage/log.ts`) then skips the provider-wide estimated mark while
+`usageForFinalLog` (`src/usage/log-normalize.ts`) then skips the provider-wide estimated mark while
 `finalizedUsage` (`src/server/request-log.ts`) skips the local input floor. A turn without
 `tokenUsage`, a leg without it, and a count read off the bridged Responses wire all keep the
 estimated mark. The parser preserves

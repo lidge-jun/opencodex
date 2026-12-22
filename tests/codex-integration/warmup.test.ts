@@ -157,6 +157,121 @@ describe("codex warmup improvements", () => {
 
     expect(fetchMock).toHaveBeenCalledTimes(1);
   });
+
+  test("warmCodexAccount falls back to gpt-6-luna when both 5.x warmup models return 400", async () => {
+    const parsedBodies: Record<string, unknown>[] = [];
+    const completedHeaders: Array<string | null> = [];
+    const fetchMock = mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      parsedBodies.push(body);
+
+      if (body.model === "gpt-5.6-luna" || body.model === "gpt-5.5") {
+        return new Response(JSON.stringify({
+          error: { code: "model_not_in_accessible_catalog", message: "model unavailable" },
+        }), { status: 400 });
+      }
+      if (body.model === "gpt-6-luna") {
+        const res = sseResponse();
+        res.headers.set("x-codex-primary-used-percent", "12");
+        return res;
+      }
+      return new Response("unexpected model", { status: 500 });
+    });
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(fetchMock as unknown as typeof fetch);
+
+    try {
+      await warmCodexAccount({
+        accessToken: "access-test",
+        chatgptAccountId: "acct-test",
+        onCompleted: headers => {
+          completedHeaders.push(headers.get("x-codex-primary-used-percent"));
+        },
+      });
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(parsedBodies.map(body => body.model)).toEqual(["gpt-5.6-luna", "gpt-5.5", "gpt-6-luna"]);
+    expect(completedHeaders).toEqual(["12"]);
+  });
+
+  test("warmCodexAccount reports provisioning failure after exhausting all fallback models", async () => {
+    const parsedBodies: Record<string, unknown>[] = [];
+    const fetchMock = mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      parsedBodies.push(body);
+      return new Response(JSON.stringify({ detail: "model unavailable" }), {
+        status: body.model === "gpt-6-luna" ? 404 : 400,
+      });
+    });
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(fetchMock as unknown as typeof fetch);
+
+    try {
+      await warmCodexAccount({ accessToken: "access-test", chatgptAccountId: "acct-test" });
+      expect.unreachable("expected warmCodexAccount to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(CodexWarmupError);
+      expect((err as CodexWarmupError).code).toBe("http_status");
+      expect((err as CodexWarmupError).status).toBe(404);
+      expect(isCodexWarmupProvisioningFailure(err)).toBe(true);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(3);
+    expect(parsedBodies.map(body => body.model)).toEqual(["gpt-5.6-luna", "gpt-5.5", "gpt-6-luna"]);
+  });
+
+  test("warmCodexAccount stops fallback immediately when an intermediate fallback returns 401", async () => {
+    const parsedBodies: Record<string, unknown>[] = [];
+    const fetchMock = mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      parsedBodies.push(body);
+      if (body.model === "gpt-5.6-luna") {
+        return new Response(JSON.stringify({ detail: "unknown model" }), { status: 400 });
+      }
+      return new Response(JSON.stringify({ detail: "unauthorized" }), { status: 401 });
+    });
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(fetchMock as unknown as typeof fetch);
+
+    try {
+      await warmCodexAccount({ accessToken: "access-test", chatgptAccountId: "acct-test" });
+      expect.unreachable("expected warmCodexAccount to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(CodexWarmupError);
+      expect((err as CodexWarmupError).status).toBe(401);
+      expect(isCodexWarmupProvisioningFailure(err)).toBe(false);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(parsedBodies.map(body => body.model)).toEqual(["gpt-5.6-luna", "gpt-5.5"]);
+  });
+
+  test("warmCodexAccount does not retry gpt-6-luna twice when requested as primary model", async () => {
+    const parsedBodies: Record<string, unknown>[] = [];
+    const fetchMock = mock(async (_input: RequestInfo | URL, init?: RequestInit) => {
+      const body = JSON.parse(String(init?.body)) as Record<string, unknown>;
+      parsedBodies.push(body);
+      return new Response(JSON.stringify({ detail: "unknown model" }), { status: 400 });
+    });
+    const fetchSpy = spyOn(globalThis, "fetch").mockImplementation(fetchMock as unknown as typeof fetch);
+
+    try {
+      await warmCodexAccount({ accessToken: "access-test", chatgptAccountId: "acct-test", model: "gpt-6-luna" });
+      expect.unreachable("expected warmCodexAccount to throw");
+    } catch (err) {
+      expect(err).toBeInstanceOf(CodexWarmupError);
+      expect((err as CodexWarmupError).status).toBe(400);
+    } finally {
+      fetchSpy.mockRestore();
+    }
+
+    expect(fetchMock).toHaveBeenCalledTimes(2);
+    expect(parsedBodies.map(body => body.model)).toEqual(["gpt-6-luna", "gpt-5.5"]);
+  });
 });
 
 describe("codex warmup failure classification", () => {

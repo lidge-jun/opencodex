@@ -224,6 +224,7 @@ describe("start and ensure journal ownership (#1230)", () => {
           honorSiblingMarker: () => null, consumeSiblingHandoff() {},
           takeRestartHandoffMarkers: () => scenario === "restart-parent" ? 4242 : null,
           probeOwnerPastRestartParent: probe => probe(),
+          releaseStaleServiceOwner: async live => live,
           duplicateRuntimeMessage: () => "Proxy already running",
           markSiblingStart: () => { sibling = true; events.push("sibling"); },
           markCrossHomeSibling: async () => { events.push("cross-home"); return false; },

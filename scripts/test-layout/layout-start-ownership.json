@@ -1,4 +1,5 @@
 {
+  "cli-stale-proxy-takeover.test.ts": "cli",
   "cli-start-owner-absence.test.ts": "cli",
   "cli-start-owner-evidence.test.ts": "cli",
   "proxy-liveness-owner-evidence.test.ts": "server",

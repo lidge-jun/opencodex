@@ -143,7 +143,11 @@ surfaces inside the stream as before. `stallTimeoutSec` is unrelated to this win
 
 An ordinary HTTP send has a third case. When the connection dies before any response header
 arrives, the proxy cannot tell whether the model already processed the request, so it refuses
-to send it again and by default answers HTTP 429 with `upstream_reset_replay_refused`. The status is
+to send it again and by default answers HTTP 429 with `upstream_reset_replay_refused`. Direct
+`/v1/responses` answers and both Chat Completions surfaces (native and translated) type the
+refusal error body `upstream_error` rather than a rate-limit class: the provider never throttled
+the turn, so a rate-limit type would point client backoff at a window this proxy never observed.
+The status is
 deliberate: a 5xx here is an instruction to most clients, including Codex, to send the whole
 turn again, which is the duplicate the refusal exists to prevent. No `Retry-After` is
 attached, and the response carries `x-should-retry: false`, which the official OpenAI and
@@ -168,9 +172,10 @@ contract errors keep their non-retryable headers. Direct config-file edits requi
 
 Native ChatGPT Responses and compact HTTP requests whose serialized JSON strings are at least
 1 MiB in UTF-8 use byte-buffer uploads to avoid Bun resetting a large string upload before response
-headers arrive. This preserves the request
-contents and does not enable automatic retries. A genuine connection reset still follows the
-replay-refusal policy above.
+headers arrive. The built-in Bun HTTP executor also encodes any other destination's string body as
+UTF-8 bytes immediately before calling fetch, covering custom providers such as `openai-chat` at
+any body size. This preserves the request contents and does not enable automatic retries. A
+genuine connection reset still follows the replay-refusal policy above.
 
 A native Responses provider can opt into replacing that send with
 [`retryOnReset`](/reference/configuration/providers/#provider-entries-ocxproviderconfig). The same grant covers the
@@ -390,8 +395,11 @@ x-opencodex-api-key: your-secret-token
 | `/v1/messages/count_tokens` | accepted | accepted | accepted |
 | `/v1/models` | accepted | accepted | accepted |
 | `/v1/usage/windows` | accepted | accepted | not accepted |
+| `/v1/upstream-account` | not accepted | accepted | not accepted |
 
 Usage windows require a configured key scoped to one provider and all of its models. See [Usage from a connected client](/guides/remote-hub/#usage-from-a-connected-client).
+
+On a hub, `GET /v1/upstream-account` returns `upstreamAccountKey`, `observedAt` and `resetAt` for the Codex pool account behind the quota headers last relayed to the calling configured key, while those reset times are still ahead; otherwise it answers 404. It takes no parameters, and a linked child relays it with its link key.
 
 Responses and Chat Completions accept a recognized data-plane credential in `x-opencodex-api-key` or, when that dedicated header is absent, empty or whitespace-only, in `Authorization: Bearer`. A nonempty dedicated header, after trimming whitespace, takes precedence even if invalid; a valid bearer does not rescue it. An unrelated bearer is not a proxy admission credential, and `x-api-key` is not accepted on these routes. Dashboard-generated `apiKeys` and the shared data token are compared in constant time; management credentials do not grant model admission.
 
@@ -615,11 +623,17 @@ There is no dashboard control for this yet; set it in `config.json` or with
 
 ## Catalog auto-refresh (`catalogAutoRefresh`)
 
-Enabled by default when OpenCodex manages your local Codex client: the section or `enabled`
-may be absent. The proxy refreshes its model catalog every 60 minutes, with one initial refresh
-about three minutes after startup. When the Codex integration is turned off, or the instance
-runs as a hub or beside another live proxy, background refresh runs only with an explicit
-`"enabled": true`, and it never reads Codex sources.
+Enabled by default when OpenCodex manages your local Codex client or runs as a hub:
+the section or `enabled` may be absent. Refresh runs every 60 minutes, with one initial refresh
+about three minutes after startup. A hub without a managed local client discovers native models
+using its stored ChatGPT Pool accounts, without reading the host's native Codex login, probing
+its runtime, or writing its local client catalog/config by default. Explicit `"enabled": true`
+keeps the existing local catalog convergence after discovery. Hub catalog downloads include discovered
+models without writing the host catalog, so connected clients receive them on their next sync. Other instances with the Codex integration
+turned off, or instances beside another live proxy, retain opt-in refresh (`"enabled": true`)
+without reading Codex sources.
+
+Catalog downloads still require an existing persisted catalog; without one, the endpoint returns 404. Automatic discovery does not bootstrap a complete client catalog.
 
 ```json
 {
@@ -632,7 +646,7 @@ runs as a hub or beside another live proxy, background refresh runs only with an
 | `enabled` | `true` | Set to `false` to disable automatic refresh. |
 | `intervalMinutes` | `60` | Refresh cadence; positive values below 15 are clamped to 15. `0` disables refresh. |
 
-Each refresh observes the selected Codex runtime's bundled catalog, then warms authenticated
+For a managed local client, each refresh observes the selected Codex runtime's bundled catalog, then warms authenticated
 Codex model rosters before converging the served list. Source failures use existing evidence
 and retry on a later tick. Cadence and enablement edits take effect on a subsequent tick.
 
@@ -816,7 +830,7 @@ These settings govern `/v1/messages`, `/v1/messages/count_tokens`, the `ocx clau
 | `claudeCode.classifierEffort?` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | unset | Optional thinking/reasoning effort override for Stage-2 / default classifier turns. `"none"` disables thinking; other levels set `output_config.effort`. Never inherited by Stage 1. |
 | `claudeCode.classifierStage1Effort?` | `"none" \| "minimal" \| "low" \| "medium" \| "high" \| "xhigh" \| "max"` | unset | Optional thinking/reasoning effort override for Stage-1 fast-screen classifier turns only. |
 | `claudeCode.desktopModelVisibility?` | `{ mode: "include" \| "exclude"; routes: string[] }` | unset | Which `provider/model` routes the Claude Desktop gateway list carries. `include` lists only `routes` (new models stay hidden); `exclude` lists all but `routes` (new models appear). Unset lists every available model. If the selection leaves no available models, the writer falls back to every available model, including normally hidden routes; update the selection to narrow it again. Affects only Claude Desktop's static and hybrid lists; set it from **Connect → Claude Desktop**. |
-| `claudeCode.subagentEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max"` | inherit | Effort written to generated `~/.claude/agents/ocx-*.md`; separate from Codex guidance and proxy caps. Restart through `ocx claude` to regenerate. |
+| `claudeCode.subagentEffort?` | `"low" \| "medium" \| "high" \| "xhigh" \| "max" \| "persistent"` | inherit | Effort written to generated `~/.claude/agents/ocx-*.md`; separate from Codex guidance and proxy caps. `persistent` selects Codex Persistent on routes that support it and the top standard effort elsewhere; it is written only to the proxy directive because Claude Code has no such level. Native Claude subagents using Anthropic passthrough retain the client’s thinking settings instead of this fallback. Restart through `ocx claude` to regenerate. |
 
 The compatibility policy applies to Claude Code, Desktop and other clients using translated
 Messages, including `?beta=true` and non-streaming requests. Every translated target uses the

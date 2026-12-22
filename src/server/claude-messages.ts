@@ -1,3 +1,4 @@
+import { transferNativeReplayToBody, translationBufferMessage } from "../claude/native-replay-budget";
 import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation";
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
@@ -7,6 +8,8 @@ import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-dest
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
 import { recordLocalFailureDetail, type FailureDetail } from "./request-log-failure-detail";
+import { nativeAutoSendObserver, prepareNativeAutoSpeed } from "./native-auto-speed";
+import { recordSessionInspectorPayload, rememberSessionInspectorIngress, wrapSessionInspectorResponse } from "../session-inspector/request-log-hook";
 /**
  * Anthropic Messages inbound (/v1/messages + /v1/messages/count_tokens) for Claude Code.
  *
@@ -16,6 +19,7 @@ import { recordLocalFailureDetail, type FailureDetail } from "./request-log-fail
  * unchanged. The Responses output (SSE or JSON) is converted back to Anthropic shape.
  */
 import { FORWARD_HEADERS } from "../adapters/openai-responses";
+import { copyInternalSessionAffinityHeaders } from "../providers/command-code-session";
 import { resolveClaudeBridgePoolSession } from "./claude-bridge-pool-session";
 import {
   admissionModelDeniedResponse, projectAdmissionModelDeniedLog,
@@ -37,14 +41,18 @@ import {
   planMessagesAntigravityDirect,
   type MessagesDirectPlan,
 } from "./messages-antigravity-direct";
-import { AnthropicRequestError, applyClassifierEffortOverride, callerCacheRetention, DesktopModelMappingUnavailableError, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveClaudeClassifierRoute, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
+import { AnthropicRequestError, applyClassifierEffortOverride, callerCacheRetention, DesktopModelMappingUnavailableError, effortFromOutputConfig, extractOcxEffortDirective, extractOcxRouteDirective, nativeAnthropicProjection, resolveClaudeClassifierRoute, resolveInboundModel, type ClaudeCacheKeySource } from "../claude/inbound";
 import { nativeReasoningTag, type NativeReasoningOwner } from "../responses/reasoning-replay-cache";
 import { isKnownDesktop3pModelId, resolveDesktop3pAlias } from "../claude/desktop-3p";
 import { recoverDesktop3pAliasIfNeeded } from "../claude/desktop-3p-startup";
+import { reportAutoModeReviewUnavailable, requestsAutoModeReview, withAutoModeReviewHeader } from "../claude/auto-mode-review";
 import { resolveAlias, claudeCodeNativeAlias, legacyAliasForNative } from "../claude/alias";
+import { rawMessagesJsonSchemaFormat } from "../claude/inbound-model-options";
 import { decideReserve, isSubscriptionBackground, nativeSubscriptionObservationKey, observeWeeklyHeaders, SUBSCRIPTION_PRIORITY_HEADER } from "../claude/subscription-reserve";
 import { recordDesktopRequest } from "../claude/desktop-health";
 import { stripOneMillionMarker } from "../claude/context-windows";
+import { applyPersistentModeToSystem, decodeClaudePersistentSelector } from "../claude/persistent-mode";
+import { PERSISTENT_REASONING_EFFORT } from "../reasoning-effort";
 import { captureAdmissionPolicy } from "./capture-admission-policy";
 import type { CapturedAdmissionPolicy } from "../types/admission-policy";
 import { captureClaudeInbound } from "../claude/inbound-debug";
@@ -88,6 +96,7 @@ import { isLocalUpstream } from "../lib/local-upstream";
 import { resolveConnectTimeoutMs } from "../stall-timeout";
 import {
   CLAUDE_NATIVE_THINKING,
+  CLAUDE_RESPONSES_THINKING,
   type ClaudeThinkingProjection,
 } from "../lib/claude-request-projection";
 import { captureRouteStaticPolicy, NoEligiblePolicyCandidateError, previewRouteModel, routedProviderConfig, UnknownRoutingPolicyError, routeModel, type RouteResult } from "../router";
@@ -95,8 +104,10 @@ import { evidenceFromBody } from "../routing/request-evidence";
 import { resolveWireProtocolOverride } from "./adapter-resolve";
 import type { OcxConfig } from "../types";
 import { readJsonRequestBody, resolveInboundBodyLimitBytes } from "./request-decompress";
-import { addFinalRequestLog, httpStatusForRequestLogTerminal, recordFirstOutput, type RequestLogContext } from "./request-log";
+import { addFinalRequestLog, hasFinalRequestLogInterceptor, httpStatusForRequestLogTerminal, recordFirstOutput, type RequestLogContext } from "./request-log";
 import { createFinalRequestLog } from "./inference/final-log";
+import { deferFinalRequestLogUntilTranslated, markClientBufferedSseDelivery, markClientJsonDelivery, recordClientStreamPreference, startClientTextDelivery } from "./client-delivery";
+import { endClientDeliveryLive, registerClientDeliveryLive } from "./client-delivery-live";
 import {
   conversationIdFromClaudeMetadata,
   getOrAllocateRequestSessionLane,
@@ -412,13 +423,35 @@ async function anthropicNativePassthrough(
   headers.set("content-type", "application/json");
 
   const reserveKey = callerSubscriptionObservationKey(config, headers);
+  const auto = pathname === "/v1/messages" ? prepareNativeAutoSpeed(config, body) : undefined;
+  if (auto) logCtx.requestedServiceTier = "auto";
+  // Caller-forward requests use a direct fetch. The deadline helper checks cancellation first.
+  const onWireSend = nativeAutoSendObserver(logCtx, auto?.report);
+  const observedFetch = onWireSend && Object.assign((...args: Parameters<typeof fetch>) => {
+    onWireSend();
+    return fetch(...args);
+  }, fetch);
+  if (pathname === "/v1/messages") {
+    recordSessionInspectorPayload(logCtx, {
+      // Record the body that is actually sent: Auto speed may have removed its tier.
+      body: auto?.body ?? body,
+      headers,
+      endpointUrl: `${base}${pathname}`,
+      provider: "anthropic-native",
+      model,
+      wireFormatHint: "anthropic",
+      payloadSource: "outbound",
+    });
+  }
   const result = await fetchWithHeaderDeadline(
     targetUrl,
-    { method: "POST", headers, body: JSON.stringify(body) },
+    { method: "POST", headers, body: JSON.stringify(auto?.body ?? body) },
     // Local Anthropic-compatible endpoints (a self-hosted base URL) disable the header deadline
     // when the operator sets none, so a slow local prefill is not cut before the first header.
     resolveConnectTimeoutMs(config.connectTimeoutMs, { localUpstream: isLocalUpstream(base) }),
     req.signal,
+    undefined,
+    observedFetch,
   );
   if (result.kind !== "response" && req.signal.aborted) {
     return fail(499, "client_cancel", "client closed request during anthropic passthrough", "api_error", { code: "client_closed" });
@@ -447,7 +480,7 @@ async function anthropicNativePassthrough(
   const bodyGuard = resolvePassthroughBodyGuard(config, req.signal);
   if (upstream.ok && contentType.includes("text/event-stream") && upstream.body) {
     const frames = new MessagesSseFrameContext();
-    return new Response(tapAnthropicSseForLog(upstream.body, logCtx, finalize, bodyGuard, frames, createMessagesSseErrorFilter(frames)), {
+    return wrapSessionInspectorResponse(logCtx, new Response(tapAnthropicSseForLog(upstream.body, logCtx, finalize, bodyGuard, frames, createMessagesSseErrorFilter(frames)), {
       status: upstream.status,
       headers: {
         ...rateLimitHeaders,
@@ -455,7 +488,7 @@ async function anthropicNativePassthrough(
         "Cache-Control": "no-cache",
         "Connection": "keep-alive",
       },
-    });
+    }), "anthropic");
   }
   // Non-stream (count_tokens, errors, stream:false): relay verbatim under the same
   // idle/size bounds — headers are NOT yet sent here, so real statuses are available.
@@ -502,10 +535,10 @@ async function anthropicNativePassthrough(
   const retryAfter = formatClientRetryAfter(upstream.headers.get("retry-after"));
   if (upstream.ok) {
     finalize(upstream.status, { closeReason: "non_stream" });
-    return new Response(text, {
+    return wrapSessionInspectorResponse(logCtx, new Response(text, {
       status: upstream.status,
       headers: { ...rateLimitHeaders, "Content-Type": messagesSuccessContentType(upstream.headers), ...(retryAfter ? { "Retry-After": retryAfter } : {}) },
-    });
+    }), "anthropic");
   }
   let parsed: unknown;
   try { parsed = JSON.parse(text); } catch { /* non-JSON errors keep original recognition evidence */ }
@@ -667,28 +700,45 @@ export async function handleClaudeMessages(
     const response = await handleClaudeMessagesWithBudget(req, config, logCtx, translatorBudget, logIds, requestPolicy, ingress);
     const finalized = carryProxyError(response, finalizeTranslatorBudgetResponse(response, translatorBudget, req.signal));
     const evidence = comboFailureEvidence(response);
-    return normalizeMessagesProxyRefusal(req, evidence === undefined ? finalized : attachComboFailureEvidence(finalized, evidence));
+    return normalizeMessagesProxyRefusal(req, evidence === undefined ? finalized : attachComboFailureEvidence(finalized, evidence))
+      .then(normalized => withAutoModeReviewHeader(normalized, logCtx));
   } catch (error) {
+    endClientDeliveryLive(logIds?.requestId);
     translatorBudget.dispose();
     throw error;
   }
 }
 
 /** The client answer for a Messages body the translation (or the direct decode) refused. */
-function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { requestId: string; start: number } | undefined): Response {
+function translationFailure(err: unknown, logCtx: RequestLogContext, logIds: { requestId: string; start: number } | undefined, budget: TranslatorBudget): Response {
   const overflow = isTranslatorBudgetExceededError(err);
   const unavailable = err instanceof DesktopModelMappingUnavailableError;
   const status = overflow ? 413 : unavailable ? 503 : err instanceof AnthropicRequestError ? 400 : 500;
   if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, status, { closeReason: "non_stream" });
   if (unavailable) return desktopMappingUnavailableResponse(err);
   const originalMessage = err instanceof Error ? err.message : String(err);
-  const clientMessage = overflow ? "request translation buffer exceeded the safe limit"
+  const clientMessage = overflow ? translationBufferMessage(budget)
     : err instanceof Error && isProxyError(err) ? err.message : "The proxy could not translate the Messages request.";
   const code = overflow ? "translation_buffer_limit" : undefined;
   const type = overflow ? "request_too_large" : undefined;
   const legacy = anthropicErrorBody(status, overflow ? clientMessage : originalMessage, type, code);
   return ownedAnthropicErrorResponse({ status, type, code, evidence: { status, message: originalMessage },
     localError: markProxyError({ message: clientMessage }), overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy);
+}
+
+/** Wrap a defensive Responses-JSON error as an Anthropic Messages error response. */
+export function anthropicJsonFallbackErrorResponse(message: Rec): Response {
+  const error = isRec(message.error) ? message.error : {};
+  const structuredOutput = error.code === "structured_output_not_conforming";
+  const response = new Response(JSON.stringify(message), {
+    status: structuredOutput ? 502 : 529,
+    headers: {
+      "Content-Type": "application/json",
+      ...(structuredOutput ? {} : { "Retry-After": "2" }),
+    },
+  });
+  if (structuredOutput) applyTerminalRefusalClientHeaders(response.headers);
+  return response;
 }
 
 function translatedMessagesReplayRefusal(response: Response, code: ReplayRefusalCode, bodyVeto = false): Response {
@@ -756,6 +806,7 @@ async function handleClaudeMessagesWithBudget(
   try {
     anthropicBody = await readAnthropicBody(req, translatorBudget, resolveInboundBodyLimitBytes(config.maxInboundBodyBytes));
     clientModelLabel = clientFacingModelLabel(isRec(anthropicBody) ? anthropicBody.model : undefined);
+    recordClientStreamPreference(logCtx, anthropicBody);
     // Defensive [1m] strip (devlog 138): clients normally remove the context-variant
     // marker themselves; the 1M signal we act on is the anthropic-beta header.
     // Case-insensitive — the CLI matches /\[1m\]/i (audit 021 #7).
@@ -773,6 +824,13 @@ async function handleClaudeMessagesWithBudget(
       if (routeOverride && typeof anthropicBody.model === "string") {
         anthropicBody.model = stripOneMillionMarker(routeOverride);
         effortOverride = extractOcxEffortDirective(anthropicBody);
+      }
+    }
+    if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
+      const persistentBase = decodeClaudePersistentSelector(anthropicBody.model, config, cc);
+      if (persistentBase) {
+        anthropicBody.model = persistentBase;
+        effortOverride ??= PERSISTENT_REASONING_EFFORT;
       }
     }
     if (isRec(anthropicBody) && typeof anthropicBody.model === "string") {
@@ -856,6 +914,7 @@ async function handleClaudeMessagesWithBudget(
       logCtx.surface = "claude-desktop";
       recordDesktopRequest();
     }
+    rememberSessionInspectorIngress(logCtx, req.headers);
     // Correlate before native passthrough so Anthropic-credential turns still filter/total (#330 / #522).
     if (isRec(anthropicBody)) {
       const claudeConversationId = conversationIdFromClaudeMetadata(
@@ -961,6 +1020,7 @@ async function handleClaudeMessagesWithBudget(
       body: directPlan.settingsBody,
       cacheKeySource: directPlan.cacheKeySource,
       nativeReasoningReplay: directPlan.conversation.nativeReasoningReplay,
+      nativeReplayChargedBytes: 0,
     };
     try {
       translation ??= messagesToResponsesTranslation(anthropicBody, cc, translatorBudget);
@@ -980,12 +1040,12 @@ async function handleClaudeMessagesWithBudget(
     // inbound one.
     if (fastRow) internalBody.service_tier = "priority";
     const internalBodyBytes = jsonUtf8Bytes(internalBody);
-    translatorBudget.chargeRetained(internalBodyBytes, { kind: "request_copies" });
+    transferNativeReplayToBody(translatorBudget, internalBodyBytes, translation.nativeReplayChargedBytes);
     if (directPlan) directSettingsBodyBytes = internalBodyBytes;
     cacheKeySource = translation.cacheKeySource;
     nativeReasoningReplay = translation.nativeReasoningReplay;
   } catch (err) {
-    return translationFailure(err, logCtx, logIds);
+    return translationFailure(err, logCtx, logIds, translatorBudget);
   }
 
   if (!requestedModel) requestedModel = (anthropicBody as Rec).model as string;
@@ -1022,7 +1082,7 @@ async function handleClaudeMessagesWithBudget(
   // stripUnsupportedForwardParams (canonical-forward.ts), which drops it only for that backend.
   let settledRoute: RouteResult | undefined;
   /**
-   * Which replayed thinking fields the send that actually happened will serialize.
+   * Which replayed thinking fields to count for the send that actually happened.
    *
    * Read lazily: routing settles the ingress wire, core may then re-pick it (a combo child, a
    * rotated retry), and this is called both before and after that happens. It therefore reads the
@@ -1052,7 +1112,7 @@ async function handleClaudeMessagesWithBudget(
       internalBody = translation.body;
       if (fastRow) internalBody.service_tier = "priority";
       internalBody.stream = true;
-      translatorBudget.chargeRetained(jsonUtf8Bytes(internalBody), { kind: "request_copies" });
+      transferNativeReplayToBody(translatorBudget, jsonUtf8Bytes(internalBody), translation.nativeReplayChargedBytes);
       cacheKeySource = translation.cacheKeySource;
       nativeReasoningReplay = translation.nativeReasoningReplay;
       return undefined;
@@ -1135,7 +1195,7 @@ async function handleClaudeMessagesWithBudget(
     /* unknown model: let handleResponses shape the 404 */
   }
   if (directPlan && !settledRoute) directLeaveError ??= leaveDirectPlan();
-  if (directLeaveError !== undefined) return translationFailure(directLeaveError, logCtx, logIds);
+  if (directLeaveError !== undefined) return translationFailure(directLeaveError, logCtx, logIds, translatorBudget);
   const directRoute = directPlan && settledRoute ? settledRoute : undefined;
   // The direct lane answers through the direct encoder whatever `directEncoders` says: neither
   // direction passes through the internal Responses body.
@@ -1321,6 +1381,7 @@ async function handleClaudeMessagesWithBudget(
   }
 
   const headers = new Headers({ "content-type": "application/json" });
+  copyInternalSessionAffinityHeaders(headers, req.headers);
   let trustedClaudeMainAuth: { authorization: string; chatgptAccountId?: string } | undefined;
   for (const name of FORWARD_HEADERS) {
     // The caller's bearer is the proxy admission token (ocx claude placeholder), never a
@@ -1366,6 +1427,9 @@ async function handleClaudeMessagesWithBudget(
   const claudeBridgePoolSession = resolveClaudeBridgePoolSession({
     ingress: req.headers, replay: headers, metadataSessionId: claudeNativeSessionId, admission: logIds?.admission,
   });
+  const droppedMessagesJsonSchemaFormat = isRec(anthropicBody) && !isRec(internalBody.text)
+    ? rawMessagesJsonSchemaFormat(anthropicBody.output_config)
+    : undefined;
   let internalReq: Request;
   try {
     // The UTF-16 JSON string and the Request's UTF-8 body coexist until dispatch.
@@ -1385,7 +1449,7 @@ async function handleClaudeMessagesWithBudget(
   } catch (err) {
     if (!isTranslatorBudgetExceededError(err)) throw err;
     if (logIds) addFinalRequestLog(logIds.requestId, logIds.start, logCtx, 413, { closeReason: "non_stream" });
-    return anthropicErrorResponse(413, "request translation buffer exceeded the safe limit", "request_too_large", "translation_buffer_limit");
+    return anthropicErrorResponse(413, translationBufferMessage(translatorBudget), "request_too_large", "translation_buffer_limit");
   }
 
   // Request-log wiring mirrors the /v1/responses route: native passthrough finalizes
@@ -1393,6 +1457,11 @@ async function handleClaudeMessagesWithBudget(
   // BEFORE translation (the translated Anthropic stream has no response.completed
   // frame, so tapping it records a bogus 502 with no usage/cache detail).
   const finalizeNativeLog = createFinalRequestLog(logIds, logCtx).finish;
+  // Translation never carries `safeguards`; a native combo source reports per candidate instead.
+  if (requestsAutoModeReview(req.headers.get("anthropic-beta"), anthropicBody) && !(nativeComboSource && envelope && settledRoute?.combo)) {
+    reportAutoModeReviewUnavailable(logCtx, "translated");
+  }
+  if (logIds) registerClientDeliveryLive(logIds.requestId, logIds.start, logCtx);
   // The replay view is a new object; link it so the Advisor factory registered on `config` applies.
   const upstream = await handleResponses(internalReq, linkAdvisorPlanConfig(config, {
     ...buildClaudeReplayConfig(config),
@@ -1429,6 +1498,7 @@ async function handleClaudeMessagesWithBudget(
     // Without this the replay would look native and a Responses-scoped wire default
     // would fire, disagreeing with the pre-flight decision above.
     inboundWire: "anthropic",
+    ...(droppedMessagesJsonSchemaFormat ? { droppedMessagesJsonSchemaFormat } : {}),
     // An explicit empty `tools` array is a deny-all declaration the translation drops with
     // the rest of the catalog; carried separately so the undeclared-tool guard can still
     // enforce it while partial and absent catalogs stay deferred.
@@ -1465,11 +1535,28 @@ async function handleClaudeMessagesWithBudget(
       ? { directRequest: messagesDirectRequestOption(directPlan, anthropicBody, cc, translatorBudget) }
       : {}),
   });
+  const directMessagesWire = clientWireOf(upstream) === "messages";
   // Native combo children report through gated callbacks, not the Responses log inspector.
-  if (clientWireOf(upstream) === "messages" && upstream.ok && settledRoute?.combo) return upstream;
+  if (directMessagesWire && upstream.ok && settledRoute?.combo) return upstream;
+  // The non-SSE branch parses the collected body as JSON and synthesizes SSE when stream:true.
+  // Hold its final row until the branch knows whether it produced an answer: the wrapper can
+  // finalize a non-JSON body before mode is decided, while a discarded or unparseable failure
+  // body must not claim buffered_sse/json. An outer owner that already intercepts keeps the row.
+  const bufferedContentType = upstream.headers.get("content-type") ?? "";
+  const bufferedResponse = !directMessagesWire && upstream.ok && !!upstream.body
+    && !bufferedContentType.includes("text/event-stream");
+  const ownsBufferedFinalLog = bufferedResponse && !!logIds && !hasFinalRequestLogInterceptor(logCtx);
+  const settleBufferedLog = ownsBufferedFinalLog && logIds
+    ? deferFinalRequestLogUntilTranslated(logIds, logCtx)
+    : undefined;
+  if (bufferedResponse && !ownsBufferedFinalLog) {
+    if (stream) markClientBufferedSseDelivery(logCtx);
+    else markClientJsonDelivery(logCtx);
+  }
   const response = logIds ? responseWithDeferredRequestLog(upstream, logIds.requestId, logIds.start, logCtx) : upstream;
-  // Already in the Messages wire (direct encoder): no conversion.
-  if (clientWireOf(upstream) === "messages") return response;
+  // Already in the Messages wire (direct encoder): no conversion. The final-row writer ends
+  // live tracking, so the active snapshot remains visible while the stream is in flight.
+  if (directMessagesWire) return response;
 
   if (!response.ok) {
     // Read the shared provenance verdict before consuming and re-wrapping the body. A refusal
@@ -1565,7 +1652,13 @@ async function handleClaudeMessagesWithBudget(
   const contentType = response.headers.get("content-type") ?? "";
   if (contentType.includes("text/event-stream") && response.body) {
     const failureVerdictSink: MessagesFailureVerdictSink = {};
-    const anthropicSse = responsesSseToAnthropicSse(response.body, clientFacingModelText(clientModelLabel), {
+    // #9692: count visible text where it is enqueued for an SSE client; a collected body is JSON by design.
+    const onTextDelta = stream ? startClientTextDelivery(logCtx, logIds?.start ?? Date.now()) : undefined;
+    if (!stream) markClientJsonDelivery(logCtx);
+    const onSettled = stream && logIds ? deferFinalRequestLogUntilTranslated(logIds, logCtx) : undefined;
+    let anthropicSse: ReadableStream<Uint8Array>;
+    try {
+      anthropicSse = responsesSseToAnthropicSse(response.body, clientFacingModelText(clientModelLabel), {
       translatorBudget,
       nativeReasoningTagFor: blob => nativeReasoningTag(nativeReasoningMint.owner, blob),
       failureVerdictSink: stream ? undefined : failureVerdictSink, proxyErrorContext: logCtx,
@@ -1573,7 +1666,14 @@ async function handleClaudeMessagesWithBudget(
       // over it inside the translator, and the terminal `message_delta` carries the
       // authoritative count either way (#4857).
       inputTokenFloor: claudeRequestTokenFloor(),
-    });
+      ...(onTextDelta ? { onTextDelta } : {}),
+      ...(onSettled ? { onSettled } : {}),
+      });
+    } catch (error) {
+      // No translator will settle, so release the held row before the error leaves this path.
+      onSettled?.();
+      throw error;
+    }
     if (stream) {
       return new Response(anthropicSse, {
         status: 200,
@@ -1633,82 +1733,89 @@ async function handleClaudeMessagesWithBudget(
   }
 
   // Defensive: some passthrough paths may answer JSON despite stream:true.
-  let json: unknown;
+  const markBufferedAnswer = () => {
+    if (stream) markClientBufferedSseDelivery(logCtx);
+    else markClientJsonDelivery(logCtx);
+  };
   try {
-    json = await response.json();
-  } catch {
-    return anthropicErrorResponse(502, "internal replay returned a non-JSON response", "api_error");
-  }
-  const status = (json as Rec)?.status;
-  if (status === "failed") {
-    const error = (json as { error?: { message?: string; type?: string; code?: string } }).error;
-    const verdict = replayRefusalProviderErrorVerdict(json);
-    if (verdict.explicitVeto) requireClientReplayVeto(response);
-    if (verdict.refusalCode) {
-      return translatedMessagesReplayRefusal(response, verdict.refusalCode);
+    let json: unknown;
+    try {
+      json = await response.json();
+    } catch {
+      return anthropicErrorResponse(502, "internal replay returned a non-JSON response", "api_error");
     }
-    if (error?.code === "translation_buffer_limit") {
-      const originalMessage = error.message ?? "upstream translation buffer exceeded the safe limit";
-      const legacy = anthropicErrorBody(413, originalMessage, "request_too_large", "translation_buffer_limit");
-      return carryReplayRefusalToClient(response, ownedAnthropicErrorResponse({ status: 413, type: "request_too_large", code: "translation_buffer_limit",
-        evidence: { status: 413, message: originalMessage }, overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy));
+    const status = (json as Rec)?.status;
+    if (status === "failed") {
+      const error = (json as { error?: { message?: string; type?: string; code?: string } }).error;
+      const verdict = replayRefusalProviderErrorVerdict(json);
+      if (verdict.explicitVeto) requireClientReplayVeto(response);
+      if (verdict.refusalCode) {
+        return translatedMessagesReplayRefusal(response, verdict.refusalCode);
+      }
+      if (error?.code === "translation_buffer_limit") {
+        const originalMessage = error.message ?? "upstream translation buffer exceeded the safe limit";
+        const legacy = anthropicErrorBody(413, originalMessage, "request_too_large", "translation_buffer_limit");
+        return carryReplayRefusalToClient(response, ownedAnthropicErrorResponse({ status: 413, type: "request_too_large", code: "translation_buffer_limit",
+          evidence: { status: 413, message: originalMessage }, overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy));
+      }
+      const originalMessage = typeof error?.message === "string" ? error.message : "";
+      if (error && isContextOverflowError(error, originalMessage)) {
+        const throughput = isThroughputLimitText(originalMessage);
+        const legacy = anthropicErrorBody(400, originalMessage, "invalid_request_error", "context_length_exceeded");
+        return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({
+          status: 400, type: "invalid_request_error", code: "context_length_exceeded", overflow: messagesOverflowPresentation((legacy.error as Rec).message),
+          ...(throughput ? { condition: "rate_limited" as const } : {}), evidence: { status: 400, message: originalMessage },
+        }), { status: 400 }));
+      }
+      const legacy = anthropicErrorBody(502, originalMessage, "api_error");
+      return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({ status: 502, type: "api_error",
+        overflow: messagesOverflowPresentation((legacy.error as Rec).message),
+        evidence: { status: 502, message: error?.message, type: error?.type, code: error?.code } }), { status: 502 }));
     }
-    const originalMessage = typeof error?.message === "string" ? error.message : "";
-    if (error && isContextOverflowError(error, originalMessage)) {
-      const throughput = isThroughputLimitText(originalMessage);
-      const legacy = anthropicErrorBody(400, originalMessage, "invalid_request_error", "context_length_exceeded");
-      return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({
-        status: 400, type: "invalid_request_error", code: "context_length_exceeded", overflow: messagesOverflowPresentation((legacy.error as Rec).message),
-        ...(throughput ? { condition: "rate_limited" as const } : {}), evidence: { status: 400, message: originalMessage },
-      }), { status: 400 }));
+    let message: Rec;
+    try {
+      message = responsesJsonToAnthropicMessage(json, clientFacingModelText(clientModelLabel), translatorBudget, blob => nativeReasoningTag(nativeReasoningMint.owner, blob));
+    } catch (err) {
+      if (!isTranslatorBudgetExceededError(err)) throw err;
+      return anthropicErrorResponse(413, "upstream translation buffer exceeded the safe limit", "request_too_large", "translation_buffer_limit");
     }
-    const legacy = anthropicErrorBody(502, originalMessage, "api_error");
-    return carryReplayRefusalToClient(response, Response.json(ownedAnthropicErrorPayload({ status: 502, type: "api_error",
-      overflow: messagesOverflowPresentation((legacy.error as Rec).message),
-      evidence: { status: 502, message: error?.message, type: error?.type, code: error?.code } }), { status: 502 }));
-  }
-  let message: Rec;
-  try {
-    message = responsesJsonToAnthropicMessage(json, clientFacingModelText(clientModelLabel), translatorBudget, blob => nativeReasoningTag(nativeReasoningMint.owner, blob));
-  } catch (err) {
-    if (!isTranslatorBudgetExceededError(err)) throw err;
-    return anthropicErrorResponse(413, "upstream translation buffer exceeded the safe limit", "request_too_large", "translation_buffer_limit");
-  }
-  if ((message as Rec).type === "error") {
-    return new Response(JSON.stringify(message), {
-      status: 529,
-      headers: { "Content-Type": "application/json", "Retry-After": "2" },
+    if ((message as Rec).type === "error") {
+      return anthropicJsonFallbackErrorResponse(message);
+    }
+    markBufferedAnswer();
+    if (!stream) {
+      return new Response(JSON.stringify(message), { status: 200, headers: { "Content-Type": "application/json" } });
+    }
+    // Streaming client + JSON upstream: synthesize a minimal valid Anthropic stream.
+    const encoder = new TextEncoder();
+    const frames: string[] = [];
+    const emit = (name: string, data: Rec) => frames.push(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
+    emit("message_start", { type: "message_start", message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 } } });
+    const blocks = Array.isArray((message as Rec).content) ? (message as Rec).content as Rec[] : [];
+    blocks.forEach((block, index) => {
+      emit("content_block_start", { type: "content_block_start", index, content_block: block });
+      emit("content_block_stop", { type: "content_block_stop", index });
     });
+    emit("message_delta", { type: "message_delta", delta: { stop_reason: (message as Rec).stop_reason ?? "end_turn", stop_sequence: null }, usage: (message as Rec).usage ?? {} });
+    emit("message_stop", { type: "message_stop" });
+    return new Response(encoder.encode(frames.join("")), {
+      status: 200,
+      headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
+    });
+  } finally {
+    settleBufferedLog?.();
   }
-  if (!stream) {
-    return new Response(JSON.stringify(message), { status: 200, headers: { "Content-Type": "application/json" } });
-  }
-  // Streaming client + JSON upstream: synthesize a minimal valid Anthropic stream.
-  const encoder = new TextEncoder();
-  const frames: string[] = [];
-  const emit = (name: string, data: Rec) => frames.push(`event: ${name}\ndata: ${JSON.stringify(data)}\n\n`);
-  emit("message_start", { type: "message_start", message: { ...message, content: [], stop_reason: null, usage: { input_tokens: 0, output_tokens: 0 } } });
-  const blocks = Array.isArray((message as Rec).content) ? (message as Rec).content as Rec[] : [];
-  blocks.forEach((block, index) => {
-    emit("content_block_start", { type: "content_block_start", index, content_block: block });
-    emit("content_block_stop", { type: "content_block_stop", index });
-  });
-  emit("message_delta", { type: "message_delta", delta: { stop_reason: (message as Rec).stop_reason ?? "end_turn", stop_sequence: null }, usage: (message as Rec).usage ?? {} });
-  emit("message_stop", { type: "message_stop" });
-  return new Response(encoder.encode(frames.join("")), {
-    status: 200,
-    headers: { "Content-Type": "text/event-stream; charset=utf-8", "Cache-Control": "no-cache" },
-  });
 }
 
 /**
  * The projection for a route that has already settled.
  *
- * Only the OpenAI-shaped Chat adapter discards replayed thinking; every other settled wire
- * forwards the body it was given. An unknown route keeps the full body.
+ * Responses excludes opaque replay from the estimate without removing it from the send.
+ * Chat estimates the replay it can serialize; an unknown route keeps the full estimate.
  */
 function thinkingProjectionForRoute(route: RouteResult | undefined): ClaudeThinkingProjection {
-  if (!route || route.provider.adapter !== "openai-chat") return CLAUDE_NATIVE_THINKING;
+  if (route?.provider.adapter === "openai-responses") return CLAUDE_RESPONSES_THINKING;
+  if (route?.provider.adapter !== "openai-chat") return CLAUDE_NATIVE_THINKING;
   return openAIChatSerializesThinking(route.provider, route.modelId);
 }
 
@@ -1735,6 +1842,7 @@ function thinkingProjectionForDispatch(
   // No send to describe yet: the ingress route is the best available answer, and for the
   // Anthropic-native wire (which drops nothing) it is already the right one.
   if (adapter === undefined) return thinkingProjectionForRoute(route);
+  if (adapter === "openai-responses") return CLAUDE_RESPONSES_THINKING;
   if (adapter !== "openai-chat") return CLAUDE_NATIVE_THINKING;
   const providerName = attempt?.provider;
   const modelId = attempt?.model ?? route?.modelId;
@@ -1824,9 +1932,16 @@ async function handleClaudeCountTokensInner(
     await recoverDesktop3pAliasIfNeeded(model, config, cc);
     // ocx-route override (devlog 072): keep count_tokens consistent with messages.
     const countRoute = extractOcxRouteDirective(raw);
+    let countEffort: string | null = null;
     if (countRoute) {
       model = stripOneMillionMarker(countRoute);
       raw.model = model;
+      countEffort = extractOcxEffortDirective(raw);
+    }
+    const countPersistentBase = decodeClaudePersistentSelector(model, config, cc);
+    if (countPersistentBase) {
+      model = countPersistentBase;
+      countEffort ??= PERSISTENT_REASONING_EFFORT;
     }
     model = decodeNativeClaudePickerAlias(model, cc);
     raw.model = model;
@@ -1840,23 +1955,27 @@ async function handleClaudeCountTokensInner(
       model = countFastRow.baseId;
       raw.model = model;
     }
-    captureClaudeInbound("count_tokens", raw, resolveInboundModel(model, cc), req.headers.get("anthropic-beta") ?? undefined);
+    const resolvedModel = resolveInboundModel(model, cc);
+    captureClaudeInbound("count_tokens", raw, resolvedModel, req.headers.get("anthropic-beta") ?? undefined);
     if (wantsNativePassthrough(req, config, requestPolicy, model, cc)) {
       return await anthropicNativePassthrough(req, config, { model, provider: "anthropic-native", surface: "claude" }, undefined, raw, "/v1/messages/count_tokens");
     }
     // A thread delta would undercount; refuse it exactly as the translated Messages path does.
     if (carriesMessageThread(raw)) return messageThreadUnsupportedResponse();
+    const thinkingDisabled = isRec(raw.thinking) && raw.thinking.type === "disabled" && countEffort === null;
+    if (!thinkingDisabled && (countEffort ?? effortFromOutputConfig(raw.output_config)) === PERSISTENT_REASONING_EFFORT) {
+      applyPersistentModeToSystem(raw, resolvedModel, config, Date.now());
+    }
     // PF-08: an eligible managed-key route counts the body the native lane would send.
     const nativeCountBody = (await import("./messages-native")).nativeMessagesCountBody(
       config, cc, raw, { fastRow: countFastRow !== null }, captureAnthropicClientIdentity(req.headers),
     );
-    // A count answers for the prompt a real turn from this model would forward, so it projects
-    // the same unserialized content that turn's `message_start` floor does. Counting the raw
-    // caller body instead reported replayed thinking this route never sends (#4857 family).
+    // Use the same wire-specific projection as a turn's `message_start` estimate. The raw
+    // caller body can overcount replayed thinking even when opaque state is sent separately.
     const inputTokens = estimateClaudeRequestTokens(
       nativeCountBody ?? raw,
       model,
-      thinkingProjectionForPreview(config, model),
+      thinkingProjectionForPreview(config, resolvedModel),
     );
     return new Response(JSON.stringify({ input_tokens: inputTokens }), {
       status: 200,

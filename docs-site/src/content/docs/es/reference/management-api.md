@@ -67,7 +67,7 @@ Si una actualización asíncrona de perfil nativo espera que otro proceso libere
 
 Los intentos y filas del pool Anthropic OAuth incluyen `accountTag`: `p` seguido de seis dígitos hexadecimales minúsculos. `anthropic-p2e22d0` lleva `p2e22d0`. Identifica la cuenta que sirvió cada intento, incluida una sustitución por failover, sin correo, ID de cuenta ni credenciales, y sin cambiar `accountLogLabel` ni los resúmenes por cuenta. Filas antiguas, valores inválidos o proveedores sin sufijo omiten el campo.
 
-`GET /api/usage` permite combinar `client` y `device`. Los clientes son `all`, `codex`, `claude_code`, `claude_desktop`, `grok`, `opencode`, `aside`, `hermes`, `openviking-vlm`, `openviking-planner`, `vikingbot`, `other` y `unknown`; los dispositivos son `all`, `no-key`, `key` y `unconfigured`. `key` exige exactamente un `apiKeyId` sensible a mayúsculas. Requieren `surface=all` u omitir surface y no se combinan con proyecciones JEV o de fallos. Opciones repetidas o inválidas devuelven 400. La respuesta confirma `sourceFilter` y `legacyUnclassifiedRequests`. Registros sin app permanecen sin clasificar: la opción Codex incluye los antiguos de su superficie sin inventarles una aplicación. `no-key` incluye registros antiguos y admitidos por entorno; no prueba un dispositivo físico.
+`GET /api/usage` permite combinar `client` y `device`. Los clientes son `all`, `codex`, `claude_code`, `claude_desktop`, `grok`, `opencode`, `aside`, `hermes`, `antigravity`, `agy`, `t3code`, `goat`, `openviking-vlm`, `openviking-planner`, `vikingbot`, `other` y `unknown`; los dispositivos son `all`, `no-key`, `key` y `unconfigured`. `key` exige exactamente un `apiKeyId` sensible a mayúsculas. Requieren `surface=all` u omitir surface y no se combinan con proyecciones JEV o de fallos. Opciones repetidas o inválidas devuelven 400. La respuesta confirma `sourceFilter` y `legacyUnclassifiedRequests`. Registros sin app permanecen sin clasificar: la opción Codex incluye los antiguos de su superficie sin inventarles una aplicación. `no-key` incluye registros antiguos y admitidos por entorno; no prueba un dispositivo físico.
 
 `unconfigured` requiere sesión de dashboard y selecciona filas de admisión configurada cuyo ID ya no está en la lista actual, sin probar eliminación ni dispositivo y sin incluir filas sin metadatos de admisión. `/api/usage/source-facets` requiere esa sesión y devuelve conteos para una ventana capturada de 30 días, confirmación de filtros y estado de lectura incompleta. El conteo de apps respeta el dispositivo elegido y viceversa; las claves individuales se limitan a las configuradas. Su `legacyUnclassifiedRequests` siempre es el subconjunto Codex del dispositivo elegido. Este endpoint y los informes de uso usan `no-store`.
 
@@ -79,7 +79,7 @@ si incluye alguna aplicación que no figura en la lista anunciada por el lector 
 
 Las etiquetas son clasificaciones aproximadas de encabezados, no autenticación; no se guardan encabezados crudos para esta atribución. Se reconocen firmas documentadas de Codex, Claude, OpenCode, Hermes Agent y los originadores OpenViking, pero Grok, Aside y otras apps Chat no identificadas siguen como unknown. `/v1/usage` acepta client y confirma el alcance de su clave sin exponer el ID. El relay Remote Link solo admite los nuevos filtros para su propia clave autenticada. Los límites de instantáneas filtradas describen filas coincidentes. El Child exige que Home confirme el alcance y rechaza una respuesta sin confirmar; HEAD filtrado por Child devuelve 405 porque carece del cuerpo necesario. Las consultas sin las nuevas dimensiones conservan su comportamiento.
 
-Los escaneos fríos ceden entre registros para que continúen las comprobaciones de salud; cada registro se procesa atómicamente. Los filtros por proveedor, modelo, apiKeyId, origen y ventana personalizada usan el índice derivado `~/.opencodex/usage-filter-index.sqlite`: guarda offsets de filas completas y sus campos. La primera consulta con índice ausente o inválido ingiere el ledger completo; después solo los bytes nuevos. Los totales son los mismos que leyendo `usage.jsonl`, que sigue siendo la única autoridad y nunca se trunca ni reescribe. Un ledger reemplazado, truncado o reescrito reconstruye el índice.
+Los escaneos fríos ceden entre registros para que continúen las comprobaciones de salud; cada registro se procesa atómicamente. Los filtros por proveedor, modelo, apiKeyId, origen y ventana personalizada usan el índice derivado `~/.opencodex/usage-filter-index.sqlite`: guarda offsets de filas completas y sus campos. La primera consulta con índice ausente o inválido ingiere el ledger completo; después solo los bytes nuevos. Los totales son los mismos que leyendo `usage.jsonl`, que sigue siendo la única autoridad y nunca se trunca ni reescribe. Un ledger reemplazado, truncado o reescrito reconstruye el índice. El proxy en ejecución también mantiene el índice al día por sí mismo, poco después de arrancar y cada cinco minutos. Reconstruye un índice que una actualización dejó con un formato anterior, pone al día un índice con más de 16 MiB de retraso respecto al ledger y crea un índice ausente en un hub o en un Home con Remote Links cuando el ledger supera 16 MiB. Las lecturas de uso que se retransmiten para un Child de Remote Link esperan ese trabajo en lugar de recorrer el ledger completo una vez por cada Child.
 
 El índice es privado y reconstruible. No se sobrescribe un archivo ajeno que ocupe su ruta. Sin permisos, espacio o acceso al índice, o si está dañado, se vuelve a leer el ledger directamente con iguales totales. Un Child pasivo solo usa un índice ya actualizado, sin crearlo ni modificarlo. `client=all&device=all` sin otro filtro todavía debe leer todas las filas de la ventana: el índice reduce trabajo repetido para filtros selectivos, no el costo de un informe completo.
 
@@ -103,7 +103,7 @@ El índice es privado y reconstruible. No se sobrescribe un archivo ajeno que oc
 | `PUT /api/grok/selection` | Persisten los modelos Grok excluidos | 400 selección no válida o sobredimensionada |
 | `POST /api/grok/apply` | Aplicar configuración persistente Grok a través de la sincronización administrada | 409 `grok_apply_busy`; 400/500 aplican fracaso |
 | `GET /api/grok/reset-coupons?accountId=...` | Leer los tokens de restablecimiento de facturación Grok restantes y las ventanas de validez para la cuenta xAI activa o especificada | 400 falta la cuenta; 401 no autenticado; 502 error de gRPC-Web en el servidor ascendente |
-| `POST /api/grok/reset-coupons/consume` | Canjee un cupón de reinicio elegible. Cuerpo `{ accountId?, tokenId?, operationId? }`. Opcional `operationId` (UUIDv4) hace que la redención sea idempotente: repetir el mismo ID reproduce el resultado duradero sin doble redención. | 400 inválido JSON /UUID; 401 no autenticado; 409 `operation_id_owned_by_another_account` / `coupon_unavailable` / `operation_token_mismatch` / `operation_state_changed` / `attempt_in_progress` / `attempt_unresolved`; 502 error ascendente; 503 capacidad del libro mayor / `ledger_unavailable`; 500 `attempt_mark_failed` |
+| `POST /api/grok/reset-coupons/consume` | Canjee un cupón de reinicio elegible. Cuerpo `{ accountId?, tokenId?, operationId? }`. Opcional `operationId` (UUIDv4) hace que la redención sea idempotente: repetir el mismo ID reproduce el resultado duradero sin doble redención. Requiere una sesión activa del panel. | 403 `session_required`; 400 inválido JSON /UUID; 401 no autenticado; 409 `operation_id_owned_by_another_account` / `coupon_unavailable` / `operation_token_mismatch` / `operation_state_changed` / `attempt_in_progress` / `attempt_unresolved`; 502 error ascendente; 503 capacidad del libro mayor / `ledger_unavailable`; 500 `attempt_mark_failed` |
 | `GET /api/anthropic/reset-grants?accountId=...` | Lea las concesiones de restablecimiento de límite de uso Claude de una cuenta Anthropic OAuth: elegibilidad, restablece izquierda de cada concesión, ventana de validez y las ventanas que se borra, además de cualquier intento no confirmado todavía reintentable | 400 sin cuenta de juego; 401 Re-autenticación necesaria; 502 aguas arriba no disponible |
 | `POST /api/anthropic/reset-grants/consume` | Gasta una subvención de reinicio. Cuerpo `{ accountId, grantId, operationId }`; `operationId` es un UUIDv4 enviado aguas arriba como el ID de solicitud, por lo que repetirlo vuelve a intentar la misma reivindicación. Requiere una sesión de panel. Un `reset` establecido levanta el tiempo de reutilización local de la cuenta solo cuando es un rechazo de cuota registrado antes de que la reclamación se publicara por primera vez y las ventanas que la subvención informó cubren cada ventana que la negativa nombró (ambas ventanas cuando no nombró ninguna). Una denegación registrada mientras la reclamación estaba en vuelo, una denegación de derecho o una ventana descubierta permanece, incluso en una repetición del mismo ID. La cuota en caché se elimina y el uso se vuelve a leer con una nueva solicitud, por lo que el grupo puede seleccionar la cuenta antes de la fecha límite anterior. Las exclusiones de familias modelo permanecen hasta que esa relectura prueba que una familia ya no es rechazada. | 400 cuerpos inválidos; 401 Re-autenticación necesaria; 403 `session_required`; 409 `grant_not_usable`, `in_flight`, `unresolved_prior_operation`, `unknown_outcome_expired`, `operation_identity_mismatch`; 500 `journal_write_failed`; 502 `unknown_outcome`; 503 diario ocupado, no disponible, o lleno |
 | `GET, PUT /api/claude-desktop` | Lee o guarda el perfil enrutado/nativo y la visibilidad de modelos de Claude Desktop. PUT requiere un `profile` válido, incluso al configurar o borrar `visibility` (omitirlo conserva el valor; `null` lo borra). Un cuerpo que solo incluya visibilidad devuelve 400. | 400 perfil ausente o no válido, asignación no válida o no disponible, visibilidad no válida o que oculte todos los modelos disponibles; 409 cambio del perfil o de la visibilidad enviada durante el descubrimiento/guardado |
@@ -124,7 +124,7 @@ Una vez que quien llama suministra un `operationId`, toda respuesta que no pueda
 
 Un canje no confirmado devuelve HTTP 502 con `error.code: "attempt_unresolved"` y el `operationId` efectivo. Conserve ese ID; un ID de reemplazo iniciaría una operación distinta. El CLI crea el ID antes de enviar e imprime la guía `--operation-id` si la entrega o la respuesta es incierta. Los registros heredados `open` de la versión 1 y los registros `redeem_failed` no confirmados se ponen en cuarentena como inciertos; nunca autorizan otra redención.
 
-El panel de control en **Prestadores xAI Grok** enumera los cupones restantes y sus ventanas de validez de la insignia de boleto de cada cuenta. Envía un `operationId` acuñado por el cliente. Después de una entrega incierta o una respuesta de resultado desconocido, el panel retiene ese intento para la sesión de pestaña del navegador, incluso en el cuadro de diálogo cerrar / volver a abrir, navegación de página y recarga. La retención se escribe antes de que la solicitud se envíe y se borre solo mediante una respuesta definitiva para el mismo `operationId`. Disponibilidad actualiza el problema GET solamente y nunca autorizar otro consumir POST. `ocx account grok-reset-coupons` es el terminal equivalente.
+El panel de control en **Prestadores xAI Grok** enumera los cupones restantes y sus ventanas de validez de la insignia de boleto de cada cuenta. Envía un `operationId` acuñado por el cliente. Después de una entrega incierta o una respuesta de resultado desconocido, el panel retiene ese intento para la sesión de pestaña del navegador, incluso en el cuadro de diálogo cerrar / volver a abrir, navegación de página y recarga. La retención se escribe antes de que la solicitud se envíe y se borre solo mediante una respuesta definitiva para el mismo `operationId`. Disponibilidad actualiza el problema GET solamente y nunca autorizar otro consumir POST. `ocx account grok-reset-coupons` permite consultar el inventario con un token de administrador; los cupones solo se canjean en el panel.
 
 Los restablecimientos de uso de Claude funcionan de la misma manera en **Providers > Anthropic > Accounts**. Cada cuenta iniciada muestra una insignia con los restablecimientos restantes y el diálogo consume uno tras una segunda confirmación. Las concesiones difieren en vencimiento y en los límites que restablecen: el diálogo preselecciona la concesión utilizable que vence antes, muestra deshabilitadas las concesiones que no se pueden usar en ese momento, junto con el motivo y confirma la concesión elegida, su vencimiento y sus límites antes de enviar el `grantId`. El servidor vuelve a comprobarla y rechaza una concesión inutilizable con `409 grant_not_usable`. El restablecimiento rellena los límites cubiertos por esa concesión (normalmente los de 5 horas y semanales), sin cambiar el día de reinicio semanal. Si una reclamación no responde, el diálogo conserva su `operationId` y ofrece reintentar con el mismo ID durante diez minutos, como hace el cliente Claude Code; hasta entonces se rechaza una nueva operación en esa cuenta para cualquier concesión. El consumo solo está disponible en el dashboard: el token de administración por sí solo recibe `403 session_required`.
 
@@ -274,11 +274,15 @@ Vea [Codex capas de solicitud](/es/guides/codex-prompt/) para el modelo de capa 
 
 ### Registros, uso y almacenamiento
 
+En `GET /api/request-history` y `ocx logs history --json`, compare `index.indexedOffset` con `index.sourceSize` para comprobar cuántos bytes de la instantánea del registro procesó el índice. Una última línea sin terminar deja el desplazamiento por debajo del tamaño de la instantánea. Valores iguales significan que el índice llegó al final de la instantánea. Aun así, es posible que se hayan omitido filas no válidas.
+
 Los registros de solicitud retienen `servedModel` cuando el flujo ascendente identifica el modelo que respondió, y `wireModel` cuando el modelo enviado flujo ascendente difiere del modelo orientado al cliente. El panel de control muestra `wire → served` cuando esas identidades difieren; su descripción conserva ambos valores. La evidencia del modelo ascendente faltante permanece ausente en lugar de inferirse del modelo solicitado.
+
+Cuando una pasarela nombra el endpoint que respondió, los registros de solicitud también retienen `inferenceProvider` en la fila y en cada intento. OpenRouter lo informa en el campo `provider` de cada respuesta de chat (por ejemplo `ModelRun`), así que es el único lugar que muestra qué proveedor de inferencia sirvió una solicitud que OpenRouter enrutó por sí mismo. El valor se limita a 64 caracteres, sin caracteres de control ni patrones de credenciales. La captura cubre por ahora el adaptador OpenAI Chat detrás de `/v1/responses`, que incluye Codex. Las solicitudes que entran por los manejadores nativos `/v1/chat/completions` o `/v1/messages` no registran `inferenceProvider`, así que un distintivo ausente allí no indica que OpenRouter omitiera el campo. Una respuesta que no nombra proveedor deja el campo ausente. La tabla de solicitudes del panel lo muestra como una insignia traducida «vía &lt;proveedor&gt;» junto al modelo, el detalle de la solicitud lo presenta como el valor **Proveedor de inferencia**, y `ocx logs` imprime `via=<provider>`.
 
 Las filas de solicitudes fallidas pueden incluir diagnósticos `upstreamErrorType`, `upstreamErrorCode` y `upstreamRequestId`. En la ruta Codex aguas arriba WebSocket, un error desnudo seguido de EOF retiene los códigos de límite de velocidad, sobrecarga o rechazo de cliente reconocidos en el terminal fallido sintetizado. Los registros de solicitudes registran estos como 429 para `rate_limit_exceeded` / `rate_limit_error`, 503 para `server_is_overloaded` / `overloaded_error`, y 400/401/403/404 para `invalid_request_error` / `authentication_error` / `permission_error` / `not_found_error`. Un tipo reconocido sin un código usa el mismo estado. En la ruta de transmisión, un código explícito desconocido registra el estado 5xx de la envoltura Codex WebSocket como un entero de nivel superior `status` o `status_code` (uno de los dos, no ambos); de lo contrario, y para los llamantes JSON almacenados en memoria intermedia, sigue siendo un fallo genérico 502. El terminal de cliente mantiene `upstream_server_error` para códigos desconocidos de cualquier manera. El estado de error desnudo es provisional: un terminal genuino completado, fallido o incompleto lo reemplaza antes de la grabación de salud de la cuenta. La prioridad de rechazo no cambia. Este mapeo de diagnóstico no agrega reproducción o reintento automático.
 
-`GET /api/logs` acepta un opaco opcional `cursor` de su respuesta anterior. La envoltura conserva `logs`, `total`, `generatedAt` y `timeZone`, y añade `cursor` y `reset`. Sin un cursor devuelve la ventana filtrada completa. Un prefijo válido sin cambios devuelve solo las filas anexas; `reset: true` reemplaza la ventana del cliente después de editar, desalojar, consultar cambios o reiniciar. Los cursores no válidos devuelven HTTP 400 con `error.code: "invalid_cursor"`. La autenticación no ha cambiado. El panel de control vuelve a las instantáneas completas de los servidores más antiguos. Esto reduce los bytes de respuesta para ventanas estables; la proyección del servidor permanece limitada por el tamaño de ventana actual.
+`GET /api/logs` acepta un opaco opcional `cursor` de su respuesta anterior. La envoltura conserva `logs`, `total`, `generatedAt` y `timeZone`, y añade `cursor`, `reset` y `active`. `active` es una lista acotada, leída al consultar, de instantáneas de progreso de solicitudes Claude Messages traducidas en curso (preferencia de flujo, modo de entrega, contadores de texto en cola, contadores de generación aguas arriba y marcas de tiempo; sin texto de mensajes, cabeceras ni credenciales). `requestId` filtra tanto las filas completadas como las instantáneas activas. Las consultas acotadas por otro selector de fila (`provider`, `model`, `account`, `conversation`, `status` o `protocolMode`) omiten las entradas de `active` en lugar de ampliarse más allá de su filtro. Sin un cursor devuelve la ventana filtrada completa. Un prefijo válido sin cambios devuelve solo las filas anexas; `reset: true` reemplaza la ventana del cliente después de editar, desalojar, consultar cambios o reiniciar. Los cursores no válidos devuelven HTTP 400 con `error.code: "invalid_cursor"`. La autenticación no ha cambiado. El panel de control vuelve a las instantáneas completas de los servidores más antiguos. Esto reduce los bytes de respuesta para ventanas estables; la proyección del servidor permanece limitada por el tamaño de ventana actual.
 
 Las respuestas de los registros y del historial omiten `usage.providerCredits` en las solicitudes y los intentos con una lectura de créditos inválida o incompleta. Una lectura de cero se devuelve como `0`.
 
@@ -292,11 +296,15 @@ que describe la base del cálculo.
 - `{ "source": "mixed" }` indica que un Combo combina formas de cobro o precios por crédito
   diferentes. El total suma los intentos y cada intento conserva su propio desglose.
 
-La ausencia de `billing` en una estimación disponible indica un cálculo por tokens. Una fila
-registrada antes de configurar el precio puede recibir una estimación por créditos a la tarifa
-actual si conserva una lectura válida. Si hay salida y falta la lectura, se puede usar la
-estimación por tokens. Los clientes pueden mostrar el desglose por tokens cuando no hay
-`billing`. En una estimación por créditos, `tokens` es `null` si no se pudo normalizar el desglose.
+Una estimación con `reportedCost: true` usa el importe en USD declarado por el proveedor para
+la solicitud o para uno o más intentos de un Combo. Cada intento con un importe declarado omite
+`price`. Las explicaciones sobre las tarifas por token y el detalle de caché corresponden a los
+intentos calculados con tarifas por token. Cuando no hay `billing`, los clientes pueden mostrar
+el desglose del costo de entrada, salida, lectura de caché y escritura de caché.
+
+Una fila que conserva una lectura de créditos válida puede usar la tarifa actual. Si hay salida
+y falta la lectura, se puede usar la estimación por tokens. En una estimación por créditos,
+`tokens` es `null` si no se pudo normalizar el desglose.
 
 Cuando faltan la lectura y la salida, o no se puede calcular un importe representable a partir
 de los créditos y el precio, se devuelve
@@ -312,7 +320,7 @@ Los valores `/api/logs` `displayMetrics.decodeTokPerSecond` exitosos llevan `tim
 | Método y ruta | Finalidad | Errores notables |
 | --- | --- | --- |
 | `GET /api/logs` | Registros de solicitud en memoria filtrados por consulta | — |
-| `GET, PUT /api/debug` | Leer indicadores de depuración; establecer, borrar o restablecer categorías de captura | 400 actualización no válida o vacía |
+| `GET, PUT /api/debug` | Leer indicadores de depuración y la vista de traza de un solo turno; activar o restablecer capturas (`debug`, `usage`, `injection`, `claude`, `cursorClientToolTrace`) | 400 actualización no válida, `targetTool` no permitido o vacía |
 | `GET /api/debug/logs` | Leer entradas de registro de proveedor/debug limitadas | — |
 | `GET /api/debug/usage-logs` | Leer entradas de depuración de uso limitadas | — |
 | `GET /api/debug/injection-logs` | Leer las entradas de depuración de inyección de guía limitadas | — |
@@ -332,6 +340,26 @@ Los valores `/api/logs` `displayMetrics.decodeTokPerSecond` exitosos llevan `tim
 | `GET, PUT /api/storage/cleanup-policy` | Leer o actualizar la política de limpieza programada y el estado del trabajo | 400 Política inválida |
 | `POST /api/storage/cleanup-policy/run` | Iniciar una ejecución manual de política de limpieza | 409 `already_running`; 500 `cleanup_failed` |
 | `GET /api/storage/cleanup-policy/test-stream` | Solo prueba de la política de flujo de gancho | 404 `not_found` cuando no está disponible |
+
+`PUT /api/debug` acepta `cursorClientToolTrace` como booleano (`true` para armar, `false` para desarmar
+y borrar entradas) o como objeto `{ "arm": true, "targetTool": "..." }` (donde `targetTool`
+acepta `1..128` caracteres `[A-Za-z0-9_.:/-]`). El objetivo nombra una herramienta declarada por el cliente
+(por ejemplo `read`, `functions.read` o `mcp__fs.read`) o el nombre de cable de Cursor con el que se anuncia
+(por ejemplo `ocx_client_read`); la forma de cable solo se aplica cuando ninguna herramienta declarada tiene
+exactamente ese nombre. `{ "reset": "cursorClientToolTrace" }` desarma y borra solo esta traza. El restablecimiento global `reset: true` también elimina los ajustes
+temporales de `debug`, `usage`, `injection` y `claude`. Una vez armada, la traza retiene metadatos por paso (`seq`, `at`, `stepOrdinal`,
+`hasTargetTool`), clasificaciones de etapa (`declared`, `cursorWire`, `cursorReturn`, `relay`,
+`nestedToolAvailability`, `reasonCode`, `autoDisarmed`) y marcas de `observedFrames` (`structuredTool`,
+`assistantText`, `upstreamError`) para un turno vinculado de Cursor y sus continuaciones coincidentes
+de `toolResult`, desarmándose automáticamente cuando un paso no retransmite una llamada de herramienta
+del cliente. La vista conserva como máximo las ocho entradas más recientes; las anteriores se descartan.
+El plazo de cinco minutos comienza al armar la traza. Cada paso completado que mantiene abierto
+el turno reinicia el plazo, incluido el paso inicial. Si un paso termina al vencer el plazo o después,
+no se registra ni se renueva la captura, aunque nadie consulte `GET /api/debug`.
+`GET /api/debug` devuelve `cursorClientToolTrace`
+con independencia de la depuración del proveedor, y las entradas nunca se copian en `/api/debug/logs`.
+La traza se comparte en todo el proceso. Quienes tengan acceso autorizado a estos puntos de
+administración, incluidos los administradores remotos, pueden leerla o controlarla según sus permisos.
 
 Los identificadores del modelo de línea de tiempo se dividen en la primera barra, por lo que se admiten los identificadores nativos anidados, como `github-models/openai/gpt-4.1`. Las exclusiones del proveedor se aplican antes de que el exceso de series se pliegue en `other`; el objeto aditivo `appliedFilters` se hace eco de los filtros de modelo/proveedor normalizados. La cubeta final incluye el intervalo parcial actual. Los ajustes complementarios no se aplican implícitamente a las llamadas generales API.
 
@@ -655,9 +683,10 @@ El despachador de administración raíz delega cada solicitud `/api/codex-auth/*
 | `PUT /api/codex-auth/failover` | Establecer el umbral de conmutación por error de la cuenta | 400 umbral inválido |
 | `GET /api/codex-auth/quota` | Leer el estado de la cuota en caché por cuenta | — |
 | `GET /api/codex-auth/low-quota-events?limit=20` | Lea solo los últimos eventos de registro/aviso y pausa-guardar de 0-100 cuotas bajas de este servidor (por defecto 20); incluye el ID de cuenta y el estado (`logged` para la alerta de solo registro predeterminada o un host sin un notificador compatible); `delivered` cuando el notificador del sistema operativo aceptado aceptó la notificación; `failed` cuando falló o se agotó el tiempo; `cancelled` cuando su episodio terminó primero; `succeeded` para una reserva de pausa completada) | 400 límite no válido; se requiere autenticación de administración |
-| `GET /api/codex-auth/reset-credits` | Inspeccione la elegibilidad de reset-credit para una cuenta | 400 ID de cuenta faltante; paso de estado ascendente; Fallo de búsqueda 500 |
-| `POST /api/codex-auth/reset-credits/consume` | Consume un crédito de reinicio elegible; el servidor elige cuál. Opcional `operationId` (UUIDv4) hace que la redención sea idempotente: el mismo id reproduce un resultado duradero en lugar de gastar un segundo crédito. | 400 identificación de cuenta faltante o inválida `operationId`; 409 `identity_mismatch` cuando el id pertenece a otra cuenta; 409 `target_mismatch` o `target_conflict` (ver abajo); paso de estado ascendente; 503 `server_busy`, `capacity`, o `unavailable`; 500 consumen fracaso |
-| `POST /api/codex-auth/reset-credits/consume-selected` | Consume el crédito indicado por el `creditId` obligatorio, con el `operationId` UUIDv4 obligatorio para los reintentos. | 400 identificación de cuenta faltante, `creditId` u `operationId` ausente o inválido; 409 `target_mismatch` o `target_conflict` (ver abajo); un servidor anterior a esta ruta responde 404 y no gasta nada; otros fallos como en `/consume` |
+| `GET /api/codex-auth/reset-credits` | Consulta los créditos de una cuenta. Añade `confirmAccount=1` para solicitar un `accountReceipt` opaco correspondiente a ese inventario. | 400 si falta el ID de cuenta; se propagan los errores del servicio de origen; 500 si falla la consulta |
+| `POST /api/codex-auth/reset-credits/consume` | Consume un crédito de reinicio elegible; el servidor elige cuál. Opcional `operationId` (UUIDv4) hace que la redención sea idempotente: el mismo id reproduce un resultado duradero en lugar de gastar un segundo crédito. Requiere una sesión activa del panel. | 403 `session_required`; 400 identificación de cuenta faltante o inválida `operationId`; 409 `identity_mismatch` cuando el id pertenece a otra cuenta; 409 `target_mismatch` o `target_conflict` (ver abajo); paso de estado ascendente; 503 `server_busy`, `capacity`, o `unavailable`; 500 consumen fracaso |
+| `POST /api/codex-auth/reset-credits/consume-selected` | Consume el crédito indicado por el `creditId` obligatorio, con el `operationId` UUIDv4 obligatorio para los reintentos. Requiere una sesión activa del panel. | 403 `session_required`; 400 identificación de cuenta faltante, `creditId` u `operationId` ausente o inválido; 409 `target_mismatch` o `target_conflict` (ver abajo); un servidor anterior a esta ruta responde 404 y no gasta nada; otros fallos como en `/consume` |
+| `POST /api/codex-auth/reset-credits/consume-confirmed` | Confirma la cuenta consultada. Envía `{ accountId, accountReceipt }` para que el servidor elija el crédito o añade tanto `creditId` como `operationId` para canjear el crédito seleccionado. Requiere una sesión activa del panel. | 403 `session_required`; 409 `account_changed` si el servidor ya no puede confirmar la cuenta; los demás fallos son los indicados arriba |
 | `POST /api/codex-auth/login` | Iniciar inicio de sesión o reautenticación Codex | 400 solicitudes no válidas; estados de inicio de sesión conflictivos/ocupados |
 | `POST /api/codex-auth/login/code` | Envíe un código manual para un flujo de inicio de sesión Codex | 400 flujo/código no válido |
 | `POST /api/codex-auth/login/cancel` | Cancele solo el inicio de sesión pendiente Codex identificado por `{ "flowId": "..." }` | 400 ID de flujo faltante, desconocido o no pendiente |
@@ -667,9 +696,15 @@ El despachador de administración raíz delega cada solicitud `/api/codex-auth/*
 
 Para el consumo de crédito de reposición, se suministra un `operationId` diferente mientras que la misma cuenta física tiene una operación inconclusa que se une a esa operación como un alias. Su reintento utiliza el ID de solicitud de flujo ascendente original y registra el resultado bajo esa misma identidad, por lo que las solicitudes posteriores con el ID original o un alias conocido reproducen el resultado almacenado sin otra solicitud de consumo. Una identificación nunca antes vista proporcionada después de la liquidación inicia un nuevo canje explícito; los clientes que reintententan una acción existente deben mantener su identificación.
 
+Si cambias de servidor en el panel antes de confirmar, vuelve a abrir el selector de créditos en el servidor deseado y revisa la cuenta y el crédito. Si el relé no puede verificar el servidor, actualiza el relé o abre el panel directamente en el servidor deseado.
+
+El panel comprueba que el comprobante del inventario corresponde a la cuenta mostrada y lo envía al mismo servidor al confirmar. Si falta la identidad o no coincide, el canje queda bloqueado. Si la cuenta cambia después de abrir el selector, el panel actualiza la lista de cuentas al recibir `account_changed`. Vuelve a abrir el selector para revisar el inventario de esa cuenta. Los servidores antiguos pueden necesitar una actualización. El comprobante solo se usa en la conexión de administración.
+
+Si una solicitud anterior sigue pendiente y el panel no puede verificar su servidor o cuenta original, [consulta el resultado registrado](#consultar-un-canje-anterior).
+
 `creditId` y `operationId` son independientes: `creditId` elige qué crédito se gasta,
 `operationId` identifica los reintentos, y ninguno sustituye al otro. Envía un crédito elegido
-solo a `/consume-selected`: un servidor anterior a esa ruta ignora `creditId` en
+a `/consume-confirmed` con el comprobante de cuenta o a `/consume-selected` si usas la API de selección anterior. Un servidor anterior a esas rutas ignora `creditId` en
 `/consume` y gasta un crédito elegido por él. Los clientes no deben reintentar un 404 de
 `/consume-selected` en `/consume`.
 
@@ -683,13 +718,11 @@ En todos estos casos no se gasta nada y ni el resultado registrado ni el ID de l
 a la nueva solicitud. Para terminar el intento anterior, reinténtalo con su `operationId` original en su
 ruta y destino originales; no cambies a un consumo genérico.
 
-Antes de volver a una versión sin canje seleccionado, resuelve cualquier canje seleccionado incierto reintentándolo con su `operationId` original hasta que termine: las versiones anteriores no consultan el ledger para canjes genéricos.
+Antes de volver a una versión sin selección de crédito, comprueba en el servidor original el resultado de los canjes pendientes. Las versiones anteriores no consultan el registro para los canjes genéricos.
 
 El diálogo **Reset Credits** del panel ordena los créditos por vencimiento, primero el más próximo, con
-los créditos sin vencimiento al final, y preselecciona el primero apto. Si la inspección no devuelve IDs
-de crédito, el diálogo no ofrece elección individual y solo confirma un `/consume` genérico.
-`ocx account reset-credits main --consume --yes --credit-id <credit-id> --operation-id <uuid>` (o un ID de
-cuenta en lugar de `main`) es el equivalente en terminal de elegir un crédito y llama a `/consume-selected`.
+los créditos sin vencimiento al final, y preselecciona el primero apto. Si el inventario verificado no incluye IDs de crédito, el diálogo confirma un crédito elegido por el servidor mediante `/consume-confirmed`.
+Un token de administrador permite consultar los créditos con `ocx account reset-credits main --json`, pero no autoriza ninguna de las tres operaciones POST de canje.
 Conserva el mismo UUIDv4 y el mismo ID de crédito al reintentar un resultado incierto.
 
 Después de un manual confirmado `reset`, OpenCodex comprueba el uso nuevo para esa misma cuenta y puede conciliar su tiempo de reutilización derivado del reinicio compartido preexistente elegible de inmediato. Las cuentas en pausa, las cuentas que requieren reautenticación y los tiempos de reutilización que ya son propiedad de una sonda en vuelo permanecen excluidas de esta recuperación; se conservan sus tiempos de reutilización. El uso comenzó antes del restablecimiento, el uso incompleto o agotado, una cuenta cambiada y un fallo de cuota más reciente no califican. Las respuestas de uso de cuenta principal más antiguas no pueden reemplazar una observación publicada más reciente. Si el uso necesita actualización de credenciales, la recuperación requiere el linaje confirmado de esa actualización; una credencial reemplazada externamente no califica simplemente porque pertenece a la misma cuenta. Se conservan `Retry-After` explícitos, los tiempos de reutilización de reserva, los ajustes de pausa, los pines y la cuenta seleccionada. `already_redeemed` y la repetición duradera no prueban un nuevo restablecimiento y no obtienen este comportamiento de recuperación.
@@ -701,6 +734,27 @@ Si se guarda una nueva fila de configuración de cuenta pero la configuración d
 Tiempos de espera de bloqueo de escritura de configuración o actualización de credenciales bajo esta declaración de familia delegada HTTP 503 con código `CONFIG_MUTATION_LOCK_UNAVAILABLE`. Los clientes deben volver a intentarlo en breve en lugar de tratar esa respuesta como un fracaso permanente de la cuenta.
 
 Creación y eliminación de credenciales/configuración de confirmación de cuenta antes de la convergencia del catálogo. Un intento de catálogo fallido o diferido nunca hace retroceder la mutación de la cuenta duradera y nunca refleja los detalles internos del proveedor, la cuenta, la ruta o la credencial; los clientes reciben solo el booleano de finalización. La eliminación de una cuenta conserva su enlace selector para rutas exactas fallan cerrado mientras la cuenta está ausente y el mismo selector se restaura si se agrega esa cuenta id nuevo.
+
+#### Consultar un canje anterior
+
+El cuadro de recuperación muestra el `operationId` y el `creditId` guardados. Mantén abierta esa pestaña. En la máquina que recibió la solicitud original, identifica el directorio `OPENCODEX_HOME` de ese proceso (por defecto, `.opencodex` en el directorio personal del usuario del servicio). Abre el registro existente con la CLI de SQLite en modo de solo lectura, sustituyendo la ruta del ejemplo por la ruta absoluta real:
+
+```sh
+sqlite3 -readonly "/path/to/config-mutation.sqlite"
+```
+
+En la consola de SQLite, sustituye `OPERATION_UUID` por el `operationId` que muestra el panel. La consulta funciona con el UUID original y con sus alias registrados. Solo requiere el ID de operación.
+
+```sql
+SELECT coalesce((
+  SELECT terminal_code FROM reset_credit_manual_operation_ids
+  WHERE operation_id = 'OPERATION_UUID'
+), 'unknown') AS outcome;
+```
+
+`reset` indica que se completó el restablecimiento. `already_redeemed` indica que el crédito ya se había canjeado. `nothing_to_reset` y `no_credit` indican que el intento se detuvo. Una vez conocido el resultado definitivo, abre el panel del servidor original en una pestaña nueva y revisa la cuenta y los créditos actuales antes de iniciar otro canje.
+
+Si obtienes `unknown`, falta la base de datos o la tabla, se produce un error de lectura o no puedes identificar el servidor original, el resultado sigue siendo incierto. Conserva la solicitud pendiente y evita enviar otro canje. Una variación en el saldo de créditos no permite saber qué ocurrió con esta operación.
 
 <a id="desktop-authorization"></a>
 
@@ -746,7 +800,7 @@ Aplicar requiere una instantánea de agotamiento elegible observada recientement
 
 Observar desactiva la corrección y actualiza solo los flujos de uso validados. Stop cierra los oyentes y las conexiones de este entorno de ejecución; el PAC incluye `DIRECT` de reserva. El certificado permanece instalado para su reutilización. Detenga el entorno de ejecución y cierre Codex antes de eliminar la confianza o renovar el certificado. Informes de limpieza fallidos `cleanup-required`; no afirma que el entorno de ejecución esté apagado. El inicio de sesión del sistema operativo, la configuración del proxy del sistema y los archivos de aplicación no se modifican con estos comandos de entorno de ejecución.
 
-El punto final de configuración independiente devuelve `{ startOnProxyStart, revision }`. POST requiere `{ startOnProxyStart: boolean, revision, confirmed: true }` de una sesión GUI actual con [autorización de Desktop](#desktop-authorization) en una entrada loopback independiente confiable; una sesión sin alcance Desktop recibe 403 `desktop_authorization_required`. Una revisión obsoleta rechaza la escritura; una actualización válida conserva los campos de configuración no relacionados y verifica el resultado persistente. Esta preferencia afecta el siguiente inicio proxy, nunca el estado actual en entorno de ejecución, el inicio de la aplicación o una prueba de Aplicar. Una respuesta incierta debe ser seguida por GET, no un intento automático de POST. La configuración no válida o faltante se conserva en lugar de recrearse.
+El punto final de configuración independiente devuelve `{ startOnProxyStart, routedProviderUnlock, revision }`. POST requiere `{ startOnProxyStart: boolean, revision, confirmed: true }`, con un `routedProviderUnlock: boolean` opcional que se deja sin cambios cuando se omite, de una sesión GUI actual con [autorización de Desktop](#desktop-authorization) en una entrada loopback independiente confiable; una sesión sin alcance Desktop recibe 403 `desktop_authorization_required`. Una revisión obsoleta rechaza la escritura; una actualización válida conserva los campos de configuración no relacionados y verifica el resultado persistente. Esta preferencia afecta el siguiente inicio proxy, nunca el estado actual en entorno de ejecución, el inicio de la aplicación o una prueba de Aplicar. Una respuesta incierta debe ser seguida por GET, no un intento automático de POST. La configuración no válida o faltante se conserva en lugar de recrearse.
 
 <a id="choosing-a-client"></a>
 
@@ -771,6 +825,18 @@ Anthropic OAuth solamente; `{ provider: "anthropic", accountId, threshold }` ace
 Los DTO de la lista de cuentas incluyen `autoSwitchThresholdOverride` (entero/nulo), `autoSwitchThreshold` (por defecto del grupo) y `effectiveAutoSwitchThreshold`. 0 deshabilita solo la conmutación basada en el uso; nunca deshabilita la pausa o la recuperación 429.
 
 HTTP: 400 inválido/no soportado; 404 Cuenta perdida `oauth_mutation_busy` en la contención de bloqueo.
+
+<a id="anthropic-account-selection-order"></a>
+
+## Orden de selección de cuentas de Anthropic
+
+`PUT /api/oauth/accounts/priority`
+
+Solo OAuth de Anthropic; `{ provider: "anthropic", accountId, priority }` acepta un entero de -100 a 100 (un valor más alto se usa antes) o null para volver al valor predeterminado 0. Es el mismo contrato de valores que `PUT /api/codex-auth/accounts/priority`. La respuesta es `{ ok, provider, accountId, priority }` con el valor almacenado. El orden sobrevive al reinicio y se elimina con la cuenta.
+
+Los DTO de la lista de cuentas incluyen el `priority` normalizado. Una sesión nueva o una recuperación usa el nivel de orden más alto que aún tenga una cuenta por debajo de su umbral de uso; la estrategia del grupo elige dentro de ese nivel. Las sesiones ya vinculadas a una cuenta, una selección manual, una ruta de modelo estricta y un grupo desactivado no se ven afectados.
+
+HTTP: 400 no válido o no compatible; 404 cuenta inexistente.
 
 <a id="forced-claude-code-subagent-model"></a>
 

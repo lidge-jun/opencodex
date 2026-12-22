@@ -1,14 +1,11 @@
 # Advisor Sidecar
 
-The advisor is an OpenCodex-owned expert consultation runtime. A routed worker can consult a
-user-configured expert model WITHOUT any client-side delegation: the proxy injects a synthetic
-`advisor` tool, executes the consultation itself through the routing authority, and reinjects the
-advice so the original worker continues. `src/advisor/` owns the settings resolver, the synthetic
-tool, the sanitized context builder, the loopback consultation executor, and the request plan.
-
-The advisor is distinct from the Codex-owned subagent surface (`subagents.md`): subagents are
-worker-initiated delegation through the collaboration catalog; the advisor is a proxy-side sidecar
-the client never sees. A worker that never spawns anything can still be advised.
+On supported routes, OpenCodex injects a synthetic `advisor` tool, consults the configured expert
+through the routing authority and returns the advice to the original worker. This happens inside
+the proxy without spawning a Codex subagent through the collaboration catalog (`subagents.md`).
+Compatible clients can also request advice explicitly through the `consult_advisor` MCP tool.
+`src/advisor/` owns settings resolution, the synthetic tool, context sanitization, loopback
+consultation and request planning.
 
 ## Optional-subsystem boundary
 
@@ -514,19 +511,20 @@ Translated union combos check the selected hosted Advisor against each candidate
 native wire fidelity) decline direct native Chat / Messages forwarding when `config.advisor.enabled`
 is true with an independent effective Advisor model, including a usable fallback for a same-model primary,
 so worker turns enter the Responses sidecar pipeline. Otherwise they retain the native lane; Advisor's internal Chat hops never recurse.
-`advisorPlan.injectWorkerNotice` places a runtime-marked `developer` worker notice (`ADVISOR_RUNTIME_NOTICE_START` / `ADVISOR_RUNTIME_NOTICE_END`) ahead of the latest user
-turn only on paths where an advisor tool is actually callable (external `consult_advisor` MCP tool
+`advisorPlan.injectWorkerNotice` adds a fixed runtime-owned system block (`ADVISOR_RUNTIME_NOTICE_START` / `ADVISOR_RUNTIME_NOTICE_END`)
+only on paths where an advisor tool is actually callable (external `consult_advisor` MCP tool
 when permitted by `tool_choice` and `explicitClientToolChoices`, `webSearchAdvisor`, or normal
 translated exchange after attaching the synthetic `advisor` tool — excluding run-turn and
 image/video paths without an allowed external advisor tool, and skipping duplicate synthetic
 attachment on both normal and web-search paths only when `advisorPlan.hasExternalMcpTool` is true
 for the effective `tool_choice`).
-When long tool loops or repeated errors push an older runtime notice beyond `ADVISOR_TAIL_NOTICE_WINDOW`,
-only validated runtime-marked copies are stripped and re-anchored at the tail (`urgentRepair` wording
-after `>= 2` errors or long loops) without touching application-owned `## Advisor` developer messages
-or splitting `tool_call`/`tool_result` pairs.
-When the callable catalog contains code-mode `exec`, that notice says to call the advisor tool directly (`tools.<name>` inside `exec` is not a consultation). After two such calls since the latest user message, re-anchoring stops until the next user turn so urgent wording cannot sustain a loop.
-The bounded source scan never executes JavaScript; it skips literals and member paths (`obj.tools`), caps template interpolation depth and regex steps, and counts only recognized Code Mode `tools` lookups.
+The system block includes the repair reminder and stays byte-identical as history grows. Anthropic
+uses the catalog's actual tool name. A legacy developer notice preceding signed or redacted thinking
+stays in place and suppresses system injection. The synthetic tool keeps its pre-migration description
+so the replayed request retains the same catalog. Cleanup preserves caller policy and tool pairs.
+With Code Mode, the notice explains direct calls. Two advisor lookups inside `exec` suspend new notices
+until the next real user turn. Preflight messages do not reset this count. The bounded source scan
+skips literals and unrelated member paths, limits template depth and regex steps, and never runs code.
 `src/advisor/state.ts` keeps in-flight preflight ledger claims alive for the full duration of an
 active consultation (`isAlive` liveness predicate settled in `finally`) while retaining
 `ADVISOR_INFLIGHT_TTL_MS` for untracked/abandoned claims.
@@ -563,7 +561,8 @@ to stay below the 255s HTTP listener idle timeout; `nextCallArguments` (`{ consu
 accepts any nonnegative integer cursor alongside `notifications/progress` heartbeats.
 The MCP bridge maps model-provided `taskId`/`sessionId` values to the budget-only `budgetId` field;
 those values never enter transcript discovery, while explicit `context` remains available. Operator-facing CLI/API callers retain explicit transcript selection.
-The MCP client bounds the local HTTP request and body read to `waitMs` plus one second, combines caller cancellation, and advises polling the same ID after a transport deadline.
+The MCP client shares a deadline of `waitMs` plus one second across CLI preflight, proxy discovery, the local HTTP request and the body read. Caller cancellation applies throughout. The client passes the deadline and cancellation signal to `runtimeBaseUrl` in `src/cli/runtime-api.ts` and stops waiting even if discovery has not settled. A late probe cannot start a request. The authenticated management client uses the verified endpoint without repeating discovery. For both new consultations and polls, the client subtracts elapsed setup time from the proxy wait. A remaining wait of zero requests an immediate result or polling ID. If setup reaches the overall deadline, the client reports that no request was sent. After a transport deadline, a new consultation may still be running. A poll can be retried with the same ID.
+The standalone executable dispatches an exact `advisor mcp` invocation through `src/cli/standalone-entry.ts`. It resolves relative `OPENCODEX_HOME` against the launch directory. A resolution failure surfaces on a tool call. The first consultation or poll runs the normal CLI preflight before authenticated runtime discovery. Other CLI commands and invocations marked as update-restart children use the normal CLI entrypoint.
 Advisor CLI settings output reports MCP reconciliation errors separately from mounted-client trust status; JSON retains the management response.
 The dashboard keeps a failed MCP reconciliation retry available across edits and failed saves, until a response confirms successful reconciliation.
 Choosing automatic client sync enables auto-mount and clears manual selection together; client checkboxes use their client names as accessible labels.

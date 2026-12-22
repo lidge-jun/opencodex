@@ -4,7 +4,7 @@ import { printSettingsResult, projectSettingsApply } from "./settings-result";
 import { CliUsageError, printData, runtimeBaseUrl, runtimeRequest, takeFlag, takeOptionWithSyntax, type RuntimeApiDeps } from "./runtime-api";
 import { MAIN_HARD_LOCK_OPTIONS, takeMainHardLockSettings } from "./system-settings-main-hard-lock";
 
-export const SYSTEM_PARITY_OPTIONS = ["--show-codex-credits", "--account-picker", "--main-account-hard-lock", "--ultra-fast-tier", "--fast-rows", "--reserve", ...MAIN_HARD_LOCK_OPTIONS] as const;
+export const SYSTEM_PARITY_OPTIONS = ["--show-codex-credits", "--account-picker", "--main-account-hard-lock", "--ultra-fast-tier", "--ultra-fast-accounts", "--fast-rows", "--reserve", ...MAIN_HARD_LOCK_OPTIONS] as const;
 const BOOLEAN_FIELDS: Readonly<Record<string, string>> = {
   "--show-codex-credits": "showCodexCredits", "--account-picker": "codexAccountPickerEnabled",
   "--main-account-hard-lock": "codexMainAccountHardLock", "--ultra-fast-tier": "ultraFastTier", "--fast-rows": "fastRows",
@@ -33,6 +33,12 @@ export async function handleSystemSettingsParity(argsInput: string[], deps: Runt
     for (const [option, field] of Object.entries(BOOLEAN_FIELDS)) {
       const value = takeOptionWithSyntax(args, option)?.value;
       if (value !== undefined) body[field] = boolean(value, option);
+    }
+    const accounts = takeOptionWithSyntax(args, "--ultra-fast-accounts")?.value;
+    if (accounts !== undefined) {
+      const ids = accounts.split(",").map(id => id.trim());
+      if (ids.some(id => !id)) throw new CliUsageError("--ultra-fast-accounts requires all, none, or account IDs");
+      body.ultraFastAccountIds = accounts === "all" ? null : accounts === "none" ? [] : ids;
     }
     const mode = takeOptionWithSyntax(args, "--stream-mode")?.value;
     if (mode !== undefined) {
@@ -76,17 +82,21 @@ export async function handleSystemSettingsParity(argsInput: string[], deps: Runt
       } catch { unverified.push("mainAccountHardLock"); }
     }
     for (const [key, requested] of Object.entries(body)) {
-      if (key === "ultraFastTier" || key === "codexMainAccountHardLockThresholds" || key === "codexMainAccountHardLockUnlock" || key === "codexMainAccountHardLockResume") continue;
+      if (key === "ultraFastTier" || key === "ultraFastAccountIds" || key === "codexMainAccountHardLockThresholds" || key === "codexMainAccountHardLockUnlock" || key === "codexMainAccountHardLockResume") continue;
       const actual = response[key];
       if (typeof actual === typeof requested && (key !== "streamMode" || ["auto", "legacy-tee", "eager-relay"].includes(actual as string))) observed[key] = actual;
       if (actual !== requested) unverified.push(key);
     }
-    if (Object.hasOwn(body, "ultraFastTier")) {
+    if (Object.hasOwn(body, "ultraFastTier") || Object.hasOwn(body, "ultraFastAccountIds")) {
       try {
         const readBack = await runtimeRequest("/api/settings", { redirect: "error" }, pinned);
-        if (record(readBack) && typeof readBack.ultraFastTier === "boolean") observed.ultraFastTier = readBack.ultraFastTier;
+        if (record(readBack) && typeof readBack.ultraFastTier === "boolean" && Object.hasOwn(body, "ultraFastTier")) observed.ultraFastTier = readBack.ultraFastTier;
+        if (record(readBack) && Object.hasOwn(body, "ultraFastAccountIds") && (readBack.ultraFastAccountIds === null ||
+          (Array.isArray(readBack.ultraFastAccountIds) && readBack.ultraFastAccountIds.every(id => typeof id === "string")))) observed.ultraFastAccountIds = readBack.ultraFastAccountIds;
       } catch { /* Acceptance already happened; retain safe unknown verification, not raw error. */ }
-      if (observed.ultraFastTier !== body.ultraFastTier) unverified.push("ultraFastTier");
+      if (Object.hasOwn(body, "ultraFastTier") && observed.ultraFastTier !== body.ultraFastTier) unverified.push("ultraFastTier");
+      if (Object.hasOwn(body, "ultraFastAccountIds") && (!Object.hasOwn(observed, "ultraFastAccountIds") ||
+        JSON.stringify(observed.ultraFastAccountIds) !== JSON.stringify(body.ultraFastAccountIds))) unverified.push("ultraFastAccountIds");
     }
     const data: Record<string, unknown> = { ok: true, settings: observed };
     let nativePending = false;

@@ -9,6 +9,7 @@ import {
   createAgyAcpAdapter, clearKeptSessionsForTests, keepSessionForTests, takeKeptSession,
 } from "../../src/adapters/agy-acp/adapter";
 import * as agyProfiles from "../../src/adapters/agy-acp/profiles";
+import { ACP_TRUNCATION_NOTICE, MAX_ACP_PROMPT_BYTES } from "../../src/adapters/agy-acp/acp";
 import { clearAgyVersionCacheForTests } from "../../src/adapters/agy-acp/binary";
 import { AgyAcpTreeCleanupError, createTurnWorkspace, type AgyAcpChild } from "../../src/adapters/agy-acp/process";
 import { runOptionalShutdownHooks, resetOptionalShutdownHooksForTests } from "../../src/lib/optional-shutdown-hooks";
@@ -88,6 +89,118 @@ describe("session resume", () => {
     }
   });
 
+  describe("tool-call resume requires the history before the call to be unchanged", () => {
+    const callId = "call_compaction_fixture";
+    const toolCall = { role: "assistant" as const, content: [{ type: "toolCall" as const, id: callId, name: "read_fixture", arguments: {} }] };
+    const toolResult = { role: "toolResult" as const, toolCallId: callId, toolName: "read_fixture", content: "RESULT", isError: false };
+    const originalHistory = [
+      { role: "user" as const, content: "ORIGINAL-LONG-HISTORY" },
+      { role: "assistant" as const, content: [{ type: "text" as const, text: "earlier answer" }] },
+      { role: "user" as const, content: "read the fixture" },
+    ];
+    const keptWithRemovalSignal = () => {
+      const removed = Promise.withResolvers<void>();
+      const workspace = { dir: "fixture", tmp: "fixture", remove: async () => { removed.resolve(); } };
+      keepSessionForTests(fixtureResumeOwner, callId, "pre-compaction-session", workspace, "gemini-3.8-flash", originalHistory);
+      return { workspace, removed: removed.promise };
+    };
+    const followUp = (messages: ReturnType<typeof parsed>["context"]["messages"]) => {
+      const request = parsed();
+      request.context.systemPrompt = [];
+      request.context.messages = messages;
+      return request;
+    };
+
+    test("an ordinary tool-result follow-up with the same earlier history resumes the kept session", () => {
+      const { workspace } = keptWithRemovalSignal();
+      const request = followUp([...structuredClone(originalHistory), toolCall, toolResult]);
+      const resumed = takeKeptSession(request, request.modelId);
+      expect(resumed?.sessionId).toBe("pre-compaction-session");
+      expect(resumed?.workspace).toBe(workspace);
+      expect(resumed?.delta.context.messages).toEqual([toolCall, toolResult]);
+    });
+
+    test("a compacted history that kept the last tool call starts fresh and retires the pre-compaction session", async () => {
+      const { removed } = keptWithRemovalSignal();
+      const compacted = followUp([
+        { role: "user", content: "<summary>ORIGINAL-LONG-HISTORY condensed</summary>" },
+        { role: "user", content: "read the fixture" },
+        toolCall,
+        toolResult,
+      ]);
+      expect(takeKeptSession(compacted, compacted.modelId)).toBeUndefined();
+      await removed;
+      const replay = followUp([...structuredClone(originalHistory), toolCall, toolResult]);
+      expect(takeKeptSession(replay, replay.modelId)).toBeUndefined();
+    });
+
+    test("an earlier history whose tool results swapped calls starts fresh and retires the kept session", async () => {
+      const pair = (firstCall: string, secondCall: string) => [
+        { role: "assistant" as const, content: [
+          { type: "toolCall" as const, id: "call_a", name: "read_fixture", arguments: {} },
+          { type: "toolCall" as const, id: "call_b", name: "read_fixture", arguments: {} },
+        ] },
+        { ...toolResult, toolCallId: firstCall, content: "one" },
+        { ...toolResult, toolCallId: secondCall, content: "two" },
+      ];
+      const removed = Promise.withResolvers<void>();
+      const workspace = { dir: "fixture", tmp: "fixture", remove: async () => { removed.resolve(); } };
+      keepSessionForTests(fixtureResumeOwner, callId, "associated-session", workspace, "gemini-3.8-flash",
+        [...originalHistory, ...pair("call_a", "call_b")]);
+      const swapped = followUp([...structuredClone(originalHistory), ...pair("call_b", "call_a"), toolCall, toolResult]);
+      expect(takeKeptSession(swapped, swapped.modelId)).toBeUndefined();
+      await removed.promise;
+    });
+
+    test("a compacted history that starts with the kept tool call starts fresh and retires the pre-compaction session", async () => {
+      const { removed } = keptWithRemovalSignal();
+      const compacted = followUp([toolCall, toolResult]);
+      expect(takeKeptSession(compacted, compacted.modelId)).toBeUndefined();
+      await removed;
+    });
+
+    test("a real tool-call turn records its own request history, so the next tool-result turn resumes and a compacted one does not", async () => {
+      const fakeHome = mkdtempSync(join(tmpdir(), "ocx-agy-compaction-home-"));
+      try {
+        let promptId: unknown;
+        const firstRemoved = Promise.withResolvers<void>();
+        const firstWorkspace = async () => {
+          const created = await createTurnWorkspace(fakeHome);
+          return { ...created, remove: async () => { await created.remove(); firstRemoved.resolve(); } };
+        };
+        const toolCatalog = [{ name: "read_fixture", description: "Read a test fixture", parameters: { type: "object", properties: {} } }];
+        const firstRequest = followUp(structuredClone(originalHistory));
+        firstRequest.context.tools = toolCatalog;
+        const first = await run(script((frame, api) => {
+          if (frame.method === "session/prompt") {
+            promptId = frame.id;
+            api.notify({ sessionUpdate: "tool_call", toolCallId: "local-1", name: "mcp_opencodex_read_fixture", rawInput: { toolSummary: "Read fixture" } });
+            return true;
+          }
+          if (frame.method === "session/cancel") {
+            api.reply(promptId, { stopReason: "cancelled" });
+            api.exit(0);
+            return true;
+          }
+        }, { resume: true }), { parsed: firstRequest, deps: { createWorkspace: firstWorkspace } });
+        const minted = first.events.find((e): e is Extract<AdapterEvent, { type: "tool_call_start" }> => e.type === "tool_call_start")!.id;
+        const mintedCall = { role: "assistant" as const, content: [{ type: "toolCall" as const, id: minted, name: "read_fixture", arguments: {} }] };
+        const mintedResult = { ...toolResult, toolCallId: minted };
+
+        const compacted = followUp([{ role: "user", content: "<summary>condensed</summary>" }, mintedCall, mintedResult]);
+        compacted.context.tools = toolCatalog;
+        const fresh = await run(script(undefined, { resume: true }), { parsed: compacted, deps: { createWorkspace: () => createTurnWorkspace(fakeHome) } });
+        expect(methods(fresh)).toContain("session/new");
+        expect(methods(fresh)).not.toContain("session/resume");
+        await firstRemoved.promise;
+        expect(existsSync(first.cwd)).toBe(false);
+      } finally {
+        clearKeptSessionsForTests();
+        await removeTreeWithRetry(fakeHome);
+      }
+    });
+  });
+
   test("end_turn reply resumes for matching history and does not resume when earlier history differs", async () => {
     const firstRequest = parsed();
     firstRequest.context.messages = [
@@ -152,7 +265,8 @@ describe("session resume", () => {
   test("a fresh or separate conversation replays the original request and tool result without consuming the owner's session", async () => {
     const workspace = { dir: "fixture", tmp: "fixture", remove: async () => {} };
     const followUp = parsed();
-    keepSessionForTests(fixtureResumeOwner, "fixture-call", "fixture-session", workspace, followUp.modelId);
+    keepSessionForTests(fixtureResumeOwner, "fixture-call", "fixture-session", workspace, followUp.modelId,
+      [{ role: "user", content: "fixture original request" }]);
     followUp.context.systemPrompt = [];
     followUp.context.messages = [
       { role: "user", content: "fixture original request" },
@@ -1357,5 +1471,150 @@ describe("session resume", () => {
       clearKeptSessionsForTests();
       await removeTreeWithRetry(fakeHome);
     }
+  });
+
+  describe("long conversation resume context", () => {
+    const longConversation = () => {
+      const messages: ReturnType<typeof parsed>["context"]["messages"] = [
+        { role: "user", content: "TURN1_INITIAL_REQUEST", timestamp: 0 },
+      ];
+      for (let i = 0; i < 12; i++) {
+        messages.push(
+          { role: "assistant", content: [{ type: "toolCall", id: `call_${i}`, name: "exec", arguments: { step: i } }], timestamp: 0 },
+          { role: "toolResult", toolCallId: `call_${i}`, toolName: "exec", isError: false, timestamp: 0,
+            content: `TOOL_${i}_HEAD\n` + "x".repeat(24_000) + `\nTOOL_${i}_TAIL` },
+        );
+      }
+      messages.push(
+        { role: "assistant", content: [{ type: "text", text: "TURN1_FINAL_ANSWER" }], timestamp: 0 },
+        { role: "user", content: "LATEST_FOLLOWUP_QUESTION", timestamp: 0 },
+        { role: "user", content: "<environment_context><cwd>/repo</cwd></environment_context>", timestamp: 0 },
+      );
+      return messages;
+    };
+    const longFollowUp = () => parsed({
+      context: {
+        systemPrompt: ["be brief"],
+        messages: [
+          ...longConversation(),
+          { role: "assistant", content: [{ type: "text", text: "hello" }], timestamp: 0 },
+          { role: "user", content: "SECOND_FOLLOWUP_QUESTION", timestamp: 0 },
+        ],
+      },
+    });
+    const promptText = (sent: Frame[]) => (
+      (sent.find(frame => frame.method === "session/prompt")?.params.prompt as Array<{ text?: string }> | undefined) ?? []
+    ).map(block => block.text ?? "").join("");
+    const seedLongConversation = async () => {
+      const first = await run(script((frame, api) => {
+        if (frame.method !== "session/prompt") return false;
+        api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "hello" } });
+        api.reply(frame.id, { stopReason: "end_turn" });
+        api.exit(0);
+        return true;
+      }, { resume: true }), { parsed: parsed({ context: { systemPrompt: ["be brief"], messages: longConversation() } }) });
+      expect(terminal(first)).toMatchObject([{ type: "done" }]);
+      return first;
+    };
+
+    test("clipping and reconnect preserve the latest user and priority context", async () => {
+      const fresh = await run(script(undefined, { resume: true }), { parsed: parsed({ context: { systemPrompt: ["be brief"], messages: longConversation() } }) });
+      const clipped = promptText(fresh.sent);
+      expect(clipped.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
+      expect(Buffer.byteLength(clipped, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+      expect(clipped).toContain("LATEST_FOLLOWUP_QUESTION");
+      expect(clipped).toContain("TURN1_FINAL_ANSWER");
+      expect(clipped).toContain("TOOL_11_HEAD");
+      expect(clipped).toContain("TOOL_11_TAIL");
+      expect(clipped).toContain("<cwd>/repo</cwd>");
+
+      const reconnected = await run(script(undefined, { resume: true }), {
+        parsed: { ...longFollowUp(), _acpResumeOwner: { key: "reconnected-long-conversation", signal: new AbortController().signal } },
+      });
+      expect(methods(reconnected)).toContain("session/new");
+      expect(methods(reconnected)).not.toContain("session/resume");
+      const replay = promptText(reconnected.sent);
+      expect(replay.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
+      expect(Buffer.byteLength(replay, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+      expect(replay).toContain("SECOND_FOLLOWUP_QUESTION");
+      expect(replay).toContain("LATEST_FOLLOWUP_QUESTION");
+      expect(replay).toContain("TOOL_11_HEAD");
+      expect(replay).toContain("TOOL_11_TAIL");
+    });
+
+    test("matching cold session/resume sends only the new follow-up", async () => {
+      const first = await seedLongConversation();
+      expect(promptText(first.sent)).toContain("TOOL_11_HEAD");
+      const resumed = await run(script(undefined, { resume: true }), { parsed: longFollowUp() });
+      expect(methods(resumed)).toEqual(["initialize", "session/resume", "session/prompt"]);
+      const delta = promptText(resumed.sent);
+      expect(delta).toContain("SECOND_FOLLOWUP_QUESTION");
+      expect(delta).not.toContain("TURN1_FINAL_ANSWER");
+      expect(delta).not.toContain("TOOL_11_HEAD");
+      expect(terminal(resumed)).toMatchObject([{ type: "done" }]);
+    });
+
+    test("cold session/resume naming a different session falls back to full replay with long context", async () => {
+      await seedLongConversation();
+      const fallback = await run(script((frame, api, state) => {
+        if (frame.method !== "session/resume") return false;
+        api.reply(frame.id, { sessionId: "different-session", configOptions: state.config });
+        return true;
+      }, { resume: true }), { parsed: longFollowUp() });
+      expect(methods(fallback)).toEqual(["initialize", "session/resume", "session/new", "session/prompt"]);
+      const replay = promptText(fallback.sent);
+      expect(replay.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
+      expect(Buffer.byteLength(replay, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+      expect(replay).toContain("SECOND_FOLLOWUP_QUESTION");
+      expect(replay).toContain("LATEST_FOLLOWUP_QUESTION");
+      expect(replay).toContain("TURN1_FINAL_ANSWER");
+      expect(replay).toContain("TOOL_11_HEAD");
+      expect(replay).toContain("TOOL_11_TAIL");
+      expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+    });
+
+    test.each([
+      ["empty config options", []],
+      ["options without a model selector", [
+        { id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }] },
+      ]],
+      ["a model selector with an unresolved current value", [
+        { id: "model", name: "Model", category: "model", type: "select", currentValue: "removed-model",
+          options: [{ value: "gemini-3.8-flash", name: "Gemini 3.8 Flash" }] },
+      ]],
+    ] as const)("cold session/resume with %s falls back to full replay with long context", async (_label, configOptions) => {
+      await seedLongConversation();
+      const fallback = await run(script((frame, api) => {
+        if (frame.method !== "session/resume") return false;
+        api.reply(frame.id, { sessionId: frame.params.sessionId, configOptions });
+        return true;
+      }, { resume: true }), { parsed: longFollowUp() });
+      expect(methods(fallback)).toEqual(["initialize", "session/resume", "session/new", "session/prompt"]);
+      const replay = promptText(fallback.sent);
+      expect(replay.startsWith(ACP_TRUNCATION_NOTICE)).toBe(true);
+      expect(Buffer.byteLength(replay, "utf8")).toBeLessThanOrEqual(MAX_ACP_PROMPT_BYTES);
+      expect(replay).toContain("SECOND_FOLLOWUP_QUESTION");
+      expect(replay).toContain("TURN1_FINAL_ANSWER");
+      expect(replay).toContain("TOOL_11_HEAD");
+      expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+    });
+
+    test("ignores stale config updates from a rejected resume while full replay starts", async () => {
+      await seedLongConversation();
+      const fallback = await run(script((frame, api) => {
+        if (frame.method !== "session/resume") return false;
+        api.reply(frame.id, {
+          sessionId: frame.params.sessionId,
+          configOptions: [
+            { id: "thought_level", name: "Thinking", category: "thought_level", type: "select", currentValue: "low", options: [{ value: "low", name: "Low" }] },
+          ],
+        });
+        api.notify({ sessionUpdate: "config_option_update", configOptions: "malformed" }, frame.params.sessionId);
+        return true;
+      }, { resume: true }), { parsed: longFollowUp() });
+      expect(methods(fallback)).toEqual(["initialize", "session/resume", "session/new", "session/prompt"]);
+      expect(terminal(fallback)).toMatchObject([{ type: "done" }]);
+      expect(promptText(fallback.sent)).toContain("SECOND_FOLLOWUP_QUESTION");
+    });
   });
 });

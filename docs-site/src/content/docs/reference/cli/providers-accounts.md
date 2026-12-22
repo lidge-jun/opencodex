@@ -7,11 +7,21 @@ These commands configure upstream providers, authenticate accounts, manage crede
 
 ## Deferred text work with OpenAI Batch
 
-`ocx batch` sends independent text requests to OpenAI's asynchronous Batch API with the active key of the official `openai-apikey` provider. This spends API project credit, not your ChatGPT subscription. Batch is off by default. To turn it on, add this to `config.json`:
+Batch is off by default. For a machine that only needs to retrieve existing jobs, use this setting in `config.json`.
+
+```json
+{ "openaiBatchAccess": "read-only" }
+```
+
+This allows `list`, `status` and `results` through the local Batch CLI. Review and dry runs still work offline. Both paid commands stop before key lookup or upload. Use a [project key with only the required read permissions](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform). The local setting cannot restrict other software that has the key.
+
+For the operator's separate environment, choose the following setting instead. Use only one form. Combining `openaiBatchAccess` with `openaiBatch` is invalid, even with `enabled` set to `false`. Older CLIs preserve `openaiBatchAccess` on export without enabling reads. Before switching modes, update and restart any older proxy sharing this file. Otherwise, saving an unrelated setting in that proxy can overwrite the change.
 
 ```json
 { "openaiBatch": { "enabled": true } }
 ```
+
+The operator's `ocx batch submit` command uses the active key of the official `openai-apikey` provider. Independent text requests run asynchronously and spend API project credit separately from a ChatGPT subscription.
 
 Choose a native model that [supports Batch](https://platform.openai.com/docs/guides/batch). Preview first. The preview needs no configuration, key or network access:
 
@@ -19,7 +29,13 @@ Choose a native model that [supports Batch](https://platform.openai.com/docs/gui
 ocx batch submit --model gpt-4.1-mini --prompt "Summarize in three lines" --file one.txt --file two.txt --dry-run
 ```
 
-The preview reports names and count without uploading. Submitting is a paid action you run yourself: remove `--dry-run` in your own terminal and the CLI submits once and returns a `batch_…` ID. It refuses a submission started by a coding agent or a CI runner, so Codex can prepare the preview and read results but cannot spend the credit. With no files it submits one prompt. Each named UTF-8 text file becomes a separate request: its contents, a shortened basename and the shared instruction go to OpenAI. No chat history or folder is included. OpenAI handles jobs within the 24-hour processing window; jobs can expire with partial results. You can close Codex or turn off the PC after submission. Interactive tools and follow-up turns are not batched.
+To hand off the exact Batch input, add `--output FILE` to the preview command. `--output` is available only with `--dry-run`. The CLI writes the exact UTF-8 JSONL bytes to a new private file at the path you specify, refuses to overwrite an existing file, and reports the SHA-256 digest of those bytes. If you plan to use the exported file for a separate submission, review its contents, verify its digest, and confirm the intended API project independently. The `--json` preview also reports `creation` with `endpoint`, `completion_window`, and `metadata.source`. Use those values for the batch creation request so the batch can appear in `ocx batch list` for that project.
+
+Export requires hard-link support. Choose an existing output directory where only your account and system administrators can write. OpenCodex checks the directory and its ancestors before staging and verifies the same destination again before saving. If the check fails, inspect permissions up to the volume root or choose a trusted directory on another volume.
+
+For temporary files, OpenCodex tries the destination directory first, then your home directory, then the current working directory. It uses the first trusted, writable location on the destination filesystem. This fallback applies only to temporary files. To preview without saving, keep `--dry-run` and omit `--output FILE`.
+
+The preview reports names and count without uploading. For a paid submission from the original inputs, run the command in your own terminal without `--dry-run` or `--output FILE`. The CLI submits once and returns a `batch_…` ID. It refuses a submission started by a coding agent or a CI runner, so Codex can prepare the preview and read results but cannot spend the credit. With no files it submits one prompt. Each named UTF-8 text file becomes a separate request: its contents, a shortened basename and the shared instruction go to OpenAI. No chat history or folder is included. OpenAI handles jobs within the 24-hour processing window; jobs can expire with partial results. You can close Codex or turn off the PC after submission. Interactive tools and follow-up turns are not batched.
 
 For prompt text that literally starts with `--`, use the inline `--prompt=TEXT` form:
 
@@ -27,15 +43,44 @@ For prompt text that literally starts with `--`, use the inline `--prompt=TEXT` 
 ocx batch submit --model gpt-4.1-mini --prompt="-- Summarize in three lines" --file one.txt --dry-run
 ```
 
+Without `--dry-run`, check the model, request count, byte count and SHA-256 digest in your terminal. Choose **Yes** to charge the project associated with the active API key. The default is **No**. Standard input and standard error must both be terminals, even with `--json`. You can redirect the JSON result on standard output. To pin a project, use `batch review` and `batch approve`.
+
 Save the submission output. It names the batch ID, its status and the input file ID. Add `--json > batch-receipt.json` to keep a JSON receipt containing `job.id` and `job.input_file_id`.
 
-Each submitted item appears in the OpenCodex usage log as an `ocx-batch` request on `openai-apikey` with unreported usage. OpenAI reports token counts only when the job completes, so check the final cost on the API project's usage page.
+Only the OpenCodex installation that submits the batch writes an `ocx-batch` usage entry on `openai-apikey` for each item. Usage is initially recorded as unreported. For a batch submitted elsewhere with the preview's metadata, `ocx batch list`, `status` and `results` read the project data without adding local usage entries. Check the final cost on the API project's usage page.
 
-Batch connects directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, every command refuses before reading the key. To allow it, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
+Batch commands that contact OpenAI connect directly to `api.openai.com`. If a provider proxy, the global `proxy`, or an `HTTPS_PROXY`/`ALL_PROXY` variable applies to that host, those commands refuse before reading the key. To allow the direct connection, set the `openai-apikey` provider's `proxy` to `"direct"` or list `api.openai.com` in `noProxy`.
 
-Use `ocx batch status BATCH_ID` or `ocx batch results BATCH_ID --json` later with the same API project. Results are matched to numbered items, including failures. `ocx batch list` lists that project's OpenCodex jobs; `--after BATCH_ID` reads the next page. Job files remain subject to the project's retention policy.
+### Review and approve an existing JSONL file
 
-If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, the list alone cannot identify which job was yours. Inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not submit the same work again automatically.
+Use a regular UTF-8 JSONL file of at most 16 MiB with one text-only Responses request per line, no byte order mark, and a final line feed. A file can contain up to 500 requests.
+
+- Each row must contain exactly `custom_id`, `method` (the string `"POST"`), `url` (the string `"/v1/responses"`), and `body` (an object).
+- Each `custom_id` must be unique in the file and match `/^item-\d{4}(?:-[\p{L}\p{N}._-]{1,20})?$/u`. Use `item-` followed by four ASCII digits and, optionally, a hyphen and 1–20 Unicode letters, numbers, periods, underscores, or hyphens.
+- Each `body` must contain `model` (the same native Batch-capable model in every row), `input` (a nonblank text string at most 2 MiB in UTF-8), and `store` (the boolean `false`). The only optional field is `instructions`, a text string at most 64 KiB in UTF-8. Duplicate JSON properties are rejected.
+
+For example, `requests.jsonl` can contain this single line:
+
+```jsonl
+{"custom_id":"item-0001","method":"POST","url":"/v1/responses","body":{"model":"gpt-4.1-mini","input":"Summarize this note: The library will open at noon on Friday.","store":false}}
+```
+
+Replace `PROJECT` with your OpenAI API project ID. Save the offline review receipt and check the model, item IDs, count and project. It binds the exact input bytes by SHA-256 and records the `/v1/responses` endpoint and 24-hour completion window. Use Bash or PowerShell 7.4+ for the receipt redirection shown below.
+
+```sh
+ocx batch review --input requests.jsonl --project PROJECT --json > review.json
+ocx batch approve --input requests.jsonl --receipt review.json --project PROJECT --dry-run --json
+```
+
+Both commands run without configuration, credentials or network access. If another tool supplied the JSONL without a receipt for your project, review the file with `ocx batch review` to create that receipt.
+
+Keep the project key in an OS account or environment controlled by the operator when handing off work from an agent. For paid approval, enable Batch and set the project key as the active key in the local official `openai-apikey` provider. Run `approve` without `--dry-run` in your own terminal with the same `--project` as the receipt. Check the displayed project and review details, then choose Yes to submit. Pressing Enter with the initial No selection cancels. Keep standard input and standard error attached to the terminal. You can redirect standard output with `--json > batch-receipt.json` to save the batch and input file IDs.
+
+The CLI checks both files again after confirmation and sends the project ID in the `OpenAI-Project` header on upload and creation. A cancellation or mismatch sends no requests.
+
+Use `ocx batch status BATCH_ID --project PROJECT` or `ocx batch results BATCH_ID --project PROJECT --json` later with the same API project. Results are matched to item IDs, including failures. `ocx batch list --project PROJECT` lists that project's OpenCodex jobs. Add `--after BATCH_ID` to read the next page. The project flag is optional for these reads. Job files remain subject to the project's retention policy.
+
+The offline review receipt can be reused by another explicitly confirmed `approve` command. Each confirmed command makes at most one create attempt, so check whether an earlier attempt created a batch before retrying. If a creation error supplied an `input_file_id`, compare that known ID with `ocx batch list --project PROJECT` before considering another submission. If you lost a successful receipt and have neither its batch ID nor its input file ID, inspect candidate IDs with `status` and `results` and compare their details and outputs with the original task. If the match remains uncertain, do not resubmit the same work.
 
 Leftover-argument errors from `account list`, `account current`, native main profiles,
 and provider commands redact values of credential options, including `--code`, `--token`,
@@ -484,7 +529,7 @@ Only fields named by `supported` may be written; null is not false, and an inert
 policy is not active pooling. Threshold zero and `enabled:false` are independent.
 Use `--enabled on|off`, `--threshold 0..100`, `--strategy`, `--sticky 1..100`, and
 `--quota-window` only where supported. OpenAI does not support pool enabled/window
-writes; `reset-first` is for OpenAI and generic OAuth pools (never Anthropic), `reset-near-weighted` is for Codex and Anthropic only, `least-loaded` Kiro-only, and Anthropic windows
+writes; `reset-first` is for OpenAI and generic OAuth pools (never Anthropic), `reset-near-weighted` is for Codex and Anthropic only, `preserve-long-quota` is Codex-only, `least-loaded` Kiro-only, and Anthropic windows
 are `five-hour`, `weekly`, `max-utilization`. Omitted fields stay unchanged.
 Read DTO fields such as routes, per-account concurrency or Anthropic `nativeMessages`
 do not imply a setter in this command; use only the listed CLI options. A save that
@@ -747,14 +792,14 @@ resume <provider> <id|alias|main>  Return a paused account to automatic selectio
 pause-exhausted <provider>  Pause every account whose quota is spent.
 clear-cooldown <openai|anthropic> <id|alias|main>  Drop a cooldown the proxy set after an upstream failure.
 reset-affinity <anthropic|anthropic2> [--json]  Confirm all session bindings are cleared, even with no accounts; selection and pause state stay unchanged. Run on the Home; a Remote Link Child names the Home and sends no request.
-strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first>]  Pool placement strategy; least-loaded is Kiro-only.
+strategy <provider> [<quota|round-robin|fill-first|reset-near-weighted|least-loaded|reset-first|preserve-long-quota>]  Pool placement strategy; least-loaded is Kiro-only.
 sticky <provider> [<1-100>]  Requests a bound thread keeps on one account; omit the value to read it.
 priority <provider> <id|alias|main> [first|earlier|normal|later|last|-100..100|reset]  Selection order; omit the value to read it.
 remove <provider> <id|alias|main> --yes  Remove a stored account or key after an existence check.
 add-key <provider> [--label <label>]  Add a key read only from piped stdin.
 login/reauth/code/cancel  Run browser or manual-code auth from a headless shell.
-reset-credits <id|main> [--consume --yes [--credit-id <credit-id> --operation-id <uuid>]]  Inspect or consume Codex reset credits.
-grok-reset-coupons [<id>] [--consume --yes] [--token-id <token-id>] [--operation-id <uuid>]  Inspect or redeem Grok reset coupons.
+reset-credits <id|main> [--confirm-account] [--json]  Inspect Codex reset credits.
+grok-reset-coupons [<id>] [--json]  Inspect Grok reset coupons.
 import <provider> --format <format> (--file <path>|--stdin)  Import credentials from a named external format.
 import-orca --source <dir> --registry <file> [--apply]  Preview or apply imports from Orca-managed Codex homes.
 main <doctor|list|register|add|reauth|switch|recover>  Manage the Codex App login the pool calls 'main'.
@@ -1199,9 +1244,12 @@ desktop composer or promise to fix client-side quota gating.
 
 ### `ocx account priority <provider> <account-id|alias|main> [<-100..100|first|earlier|normal|later|last|reset>] [--json]`
 
-Reads or sets one Codex pool account's selection order: **higher is used earlier**, the default is
-`0`, and the range is `-100` through `100`. Only the `openai` Codex pool is ordered, so other
-providers exit 1. `main` targets the Codex Desktop login, which is ordered like any other pool
+Reads or sets one pool account's selection order: **higher is used earlier**, the default is
+`0`, and the range is `-100` through `100`. The `openai` Codex pool and the Anthropic OAuth pools
+(`anthropic`, `anthropic2`) are ordered; other providers exit 1. The paragraphs below describe the
+Codex pool. For an Anthropic pool the command takes an account id or alias, and, while the pool is enabled, the order applies
+to new sessions and recovery picks: a session already bound to an account, a manual selection, and
+a strict model route are unaffected, and no pin is released. `main` targets the Codex Desktop login, which is ordered like any other pool
 account. `ocx account priority openai main last` lowers only that entry; use
 `preserve-signed-in` above to reserve its matching ordinary pool entries too.
 
@@ -1331,47 +1379,28 @@ security find-generic-password -w openrouter | ocx account add-key openrouter --
 
 `--json` returns `{ ok: true, id: string | null, label?: string }` and never includes the key.
 
-### `ocx account reset-credits <id|main> [--consume --yes]`
+### `ocx account reset-credits <id|main> [--confirm-account] [--json]`
 
-Inspect Codex reset credits for an account. Consuming a credit is destructive and requires both
-`--consume` and `--yes`.
+Inspect Codex reset credits. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
 
-To spend one particular credit, pass its ID from the inspection output with
-`--consume --yes --credit-id <credit-id> --operation-id <uuid>`. Without `--credit-id`, the server chooses which credit
-to spend. `--credit-id` is valid only with a confirmed consume; an empty or malformed value is
-refused before any request is sent. A proxy too old to support choosing a credit answers with an
-error, and the CLI does not fall back to a consume that would let that proxy pick the credit.
-The operation ID must be a UUIDv4. Preserve it and the credit ID, and reuse both on retries of the same redemption.
+```bash
+ocx account reset-credits main --confirm-account --json
+```
 
-After a confirmed `reset`, fresh usage can recover the same account's eligible existing
-shared reset-derived cooldown. Paused accounts, accounts needing reauthentication and
-cooldowns owned by an in-flight probe remain excluded from this recovery. A failed or busy
-usage refresh after confirmed consumption does not require another credit: check usage
-again instead of repeating `--consume`. Consume success does not guarantee routability;
-see the [management API recovery contract](/reference/management-api/#codex-authentication-delegation)
-for reset/replay, freshness and scope limits.
+To redeem, open **Reset Credits** for the account in the OCX dashboard. The read-only `--confirm-account` option requires an `accountReceipt` for the inspected account; if the server cannot supply one, inspection fails. A receipt does not authorize spending.
 
-### `ocx account grok-reset-coupons [<account-id>] [--consume --yes [--token-id <id>] [--operation-id <uuid>]] [--json]`
+After a confirmed reset, refresh usage to check availability rather than spending another credit. See the [management API recovery contract](/reference/management-api/#codex-authentication-delegation).
 
-Inspects remaining reset coupons or redeems one for an xAI / Grok account.
+### `ocx account grok-reset-coupons [<account-id>] [--json]`
 
-When invoked without `--consume`, returns the available coupon tokens and validity windows:
+Inspect remaining Grok reset coupons and their validity windows. Omit the account ID to inspect the selected xAI account. Inspection works with an admin token. The legacy `--consume --yes` flags cannot authorize redemption.
 
 ```bash
 ocx account grok-reset-coupons
 ocx account grok-reset-coupons acc_xai_01 --json
 ```
 
-Redeeming a reset coupon mutates billing state and permanently exhausts one coupon token. `--consume` strictly requires `--yes`:
-
-```bash
-ocx account grok-reset-coupons --consume --yes
-ocx account grok-reset-coupons --consume --yes --token-id <token-id>
-```
-
-Pass `--operation-id <uuid>` (must be a valid UUIDv4) to guarantee idempotent settlement. If the network drops or the command is retried, identical operation IDs replay the durably recorded outcome instead of consuming a second coupon.
-
-The command exits nonzero unless the settled code is `redeemed` (including a replayed `redeemed`). When the outcome is unconfirmed (a missing or unrecognized settled code, `attempt_unresolved`, `attempt_in_progress`, `attempt_reconcile_failed`, `operation_state_changed`, `operation_token_mismatch`, `attempt_mark_failed`, or `ledger_unavailable`/`capacity` with an operation ID), it prints the `--operation-id` to preserve; rerun with that same ID instead of starting a new operation. A recorded refusal (`auth_failed`, `fetch_resets_failed`, `no_coupons_available`, `coupon_unavailable`, or `token_unresolved`), such as a replayed failure, prints `Coupon was not redeemed (<code>)`; any other settled code counts as unconfirmed.
+To redeem, open **Providers > xAI Grok > Accounts** in the OCX dashboard and select the account’s ticket badge.
 
 ### `ocx account main <subcommand>`
 

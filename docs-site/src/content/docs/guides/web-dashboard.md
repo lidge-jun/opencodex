@@ -206,11 +206,11 @@ is visible) and never forces an upstream refresh.
 | **Sidecars** | Choose the web-search model and effort plus the vision-description model. Changes apply on the next request. |
 | **Maintenance** | Resync the Codex model catalog, inspect project-local config bypass warnings, check the latest or preview release, and run an update with optional proxy restart. With restart on, Codex routing and its model catalog stay in place while the package is replaced, so a Codex app that loads them during the update still sees your routed models; the restarted proxy takes them over, and `ocx stop` restores native Codex if it never comes back. In the desktop shell, its update entry opens the native app update page instead of running the package updater. |
 | **Startup safety** | Show whether injected Codex routing survives a restart, with separate service and launcher-shim health plus exact repair commands. |
-| **Windows tray** | Install a per-user login tray for one-click proxy start, stop, restart, dashboard access, and status. The tray is a controller, not a proxy restart service. |
+| **Windows tray** | Install a per-user login tray for one-click proxy start, stop, restart, dashboard access, and status. The tray is a controller, not a proxy restart service. A healthy connected Remote Link client appears Online even when restart-safety diagnostics are unavailable and shown with a warning icon; Stop and Restart report completion from the CLI result within bounded watchdogs. |
 | **Codex autostart** | Allow an already-installed Codex launcher shim to run `ocx ensure`. This toggle does not install a shim or background service. |
 | **Telemetry** | Toggle **Share anonymous usage statistics** and inspect **Preview the JSON** under **Proxy details** (`#proxy-telemetry`). On first run or after an update while undecided, the consent popup saves a choice only when **Continue** is clicked (`PUT /api/telemetry`); dismissing it records nothing. See [Telemetry and Privacy](/guides/telemetry/). |
 | **Providers** | Add, edit, set the default (enabled providers only), enable/disable, and remove providers; manage OAuth account pools and API-key pools where supported. Removing the current default switches to the first remaining enabled provider when one exists; otherwise deletion is refused and the current default is kept. Provider Settings can disable live model discovery for endpoints with missing, slow, or oversized `/models` catalogs. For Claude (Anthropic) OAuth pools, each logged-in account shows its own 5-hour and weekly rate-limit bars (usage is per credential); a failed probe keeps the last-known bars and marks them unavailable until the next successful refresh. An account pool settings card (Claude, Claude Pool 2, and Codex usage-based switching) shows only its title and on/off switch; select the title to show its other settings, and the dashboard remembers which cards you opened. Each account's quota lists the pool name, then its 5-hour bar, then its weekly bar, each on its own line with the percentage used and the reset countdown. Refreshing quota skips paused OAuth accounts and disabled API keys; skipped rows without a cached reading remain unavailable but do not affect the refresh result. Refreshing reports failure when an unpaused OAuth account or enabled API key that supports quota reads has an unavailable reading. The Provider Overview shown when no provider is selected carries a **Refresh all quotas** control that forces one server-side re-read of every configured provider; a provider whose upstream probe fails keeps its last-good row, so the status line reports that the check completed rather than claiming every value is fresh, and each row's own age stays the per-provider freshness signal. Unsaved Settings and JSON edits are kept in memory per logical dashboard server: switching servers parks the draft, saving writes only to the server where editing began, and a changed saved configuration asks you to keep your draft or use the saved values. Keeping a JSON draft merges only your changes into the latest config and names any field changed on both sides; Settings saves only the fields you changed. On a relay that predates target-bound saves, the dashboard checks the target immediately before sending but cannot verify it atomically, and says so once; update the proxy for the stronger guarantee. Closing or reloading the dashboard discards these drafts. |
-| **Add provider** | One search above the tabs reaches all four at once — Accounts, Free, Local, Paid. While a query is live the results are grouped by tab with a count each, and the selected tab stays put rather than jumping. Press ArrowDown in the search box to focus the first available result action, skipping disabled buttons; if no action is available, focus stays in the search box. Local runtimes (Ollama, vLLM, LM Studio, LiteLLM) have their own tab, and a long provider note clamps to two lines with the full text one click away. Claude Code CLI (subscription) sits under Paid with a Subscription CLI badge, and selecting it warns that it bills the signed-in Claude subscription through `claude -p` and never uses an API key (use `anthropic-apikey` for key billing). |
+| **Add provider** | One search above the tabs reaches all four at once — Accounts, Free, Local, Paid. While a query is live the results are grouped by tab with a count each, and the selected tab stays put rather than jumping. Press ArrowDown in the search box to focus the first available result action, skipping disabled buttons; if no action is available, focus stays in the search box. Local runtimes (Ollama, vLLM, LM Studio, oMLX, Rapid-MLX, LiteLLM) have their own tab, and a long provider note clamps to two lines with the full text one click away. Claude Code CLI (subscription) sits under Paid with a Subscription CLI badge, and selecting it warns that it bills the signed-in Claude subscription through `claude -p` and never uses an API key (use `anthropic-apikey` for key billing). |
 | **Codex Auth** | Add ChatGPT/Codex pool accounts, select the next-session account, refresh 5h / weekly / 30d quotas, enable or disable quota auto-switch, set its 1–100% threshold, and configure transient-failure failover. |
 | **Subagents** | Set the first five `spawn_agent` priorities through `subagentModels`, using bare native or namespaced routed models. This is not an allowlist: unused positions may be filled from visible catalog rows. The **Workflow limits for subagents** panel sets how many turns one task may run in parallel and how many model requests and distinct subagents it may use per 10-minute window. See [workflow limits](/reference/configuration/server/#workflow-limits). |
 | **Models** | Toggle native GPT and routed models, set provider allowlists and context caps, choose v1/base/v2, and configure the v2 thread limit. The page distinguishes a catalog saved on the hub, a catalog fetched by this client, and activation in a running client. A fetch timestamp does not prove it includes the latest hub save, and runtime activation is shown as unverified. Configured providers stay visible as zero-model groups when discovery is off or returns no rows. |
@@ -251,7 +251,66 @@ separately from **Unknown** and **Other**. Selecting one app hides this breakdow
 that does not supply the breakdown shows it as unavailable; an empty breakdown means no app
 usage in the report.
 
+### Inspecting sessions and subagents
+
+Open **Usage & Logs → Sessions** to inspect prompts, responses, tool calls and cache estimates.
+Capture starts off. Enable it before sending the requests you want to compare. A link from
+Logs can open a captured session, but cannot recover a request made before capture started.
+
+The session list groups captured subagents under their parent. In the request timeline,
+expand **Subagents** to open a child or use **Parent session** to go back. Each agent has its
+own timeline and token counts. A child remains accessible when its parent is no longer in
+the retained history.
+
+A request can send only the latest messages. The inspector follows a recorded response or
+message ID and can infer a link from an unambiguous tool result. It labels uncertain or
+partial history. For [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create),
+check the current request for instructions and tools. [Messages threads](https://platform.claude.com/docs/en/build-with-claude/message-threads)
+retain the initial system prompt and tools. The reconstructed view is an estimate based on
+what the proxy observed. The raw JSON view, when available, shows the captured request
+before reconstruction, subject to redaction and size limits. A prefix change alone does
+not establish that a provider missed its cache.
+
+Captured material may include private messages and tool output. Redaction covers known
+patterns only. Disk persistence stores compressed, unencrypted files under
+`OPENCODEX_HOME/session-inspector/sessions`. Turning off capture stops new recordings.
+If the newest request and its response exceed the disk limit even after compression, they stay
+in memory only.
+
+Delete a single session to remove its capture. **Clear all** also removes saved captures
+that the dashboard could not load. It keeps your settings and leaves files outside the
+snapshot naming rules, such as `session.backup.json.gz`, untouched. A file named
+`backup.json.gz` still counts as a snapshot. If one file cannot be removed, Clear continues
+with the others and reports the error. In-memory captures are cleared even if the folder is
+unavailable. The error stays visible during refresh. Once storage is available, retry **Clear all**.
+Retry before restarting the proxy, since it can load files left on disk at startup.
+
+On Linux, Clear needs read access to the open directory through `/proc/self/fd`. If that
+access is unavailable, restore it or use a supported environment with the same data folder
+before retrying. Clear will not delete files by an unchecked path.
+
+On Windows ARM64, the native proxy clears memory but cannot remove saved snapshots. Stop the
+proxy before inspecting `session-inspector/sessions` in the OpenCodex data folder. The Windows
+x64 build can clear ordinary snapshot files there. When native file attributes are available,
+the dashboard excludes reparse points from loading, storage totals and removal. ARM64 may
+list some of those files as regular captures. Check the folder for remaining captures before
+restarting ARM64, even after a successful x64 Clear. Leave redirected targets untouched.
+
+On older proxies, **Clear all** only clears loaded sessions and requires at least one loaded session.
+
 ### Filtering request logs
+
+For Codex requests, the reasoning column labels the client's initial `disabled` effort as
+**Persistent**. Hover over the label to see the recorded value. A later change appears as a
+separate step, such as **Persistent → high**. This identifies the requested mode and does
+not confirm how the provider ran the request. An outbound `disabled` value alone can also
+come from a provider mapping.
+
+In **Logs**, open a Codex login request and check **Basic information → Daybreak Blue request** alongside the served model. A saved chat preference does not prove that the client requested Blue on this turn. The row explains whether the incoming request omitted Blue, selected Standard, lacked a confirmed eligible account, stopped before dispatch, or lost the selection before transmission. After a Blue send, only the response can confirm Blue, report standard, omit confirmation, or report conflicting values. HTTP 200 alone and older records without this field cannot establish which program ran.
+
+To request Blue, use the Daybreak alias or send `access_programs.cyber=daybreak_blue` with a supported base model. For a concrete model, Pool filters accounts by the confirmed grant for that exact model before applying its normal preferences. A retry must meet the same requirement. Direct and pinned routes keep their credential restrictions.
+
+If a local Codex login request omits the program, OpenCodex checks the current thread's saved Daybreak switch. This covers automatic goal turns and native compaction. The active thread ID, OpenAI provider and model must match. Switching Daybreak off takes effect on the next request. Explicit Standard, Blue and Red choices take precedence. A child cannot inherit this preference from its parent. If the thread cannot be verified, the original request is preserved. This lookup does not apply to API keys, policy redirects or other providers.
 
 Request details prefer a recognized upstream failure cause over generic proxy-error copy. Physical sends are always shown when valid; missing or invalid accounting shows **Unavailable**, not zero. **Retries** counts sends after the first only when one fully settled, consistent attempt is recorded. Multi-attempt, unresolved, inconsistent, or lossy-normalized records omit retries instead of inventing them. Unknown persisted causes use the status-based headline without raw attribution. **Upstream reason** shows a classified provider condition (for example rate limited, quota or credits exhausted, context window exceeded, location not supported, account verification required, or model unavailable), and **Failure detail** shows text written by the proxy, such as a stall timeout or byte-cap limit. When the provider names a published error class or finish reason (for example Gemini or Vertex `INVALID_ARGUMENT`, or `MALFORMED_FUNCTION_CALL`), Failure detail also shows that token; new rows do not store the provider's own error text. Older `usage.jsonl` files may still contain it, but the dashboard drops it when reading them.
 
@@ -380,6 +439,8 @@ The **Overall** tab (`#models/overall`) lists every model from every provider in
 catalog's order, with a search box, an **All** / **On** / **Off** filter, and the same switch. Both
 tabs read the same state and share one save queue, so a change made on one tab shows on the other at
 once.
+
+When a provider lists at least one model with known pricing, **Free only** shows models with complete, zero rates. OpenCodex checks `pricing`, `metadata.pricing` and `cost.text` together. Any positive rate, including a cache charge, excludes the model. Unknown or incomplete pricing also excludes it. Only OpenCode Go can qualify on `cost.text` alone.
 
 ### Managing models in a provider workspace
 
@@ -553,6 +614,8 @@ visible fields, incomplete-coverage meaning, and routing boundary.
 
 ## Starring is yours to decide, not an agent's
 
+On headless Linux without a session bus, the star check does not launch a new D-Bus session. If `gh` needs a desktop keyring to authenticate, the button can appear signed out; use an existing session bus or open the repository in a browser.
+
 The sidebar's star button — and the one-time question `ocx start` asks in an interactive
 terminal — goes through **your own `gh` login**. opencodex holds no GitHub token, and the
 only thing it learns is your yes or no.
@@ -622,7 +685,7 @@ While browser authentication is pending, the dashboard does not recommend restar
 
 ### Usage chart keyboard and touch controls
 
-Usage heatmap days have one Tab entry point. Use Up/Down for adjacent days and Left/Right for adjacent weeks. Weekly bars expose the same day details on keyboard focus, pointer hover, or touch. Day labels include the date, request count, and token count; tooltip overlays stay within the viewport.
+Usage heatmap days have one Tab entry point. Use Up/Down for adjacent days and Left/Right for adjacent weeks. Weekly bars expose the same day details on keyboard focus, pointer hover, or touch. Day labels include the date, request count, and token count. A focused bar keeps its own coverage description while another bar is hovered, then returns to the visible tooltip; tooltip overlays stay within the viewport. Daily model rows show localized **Unavailable** when no token usage is known, a numeric total when every attribution is known, and a known subtotal with a visible unavailable or partial marker and an accessible measured/total count when coverage is unavailable or incomplete; an older proxy without coverage fields keeps its previous rendering.
 
 ### Claude
 

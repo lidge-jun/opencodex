@@ -93,6 +93,7 @@ import {
 import { memoryModelRouteReason } from "./memory-models";
 import { poolAccountProviderLabel } from "../../providers/label";
 import { isCanonicalOpenAiForwardProvider, OPENAI_CODEX_PROVIDER_ID } from "../../providers/openai-tiers";
+import { isCanonicalOpenRouterTarget } from "../../providers/openrouter-routing";
 import type { AgentTaskRecoveryFailureReason } from "./agent-task-recovery";
 import {
   agentTaskRecoveryConfig,
@@ -118,6 +119,7 @@ import { ModelDeniedError } from "../../lib/denied-models";
 import { comboBilledMembers, comboDenialPolicy } from "./combo-model-denial";
 import { comboDecisionHop, comboPrimaryHop } from "./combo-hop-check";
 import {
+  adoptComboFailureLog,
   buildComboChildHeaders,
   comboAccountExhaustionCanAdvance,
   confirmedComboExhaustion,
@@ -169,7 +171,6 @@ import {
 } from "./context-overflow";
 import { mandatoryResponsesReasoningReplayUnavailable } from "./core-replay";
 import { carryReplayRefusalToClient, isReplayRefusalCode, isReplayRefusalResponse, settleOperatorReplacement, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
-import { attributeFinalRequest } from "../request-log-failure-attribution";
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
 import { createJevModelInvoker } from "./jev-model-invoke";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
@@ -442,33 +443,7 @@ export async function executeComboResponses(
     }
   };
   const adoptFailedChildLog = (childLog: RequestLogContext): void => {
-    // Attempts remain the complete physical history; the logical row mirrors the failed
-    // target whose response is returned, including an earlier quota refusal on exhaustion.
-    // The ingress finalizer cannot stamp this child once activeAttempt is cleared below.
-    if (childLog.activeAttempt) {
-      attributeFinalRequest({
-        status: childLog.activeAttempt.status,
-        terminalSource: childLog.terminalSource,
-        transportPhase: childLog.transportPhase,
-        causeHint: childLog.causeHint,
-        outputObserved: childLog.firstOutputMs !== undefined,
-        locallyAnswered: childLog.localTerminalReason !== undefined,
-        attempt: childLog.activeAttempt,
-      });
-    }
-    carryProxyErrorContext(childLog, logCtx);
-    Object.assign(logCtx, childLog, {
-      client: logCtx.client,
-      requestedModel: responseModel,
-      model: responseModel,
-      provider: "combo",
-      comboId,
-      routeDecision: logCtx.routeDecision,
-      attempts: logCtx.attempts,
-      activeAttempt: undefined,
-      activeAttemptStartedAt: undefined,
-    });
-    carryLocalFailureState(childLog, logCtx);
+    adoptComboFailureLog(logCtx, childLog, comboId, responseModel);
     if (requestedModel !== responseModel) {
       projectLocalModelRefusalLog(logCtx, clientModelLabel);
       logCtx.model = responseModel; logCtx.requestedModel = responseModel;
@@ -1625,9 +1600,11 @@ export async function executeComboResponses(
       // A hosted web-search stream settles only when the loop reports a completed response.
       if (!isNativePassthroughSseResponse(response) && !hostedWebSearchStream) settleServingSuccess();
       carryProxyErrorContext(childLog, logCtx);
+      const servingWireModel = childLog.wireModel ?? childLog.model;
       Object.assign(logCtx, childLog, {
         client: logCtx.client,
         requestedModel: responseModel,
+        requestedAlias: logCtx.requestedAlias,
         model: responseModel,
         provider: "combo",
         comboId,
@@ -1638,6 +1615,7 @@ export async function executeComboResponses(
         attempts: logCtx.attempts,
         activeAttempt: attempt,
         activeAttemptStartedAt: segmentStartedAt(),
+        wireModel: servingWireModel && servingWireModel !== responseModel ? servingWireModel : undefined,
         resolvedModel: childLog.resolvedModel ?? childLog.model,
       });
       carryLocalFailureState(childLog, logCtx);
@@ -1724,6 +1702,10 @@ export async function executeComboResponses(
     lastFailedChildLog = childLog;
     // The failed child's resolved destination, so the next hop compares physical targets.
     const failedRoute = childRoute.route ?? targetRoute;
+    // The returned failure can belong to an earlier child. Keep its provider and route with its log.
+    childLog.comboFailureProvider = failedRoute.providerName;
+    childLog.comboFailureRoute = childLog.requestedAlias
+      ?? `${pick.target.provider}/${pick.target.model}`;
     lastFailedTarget = { provider: failedRoute.providerName, model: failedRoute.modelId };
     lastFailedRetryAfter = failure.retryAfter;
     // A replacement that answers 200 is unmarked, and its zero-output failure only exists once
@@ -1740,7 +1722,12 @@ export async function executeComboResponses(
     // A non-replayable failure can come from a committed provider terminal or a send whose
     // outcome is ambiguous. Neither permits another target, regardless of the HTTP status.
     const locallyConfirmedExhaustion = isProxyQuotaExhaustion(failure.response);
-    const confirmedExhaustion = combo.quotaOnlyFallback && confirmedComboExhaustion(failure);
+    // The request-local budget verdict belongs to the canonical OpenRouter destination that
+    // priced this request. Another configured upstream echoing the wording earns no exception.
+    const budgetRefusal = failure.openRouterWeightExceedsBudget === true
+      && isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl);
+    const confirmedExhaustion = combo.quotaOnlyFallback
+      && confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) });
     const failureDecision = failure.nonReplayable || spentReplacement || (combo.quotaOnlyFallback && (!confirmedExhaustion || toolLoopPin))
       ? "stop"
       : localDeadline || isPolicyCandidateRefusal(failure.response) ? "hop"
@@ -1839,6 +1826,8 @@ export async function executeComboResponses(
       unofferedToolCallRefusal: failure.unofferedToolCallRefusal,
       undeclaredToolCallRefusal: failure.undeclaredToolCallRefusal,
       providerModerationRefusal: failure.providerModerationRefusal,
+      openRouterWeightExceedsBudget: budgetRefusal || undefined,
+      budgetVerdictAuthoritative: failure.upstreamCompleteMessage !== undefined,
     });
     const failedTargetKey = targetKey(pick.target);
     let failedTargetCooldownRecorded = false;
@@ -1856,10 +1845,10 @@ export async function executeComboResponses(
       : cooledPoolAccountLabel(config, pick.target.provider, pick.target.model, poolAccountLabel)
       ?? (failure.response.status === 429 && failureCooldownScope === "target"
       ? cooledGenericOAuthAccountLabel(config, pick.target.provider, pick.target.model, childLog.accountLogLabel, failure.retryAfter,
-        confirmedComboExhaustion(failure))
+        confirmedComboExhaustion(failure, { openRouterBudgetAllowed: isCanonicalOpenRouterTarget(failedRoute.provider.baseUrl) }))
       : undefined);
     if (combo.quotaOnlyFallback
-      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth)) {
+      && !comboAccountExhaustionCanAdvance(config, childRoute.route ?? targetRoute, failure.response, childLog.accountLogLabel, failureNow, resolvedAuth, budgetRefusal)) {
       adoptFailedChildLog(childLog);
       return lastFailure;
     }

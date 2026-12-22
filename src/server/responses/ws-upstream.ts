@@ -1,4 +1,4 @@
-import { codexWsIncrementalHasRetainedState, codexWsIncrementalUploadEnabled, prepareIncrementalFrame } from "./codex-ws-incremental";
+import { codexWsIncrementalUploadEnabled, prepareIncrementalFrame } from "./codex-ws-incremental";
 import { assertSendAdmission, assertTurnReplayAdmission } from "./send-admission";
 import type { PhysicalHeaderGuard } from "./fetch-helpers";
 import { OPENAI_API_RESPONSES_URL } from "./native-response-control";
@@ -28,7 +28,9 @@ import { codexWsExchange } from "./codex-ws-exchange";
 import { TURN_STATE_BINDING_INIT } from "../turn-state-handles";
 import { CodexWsSession } from "./codex-ws-session";
 import { codexWsPool, codexWsReuseIdentity } from "./codex-ws-pool";
-import { codexWsCreateFrameExceedsLimit, type CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
+import type { AttemptWsFallback } from "../../usage/attempt-wire";
+import { markAttemptWire } from "./attempt-wire-marks";
+import type { CodexWsPreOutputRefusalHold } from "./codex-ws-wire";
 import { isLoopbackUrl, rewriteWebSocketDial } from "../../plugins/upstream-hooks";
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
 export { CODEX_WS_LIVENESS_PING_INTERVAL_MS, CODEX_WS_RESPONSE_PRELUDE_TIMEOUT_MS, MAX_CODEX_WS_FRAME_BYTES, MAX_CODEX_WS_QUEUE_BYTES,
@@ -158,6 +160,14 @@ export function shouldUseCodexWsUpstream(
   }
 }
 
+/** #9434: an HTTPS answer to a send that had already taken a socket session names why the socket did not serve it. */
+function wsFellBack(response: Promise<Response>, reason: AttemptWsFallback): Promise<Response> {
+  return response.then(served => {
+    if (served instanceof Response) markAttemptWire(served, { transport: "https", wsFallback: reason });
+    return served;
+  });
+}
+
 /** Select the bounded WS lane or HTTP fallback, forwarding receipts at physical dispatch. */
 export async function codexWsUpstreamFetch(
   url: string,
@@ -177,6 +187,7 @@ export async function codexWsUpstreamFetch(
   caller?: string,
   recoverPhysicalSend?: (send: () => Promise<void>, estimatedInputTokens: number) => Promise<boolean>,
   providerName?: string,
+  onFrameSent?: (serviceTier: unknown, model?: unknown) => void,
 ): Promise<Response> {
   const prepared = prepareCodexWsRequest(url, init);
   if (!prepared) return sseFallback(url, prepareCodexHttpInit(url, init));
@@ -200,19 +211,6 @@ export async function codexWsUpstreamFetch(
     if (!beta?.split(",").some(value => value.trim() === "responses_multi_agent=v1")) {
       headers["openai-beta"] = beta ? `${beta}, responses_multi_agent=v1` : "responses_multi_agent=v1";
     }
-  }
-
-
-  // Decide before dialing. Once the socket is open the caller already holds a
-  // streaming Response, so the oversized close can only be surfaced as a stream
-  // error — and a resend at that point could double-generate. Measuring the
-  // frame we are about to send keeps the whole failure mode unreachable.
-  // An oversized frame dials only when some socket already holds an acknowledged prefix that
-  // could turn it into a delta; a cold oversized create goes straight to SSE.
-  // Without an admitted caller there is no prefix this request may inherit or seed.
-  const incrementalEligible = codexWsIncrementalUploadEnabled() && prepared.canonical && !control && caller !== undefined;
-  if ((!incrementalEligible || !codexWsIncrementalHasRetainedState()) && codexWsCreateFrameExceedsLimit(frameText)) {
-    return sseFallback(url, init);
   }
 
   const wsUrl = wsUpstreamUrlFor(url);
@@ -270,23 +268,22 @@ export async function codexWsUpstreamFetch(
     session = pooled ?? new CodexWsSession(dial.url, dial.headers, false, undefined, dial.proxy);
     if (!session.busy && !session.reserve()) {
       session.dispose();
-      return sseFallback(url, init);
+      return wsFellBack(sseFallback(url, init), "session-unavailable");
     }
   } catch {
-    return sseFallback(url, init);
+    return wsFellBack(sseFallback(url, init), "session-unavailable");
   }
+  // Only this socket knows its accepted prefix and its upload ceiling. The exchange checks
+  // the final frame at open, when even a cold connection has validated its handshake.
+  const incrementalEligible = codexWsIncrementalUploadEnabled() && prepared.canonical && !control && caller !== undefined;
   const incrementalPlan = incrementalEligible ? prepareIncrementalFrame(session, frameText, caller) : undefined;
   const outboundPrepared = incrementalPlan ? { ...prepared, frameText: incrementalPlan.frameText } : prepared;
-  if (codexWsCreateFrameExceedsLimit(outboundPrepared.frameText)) {
-    session.dispose();
-    return sseFallback(url, init);
-  }
   return codexWsExchange({
     session, url, init, prepared: outboundPrepared, incrementalPlan, sseFallback, onQuota, beforeDispatch: frameGuard,
     nativeControl: control,
     // The exchange reports the frame that actually leaves: the delta for an incremental send,
     // the full create for its cache-miss recovery (#8453 replay guard).
-    beforeContinuation, onPhysicalDispatch, onContinuationDispatch,
+    beforeContinuation, onPhysicalDispatch, onContinuationDispatch, onFrameSent,
     recoverPhysicalSend: recoverPhysicalSend && (send => recoverPhysicalSend(send, estimateTokens(frameText, prepared.model))),
     preOutputRefusalHold,
     bunVersion: typeof runtime === "string" ? runtime : runtime.version,

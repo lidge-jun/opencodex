@@ -806,3 +806,116 @@ describe("Kiro local terminal accounting", () => {
     });
   }
 });
+
+describe("Authenticated HTTP clients routed to Kiro (#9857)", () => {
+  const apiKey = "ocx_kiro_e2e_authenticated_secret";
+
+  function authenticatedKiroConfig(baseUrl: string): OcxConfig {
+    return {
+      ...kiroConfig(baseUrl),
+      apiKeys: [
+        { id: "kiro-e2e-key", name: "kiro-e2e", key: apiKey, createdAt: "2026-07-31T00:00:00.000Z" },
+      ],
+    };
+  }
+
+  test("authenticated /v1/messages tool-less and tool-enabled retry turns succeed without DataCloneError", async () => {
+    const upstream = scriptedKiroUpstream([
+      [textFrame("pong")],
+      [textFrame("Checking with auth.")],
+      completionFrames("Verified with auth."),
+    ]);
+    saveConfig(authenticatedKiroConfig(upstream.server.url.toString()));
+    const proxy = startServer(0);
+    try {
+      const ping = await originalFetch(new URL("/v1/messages", proxy.url), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          model: "kiro-test/gpt-5.6-sol",
+          max_tokens: 32,
+          messages: [{ role: "user", content: "ping" }],
+        }),
+      });
+      expect(ping.status).toBe(200);
+      const pingBody = await ping.json() as { content: Array<{ type: string; text?: string }> };
+      expect(pingBody.content).toEqual([{ type: "text", text: "pong" }]);
+
+      const withTools = await originalFetch(new URL("/v1/messages", proxy.url), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          "anthropic-version": "2023-06-01",
+          "x-api-key": apiKey,
+        },
+        body: JSON.stringify({
+          model: "kiro-test/gpt-5.6-sol",
+          max_tokens: 128,
+          stream: true,
+          messages: [{ role: "user", content: "Inspect with tools" }],
+          tools: [{ name: "bash", description: "Run a command", input_schema: { type: "object" } }],
+        }),
+      });
+      expect(withTools.status).toBe(200);
+      const deltas = anthropicEvents(await withTools.text())
+        .filter(event => event.name === "content_block_delta" && event.data.delta?.type === "text_delta")
+        .map(event => event.data.delta.text);
+      expect(deltas).toEqual(["Verified with auth."]);
+      expect(upstream.requests).toHaveLength(3);
+    } finally {
+      await proxy.stop(true);
+      upstream.server.stop(true);
+    }
+  });
+
+  test("authenticated /v1/chat/completions and /v1/responses retry turns succeed without DataCloneError", async () => {
+    const upstream = scriptedKiroUpstream([
+      [textFrame("chat pong")],
+      [textFrame("Inspecting responses turn.")],
+      completionFrames("Responses turn verified."),
+    ]);
+    saveConfig(authenticatedKiroConfig(upstream.server.url.toString()));
+    const proxy = startServer(0);
+    try {
+      const chat = await originalFetch(new URL("/v1/chat/completions", proxy.url), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "kiro-test/gpt-5.6-sol",
+          messages: [{ role: "user", content: "ping" }],
+        }),
+      });
+      expect(chat.status).toBe(200);
+      const chatBody = await chat.json() as { choices: Array<{ message: { content: string } }> };
+      expect(chatBody.choices[0]?.message.content).toBe("chat pong");
+
+      const responses = await originalFetch(new URL("/v1/responses", proxy.url), {
+        method: "POST",
+        headers: {
+          "content-type": "application/json",
+          authorization: `Bearer ${apiKey}`,
+        },
+        body: JSON.stringify({
+          model: "kiro-test/gpt-5.6-sol",
+          input: "Inspect authenticated Responses turn",
+          stream: true,
+          tools: [{ type: "function", name: "bash", description: "Run a command", parameters: { type: "object" } }],
+        }),
+      });
+      expect(responses.status).toBe(200);
+      const events = responseEvents(await responses.text());
+      expect(events.at(-1)?.name).toBe("response.completed");
+      expect(upstream.requests).toHaveLength(3);
+    } finally {
+      await proxy.stop(true);
+      upstream.server.stop(true);
+    }
+  });
+});

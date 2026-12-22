@@ -496,18 +496,54 @@ describe("declared tool enforcement at the bridge", () => {
       expect(json.status, label).toBe(refused ? "failed" : "completed");
       if (refused) {
         const expectedError = {
-          type: "upstream_error",
+          type: "invalid_request_error",
+          code: "invalid_request_error",
           message: expect.stringContaining("undeclared client tool"),
         };
         expect(json.error, label).toMatchObject(expectedError);
         const failed = frames.find(frame => frame.event === "response.failed");
-        expect(failed?.data, label).toMatchObject({ response: { error: {
-          type: "server_error",
-          code: "upstream_server_error",
-          message: expectedError.message,
-        } } });
+        expect(failed?.data, label).toMatchObject({ response: { error: expectedError, last_error: expectedError } });
       } else expect(json.error, label).toBeUndefined();
       expect((json.output as unknown[]).length, label).toBe(refused ? 0 : 1);
     }
+  });
+
+  /** The direct refusal on both response shapes: its message and its classification. */
+  async function directRefusal(name: string, options: Record<string, unknown> = {}) {
+    const events: AdapterEvent[] = [
+      { type: "tool_call_start", id: "call_1", name },
+      { type: "tool_call_delta", arguments: "{}" },
+      { type: "tool_call_end" },
+      { type: "done" },
+    ];
+    const scope = { declaredToolNames: new Set(["read_file"]), ...options };
+    const frames = await collectSse(bridgeToResponsesSSE(replay(events), MODEL, undefined, undefined, undefined, undefined, 2_000, scope));
+    const failed = frames.find(frame => frame.event === "response.failed")?.data as { response: { error: Record<string, unknown> } } | undefined;
+    const json = buildResponseJSON(events, MODEL, scope) as { error?: Record<string, unknown> };
+    return { streamed: failed?.response.error, buffered: json.error };
+  }
+  const FIXED = "routed provider emitted undeclared client tool; only request-declared tools may be called";
+
+  it("names the called tool in a direct refusal without changing its classification (#9710)", async () => {
+    for (const name of ["linear_list_issues", "mcp__linear__get_issue", "default.view_image", "context_length_exceeded_probe", "overloaded", "get_issue_v2"]) {
+      const { streamed, buffered } = await directRefusal(name);
+      const expected = { type: "invalid_request_error", code: "invalid_request_error", message: `${FIXED} (called tool: ${name})` };
+      expect(streamed, name).toEqual(expected);
+      expect(buffered, name).toEqual(expected);
+    }
+  });
+
+  it("keeps the fixed sentence for a name that is not a short plain identifier", async () => {
+    for (const name of ["read file", "x\ny", "quote\"d", "a".repeat(65), "", "sk-abcdefg", "zq7Vb2LmN4pX9tR1sK8wD3fH6jY0cA5e", "mcp__a1b2c3d4e5f6a7b8c9d0"]) {
+      const { streamed, buffered } = await directRefusal(name);
+      expect(streamed, JSON.stringify(name)).toMatchObject({ code: "invalid_request_error", message: FIXED });
+      expect(buffered, JSON.stringify(name)).toMatchObject({ code: "invalid_request_error", message: FIXED });
+    }
+  });
+
+  it("keeps the fixed sentence on a combo attempt so failover classification is unchanged", async () => {
+    const { streamed, buffered } = await directRefusal("linear_list_issues", { comboAttempt: true });
+    expect(streamed).toEqual({ type: "server_error", code: "upstream_server_error", message: FIXED });
+    expect(buffered).toEqual({ type: "upstream_error", code: "upstream_server_error", message: FIXED });
   });
 });

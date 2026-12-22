@@ -8,6 +8,8 @@ Codex reset timestamps retain their seconds-or-milliseconds representation only 
 lands inside JavaScript Date's supported range. Ingestion and hydration discard an unrepresentable
 reset as unknown while preserving the associated percentage and policy decision.
 For a measured weekly or monthly update, the legacy quota writer keeps an omitted reset and clears an explicitly invalid reset.
+[Advisory quota](providers/jev-decision.md#loaded-advisory-quota) orders Codex windows by their own
+observation times. A Team balance lookup can enrich credits without advancing a WHAM window's clock.
 Accepted Anthropic usage probes schedule a snapshot even when they only retire the monthly fallback.
 The v1 snapshot stores Anthropic credential ownership in `anthropicCredentialKeys`, alongside
 `rows`. Older readers can still project those quota rows into account responses.

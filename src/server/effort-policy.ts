@@ -14,8 +14,10 @@
  */
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../types";
 import { modelInList } from "../types";
-import { codexEffortRank, configuredReasoningEfforts, isCodexReasoningEffort, isDeclaredReasoningEffort, modelRecordValue } from "../reasoning-effort";
+import { codexEffortRank, configuredPersistentReasoning, configuredReasoningEfforts, isCodexReasoningEffort, isDeclaredReasoningEffort, isPersistentReasoningEffort, modelRecordValue } from "../reasoning-effort";
 import { catalogModelEfforts } from "../codex/catalog/effort";
+import { nativeModelSupportsPersistent } from "../codex/catalog/persistent-reasoning";
+import { isCanonicalOpenAiForwardProvider } from "../providers/openai-forward-destination";
 import { multiAgentModelModesSelectV2 } from "../config/multi-agent-surface";
 
 /**
@@ -128,14 +130,27 @@ export function supportedLadderFor(route: { provider: OcxProviderConfig; modelId
   const raw = modelRecordValue(provider.modelReasoningEfforts, modelId) ?? provider.reasoningEfforts;
   if (raw !== undefined) {
     const sanitized = configuredReasoningEfforts(provider, modelId) ?? [];
+    if (supportsPersistent(route)) return [...sanitized, "persistent"];
     if (sanitized.length === 0 && raw.length > 0) return undefined;
     return sanitized;
   }
   if (provider.adapter === "openai-responses" && provider.authMode === "forward") {
-    const efforts = catalogModelEfforts([modelId]).get(modelId);
-    if (efforts && efforts.length > 0) return efforts;
+    // Catalog rows describe the native destination; another forward endpoint never inherits Persistent.
+    const persistent = supportsPersistent(route);
+    const efforts = catalogModelEfforts([modelId]).get(modelId)?.filter(effort => persistent || effort !== "persistent");
+    if (efforts && efforts.length > 0) return persistent && !efforts.includes("persistent") ? [...efforts, "persistent"] : efforts;
+    if (persistent) return ["persistent"];
   }
   return undefined;
+}
+
+/**
+ * True when the route can run Codex Persistent: a model on the canonical ChatGPT forward destination
+ * whose shipped row offers it, or a routed per-model opt-in. Other forward-auth endpoints are routed.
+ */
+export function supportsPersistent(route: { provider: OcxProviderConfig; modelId: string }): boolean {
+  return (isCanonicalOpenAiForwardProvider(route.provider) && nativeModelSupportsPersistent(route.modelId))
+    || configuredPersistentReasoning(route.provider, route.modelId);
 }
 
 /**
@@ -182,14 +197,17 @@ export function applyEffortCap(
   const resolved = resolveCappedEffort(cap, supported);
   const requested = parsed.options.reasoning;
   const raw = parsed._rawBody as { reasoning?: { effort?: string } } | undefined;
+  if (isPersistentReasoningEffort(requested) && supported?.includes("persistent")) return null;
   if (resolved === null) {
     if (!requested) return null;
     parsed.options.reasoning = undefined;
     if (raw?.reasoning && typeof raw.reasoning === "object") delete raw.reasoning.effort;
     return { from: requested, to: "none", subagent };
   }
-  if (!requested || !isCodexReasoningEffort(requested)) return null;
-  if (codexEffortRank(requested) <= codexEffortRank(resolved)) return null;
+  if (!requested) return null;
+  if (isPersistentReasoningEffort(requested)) {
+    if (supported?.includes("persistent")) return null;
+  } else if (!isCodexReasoningEffort(requested) || codexEffortRank(requested) <= codexEffortRank(resolved)) return null;
   parsed.options.reasoning = resolved;
   if (raw?.reasoning && typeof raw.reasoning === "object") raw.reasoning.effort = resolved;
   return { from: requested, to: resolved, subagent };
@@ -346,13 +364,16 @@ export function applyChatEffortCap(
   if (!cap) return null;
   const resolved = resolveCappedEffort(cap, supported);
   const requested = typeof chatBody.reasoning_effort === "string" ? chatBody.reasoning_effort : undefined;
+  if (isPersistentReasoningEffort(requested) && supported?.includes("persistent")) return null;
   if (resolved === null) {
     if (!requested) return null;
     delete chatBody.reasoning_effort;
     return { from: requested, to: "none", subagent };
   }
-  if (!requested || !isCodexReasoningEffort(requested)) return null;
-  if (codexEffortRank(requested) <= codexEffortRank(resolved)) return null;
+  if (!requested) return null;
+  if (isPersistentReasoningEffort(requested)) {
+    if (supported?.includes("persistent")) return null;
+  } else if (!isCodexReasoningEffort(requested) || codexEffortRank(requested) <= codexEffortRank(resolved)) return null;
   chatBody.reasoning_effort = resolved;
   return { from: requested, to: resolved, subagent };
 }
@@ -368,6 +389,7 @@ export function applyPinnedEffort(
   if (!pinned) return null;
   const requested = parsed.options.reasoning;
   const raw = parsed._rawBody as { reasoning?: { effort?: string } } | undefined;
+  if ((isPersistentReasoningEffort(requested) || isPersistentReasoningEffort(raw?.reasoning?.effort)) && supportsPersistent(route)) return null;
   const targetEffort = pinned === "none" ? undefined : pinned;
   parsed.options.reasoning = targetEffort;
   if (targetEffort) {

@@ -206,3 +206,23 @@ test("locked main serves native Ultra Fast generation with an eligible pool acco
   expect(sends).toHaveLength(1);
   expect(sends[0]).toMatchObject({ host: "chatgpt.com", auth: "Bearer pool-token", model: "gpt-5.3", tier: "ultrafast" });
 });
+
+test.each([
+  { model: "gpt-5.3", tier: "ultrafast" },
+  { model: "gpt-6-astra-minor", tier: undefined },
+])("failed $model retains the first response when no alternate is eligible", async ({ model, tier }) => {
+  const cfg = config();
+  cfg.codexAccounts = [{ id: "pool-a", email: "pool-a@example.test", isMain: false }];
+  cfg.activeCodexAccountId = "pool-a"; cfg.ultraFastAccountIds = ["pool-a"];
+  saveCodexAccountCredential("pool-a", { accessToken: "pool-token", refreshToken: "pool-refresh", expiresAt: Date.now() + 300_000, chatgptAccountId: "pool-workspace" });
+  setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
+  globalThis.fetch = (async (input, init) => {
+    const req = input instanceof Request ? input : new Request(String(input), init);
+    if (new URL(req.url).pathname.includes("models")) return Response.json({ models: [{ slug: model, supported_in_api: true, service_tiers: [{ id: "ultrafast" }] }] });
+    if (new URL(req.url).pathname.includes("usage")) return Response.json({ rate_limit: { primary_window: { used_percent: 10 } } });
+    return Response.json({ error: { message: "fixture first failure", type: "server_error" } }, { status: 503 });
+  }) as typeof fetch;
+  const response = await handleResponses(request("", { model, service_tier: tier, stream: false, input }), cfg, { model: "", provider: "" }, { admission: principal } as never);
+  expect(response.status).toBe(503);
+  expect(await response.text()).toContain("fixture first failure");
+});

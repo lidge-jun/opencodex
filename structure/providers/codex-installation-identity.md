@@ -1,5 +1,15 @@
 # Codex installation identity
 
+`src/server/ws-bridge.ts` preserves the turn abort callback when it installs the stream pump cancellation callback, so local WebSocket cancellation also ends upstream work and finalizes the turn.
+
+Responses rotation carries request-local visited slot and member-plus-workspace identity sets into authentication.
+Duplicate slots for the same member identity leave candidacy before ranking while distinct Team/Business members sharing a workspace remain eligible. Each selected credential
+passes the existing generation, caller scope, account policy and dispatch checks.
+
+For canonical Codex login, a concrete model with an explicit Blue selector requires a confirmed grant for that model, including on compact sends and account replacements. `src/server/responses/codex-daybreak-wire.ts` binds the check to the prepared credential and rechecks its current grant at dispatch. A caller-owned main candidate uses its own roster. Neither a thread preference nor another account's catalog grants access.
+
+When a native loopback turn omits its program, `src/codex/thread-daybreak.ts` checks the indexed, unarchived thread in the effective Codex SQLite home. Only the thread's own ID, matching model and OpenAI provider can supply its current enabled preference. An explicit program takes precedence. Each eligible request uses a short read-only transaction, with no preference retained across turns. This selects a program before account selection and leaves credential ownership and grant checks intact.
+
 `src/codex/installation-id.ts` derives a stable UUIDv4-layout identity from the canonical
 ChatGPT account ID using HMAC-SHA256 with a private, persistent 32-byte
 `codex-installation-secret` under the OpenCodex config home and the domain
@@ -35,6 +45,11 @@ quota identity.
 `src/codex/forward-transport-headers.ts` also isolates a present installation field inside native
 turn metadata and strips caller attestations from substituted credentials. Its selected-header merge
 prevents removed identity fields from reappearing through provider defaults.
+The forwarded metadata includes root turn, cyber program, memory generation, image turn and trace
+headers. The account routing override is excluded from the shared allowlist; canonical Responses,
+WebSocket, compact and image dispatches accept it only with the caller's own Bearer. Responses
+authentication restores it after materialization under that same rule. Pool and substituted main
+credentials do not carry it, and selected-header merges remove it. Routing hints omit the default tier.
 Its `FORWARD_HEADERS` allowlist also carries Codex's stream-exclusion requests, `x-codex-exclude`
 and `x-codex-exclude-stream-fields`, to the canonical destination only. These requests keep the
 backend from echoing the tool catalog and per-item usage attribution, and from sending delta sequence
@@ -66,6 +81,8 @@ apply the same identity to HTTP headers and a cloned client-metadata map. The se
 `src/server/responses/codex-ws-request.ts`; WebSocket preparation preserves these existence gates.
 The inbound `buildResponsesWsData` contract in `src/server/ws-bridge.ts` keeps the observational usage client separate from the admitted replay principal. `src/server/index/serve-options.ts` passes both; client classification never grants replay authority.
 For an unidentified loopback WebSocket, the upgrade also mints a separate opaque replay scope bound to its own thread. `src/server/index/websocket-handler.ts` retains it only for that socket and releases it before cancelling on close. It grants no credential, history or notes authority; keyed callers retain the durable principal path. The [Responses replay contract](../transports/responses.md) defines its memory-only retention and refusal boundaries.
+An inbound `response.cancel` aborts the active turn locally and invalidates its frame ownership; an idle cancellation is a no-op. Later turns retain the socket and acquire their own cancellation state. `tests/responses/ws-capacity-reclamation.test.ts` exercises cancellation during an upstream stream.
+Cancellation before the first accepted response frame also prevents a later write on that socket from settling the cancelled turn's [quota attribution](../dashboard-and-usage.md#upstream-key-account-attribution).
 `src/server/responses/codex-ws-pool.ts` includes immutable outgoing headers and account in its reuse
 identity. `src/server/ws-bridge.ts` isolates explicit Pool header overrides as well.
 Its inbound handshake snapshot also retains caller-supplied `user-agent` and
@@ -87,7 +104,7 @@ failover uses the newly selected account ID. Alternate construction reports iden
 account's completed rejection and quota headers without attributing a send to the alternate.
 The first native compact send and a credential replay each enter the
 [usage attempt log](../usage-client-attribution.md#credential-recovery-attempts) at guarded dispatch.
-`src/server/context-history.ts` applies the same clone
+`src/server/context-history.ts` and `src/server/memories.ts` apply the same clone
 and header contract. `src/server/search.ts`, `src/server/images.ts` and `src/server/live.ts`
 retain the selected context and project cloned client metadata immediately before each physical
 JSON send, including live's converted multipart session. Live inspects JSON content independently
@@ -98,6 +115,8 @@ route. A caller's own bearer retains the process route. A local routing refusal 
 probe lease without recording an upstream connection failure.
 Hosted search passes a configured deadline over 200 seconds to the transport as an idle budget.
 The search signal still enforces the total deadline and caller cancellation.
+A [search 429](../data-planes/search.md) only puts the account on cooldown when the response
+names an account, organization or project usage limit.
 Vision, audio and sidecar credential selection share materialization.
 Dictation in `src/server/audio-dictation.ts` has a 600,000 ms recording budget and
 opts into a separate 60,000 ms finalization window after a validated `session.close`.
@@ -122,6 +141,8 @@ lease follows the active turn through terminal output and cancellation; an admis
 framed as the same local 429, including its workflow-refusal header.
 The optional availability probe in `src/server/claude-messages.ts` treats an installation-identity
 failure as helper unavailability, allowing an independent native Messages route to continue.
+Caller-forward Messages applies [Auto at Standard](../transports/responses.md#routed-service-tier-capability)
+to a copy of the request body. The caller's authentication and identity headers remain unchanged.
 `src/codex/affinity-debug.ts` reports only process-local keyed equality tags, never raw identities.
 The regression contracts are in `tests/codex-integration/codex-installation-id.test.ts`,
 `tests/codex-integration/codex-installation-wire.test.ts`,

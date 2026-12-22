@@ -174,6 +174,82 @@ El backend de ChatGPT acepta niveles desde `none` hasta `max`, así que una soli
 
 La publicidad del catálogo de los dos niveles superiores es incondicional: `ocx sync` ya no elimina `max` o `ultra` cuando el binario Codex instalado es demasiado viejo para ofrecerlos: las versiones Codex sin esos peldaños están fuera de soporte, y ocultarlos de los clientes actuales cuesta más de lo que compra. Otros peldaños todavía se intersectan con la escalera de entorno de ejecución observada, y un diagnóstico de pinza registrado por un binario anterior deja de aplicarse una vez que el binario en esa ruta informa una versión diferente (el caso de actualización en el lugar), por lo que `ocx status` y `ocx doctor` dejan de advertir sobre una pinza que el entorno de ejecución actualizado ya no necesita. La visibilidad del catálogo no es un derecho: la publicidad `max` / `ultra` no garantiza que la cuenta ascendente o el proveedor acepte el nivel, y para los modelos nativos más antiguos cuya escalera real se detenga en `xhigh`, la limitación aplicada al protocolo descrita antes aún mapea la selección en el momento de la solicitud.
 
+<a id="auto-speed"></a>
+
+## Velocidad automática
+
+Activa **Velocidad automática** en **Modelos → Configuración del modelo** y actualiza la lista de modelos
+del cliente. En los modelos con Fast o Ultrafast, elige **Auto** en el selector de velocidad
+del cliente. **Usar Auto por defecto** cambia la selección inicial del catálogo.
+El cliente puede conservar su propia elección.
+Si la solicitud omite `service_tier`, se sigue aplicando la política de Fast. Por ejemplo,
+si se fuerza Fast, una ruta compatible puede enviar `priority`. Las opciones manuales mantienen su comportamiento habitual.
+Al desactivar la función, solo se recupera la velocidad anterior si el modelo aún la admite.
+
+Al elegir **Auto**, OpenCodex selecciona primero la ruta y la cuenta habituales. Después elige la
+velocidad permitida más rápida que, según la previsión, respeta la reserva en todas las ventanas.
+La reserva inicial es del 5 %. Admite enteros de 0 a 99. Con la función activa, el comando
+`ocx config set autoSpeed.quotaReservePercent 10` fija un objetivo de consumo del 90 %.
+Si los ajustes de Auto no son válidos, `ocx config set` y `ocx config import` conservan la configuración guardada.
+Si ya se agotó la cuota de alguna ventana, Auto usa la velocidad estándar incluso con una reserva del 0 %.
+
+Los modelos de una misma cuenta de suscripción de Codex comparten la cuota. Auto conserva el consumo
+total de la cuenta y estima la velocidad a partir de los intervalos en que el proxy solo envió
+solicitudes al modelo elegido. Usa el modelo enviado al proveedor, de modo que una solicitud directa
+y un Combo con ese mismo destino pueden compartir datos. El consumo de un modelo en Fast no sirve
+para determinar el de otro en Fast.
+
+Para GPT-6.3 Astra, Auto usa el consumo observado en Fast cuando está disponible. En los intervalos
+etiquetados como GPT-6.3 Astra a velocidad estándar, estima que Fast consumiría el doble.
+La lectura de la cuenta ya refleja el coste de cada modelo. Auto nunca divide esa lectura por un
+multiplicador del modelo.
+
+Supongamos que Auto ha etiquetado **todos los intervalos** de la previsión como GPT-6.3 Astra
+a velocidad estándar. Si la cuenta ya ha usado el 60 % y al ritmo estándar consumiría otros
+16 puntos porcentuales, la previsión con Fast es del 92 % (60 + 2 × 16), dentro del objetivo
+predeterminado del 95 %. El uso de otros modelos o un intervalo sin etiqueta, como el primero
+tras un reinicio, pueden cambiar la estimación.
+
+El archivo local conserva las muestras recientes y los identificadores de los modelos en forma de hash
+hasta un máximo de 8 MiB. Cuentan los envíos con esa cuenta en modelos
+que comparten su cuota, incluidas las solicitudes manuales y las de compactación nativa. Se excluyen
+los rechazos locales y las pasarelas de pago por uso. La previsión abarca desde la última lectura
+hasta el reinicio de la cuota. Al renovar las credenciales de la misma cuenta se conserva el historial.
+Si baja el porcentaje de uso, Auto descarta la tendencia de esa ventana aunque falte la hora de
+reinicio. Si dos lecturas del mismo instante incluyen horas de reinicio válidas pero indican
+porcentajes distintos, también se reinicia la tendencia. Un aumento sin hora de reinicio no modifica el historial.
+Si una ventana deja de aparecer antes del reinicio previsto, Auto usa la velocidad estándar
+hasta que vuelva a tener datos suficientes o termine ese período.
+
+Cada ventana requiere al menos tres lecturas del período actual. Se necesitan al menos dos intervalos
+con el modelo elegido que sumen 30 minutos para una ventana de cinco horas o seis horas para una
+semanal o mensual. Pueden ser intervalos separados. Si se mezclan modelos o se desconoce su identidad,
+como en historiales antiguos, el consumo cuenta para la cuota de la cuenta, pero esos intervalos
+no sirven para alcanzar el mínimo. Si el consumo ha aumentado últimamente, Auto necesita que
+parte del aumento corresponda a un intervalo en el que solo se haya usado el modelo elegido.
+Por ejemplo, tras varios días de usar solo GPT-6.3 Astra, al volver a GPT-6.2 Astra, Auto
+puede empezar a velocidad estándar hasta que detecte consumo reciente de ese modelo.
+
+Si la lectura de la cuota no cambia y el intervalo no tiene una velocidad asignada, el intervalo
+no suma consumo a la previsión. Un envío realizado hasta 15 minutos antes de su inicio puede
+influir en la velocidad asignada. Si se usó otro modelo en ese envío, Auto puede incluir en la
+previsión el consumo estimado del modelo elegido durante ese intervalo.
+
+Con datos insuficientes o desactualizados, claves de API o cuotas que no se pueden comparar, Auto
+utiliza la velocidad estándar. Esto incluye las solicitudes directas y de Combo que usan Chat
+o Messages de forma nativa. El proxy quita la opción Auto antes de enviarlas y solo registra
+la velocidad estándar cuando comienza el envío.
+Ultrafast también requiere permiso para la credencial en uso.
+Si la política de la solicitud excluye a esa cuenta de Ultrafast, Auto usa Fast cuando está
+permitido y la cuota alcanza hasta el reinicio. En los demás casos usa la velocidad estándar.
+Auto vuelve a comprobar la política en cada reintento.
+Si el permiso de Ultrafast caduca mientras la solicitud espera en la cola, el proxy rechaza ese envío.
+El destino del Combo sigue disponible para la siguiente solicitud.
+
+Los detalles de las solicitudes enviadas muestran la velocidad elegida, la enviada y, cuando está disponible,
+la previsión de cada ventana. Si supera el 100 %, se prevé que la cuota se agote antes del reinicio.
+La demanda puede variar y otros clientes también pueden consumir cuota.
+
 <a id="fast-tier-rules"></a>
 
 ## Reglas de nivel rápido
@@ -269,9 +345,9 @@ La asignación se aplica a todos los modelos Fast-elegibles en ese proveedor. Ut
 Solo un cable `service-tier` elegible con una asignación explícita de `ultrafast → ultrafast` agrega esta opción a las filas enrutadas; el soporte Fast ordinario o un nombre similar a GPT es insuficiente. La eliminación de la asignación o la desactivación del soporte de nivel de servicio de ese modelo elimina la opción enrutada generada tanto del catálogo como de la caché en la siguiente sincronización exitosa. La declaración activa también controla la opción Ultra Fast cuando Codex carga su lista de modelos sobre HTTP.
 [Fast y Ultrafast para combos](/es/guides/combos/#fast-and-ultrafast-in-codex)
 
-Para solicitudes del Pool nativo de Codex, Ultra Fast usa solo cuentas cuya lista autenticada concede ese nivel para el modelo. Las cuentas con una ventana de uso agotada quedan excluidas, incluso si tienen créditos habilitados. `ultraFastAccountIds` puede restringir las cuentas permitidas (por ejemplo, `["work-account"]`); una lista vacía desactiva Ultra Fast para el Pool. OpenCodex vuelve a comprobar la lista permitida activa y la ventana de uso antes de enviar una solicitud. Si no hay ninguna cuenta elegible, la solicitud se rechaza antes de generar.
+Para solicitudes del Pool nativo de Codex, Ultra Fast usa solo cuentas cuya lista autenticada concede ese nivel para el modelo. Las cuentas con una ventana de uso agotada quedan excluidas, incluso si tienen créditos habilitados. `ultraFastAccountIds` puede restringir las cuentas permitidas (por ejemplo, `["work-account"]`); si se omite permite todas las cuentas elegibles y una lista vacía desactiva Ultra Fast para el Pool. La lista en vivo se consulta con una versión de cliente suficientemente reciente para incluir todas las filas GPT-6.x fijadas. El editor del panel o `ocx system settings --ultra-fast-accounts <all|none|id[,id...]>` permite modificarla. Los valores incorrectos con identificadores recuperables se rescatan; los irrecuperables y `null` persistido desactivan Ultra Fast para el Pool y se señalan en el panel. OpenCodex vuelve a comprobar la lista permitida activa y la ventana de uso antes de enviar una solicitud. Si no hay ninguna cuenta elegible, la solicitud se rechaza antes de generar.
 
-Para filas enrutadas, `ultraFastTier` conserva los niveles Ultra Fast suministrados de forma independiente desde la misma fila persistente exacta; los niveles enrutados generados no se tratan como proporcionados por el operador. Para las filas nativas sin calificar `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra` y `gpt-6.2-sol` y sus clones vinculados a la cuenta de confianza, habilitar `ultraFastTier` también genera una opción Ultrafast que falta sin cambiar el nivel predeterminado nativo. Al deshabilitarlo, solo se retiran los metadatos de nivel nativo rastreados según se generan; se conservan los descriptores de nivel nativo suministrados o editados de forma independiente.
+Para filas enrutadas, `ultraFastTier` conserva los niveles Ultra Fast suministrados de forma independiente desde la misma fila persistente exacta; los niveles enrutados generados no se tratan como proporcionados por el operador. Para las filas nativas sin calificar `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra` y `gpt-6.2-sol` y sus clones vinculados a la cuenta de confianza, habilitar `ultraFastTier` ofrece Ultrafast tanto en el catálogo generado como en la lista en vivo de `/v1/models?client_version=…`, sin cambiar el nivel predeterminado nativo. Si la lista observada y confirmada de una cuenta no incluye el modelo, se retira la opción Ultrafast generada para su fila; sin observación se mantiene el comportamiento del interruptor. Al deshabilitarlo, solo se retiran los metadatos de nivel nativo rastreados según se generan; se conservan los descriptores de nivel nativo suministrados o editados de forma independiente.
 
 La [guía de velocidad de OpenAI](https://learn.chatgpt.com/docs/agent-configuration/speed#ultrafast-mode) documenta Ultrafast para GPT-6.2 Astra y Sol, además de GPT-6 Astra y GPT-6.1 Sol. El acceso a la API y el [plan y acceso al espacio de trabajo de Codex](https://learn.chatgpt.com/docs/agent-configuration/speed) son independientes. La elección del menú no otorga acceso al proveedor ni garantiza la velocidad medida; Ultra Fast aumenta el uso / costo, y los requisitos de características propias de Codex aún se aplican.
 

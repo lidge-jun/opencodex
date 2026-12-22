@@ -30,7 +30,12 @@ quota or billing exhaustion. When the attempted target fails with a temporary li
 unknown quota state, an invalid credential or an incompatible request, the chain stops there. A target
 without a quota reading is still tried in declared order. Scoped fallback rules, account rotation, send limits and paid-call consent
 continue to apply. A target backed by several API keys advances once every enabled key reports a
-spent quota or credit. In quota-only mode, every destination outside a recognized subscription or an
+spent quota or credit. One exception applies to a matching OpenRouter 402 budget refusal
+(weight_exceeds_budget, or its maximum-cost wording on a 402). That refusal prices this single
+request above the remaining balance, so a quota-only combo advances for this request only and
+records no target or provider cooldown, including from a multi-key pool. A bare 402 and every
+other exhaustion keep the ordinary spent-proof rules. In quota-only mode, every destination
+outside a recognized subscription or an
 explicit local loopback route requires consent. The policy covers custom API keys, unknown billing,
 and redirects. An unauthorized step stops with `combo_metered_consent_required`. The client may
 have its own admission key settings. A tool continuation with an unavailable or unrecognized serving
@@ -192,6 +197,11 @@ native routing and catalog identity on the next sync.
 
 ## Fast and Ultrafast in Codex
 
+With [Auto speed](/guides/codex-app-models/#auto-speed) enabled, a Combo that offers a speed
+choice also offers Auto. The selected target and account stay the same. Auto respects the
+target’s speed permissions and uses Standard until the selected account has enough
+history for the model sent upstream. Direct and Combo requests to that model count together.
+
 In the current dashboard, open **Models → Combos**, turn on **Set speeds per target**, and check
 **Fast** or **Ultrafast** on each target where you want to allow those speeds. Leave both unchecked
 for Standard. For example, you can allow Ultrafast on your subscription target and use Standard
@@ -327,10 +337,14 @@ Defaults are `limited: 70` and `nearlyExhausted: 90`, inclusive percentages used
 moderate tier unless you set it explicitly (for example, `moderate: 40`). Partial overrides merge
 with those defaults, then all thresholds must be finite, within 0–100 and strictly ascending.
 
-Evidence comes only from memory snapshots published by existing quota collectors, accepted
-response headers and credential/account owners, and only while at least one JEV Combo has this
-switch on: until then opencodex collects nothing for it, so evidence starts accumulating (and reads
-as unknown) from the moment you enable it. Reading advisory quota evidence never resolves
+Auto speed and JEV share an in-memory snapshot of quota readings from existing collectors,
+accepted response headers and account or credential updates. The snapshot stays active while
+Auto speed is on or at least one JEV Combo enables `decisionQuotaSignals`. Each Combo uses
+these readings only if its own switch is on. For example, a Combo can immediately use a fresh
+Codex reading that Auto collected before you enabled the switch. If neither feature was active,
+quota stays unknown until the next reading.
+
+Reading advisory quota evidence never resolves
 credentials, loads auth stores or quota files, reads a keychain, probes upstream, or starts a
 refresher. Normal decision-backend credential resolution is unchanged. Cold, missing, stale (over
 30 minutes), future, invalid or reset-expired evidence is unknown. Each account uses its worst valid
@@ -574,7 +588,8 @@ Combo's `decisionProvider`:
 - Self-hosted services receive each target/effort option as a plain description string (for
   example `Target openai/gpt-5.6-sol (provider openai, model gpt-5.6-sol) with low reasoning
   effort.`), because Ollama accepts only string or `null` option descriptions. TypeSafe keeps
-  receiving the structured option objects. When targeting Vercel AI Gateway (`ai-gateway.vercel.sh`),
+  receiving the structured option objects. When targeting Vercel AI Gateway (`ai-gateway.vercel.sh`)
+  or the exact native OpenAI endpoint (`https://api.openai.com/v1/decisions`),
   route options include both `value` and detailed `description` fields. Other self-hosted endpoints,
   including a custom `/decisions` path, keep the System One request format.
 - A self-hosted System One endpoint may receive a heuristic input-token estimate as `signals.estimated_tokens` when available; hosted TypeSafe and Decisions endpoints do not receive it.
@@ -582,8 +597,12 @@ Combo's `decisionProvider`:
   Each target contributes one option per offered reasoning effort; use per-target `reasoningEfforts` to trim them.
   Fewer than 2 or more than 26 options fail open without a request. For Vercel AI Gateway, whose
   [OpenAI-compatible Decisions reference](https://vercel.com/docs/ai-gateway/sdks-and-apis/openai-decisions)
-  supports 1..255 choices, the upper bound expands to 255 options (`DECISIONS_MAX_OPTIONS = 255`); OpenCodex
+  supports 1..255 choices, and for the native OpenAI endpoint, the upper bound expands to 255 options (`DECISIONS_MAX_OPTIONS = 255`); OpenCodex
   enforces the 2-choice minimum as local routing policy to select among candidate targets.
+- To use [OpenAI Decisions API](https://developers.openai.com/api/docs/guides/decisions) directly,
+  configure a dedicated `jev-decision` row with `baseUrl: "https://api.openai.com/v1/decisions"`,
+  `defaultModel: "gpt-6-luna"`, and that row’s own OpenAI API credential; then select the row in
+  `decisionProvider`. This is API billing, not ChatGPT subscription quota.
 - Vercel AI Gateway endpoints (`https://ai-gateway.vercel.sh/v1`) automatically normalize to `/decisions`.
   OpenCodex projects structured conversation context into a formatted plain-text `input` string
   (`Task:`, `Signals:`, `Recent Assistant:`, `Recent Tool Call:`, and `Tool Output:`). Route answers are accepted
@@ -976,7 +995,11 @@ rather than a 502 failure. Non-streaming native JSON is the exception: that body
 so its `incomplete` body, empty or not, is returned to you unchanged. A reasonless final snapshot
 that already contains output items is also kept. The rate-limit and
 response-metadata frames that a native Codex (ChatGPT account) target sends over its WebSocket are
-not output, so an overload error that follows them with no output still moves to the next target.
+not output, so a retryable zero-output error that follows them while the preflight hold is still open
+moves to the next target (they still start the 1-second prelude hold timer on combo SSE preflight).
+Minimal single-field JSON `{"type":"keepalive"}` relay heartbeats (with no extra fields and an absent
+or matching `event: keepalive` SSE name) are likewise non-output, and additionally do not start the
+1-second prelude hold timer (while preserving any deadline already started by an earlier prelude event).
 Once any output event begins or the reasoning hold deadline is reached, the target is committed: a later stream failure is
 returned to the client and is never replayed on another provider, which prevents duplicate text and tool
 execution. If the pre-output buffer reaches its safety cap without a terminal or output boundary,

@@ -1,18 +1,25 @@
 import { compareStrictSemver, parseStrictSemver } from "../lib/strict-semver";
 import { ROUTE_OVERWRITE_MIN_CHILD_VERSION } from "./remote-windows";
+import { OPTIONAL_CLIENT_WARNINGS_MARKER, OPTIONAL_CLIENT_WARNINGS_REASON } from "./route-sync-warnings";
 
 /**
  * Home-side classification of a pinned Child sync (moved from src/cli/sync-fanout.ts so the Link engine can use it
- * without importing src/cli). Pure: imports only the strict semver parser.
+ * without importing src/cli). Pure: imports only the strict semver parser and pure constants.
  */
 export const REMOTE_LINK_SYNC_MESSAGE = "Remote Link Home catalog synchronized.";
 export const STALE_REMOTE_CATALOG_MESSAGE = "Home unavailable; retained and applied the last-known-good remote catalog (stale).";
+/**
+ * Printed alone on stderr by a restarting pinned sync whose SSH Codex app-server was not idle, so no signal was sent.
+ * An older Home ignores it and reports the restart as requested, which is what it reported before the Child checked.
+ */
+export const RESTART_WITHHELD_MARKER = "ocx-fanout:restart-withheld:codex-busy";
 
 /**
  * executable is present only when a restarting pinned sync reported that it selected ocx-child, which ignores the
- * restart flags. Callers building ocx.sync.fanout/1 output must drop it.
+ * restart flags. restartWithheld is present only when a synced restarting pinned sync printed
+ * RESTART_WITHHELD_MARKER. Callers building ocx.sync.fanout/1 output must drop both.
  */
-export type ChildVerdict = { state: "synced" | "skipped" | "failed"; reason: string | null; executable?: "ocx-child" };
+export type ChildVerdict = { state: "synced" | "skipped" | "failed"; reason: string | null; executable?: "ocx-child"; restartWithheld?: true };
 const failure = (reason: string): ChildVerdict => ({ state: "failed", reason });
 const skipped = (reason: string): ChildVerdict => ({ state: "skipped", reason });
 const minimum = parseStrictSemver("2.93.0")!;
@@ -85,6 +92,9 @@ export function classifySyncResult(result: { code: number; stdout: string; stder
     : lines.flatMap((line, index) => line.startsWith(SELECTED_KIND) ? [{ index, value: line.slice(SELECTED_KIND.length) }] : []);
   if (kinds.length > 1 || (kinds.length === 1 && (kinds[0]!.value !== "ocx-child" || kinds[0]!.index < selectedAt))) return failure("child-output-invalid");
   const kind = (verdict: ChildVerdict): ChildVerdict => kinds.length === 1 ? { ...verdict, executable: "ocx-child" } : verdict;
+  // A synced Child whose only route problems were optional clients says so with one exact line.
+  const synced: ChildVerdict = { state: "synced", reason: lines.includes(OPTIONAL_CLIENT_WARNINGS_MARKER) ? OPTIONAL_CLIENT_WARNINGS_REASON : null,
+    ...(options.expectSelectedKind === true && lines.includes(RESTART_WITHHELD_MARKER) ? { restartWithheld: true as const } : {}) };
   const outputLines = stdout.split(/\r?\n/);
   const delimiters = outputLines.flatMap((line, index) => line === "ocx-fanout:stdout-begin" ? [index] : []);
   if (delimiters.length !== 1) return failure("child-output-invalid");
@@ -102,13 +112,13 @@ export function classifySyncResult(result: { code: number; stdout: string; stder
   if (text.startsWith("{")) {
     try {
       const state = validDocument(JSON.parse(text));
-      if (state === "synced") return kind({ state: "synced", reason: null });
+      if (state === "synced") return kind(synced);
       if (state === "stale") return kind(failure("child-catalog-stale"));
     } catch { /* Reject invalid or multiple JSON documents. */ }
     return kind(failure("child-output-invalid"));
   }
   if (text.includes(STALE_REMOTE_CATALOG_MESSAGE)) return kind(failure("child-catalog-stale"));
-  if (text.includes(REMOTE_LINK_SYNC_MESSAGE)) return kind({ state: "synced", reason: null });
+  if (text.includes(REMOTE_LINK_SYNC_MESSAGE)) return kind(synced);
   return kind(failure("child-output-invalid"));
 }
 

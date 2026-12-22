@@ -13,8 +13,8 @@ import {
   type RemoteWorkspaceHubStateStore,
   type RemoteWorkspaceSessionService,
 } from "../../src/remote-control";
-import { startServer } from "../../src/server";
-import { findAvailablePort } from "../../src/server/ports";
+import { startServer, waitForFailedStartRollback } from "../../src/server";
+import { AuxiliaryListenerBindError, findAvailablePort, isAddrInUse } from "../../src/server/ports";
 import type { ManagementAuthState } from "../../src/server/management-auth";
 import type { OcxConfig } from "../../src/types";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -105,6 +105,33 @@ function managementAuth(): ManagementAuthState {
     sessions: new Map(),
     pairingGrants: new Map(),
   };
+}
+
+async function startManagementIngress(probe = () => findAvailablePort(0, "127.0.0.1")) {
+  for (let attempt = 1; ; attempt++) {
+    const managementPort = await probe();
+    writeTestConfig({
+      ...config(),
+      hub: {
+        managementPublicOrigin: "https://hub.example.test",
+        managementIngress: { enabled: true, port: managementPort },
+      },
+    });
+    const hub = new RemoteWorkspaceHub(new HubStore());
+    try {
+      const server = startServer(0, {
+        managementAuthState: managementAuth(),
+        managementApi: { remoteWorkspaceHub: hub },
+      });
+      return { hub, server, managementPort };
+    } catch (error) {
+      // A port probe releases its socket before the real bind. Wait for the public
+      // listener and ledger to roll back before drawing another management port.
+      await waitForFailedStartRollback(error);
+      if (!(error instanceof AuxiliaryListenerBindError && error.listener === "hub.managementIngress"
+        && error.port === managementPort && isAddrInUse(error.cause)) || attempt >= 3) throw error;
+    }
+  }
 }
 
 describe("Remote Workspace hub HTTP and WebSocket integration", () => {
@@ -340,22 +367,23 @@ describe("Remote Workspace hub HTTP and WebSocket integration", () => {
     expect(stopCalls).toBe(0);
   });
 
+  test("redraws the management port after a competing listener wins the bind", async () => {
+    const held = Bun.serve({ hostname: "127.0.0.1", port: 0, fetch: () => new Response("held") });
+    let draws = 0;
+    try {
+      const { server, managementPort } = await startManagementIngress(async () =>
+        ++draws === 1 ? held.port! : findAvailablePort(0, "127.0.0.1"));
+      try {
+        expect(draws).toBeGreaterThan(1);
+        expect(managementPort).not.toBe(held.port);
+      } finally { await server.stop(true); }
+    } finally { await held.stop(true); }
+  }, 15_000);
+
   test("accepts a paired Executor through the loopback management-ingress WebSocket exception", async () => {
-    const managementPort = await findAvailablePort(0, "127.0.0.1");
-    writeTestConfig({
-      ...config(),
-      hub: {
-        managementPublicOrigin: "https://hub.example.test",
-        managementIngress: { enabled: true, port: managementPort },
-      },
-    });
-    const hub = new RemoteWorkspaceHub(new HubStore());
-    const server = startServer(0, {
-      managementAuthState: managementAuth(),
-      managementApi: { remoteWorkspaceHub: hub },
-    });
     const workspace = join(root, "management-ingress-executor");
     mkdirSync(workspace);
+    const { hub, server, managementPort } = await startManagementIngress();
     let handle: ReturnType<typeof connectRemoteWorkspaceAgent> | null = null;
     try {
       const grant = hub.createPairingGrant();

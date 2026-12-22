@@ -98,7 +98,7 @@ three answers rather than two. `live` enters the ownership and takeover-consent 
 recorded and configured endpoint was definitively dead, and **only that authorises starting a
 runtime**. Everything else is unknown — a non-zero exit, a timeout, output that will not parse, a
 schema this shell does not know, a missing binary — and unknown fails the state with a diagnostic
-and a retry. It is never read as absence, because that reading is what put a second proxy next to
+and a retry; a timeout also names Retry or a manual `ocx start` (#9340). It is never read as absence, because that reading is what put a second proxy next to
 the one already running. This replaces a file that read `runtime-port.json`, fell back to 10100 and
 started there, so a user with a configured `config.port` was started on a port they had not
 chosen; the probe budgets that decision needs live in the CLI, where they were tuned.
@@ -211,6 +211,10 @@ runtime and it was wanted before the update **or** requested again while drainin
 sequence brings one back in recovery mode. A runtime already stopped from the tray stays stopped after a failed update unless the person
 explicitly requests startup while that update drain is in flight; that newer request wins over the
 captured stopped intent. A quit's drain is never aborted.
+
+The tray keeps a retry reason while the same version is pending. Both the tray and update page
+distinguish runtime and service preparation failures without exposing raw diagnostics: a failed stop
+carries a bounded `StopFailureCategory` from `drain_current` through `RestartReadiness::DrainFailed` into `InstallFailure` with a fixed actionable message per known reason, generic for unknown output, the installer blocked, and after an unfinished drain `RestartReadiness::recovery`: tray Stop, then install (#9674).
 
 Without the window, `ocx update --desktop` installs the same signed Windows MSI from the bundled
 `ocx.exe` and restarts the runtime still serving the old version; the app's own updater path is

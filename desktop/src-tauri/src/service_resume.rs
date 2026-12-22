@@ -94,10 +94,19 @@ fn app_directory(app: &AppHandle) -> Option<PathBuf> {
     app.path().app_config_dir().ok()
 }
 
-async fn run_bundled(app: &AppHandle, args: [&str; 2], deadline: Instant) -> Result<(), String> {
+async fn run_bundled(
+    app: &AppHandle,
+    args: [&str; 2],
+    config_home: Option<&str>,
+    deadline: Instant,
+) -> Result<(), String> {
     let command = match app.shell().sidecar("ocx") {
         Ok(command) => command.args(args),
         Err(error) => return Err(format!("the bundled CLI could not be started ({error})")),
+    };
+    let command = match config_home {
+        Some(home) => command.env("OPENCODEX_HOME", home),
+        None => command,
     };
     match timeout_at(
         deadline,
@@ -143,7 +152,7 @@ pub async fn stop_for_update(app: &AppHandle, deadline: Instant) -> Result<(), S
             })?;
             // A failed stop keeps the marker: the task may have ended before its proof failed, and
             // resuming a service that is still running is only an attach.
-            run_bundled(app, ["service", "stop"], deadline).await
+            run_bundled(app, ["service", "stop"], None, deadline).await
         }
     }
 }
@@ -160,7 +169,43 @@ pub async fn resume_if_requested(
     if !resume_requested(&directory, config_home) {
         return None;
     }
-    Some(run_bundled(app, ["service", "start"], deadline).await)
+    Some(run_bundled(app, ["service", "start"], None, deadline).await)
+}
+
+/// The replacement must serve the same home and port with this bundle's version.
+fn replacement_serving(before: &Resolved, after: &Resolved) -> bool {
+    after.config_home == before.config_home
+        && after.port.effective == before.port.effective
+        && after.cli_version == before.cli_version
+        && after.liveness.status == crate::resolve::Status::Live
+        && after.liveness.source.as_deref() == Some("runtime")
+        && after.liveness.pid.is_some()
+        && after.liveness.pid != before.liveness.pid
+        && after.liveness.version.as_deref() == Some(before.cli_version.as_str())
+}
+
+/// Restart once through the existing service command, then verify before attaching.
+/// Failure ends startup without starting a competing runtime.
+pub async fn restart_stale_service(
+    app: &AppHandle,
+    before: &Resolved,
+    deadline: Instant,
+) -> Result<(), String> {
+    run_bundled(
+        app,
+        ["service", "restart"],
+        Some(&before.config_home),
+        deadline,
+    )
+    .await?;
+    let resolution = crate::resolve::run(app, deadline).await;
+    if resolution
+        .resolved()
+        .is_some_and(|after| replacement_serving(before, after))
+    {
+        return Ok(());
+    }
+    Err("the replacement could not be verified on the original port".to_owned())
 }
 
 /// The resumed service answered: the marker has done its job.
@@ -220,6 +265,28 @@ mod tests {
             b"",
         );
         assert_eq!(update_stop(&absent, true), UpdateStop::NotNeeded);
+    }
+
+    #[test]
+    fn a_restarted_service_must_serve_the_bundled_version_on_the_original_home_and_port() {
+        let original = answer("");
+        let original = original.resolved().unwrap();
+        let mut replacement = original.clone();
+        replacement.liveness.source = Some("runtime".to_owned());
+        assert!(!super::replacement_serving(original, &replacement));
+        replacement.liveness.pid = Some(43);
+        assert!(super::replacement_serving(original, &replacement));
+
+        for change in [
+            |a: &mut crate::resolve::Resolved| a.liveness.version = Some("2.100.3".to_owned()),
+            |a: &mut crate::resolve::Resolved| a.liveness.source = Some("config".to_owned()),
+            |a: &mut crate::resolve::Resolved| a.port.effective = 10101,
+            |a: &mut crate::resolve::Resolved| a.config_home = "/other".to_owned(),
+        ] {
+            let mut wrong = replacement.clone();
+            change(&mut wrong);
+            assert!(!super::replacement_serving(original, &wrong));
+        }
     }
 
     #[test]

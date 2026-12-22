@@ -323,6 +323,77 @@ Catalog visibility is not entitlement: advertising `max`/`ultra` does not guaran
 account or provider accepts the tier, and for older native models whose real ladder stops at
 `xhigh` the wire clamp above still maps the selection down at request time.
 
+## Auto speed
+
+Open **Models → Model settings → Auto speed** to add **Auto** to rows that already offer
+Fast or Ultrafast. Refresh the client's model list after changing the setting. **Use Auto by default**
+sets the catalog default for clients that honor it. A saved client choice can take precedence.
+Select **Auto** in the speed picker to request it explicitly. Omitting `service_tier` leaves
+the existing Fast policy in effect. For example, forced Fast can still send `priority` on an
+eligible route. Manual speed choices keep their usual behavior.
+
+For each Auto request the proxy picks the route and account as usual. It then selects the fastest
+permitted tier whose projected consumption stays within every observed quota window until reset.
+The default reserve is 5%, so the forecast must stay at or below 95% used. A reserve is a planning
+target. A change in demand or use by other clients can still exhaust a window.
+The reserve accepts whole percentages from 0 to 99. For example, after enabling Auto,
+`ocx config set autoSpeed.quotaReservePercent 10` sets a 90% usage target. Invalid settings
+in `ocx config set` or `ocx config import` leave the saved configuration unchanged.
+If a window is already full, Auto uses Standard even with a 0% reserve.
+
+Models on the same Codex subscription share a quota. Auto keeps the account's full usage
+and estimates speed from intervals when the proxy sent only the selected model. It uses
+the model sent upstream, so a direct request and a Combo targeting that model can share
+evidence. A Fast interval on one model cannot establish the Fast rate of another.
+
+For GPT-6.3 Astra, Auto uses measured Fast consumption where available. For intervals
+labelled as GPT-6.3 Astra at Standard, it estimates Fast would use twice as much quota.
+The account reading already reflects model costs. Auto never divides it by a model multiplier.
+
+Suppose Auto has labelled **every interval** in the forecast as GPT-6.3 Astra at Standard.
+If the account has used 60% and would use another 16 percentage points at Standard, the
+Fast forecast is 92% (60 + 2 × 16), within the default 95% target. Usage on other models
+or an interval with no label, such as the first one after a restart, can change the estimate.
+
+Auto projects usage from the time of the latest reading through reset. Speed history includes
+manual requests and native compaction sent with that account on models that share its quota.
+Local refusals and metered gateways do not contribute. Refreshing the same account's credentials
+preserves its history. A drop in usage breaks the trend even when the reset time is missing.
+If two readings at the same instant both include valid reset times but disagree on usage,
+Auto restarts that window's trend. An increase without a reset time leaves the history unchanged.
+If a window disappears before its known reset, Auto stays at Standard until it has enough
+fresh evidence for that window or the period ends.
+The local file keeps recent samples and hashed model identifiers within 8 MiB.
+
+Each window needs at least three readings in the current period. At least two intervals
+with the selected model must total 30 minutes for a five-hour window or six hours for a
+weekly or monthly window. They need not be consecutive. Intervals with mixed or unknown
+models, including older history without model identifiers, still count toward account usage
+but cannot satisfy that minimum. When recent usage has risen, Auto needs to see some of
+that increase in an interval with only the selected model. For example, after several days
+using only GPT-6.3 Astra, switching back to GPT-6.2 Astra can start at Standard until Auto
+sees fresh usage on that model.
+
+An interval adds no consumption to the forecast if the quota reading stays flat and the
+interval has no speed label. A send up to 15 minutes before the interval can still affect
+its label. If that send used another model, Auto can still budget for the selected model's
+usage during the interval.
+
+Stale or incomplete evidence, API-key routes and providers without comparable subscription
+windows use Standard under Auto.
+This includes direct and Combo requests sent over native Chat or Messages. The proxy removes
+the Auto setting before sending them and records Standard only when the send starts.
+Ultrafast also needs an enabled tier and a current grant for the serving credential.
+If the request's policy excludes that account from Ultrafast, Auto uses Fast when allowed
+and sustainable, or Standard otherwise. It checks the policy again when retrying.
+If an Ultrafast grant expires while the request waits in the queue, the proxy refuses that send.
+The Combo target remains available for the next request.
+For sent requests, the details show the selected speed, the tier sent and the reason. When a forecast is available,
+they also show the current percentage and projected use at reset for each permitted speed. A projection
+above 100% means demand would exhaust the window before reset. The upstream tier echo is separate.
+Turning Auto speed off removes the added choices on the next catalog refresh.
+The previous default returns only if the model still offers that speed.
+
 ## Fast tier rules
 
 Codex stores fast mode as:
@@ -437,20 +508,26 @@ The active declaration also controls the Ultra Fast choice when Codex loads its 
 [Fast and Ultrafast for Combos](/guides/combos/#fast-and-ultrafast-in-codex)
 
 For native Codex Pool requests, Ultra Fast uses the existing account selection strategy
-among accounts whose authenticated model list offers Ultra Fast for the requested model.
+among accounts whose live authenticated model roster offers Ultra Fast for the requested model.
+The roster is requested at a trusted client version new enough to list every pinned GPT-6.x row.
 Accounts with a known exhausted usage window are excluded, even when credits are enabled. Set `ultraFastAccountIds`
 in the Home configuration to restrict this pool further (for example, `["work-account"]`).
 Omit the list to allow any eligible account. An empty list disables Ultra Fast Pool dispatch.
 OpenCodex rechecks the active allowlist and usage window before sending a request.
-If a hand-edited list is malformed, OpenCodex treats it as empty and loads the other settings.
+Use the dashboard allowlist editor or `ocx system settings --ultra-fast-accounts <all|none|id[,id...]>` to change it.
+Malformed values with recoverable account IDs are salvaged; unrecoverable values and persisted `null`
+keep Pool Ultra Fast off and are flagged in the dashboard.
 If the stored main account cannot refresh its token, another eligible account can serve the turn.
 When no eligible account is available, the request fails before generation. Normal and Fast use the ordinary pool.
 
 For routed rows, `ultraFastTier` retains independently supplied Ultra Fast tiers from the
 same exact persisted row; generated routed tiers are not treated as operator-supplied.
 For bare native `gpt-6-astra`, `gpt-6.1-sol`, `gpt-6.2-astra` and `gpt-6.2-sol` rows and their trusted account-bound clones,
-enabling `ultraFastTier` also generates a missing Ultrafast choice without changing the
-native default tier. Disabling it withdraws only native tier metadata tracked as generated;
+enabling `ultraFastTier` offers Ultrafast in both the generated catalog and the live
+`/v1/models?client_version=…` list without changing the native default tier.
+For an account-bound row, a confirmed observed roster that lacks the model
+withdraws the generated Ultrafast choice; an unobserved roster leaves the switch-driven choice in place.
+Disabling it withdraws only native tier metadata tracked as generated;
 independently supplied or edited native tier descriptors are preserved.
 
 [OpenAI's speed guide](https://learn.chatgpt.com/docs/agent-configuration/speed#ultrafast-mode) documents

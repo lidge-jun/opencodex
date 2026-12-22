@@ -11,7 +11,8 @@ import { buildResponsesTransport } from "../../adapters/openai-responses/transpo
 import { anthropicBillingPhysicalFetch } from "../../providers/anthropic-billing-ownership";
 import { passiveKeyPhysicalFetch } from "../../providers/passive-key-observation";
 import { captureCurrentPhysicalSendUsage, rebindPhysicalSend, recordCurrentPhysicalSendUsage } from "../../lib/request-execution-budget";
-import { withMissingCreditReading } from "../../usage/credit-billing";
+import { withIncompleteCharges, withoutProviderCost } from "../../usage/provider-cost";
+import { completeParsedAttemptCharge, noteMissingAttemptCharge, noteParsedAttemptUsage } from "../request-log-attempt-usage";
 import { anthropicModelQuotaFor } from "../../oauth/anthropic-model-quota";
 import { anthropicRatePolicyFor } from "../../oauth/anthropic-rate-limit-policy";
 import { configuredAnthropicInstance } from "../../providers/anthropic-instance";
@@ -30,7 +31,7 @@ import {
   getAccountSet,
 } from "../../oauth/store";
 import { refreshKiroAccountModelsDetached } from "../../providers/kiro-model-catalog";
-import { bindCodexDaybreakWire } from "./codex-daybreak-wire";
+import { bindCodexDaybreakWire, isCodexDaybreakAlias, requestsNativeDaybreak } from "./codex-daybreak-wire";
 import type { ProviderAdapter, AdapterRequest } from "../../adapters/base";
 import { copyVertexRequestAuthority, hasVertexRequestAuthority, vertexRequestAuthorityIsCurrent } from "../../lib/gcp-adc";
 import { registerProviderResponseProvenance, releaseProviderRequestSlot, waitForProviderRequestSlot, type ProviderRequestSlot } from "../../providers/request-pacing";
@@ -111,7 +112,7 @@ import { bindRouteReasoningReplayScope } from "./core-replay";
 import { affinityLaneFromRequest, assignNativeLogConversationId, normalizeLogConversationId, sessionIdHeaderFromRequest } from "../request-log-conversation";
 import { redactSecretString } from "../../lib/redact";
 import { captureAccountAutoPauseAttempt } from "../../oauth/account-auto-pause";
-import { selectProactiveApiKeyTransport, transientRetryPolicyFor } from "../../providers/key-failover";
+import { reselectQueuedMistralKey, selectProactiveApiKeyTransport, transientRetryPolicyFor } from "../../providers/key-failover";
 import { distributedKeyPhysicalFetch, hasConflictingApiKeyHeaders } from "../../providers/api-key-response-ownership";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { providerConsumesCallerAuthorization } from "../../providers/caller-authorization";
@@ -711,27 +712,37 @@ export async function prepareResponsesTransport(
   const trackGuardedOAuthAttemptUsage = (): void => {
     if (route.provider.authMode === "oauth") guardedOAuthAttemptOrdinal = logCtx.activeAttempt?.ordinal;
   };
-  // Attempt ordinals that dispatched a parsed leg with no usage: their parser-built credit total
-  // is incomplete however many other legs reported one (#8452). Keyed by ordinal, never by the
+  // Attempt ordinals that dispatched a parsed leg with no usage: their parser-built charges
+  // are incomplete however many other legs reported one (#8452). Keyed by ordinal, never by the
   // attempt object: a rotation reuses the live object for the next attempt.
-  const attemptsMissingCredit = new Set<number>();
-  const markMissingCredit = (attempt: typeof logCtx.activeAttempt): void => {
-    if (attempt?.usage && attemptsMissingCredit.has(attempt.ordinal)) attempt.usage = withMissingCreditReading(attempt.usage);
+  const attemptsMissingUsage = new Set<number>();
+  const markMissingUsage = (attempt: typeof logCtx.activeAttempt): void => {
+    if (attempt?.usage && attemptsMissingUsage.has(attempt.ordinal)) attempt.usage = withIncompleteCharges(attempt.usage);
   };
-  const bindKeyUsageFromBridge = (usage: OcxUsage | undefined): void => {
+  const noteAttemptMissingCharge = (): void => {
+    if (logCtx.activeAttempt) noteMissingAttemptCharge(logCtx.activeAttempt);
+    if (logCtx.usage?.providerCost !== undefined) logCtx.usage = withoutProviderCost(logCtx.usage);
+  };
+  const bindKeyUsageFromBridge = (usage: OcxUsage | undefined, sidecarUsage = false): void => {
     logCtx.usageFromBridge = true;
     if (logCtx.activeAttempt && sealedCredentialRefusals.has(logCtx.activeAttempt)) return;
     if (usesApiKeyAccount(route.provider)) {
       if (!logCtx.activeAttempt?.usage && usage) recordKeyAttemptUsage(logCtx, usage);
-      markMissingCredit(logCtx.activeAttempt);
-      logCtx.usage = logCtx.activeAttempt?.usage;
+      markMissingUsage(logCtx.activeAttempt);
+      const parsedUsage = logCtx.activeAttempt?.usage;
+      // The sidecar sees adapter-owned header retries that never reach the parser.
+      const metered = sidecarUsage && usage && usage.providerCost === undefined
+        ? withoutProviderCost(parsedUsage)
+        : parsedUsage;
+      logCtx.usage = completeParsedAttemptCharge(logCtx.activeAttempt, metered);
+      if (logCtx.activeAttempt) logCtx.activeAttempt.usage = logCtx.usage;
     } else if (guardedOAuthAttemptOrdinal !== undefined && logCtx.activeAttempt?.ordinal !== guardedOAuthAttemptOrdinal) {
       // The bridge can sum across accounts. The parser already bound each response before rotation.
-      markMissingCredit(logCtx.activeAttempt);
-      logCtx.usage = logCtx.activeAttempt?.usage;
+      markMissingUsage(logCtx.activeAttempt);
+      logCtx.usage = completeParsedAttemptCharge(logCtx.activeAttempt, logCtx.activeAttempt?.usage);
     } else if (usage) {
-      logCtx.usage = usage;
-      if (logCtx.activeAttempt) logCtx.activeAttempt.usage = usage;
+      logCtx.usage = completeParsedAttemptCharge(logCtx.activeAttempt, usage);
+      if (logCtx.activeAttempt) logCtx.activeAttempt.usage = logCtx.usage;
     }
     options.onBridgeUsageBound?.();
   };
@@ -758,7 +769,8 @@ export async function prepareResponsesTransport(
   const resolveSelectionAdapter = (provider: OcxProviderConfig, retention = config.cacheRetention): ProviderAdapter => {
     if (copilotAutoAdapter) provider = { ...provider, adapter: copilotAutoAdapter };
     const resolved = resolveAdapter(provider, retention, route.providerName);
-    bindCodexDaybreakWire(resolved, provider, route.modelId, admissionState.authCtx, requestState.substituteMainCredential, logCtx);
+    bindCodexDaybreakWire(resolved, provider, route.modelId, admissionState.authCtx, requestState.substituteMainCredential,
+      !isCodexDaybreakAlias(route.modelId) && requestsNativeDaybreak(provider, parsed._rawBody));
     // Capture this physical adapter's destination. A retry/rebind gets a fresh decision, and
     // each build projects a copy so unselected fallbacks retain the original tool catalog.
     const discovery = options.anthropicToolLoadingSource;
@@ -834,11 +846,20 @@ export async function prepareResponsesTransport(
     // Each adapter parser is called once per physical response; bridge totals are client-only.
     const observedResponses = new WeakSet<object>();
     const parserOwnsUsage = (): boolean => usesApiKeyAccount(provider) || guardedOAuthAttemptOrdinal !== undefined;
+    const countedReadings = new WeakSet<object>();
     const observeUsage = (event: AdapterEvent, response: object): void => {
-      if (parserOwnsUsage() && "usage" in event && event.usage && !observedResponses.has(response)) {
+      if (!("usage" in event) || !event.usage) return;
+      const attempt = logCtx.activeAttempt;
+      // Charge completeness compares readings with sends for every auth mode. Only a
+      // parser-owned attempt accumulates its token usage here.
+      if (!countedReadings.has(response)) {
+        countedReadings.add(response);
+        if (attempt && !sealedCredentialRefusals.has(attempt)) noteParsedAttemptUsage(attempt);
+      }
+      if (parserOwnsUsage() && !observedResponses.has(response)) {
         observedResponses.add(response);
         recordKeyAttemptUsage(logCtx, event.usage);
-        markMissingCredit(logCtx.activeAttempt);
+        markMissingUsage(attempt);
       }
     };
     // One parse is one physical response. Its usage settles the send that produced it (#8902),
@@ -858,11 +879,10 @@ export async function prepareResponsesTransport(
       const end = (): void => {
         releaseReadings();
         if (reported || ordinal === undefined || !parserOwnsUsage()) return;
-        attemptsMissingCredit.add(ordinal);
-        // A rotation during this parse sealed the issuing attempt into its own row; a row with no
-        // usage already leaves the request-wide credit sum incomplete.
+        attemptsMissingUsage.add(ordinal);
+        // A rotation seals the issuing attempt. The replacement keeps its own reading.
         const live = logCtx.activeAttempt;
-        markMissingCredit(live?.ordinal === ordinal ? live
+        markMissingUsage(live?.ordinal === ordinal ? live
           : logCtx.attempts?.find(attempt => attempt !== live && attempt.ordinal === ordinal));
       };
       return {
@@ -982,6 +1002,7 @@ export async function prepareResponsesTransport(
     }
     return resolved;
   };
+  const triedKeyPoolKeys = new Set<string>();
   /** Rebuild a stale queued selection while retaining the caller's dispatch lease and renewing Auto metadata. */
   const refreshDispatchAdapter = async (requestParsed: OcxParsedRequest): Promise<ProviderAdapter> => {
     requireAnthropicAdmission();
@@ -1010,8 +1031,11 @@ export async function prepareResponsesTransport(
       }
     } else {
       if (!providerAffinityGenerationIsCurrent(config, route.providerName, route.provider)) throw new Error("Provider affinity selection is no longer available");
-      let current = resolveCurrentProviderApiKeyTransport(config, route.providerName, route.provider);
-      if (!current && (route.provider._apiKeyAttempt?.distributed || (route.provider.requestPacing?.enabled
+      const local = route.provider._apiKeyAttempt?.requestLocal;
+      let current = local
+        ? reselectQueuedMistralKey(config, route.providerName, route.provider, triedKeyPoolKeys, requestParsed.options.promptCacheKey)
+        : resolveCurrentProviderApiKeyTransport(config, route.providerName, route.provider);
+      if (!local && !current && (route.provider._apiKeyAttempt?.distributed || (route.provider.requestPacing?.enabled
         && (route.provider.requestPacing.keys || route.provider.requestPacing.keySelection === "round-robin")))) {
         const fresh = resolveCurrentProviderApiKeyTransport(config, route.providerName, { ...route.provider, _apiKeyAttempt: undefined });
         if (fresh) current = selectProactiveApiKeyTransport(config, route.providerName, fresh) ?? fresh;
@@ -1770,6 +1794,7 @@ export async function prepareResponsesTransport(
 
   return {
     genericFailoverLimit, anthropicFailoverLimit,
+    get triedKeyPoolKeys() { return triedKeyPoolKeys; },
     isOAuth401ReplayProvider,
     get sentOAuthSnapshot(): OAuthAccessSnapshot | undefined {
       return sentOAuthSnapshot;
@@ -1893,6 +1918,7 @@ export async function prepareResponsesTransport(
     commitKeyAttemptSend,
     recoverAutoPausedSelection,
     bindKeyUsageFromBridge,
+    noteAttemptMissingCharge,
     trackGuardedOAuthAttemptUsage,
     anthropicSessionKey,
     isPassthrough,

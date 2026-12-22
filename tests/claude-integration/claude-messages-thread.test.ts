@@ -3,11 +3,12 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { saveConfig } from "../../src/config";
+import { listCapturedSessions, resetSessionInspectorForTests, updateSessionInspectorSettings } from "../../src/session-inspector/store";
 import { startServer } from "../../src/server";
 import { clearRequestLogsForTests, getRequestLogEntries } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
-import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS, removeTreeAfterBackgroundWork } from "../helpers/remove-tree";
 
 let testDir = "";
 let previousHome: string | undefined;
@@ -20,13 +21,20 @@ beforeEach(() => {
   process.env.OPENCODEX_HOME = testDir;
 });
 
-afterEach(() => {
-  if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
-  else process.env.OPENCODEX_HOME = previousHome;
-  isolatedCodexHome?.restore();
+afterEach(async () => {
+  const codexHome = isolatedCodexHome;
   isolatedCodexHome = null;
-  if (testDir) removeTreeWithRetry(testDir);
-});
+  try {
+    if (testDir) await removeTreeAfterBackgroundWork(testDir);
+    testDir = "";
+  } finally {
+    resetSessionInspectorForTests();
+    if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
+    else process.env.OPENCODEX_HOME = previousHome;
+    codexHome?.restoreEnvironment();
+  }
+  codexHome?.removeAfterDrain();
+}, BACKGROUND_WORK_TEARDOWN_TIMEOUT_MS);
 
 function mockChatUpstream() {
   const captured: Array<Record<string, unknown>> = [];
@@ -130,11 +138,12 @@ test("a translated route refuses message threads with Claude Code's unsupported 
     expect(sent).toContain("Read the file and report the secret word.");
   } finally {
     await server.stop(true);
-    upstream.server.stop(true);
+    await upstream.server.stop(true);
   }
 });
 
-test("native Anthropic passthrough still forwards the thread unchanged", async () => {
+test.each([false, true])("native passthrough preserves thread and response with inspector enabled=%p", async enabled => {
+  updateSessionInspectorSettings({ enabled, persistToDisk: false });
   let captured: Record<string, unknown> | null = null;
   const upstream = Bun.serve({
     port: 0,
@@ -164,10 +173,13 @@ test("native Anthropic passthrough still forwards the thread unchanged", async (
       body: JSON.stringify({ ...continueTurn, model: "claude-haiku-4-5" }),
     });
     expect(response.status).toBe(200);
-    await response.text();
+    expect(await response.json()).toMatchObject({
+      id: "msg_turn_two", content: [{ type: "text", text: "ok" }],
+    });
+    expect(listCapturedSessions()).toHaveLength(enabled ? 1 : 0);
     expect(captured).toMatchObject({ thread: { type: "continue", previous_message_id: "msg_turn_one" } });
   } finally {
     await server.stop(true);
-    upstream.stop(true);
+    await upstream.stop(true);
   }
 });

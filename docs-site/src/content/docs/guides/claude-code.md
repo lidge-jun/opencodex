@@ -102,11 +102,14 @@ Unrecognized names and invalid values are omitted; missing observations are not 
 Tests check the forwarded-header contract used by Claude Code statusLine consumers, including
 fractional utilization and reset times. Account selection and retry behavior are unchanged.
 
-Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team retain their measured
-five-hour and weekly meters whichever one is currently binding. An Ultra null five-hour limit
-leaves that meter absent unless Anthropic marks a finite session meter active. Current `limits`
-counters take precedence over legacy duplicates; shared usage can affect routing even when
-inactive, while only active model-specific weekly limits affect that model family. An inactive
+Usage reads support Ultra (formerly Max 20x). Pro, Max 5x and Team keep their measured weekly
+meter whichever limit is currently binding. When Anthropic marks the session limit inactive, no
+five-hour meter is shown and that session does not affect routing or exhaustion; the legacy
+five-hour reading cannot restore it, although cooldown recovery still uses the session's real
+percent when that legacy reading is present. An Ultra null five-hour limit leaves that meter absent unless Anthropic marks a finite
+session meter active. Current `limits` counters take precedence over legacy duplicates; the
+shared weekly limit affects routing even when inactive, while only active model-specific weekly
+limits affect that model family. An inactive
 model-specific limit, such as Fable while the shared week is the binding limit, still appears on
 the account's quota bars tagged "Not in effect now". A Fable bar also shows the share Anthropic
 reports, for example "Up to 50% of your weekly limit". A plan whose usage has no Fable row shows
@@ -133,6 +136,13 @@ sessions,
 (default 80), then moves to the least-used account, preferring accounts still under their own threshold; `round-robin` spreads evenly
 (`stickyLimit`, default `1`); `fill-first` drains the active account until cooldown,
 reauthentication, or threshold, then advances. It is **off by default** and experimental.
+
+Each account row also has a **Selection order** (First, Earlier, Normal, Later, Last). While the pool
+is enabled, new sessions and recovery from the ordinary pool use the earliest order that still has an
+account under its threshold, and the strategy above chooses inside it. Sessions already bound to an
+account stay where they are, a manual account choice is honored for its next dispatch, a model route
+that declares its own account list keeps that list's order, and a disabled pool ignores the order. The
+same setting is available as `ocx account priority anthropic <account-id|alias> <first|earlier|normal|later|last|reset>`.
 
 The dashboard lists the conditions the pool is meant for: subscriptions you own or are authorized
 to use, the genuine Claude Code client, and a person supervising the session. Anthropic has not
@@ -1127,6 +1137,25 @@ For translated requests, the resolved tier appears in the request log's **Reason
 Managed native Messages log enabled thinking budgets as `budget:<tokens>` when no recognized
 `output_config.effort` is present; this logging does not change the wire body.
 
+### Codex Persistent
+
+Claude Code has no Persistent level, so OpenCodex offers two ways to request Codex Persistent on a
+route that supports it: native `gpt-6.3-astra`, or a routed model whose `modelReasoningEfforts`
+entry lists `persistent`.
+
+- **Main session:** pick the `· Persistent` row in `/model`, or type the base id with a
+  `--persistent` suffix, such as `ocx-claude-native--gpt-6.3-astra--persistent`. The row is listed for
+  native models only; a routed opt-in model is selected by typing its suffixed id. The proxy strips
+  the suffix and routes the base model. The suffix is not decoded when the full id names a real
+  model (a `claudeCode.modelMap` entry, or a model the catalog or provider lists), or when the base
+  route cannot run Persistent; such an id routes as written.
+- **Generated subagents:** set `claudeCode.subagentEffort` to `persistent`.
+
+Either way the request is sent with Codex's Persistent effort and replaces the `/effort` setting.
+When the settled route is a native model, OpenCodex also adds the catalog's persistent-mode and
+turn-budget instructions after the system prompt, as the Codex CLI does, and `count_tokens` counts
+them. Their 24-hour deadline renews every 12 hours. A route without Persistent gets neither.
+
 ## Inbound translation (Messages → Responses)
 
 The proxy translates every Anthropic Messages API request into the Codex Responses API format:
@@ -1362,6 +1391,8 @@ fields; `null` resets context/blocklist/compact-window values.
 [Anthropic Verification Portal](https://portal.anthropic.com/verify) and sign in to the affected account.
 OpenCodex keeps the HTTP 403 and records `account_verification_required` in its request logs for this notice.
 
+**A Claude Code response looks stuck** — Open the request in the dashboard Logs and check **Client delivery** (#9692). Active translated requests appear under **Active requests**; open one for **Live request** details, which poll the authenticated logs read until completion. `stream` shows what Claude Code asked for (`true`, `false`, `omitted` or `unknown`). **Collected JSON** means OpenCodex returns the whole answer at the end, so no progress before completion is expected. A collected answer sent to a streaming client in one piece shows as a single SSE event stream, where buffering is also expected. On an **SSE stream**, the text delta count and the first and last text times (from the request start) show when OpenCodex queued visible text for Claude Code; heartbeats, thinking and tool input are not counted. These are counters and times only. They describe what the proxy queued, not what Claude Code displayed. **Upstream generation** separately shows estimated generated output bytes and rate, plus the last upstream output age; these include reasoning and tool input and are not token counts. Absent live measurements read **Not measured**, while 0 is an observed zero. Requests recorded before this field say **Not recorded for this request**. Native Anthropic passthrough, managed native Messages routes and the direct Antigravity lane record only the `stream` value, so their delivery shows as not measured.
+
 ### Windows Desktop apply reports `client_lifecycle_lock_failed`
 
 Update OpenCodex if Desktop apply stalls while many old lock files are present. Lifecycle acquisition
@@ -1446,6 +1477,8 @@ directives, not the Agent tool's `model` argument. Make sure the directive match
 route. Pass `"haiku"` as the model placeholder.
 
 Set `claudeCode.stabilizePromptCache` to `true` in `config.json` to peel supported trailing Claude harness notices from system instructions on translated routes. Recognized `<total_tokens>N tokens left</total_tokens>` footers are dropped, including repeated footers. TaskCreate reminders still move to a trailing user message; if only token footers were peeled, no input message is added. The default is `false`. Enable it only when this role change is appropriate for your clients. It preserves fenced examples and unmatched text; native Anthropic passthrough is unchanged. The metadata-less prompt-cache key then follows stabilized instructions. This does not create conversation identity or guarantee upstream cache hits.
+
+Set `claudeCode.compactGuidance` to `true` in `config.json` to ask for a concise Claude Code `/compact` summary on translated routes, such as native GPT models (#9691). When the final user message is Claude Code's complete compact prompt, OpenCodex adds one paragraph that targets about 3,000 to 5,000 tokens. The paragraph also says to keep pending tasks, the current work and the next step. It goes before any `/compact <instructions>` you typed, and your instructions win if they ask for a different length or detail. Output is never cut off, ordinary messages are unchanged, and native Anthropic passthrough and native Messages routes never see it. The default is `false`. A message that is a verbatim copy of the whole compact prompt is treated as a compact.
 
 On every translated Chat route, timeline reminders keep their position in the
 conversation, after any pending tool results. This prevents a newly appended

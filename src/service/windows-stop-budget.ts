@@ -6,7 +6,8 @@
  * refuses (unverified-budget, nothing changed) when the time left cannot hold it. Every
  * step after admission that waits on the machine has a cap, and these constants are those
  * caps. Opening the bind-time watches and the caller's authorizer are not capped; the
- * authorizer runs inside the terminateAndWait window and is bounded by its caller.
+ * authorizer normally runs inside terminateAndWait. Scheduler restarts can apply unused
+ * deadline slack to registration rechecks without extending the termination work itself.
  *
  * Pure arithmetic; the callers own the clock.
  */
@@ -52,8 +53,8 @@ export const DEFAULT_WINDOWS_STOP_DEADLINE_MS = 60_000;
  * neither --deadline-ms nor OCX_STOP_DEADLINE_MS (#9270). The registered-scheduler worst case is
  * 53.5 s plus 3 s per distinct inherited endpoint, so the 60 s default refused a host with three
  * of them before it changed anything. 75 s holds three with margin and matches the Desktop drain
- * budget; the dashboard worker's update timeout grows by the same 15 s, so package replacement
- * keeps the time it had.
+ * budget; the dashboard worker's update timeout counts it in full ahead of the install (#9273), so
+ * package replacement keeps the time it had.
  */
 export const WINDOWS_UPDATE_STOP_DEADLINE_MS = 75_000;
 

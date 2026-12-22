@@ -4,6 +4,7 @@ import type { SyncThenRestart } from "../link/sync-then-restart";
 import type { LinkStatusPayload } from "./link";
 import { LinkStatusError } from "./sync-link-status";
 import { childSkipHint } from "../link/sync-fanout-classify";
+import { OPTIONAL_CLIENT_WARNINGS_HINT, OPTIONAL_CLIENT_WARNINGS_REASON } from "../link/route-sync-warnings";
 
 export { classifySyncResult, classifyVersionProbe, parseOcxVersion, REMOTE_LINK_SYNC_MESSAGE,
   STALE_REMOTE_CATALOG_MESSAGE, type ChildVerdict } from "../link/sync-fanout-classify";
@@ -13,7 +14,7 @@ export type HomeResult = { state: "synced" | "stale" | "skipped" | "failed"; exi
 export type ChildResult = { linkId: string; alias: string; state: "synced" | "skipped" | "failed" | "timed-out"; reason: string | null; exit: number | null; hint?: string };
 export type FanoutDocument = { schema: "ocx.sync.fanout/1"; home: HomeResult; fanout: { state: "ran" | "disabled" | "not-applicable" | "failed"; reason: string | null }; children: ChildResult[] };
 /** The reason on a synced row whose requested restart did not certainly happen (040 decision 1). Each one exits 6. */
-export type RestartNote = "restart-skipped:link-active" | "restart-skipped:activity-unknown" | "restart-skipped:windows"
+export type RestartNote = "restart-skipped:link-active" | "restart-skipped:activity-unknown" | "restart-skipped:child-busy" | "restart-skipped:windows"
   | "restart-unsupported:ocx-child" | "restart-not-run" | "restart-result-unknown";
 /** readActivity: a fresh status read for this link; null when unknown (D5: unknown is never idle). */
 export type ChildRunOptions = { restart?: ChildRestartRequest; readActivity: () => Promise<{ inFlight: number } | null> };
@@ -85,7 +86,8 @@ export async function runHomeFanout(deps: {
         ]);
         // Build the row from the schema's own fields, so an extra key on a runner's result never reaches ocx.sync.fanout/1.
         const hint = child.state === "skipped" ? childSkipHint(child.reason, link.alias)
-          : child.state === "synced" && child.reason?.startsWith("restart-") ? childRestartHint(child.reason, link, deps.restartChildren ?? "app-server", unknownCause) : child.hint;
+          : child.state === "synced" && child.reason?.startsWith("restart-") ? childRestartHint(child.reason, link, deps.restartChildren ?? "app-server", unknownCause)
+          : child.state === "synced" && child.reason === OPTIONAL_CLIENT_WARNINGS_REASON ? OPTIONAL_CLIENT_WARNINGS_HINT : child.hint;
         result.children[index] = { linkId: link.id, alias: link.alias, state: child.state, reason: child.reason, exit: child.exit, ...(hint === undefined ? {} : { hint }) };
       } catch { result.children[index] = classify(link, "failed", "internal-error"); }
       finally { if (timer !== undefined) clearTimeout(timer); }
@@ -108,6 +110,7 @@ export function restartNote(done: SyncThenRestart<{ state: string; reason: strin
     case "ocx-child": return "restart-unsupported:ocx-child";
     case "activity-unknown": return "restart-skipped:activity-unknown";
     case "link-active": return "restart-skipped:link-active";
+    case "child-busy": return "restart-skipped:child-busy";
     case "second-not-run": return "restart-not-run";
   }
 }
@@ -118,6 +121,7 @@ function childRestartHint(reason: string, link: LinkRecord, restart: ChildRestar
   const retry = `ocx sync --child ${link.id} --restart-children${restart === "codex" ? "=codex --yes" : ""}`;
   switch (reason as RestartNote) {
     case "restart-skipped:link-active": return `A model request was running on ${link.alias}; its Codex was not restarted. Retry when it is idle: ${retry}.`;
+    case "restart-skipped:child-busy": return `Codex on ${link.alias} was not idle, so its SSH app-server was not restarted. Retry when it is idle: ${retry}.`;
     case "restart-skipped:activity-unknown": return cause === "absent"
       ? `This Home's OpenCodex runtime did not report ${link.alias}'s activity; restart or update it, then retry ${retry}.`
       : `The Home could not read ${link.alias}'s activity (the status read failed or timed out); retry ${retry}.`;
@@ -134,7 +138,9 @@ export function fanoutExitCode(document: FanoutDocument): number {
   return document.fanout.state === "failed" || document.children.some(child => child.state === "failed" || child.state === "timed-out"
     || (child.state === "skipped" && child.hint !== undefined)
     // A requested restart that did not certainly happen (040 decision 2).
-    || (child.state === "synced" && child.reason?.startsWith("restart-") === true)) ? SYNC_FANOUT_PARTIAL_EXIT : 0;
+    || (child.state === "synced" && child.reason?.startsWith("restart-") === true)
+    // The catalog and Codex settings synced; optional clients reported route warnings.
+    || (child.state === "synced" && child.reason === OPTIONAL_CLIENT_WARNINGS_REASON)) ? SYNC_FANOUT_PARTIAL_EXIT : 0;
 }
 
 export function renderFanoutJson(document: FanoutDocument): string { return JSON.stringify(document); }

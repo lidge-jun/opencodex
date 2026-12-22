@@ -5,6 +5,7 @@ import {
   hasShrinkableOpenAIChatImages,
   normalizeOpenAIChatImages,
   OPENAI_CHAT_IMAGE_BASE64_BUDGET,
+  resetOpenAIChatImageStateForTests,
   upscaledImageSize,
   upscaleUndersizedOpenAIChatImages,
 } from "../../../src/adapters/openai-chat-images";
@@ -182,7 +183,10 @@ const sizedEncoder = (sizeFor: (maxEdge: number) => number): EncodeFn =>
   });
 
 describe("openai-chat inline image normalization", () => {
-  beforeEach(() => resetNormalizeStateForTests());
+  beforeEach(() => {
+    resetNormalizeStateForTests();
+    resetOpenAIChatImageStateForTests();
+  });
 
   test("a text-only turn builds synchronously and is unchanged", () => {
     const request = createOpenAIChatAdapter(provider).buildRequest(
@@ -476,6 +480,191 @@ describe("openai-chat inline image normalization", () => {
     resetNormalizeStateForTests();
     const unbiased = await timing.phase("execute-default", () => build());
     expect(biased).toBeLessThan(unbiased);
+  });
+
+  test("appending screenshots past the budget preserves earlier sent images byte-for-byte (#9670)", async () => {
+    // Reproduce #9670: 5 distinct 672x448 screenshot-like PNGs sit under the 3.5 MiB budget (~640 KiB
+    // base64 each -> ~3.2 MiB); appending screenshots 6..10 crosses the budget and must keep every
+    // previously sent image (including image 1 at index 0) byte-identical across all five appends.
+    const makeScreenshot = async (index: number): Promise<string> => {
+      const width = 580;
+      const height = 390;
+      const rowSize = width * 3 + ((4 - ((width * 3) % 4)) % 4);
+      const pixelBytes = rowSize * height;
+      const bmp = Buffer.alloc(54 + pixelBytes);
+      bmp.write("BM", 0);
+      bmp.writeUInt32LE(bmp.length, 2);
+      bmp.writeUInt32LE(54, 10);
+      bmp.writeUInt32LE(40, 14);
+      bmp.writeInt32LE(width, 18);
+      bmp.writeInt32LE(height, 22);
+      bmp.writeUInt16LE(1, 26);
+      bmp.writeUInt16LE(24, 28);
+      bmp.writeUInt32LE(pixelBytes, 34);
+      let seed = (78412 + index * 7919) >>> 0;
+      const base = 20 + index * 4;
+      for (let y = 0; y < height; y++) {
+        let offset = 54 + y * rowSize;
+        for (let x = 0; x < width; x++) {
+          seed ^= seed << 13; seed ^= seed >>> 17; seed ^= seed << 5; seed >>>= 0;
+          bmp[offset++] = (seed & 0x0f) + base;
+          bmp[offset++] = ((seed >>> 8) & 0x0f) + base;
+          bmp[offset++] = ((seed >>> 16) & 0x0f) + base;
+        }
+      }
+      const png = await new Bun.Image(bmp).png().toBuffer();
+      return dataUrl(Buffer.from(png).toString("base64"));
+    };
+
+    const rawUrls = await Promise.all(Array.from({ length: 10 }, (_, index) => makeScreenshot(index)));
+    const fiveTotal = rawUrls.slice(0, 5).reduce((sum, url) => sum + (url.split(",")[1]?.length ?? 0), 0);
+    const sixTotal = rawUrls.slice(0, 6).reduce((sum, url) => sum + (url.split(",")[1]?.length ?? 0), 0);
+    expect(fiveTotal).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
+    expect(sixTotal).toBeGreaterThan(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
+
+    const adapter = createOpenAIChatAdapter(provider);
+    let previousUrls: string[] = [];
+    for (let count = 5; count <= 10; count++) {
+      const messages = rawUrls.slice(0, count).map((url, index) => imageMessage([url], `screenshot ${index}`));
+      const built = await adapter.buildRequest(parsedWith(messages));
+      const sentUrls = imageParts(wireMessages(built.body)).map(part => part.image_url?.url ?? "");
+      expect(sentUrls).toHaveLength(count);
+      const total = sentUrls.reduce((sum, url) => sum + (url.split(",")[1]?.length ?? 0), 0);
+      expect(total).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
+      if (count === 5) {
+        expect(sentUrls).toEqual(rawUrls.slice(0, 5));
+      } else {
+        // Every previously sent image (including image 1 at index 0) must stay byte-identical.
+        expect(sentUrls.slice(0, previousUrls.length)).toEqual(previousUrls);
+      }
+      previousUrls = sentUrls;
+    }
+  });
+
+  test("prefix images larger than tier-0 maxEdge stay untouched when an append crosses the budget (#9670)", async () => {
+    const retinaA = dataUrl(headerOnlyPngB64(2560, 1600, 1_500_000));
+    const retinaB = dataUrl(headerOnlyPngB64(2560, 1600, 1_500_000));
+    const appended = dataUrl(headerOnlyPngB64(1200, 800, 1_000_000));
+    const messages = [
+      wireImageMessage(retinaA),
+      wireImageMessage(retinaB),
+      wireImageMessage(appended),
+    ];
+    await normalizeOpenAIChatImages(messages, {
+      encode: sizedEncoder(maxEdge => (maxEdge >= 2000 ? 600_000 : 120_000)),
+      validate: () => Promise.resolve(),
+    });
+    const sentUrls = imageParts(messages as ChatMsg[]).map(part => part.image_url?.url ?? "");
+    expect(sentUrls[0]).toBe(retinaA);
+    expect(sentUrls[1]).toBe(retinaB);
+    expect(sentUrls[2]).not.toBe(appended);
+    const total = sentUrls.reduce((sum, url) => sum + (url.split(",")[1]?.length ?? 0), 0);
+    expect(total).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
+  });
+
+  test("tight-headroom fallback shrinks the newest prefix image before touching image 1 (#9670)", async () => {
+    // Prefix images sum to 3,660,000 bytes (only 10,016 bytes of headroom under 3.5 MiB),
+    // and the appended image bottoms out at 20,000 bytes, forcing a prefix fallback.
+    const img0 = dataUrl(headerOnlyPngB64(1200, 800, 1_800_000));
+    const img1 = dataUrl(headerOnlyPngB64(1200, 800, 1_860_000));
+    const img2 = dataUrl(headerOnlyPngB64(1200, 800, 1_000_000));
+    const img3 = dataUrl(headerOnlyPngB64(1200, 800, 500_000));
+    const encode: EncodeFn = (_input, spec) => Promise.resolve({
+      data: "E".repeat(spec.maxEdge <= 320 ? 20_000 : spec.maxEdge <= 1024 ? 100_000 : 600_000),
+      mediaType: "image/jpeg",
+    });
+    const validate = () => Promise.resolve();
+
+    const turn1 = [wireImageMessage(img0), wireImageMessage(img1), wireImageMessage(img2)];
+    await normalizeOpenAIChatImages(turn1, { encode, validate });
+    const sent1 = imageParts(turn1 as ChatMsg[]).map(part => part.image_url?.url ?? "");
+    expect(sent1[0]).toBe(img0);
+    expect(sent1[1]).not.toBe(img1);
+    const total1 = sent1.reduce((sum, url) => sum + (url.split(",")[1]?.length ?? 0), 0);
+    expect(total1).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
+
+    // On the next append, every image emitted on turn 1 stays byte-identical (no flip back to raw).
+    const turn2 = [wireImageMessage(img0), wireImageMessage(img1), wireImageMessage(img2), wireImageMessage(img3)];
+    await normalizeOpenAIChatImages(turn2, { encode, validate });
+    const sent2 = imageParts(turn2 as ChatMsg[]).map(part => part.image_url?.url ?? "");
+    expect(sent2.slice(0, 3)).toEqual(sent1);
+    const total2 = sent2.reduce((sum, url) => sum + (url.split(",")[1]?.length ?? 0), 0);
+    expect(total2).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
+  });
+
+  test("newly appended screenshot keeps tier-0 fidelity even after 7+ recorded suffix images (#9670)", async () => {
+    // 1 raw prefix image (2.5 MiB) + 8 appended screenshots (1.5 MiB raw each -> 100 KiB at tier 0,
+    // 50 KiB at tier 1). Turn 1 crosses 3.5 MiB; even with 7 recorded suffix images (700 KiB),
+    // 470 KiB of headroom remains so the 8th appended image must still start at tier 0 (2000px)
+    // rather than being inverted into tier 1 (1024px) by a reversed array.
+    const prefixImg = dataUrl(headerOnlyPngB64(1200, 800, 2_500_000));
+    const appended = Array.from({ length: 8 }, (_, index) =>
+      dataUrl(headerOnlyPngB64(2200, 1200 + index, 1_500_000 + index * 12)));
+    const seenEdgesByLength = new Map<number, number[]>();
+    const encode: EncodeFn = (input, spec) => {
+      const list = seenEdgesByLength.get(input.length) ?? [];
+      list.push(spec.maxEdge);
+      seenEdgesByLength.set(input.length, list);
+      return Promise.resolve({
+        data: "T".repeat(spec.maxEdge >= 2000 ? 100_000 : 50_000),
+        mediaType: "image/jpeg",
+      });
+    };
+    const validate = () => Promise.resolve();
+
+    let previousUrls: string[] = [];
+    for (let count = 1; count <= appended.length; count++) {
+      const turn = [wireImageMessage(prefixImg), ...appended.slice(0, count).map(wireImageMessage)];
+      await normalizeOpenAIChatImages(turn, { encode, validate });
+      const sent = imageParts(turn as ChatMsg[]).map(part => part.image_url?.url ?? "");
+      expect(sent[0]).toBe(prefixImg);
+      if (previousUrls.length > 0) expect(sent.slice(0, previousUrls.length)).toEqual(previousUrls);
+      previousUrls = sent;
+    }
+    const lastBytes = Buffer.from(appended.at(-1)!.split(",")[1]!, "base64").length;
+    expect(seenEdgesByLength.get(lastBytes)).toEqual([TIER_SPECS[0]!.maxEdge]);
+  });
+
+  test("a duplicate image appended in suffix does not evict the earlier raw prefix occurrence (#9670)", async () => {
+    const imgA = dataUrl(headerOnlyPngB64(1200, 800, 1_500_000));
+    const imgB = dataUrl(headerOnlyPngB64(1200, 801, 1_500_000));
+    const imgC = dataUrl(headerOnlyPngB64(1200, 802, 1_000_000));
+    const encode: EncodeFn = (_input, spec) => Promise.resolve({
+      data: "D".repeat(spec.maxEdge >= 2000 ? 300_000 : 80_000),
+      mediaType: "image/jpeg",
+    });
+    const validate = () => Promise.resolve();
+
+    // Turn 1: [imgA, imgB, imgA] -> prefix keeps [imgA#0, imgB#0] raw (3.0 MiB); suffix shrinks imgA#1.
+    const turn1 = [wireImageMessage(imgA), wireImageMessage(imgB), wireImageMessage(imgA)];
+    await normalizeOpenAIChatImages(turn1, { encode, validate });
+    const sent1 = imageParts(turn1 as ChatMsg[]).map(part => part.image_url?.url ?? "");
+    expect(sent1[0]).toBe(imgA);
+    expect(sent1[1]).toBe(imgB);
+    expect(sent1[2]).not.toBe(imgA);
+
+    // Turn 2: append imgC -> imgA#0 and imgB#0 must stay raw, and imgA#1 must stay byte-identical.
+    const turn2 = [wireImageMessage(imgA), wireImageMessage(imgB), wireImageMessage(imgA), wireImageMessage(imgC)];
+    await normalizeOpenAIChatImages(turn2, { encode, validate });
+    const sent2 = imageParts(turn2 as ChatMsg[]).map(part => part.image_url?.url ?? "");
+    expect(sent2.slice(0, 3)).toEqual(sent1);
+    const total2 = sent2.reduce((sum, url) => sum + (url.split(",")[1]?.length ?? 0), 0);
+    expect(total2).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
+  });
+
+  test("a non-wire BMP in the leading prefix is normalized instead of staying raw (#9670)", async () => {
+    const bmp = dataUrl(headerOnlyBmpB64(64, 64), "image/bmp");
+    const pngA = dataUrl(headerOnlyPngB64(1200, 800, 2_000_000));
+    const pngB = dataUrl(headerOnlyPngB64(1200, 801, 2_000_000));
+    const messages = [wireImageMessage(bmp), wireImageMessage(pngA), wireImageMessage(pngB)];
+    await normalizeOpenAIChatImages(messages, {
+      encode: sizedEncoder(maxEdge => (maxEdge >= 2000 ? 300_000 : 80_000)),
+      validate: () => Promise.resolve(),
+    });
+    const sent = imageParts(messages as ChatMsg[]).map(part => part.image_url?.url ?? "");
+    expect(sent[0]).toMatch(/^data:image\/jpeg;base64,/);
+    const total = sent.reduce((sum, url) => sum + (url.split(",")[1]?.length ?? 0), 0);
+    expect(total).toBeLessThanOrEqual(OPENAI_CHAT_IMAGE_BASE64_BUDGET);
   });
 
 });

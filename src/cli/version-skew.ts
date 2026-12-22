@@ -92,17 +92,20 @@ export function computeVersionSkew(cliVersion: string, proxyVersion: string | un
 /**
  * Who started a Remote Link, by this Child's own link records. "unknown" when they cannot say:
  * `ocx disconnect --expect-link` refuses with invalid_state while either record is unreadable, so
- * neither disconnect order can be named as one that works.
+ * neither disconnect order can be named as one that works. "child-manual-revoke" is a Child-started
+ * link whose sidecar no longer names it: the plain disconnect still works, but it reaches the Home
+ * only through the sidecar's alias, so the Home record and key stay until revoked there.
  */
-export type LinkOwner = "child" | "home" | "unknown";
+export type LinkOwner = "child" | "child-manual-revoke" | "home" | "unknown";
 
 /**
  * #9359: a Task Scheduler `ocx service restart` refuses while this machine is a Child connected over
  * a Remote Link (`LINK_CHILD_RESTART_REFUSAL`, src/service/orchestration.ts), so the cli-newer advice
  * above names a command that refuses in that same state. Name the order that does work. Who started
  * the link decides the disconnect: a Child-initiated link refuses `--expect-link` and its plain
- * disconnect also revokes it on the Home, while a Home-initiated one keeps its Home record after a
- * Child-side disconnect, so it is removed on the Home first. When the owner is unknown, it names
+ * disconnect also revokes it on the Home (a separate Home step when the sidecar is gone), while a
+ * Home-initiated one keeps its Home record after a Child-side disconnect, so it is removed on the
+ * Home first. When the owner is unknown, it names
  * only where to look, since both disconnect orders can refuse. A skew that already carries a Desktop
  * remedy (src/cli/desktop-runtime-skew.ts) is left alone: that advice wins.
  */
@@ -115,6 +118,10 @@ export function withLinkChildSkewAdvice(
   let steps: string;
   if (link.owner === "child") {
     steps = "Run ocx disconnect here (it also revokes the link on the Home), then ocx service restart, then connect this Child to the Home again.";
+  } else if (link.owner === "child-manual-revoke" && id) {
+    // Reconnecting while the Home still holds this alias's record answers link_exists.
+    steps = `Run ocx disconnect here, then ocx link revoke --link-id ${id} on the Home, because this Child's client-link.json `
+      + "no longer names the link and the disconnect cannot revoke it there, then ocx service restart here, then connect this Child to the Home again.";
   } else if (link.owner === "home" && id) {
     steps = `Remove the link on the Home first with ocx link revoke --link-id ${id}, which also disconnects this Child, `
       + "then run ocx service restart here and add the link again from the Home. "

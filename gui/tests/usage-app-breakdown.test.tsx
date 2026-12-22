@@ -172,7 +172,7 @@ const invalidApps: [string, unknown][] = [
     [`fractional ${field}`, [{ ...app(), [field]: 0.5 }]], [`unsafe ${field}`, [{ ...app(), [field]: Number.MAX_SAFE_INTEGER + 1 }]],
   ] as [string, unknown][]),
   ...["requests", "measuredRequests", "totalTokens", "estimatedCostUsd", "pricedRequests", "unpricedRequests", "shareRatio"].flatMap(field => [
-    [`missing ${field}`, [{ ...app(), [field]: undefined }]], [`negative ${field}`, [{ ...app(), [field]: -1 }]],
+    ...(field === "measuredRequests" ? [] : [[`missing ${field}`, [{ ...app(), [field]: undefined }]]]), [`negative ${field}`, [{ ...app(), [field]: -1 }]],
     [`string ${field}`, [{ ...app(), [field]: "UNSAFE_VALUE" }]], [`nonfinite ${field}`, [{ ...app(), [field]: Infinity }]],
     [`nan ${field}`, [{ ...app(), [field]: NaN }]],
   ] as [string, unknown][]),

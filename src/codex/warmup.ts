@@ -30,7 +30,10 @@ export interface CodexWarmupOptions {
 
 const CODEX_RESPONSES_URL = "https://chatgpt.com/backend-api/codex/responses";
 const DEFAULT_MODEL = "gpt-5.6-luna";
-const FALLBACK_MODELS = ["gpt-5.5"];
+// Keep `gpt-5.5` first to preserve existing fallback order, then fall back to `gpt-6-luna`
+// for ChatGPT Business/Enterprise workspaces that have retired 5.x models
+// (`model_not_in_accessible_catalog`) and only provision the current helper model.
+const FALLBACK_MODELS = ["gpt-5.5", "gpt-6-luna"];
 const isRetryableWarmupStatus = (status?: number): boolean => status === 400 || status === 404;
 const DEFAULT_TIMEOUT_MS = 30_000;
 const MAX_TIMEOUT_MS = 0x7fff_ffff;
