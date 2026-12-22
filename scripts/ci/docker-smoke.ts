@@ -225,6 +225,7 @@ const stateProbe = `
     appOwnedMemoryBudgetMb: 256, codexReserveEnabled: false, codexReserveMigration: 1,
     fastRows: true, managementUsageMaxReadBytes: 67108864,
     openaiProviderTierVersion: 2,
+    providerDefaultModelsVersion: 1, helperModelDefaultsVersion: 1,
     subagentModels: ['gpt-6.3-astra', 'gpt-6.2-sol', 'gpt-6-luna'],
     subagentModelsVersion: 5,
   };

@@ -246,11 +246,18 @@ export function settleCodexQuotaRecoveryProbe(
   return settleCooldownRecoveryLease(claim, recovered && generationFenced, now);
 }
 
-function settleCooldownRecoveryLease(claim: CooldownRecoveryLease, recovered: boolean, now: number): boolean {
+/** A same-login search success after refresh speaks only for its own paced quota trial. */
+export function settleSearchQuotaProbe(accountId: string, leaseId: string, scope?: CodexQuotaScope): void {
+  const health = scope ? scopedHealthFor(accountId, scope) : getAccountHealth(accountId);
+  if (health?.probeLeaseId !== leaseId) return;
+  settleCooldownRecoveryLease({ accountId, leaseId, scope, cooldownGeneration: health.probeLeaseGeneration ?? 0 }, true, Date.now(), "search");
+}
+
+function settleCooldownRecoveryLease(claim: CooldownRecoveryLease, recovered: boolean, now: number, source: "background" | "search" = "background"): boolean {
   const health = claim.scope ? scopedHealthFor(claim.accountId, claim.scope) : getAccountHealth(claim.accountId);
   if (!health || health.probeLeaseId !== claim.leaseId) return false;
   const fenced = (claim.scope === undefined || claim.scope === "shared")
-    && health.cooldownSource === "reset-derived"
+    && (health.cooldownSource === "reset-derived" || (source === "search" && health.cooldownSource === "default"))
     && (health.cooldownGeneration ?? 0) === claim.cooldownGeneration
     && (health.probeLeaseGeneration ?? 0) === claim.cooldownGeneration;
   if (!recovered || !fenced) {
@@ -274,8 +281,16 @@ function settleCooldownRecoveryLease(claim: CooldownRecoveryLease, recovered: bo
       quotaAvoidUntil: _avoid,
       ...rest
     } = health;
+    // Retire the failure fields only while they still describe the recovered quota refusal; a
+    // transient status that replaced it keeps its own timestamp.
+    const healthAfterRecovery = source === "search" && (rest.lastFailureStatus === 429 || rest.lastFailureStatus === 402)
+      ? (() => {
+        const { lastFailureStatus: _status, lastFailureAt: _at, ...withoutRefusal } = rest;
+        return withoutRefusal;
+      })()
+      : rest;
     setAccountHealth(claim.accountId, {
-      ...rest,
+      ...healthAfterRecovery,
       cooldownGeneration: claim.cooldownGeneration + 1,
       lastProbeAt: now,
     });

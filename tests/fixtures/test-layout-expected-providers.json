@@ -228,6 +228,7 @@
   "grok-sync.test.ts": "providers/xai",
   "grok-writer-boundary.test.ts": "providers/xai",
   "haiku-5-5-catalog.test.ts": "providers",
+  "claude-5-6-catalog.test.ts": "providers",
   "hyperbolic-provider.test.ts": "providers",
   "initial-model-selection.test.ts": "providers",
   "initial-selection-write-fence.test.ts": "providers",
@@ -243,6 +244,7 @@
   "kiro-account-state-disk.test.ts": "providers/kiro",
   "kiro-account-state-imports.test.ts": "providers/kiro",
   "kiro-adapter.test.ts": "providers/kiro",
+  "kiro-claude-5-6.test.ts": "providers/kiro",
   "kiro-auth-context-continuation.test.ts": "providers/kiro",
   "kiro-auto-selection.test.ts": "providers/kiro",
   "kiro-builder-id-profile.test.ts": "providers/kiro",
@@ -326,6 +328,7 @@
   "muse-subscription-usage.test.ts": "providers",
   "muse-tool-name-alias.test.ts": "providers",
   "new-model-policy-runtime.test.ts": "providers",
+  "new-model-policy-removed-history.test.ts": "providers",
   "new-model-policy.test.ts": "providers",
   "nous-oauth-live.test.ts": "providers",
   "nous-oauth.test.ts": "providers",
@@ -405,6 +408,7 @@
   "provider-quota-abliteration.test.ts": "providers",
   "provider-quota-bf16.test.ts": "providers",
   "provider-quota-claude-cli.test.ts": "providers",
+  "provider-quota-codex-applicability.test.ts": "providers",
   "provider-quota-label-sanitize.test.ts": "providers",
   "provider-quota-observed-marker.test.ts": "providers",
   "provider-quota-ollama-cloud.test.ts": "providers",
@@ -466,5 +470,6 @@
   "zed-retained-budget.test.ts": "providers",
   "zhipu-bigmodel-provider.test.ts": "providers",
   "zhipu-bigmodel-responses-quota.test.ts": "providers",
-  "subq-provider.test.ts": "providers"
+  "subq-provider.test.ts": "providers",
+  "claude-5-6-metadata.test.ts": "providers"
 }

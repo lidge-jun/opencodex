@@ -26,9 +26,9 @@ import {
   probeWham,
   proxyDownRestartHint,
   resolveCodexHomeDir,
-  runDoctor,
   type ServiceMemoryData,
 } from "../../src/cli/doctor";
+import { runDoctor } from "../../src/cli/doctor-command";
 import { collectOrcaCodexHomeDiagnostic } from "../../src/codex/home";
 import { NativeProfileError } from "../../src/codex/native-profile-types";
 import {

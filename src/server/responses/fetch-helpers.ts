@@ -825,7 +825,7 @@ export async function fetchWithHeaderTimeout(
         && dispatchInit.signal.reason === ownDeadlineError
         && (error === ownDeadlineError || (error instanceof Error && error.cause === ownDeadlineError))) {
         console.warn(`[upstream-retry] no response headers within ${timeoutMs}ms (${safeHostLabel(url)}); request not replaced`);
-        return replayRefusalResponse();
+        return replayRefusalResponse({ code: "header_timeout", value: timeoutMs });
       }
       throw error;
     }

@@ -50,6 +50,13 @@ An uncoded veto retains its error status. Refusal responses omit `Retry-After`.
 physical sends and native Anthropic Messages passthrough give caller cancellation precedence.
 When a dispatched POST hits the response header deadline in `fetchWithHeaderTimeout`, the proxy logs
 the timeout in milliseconds and the upstream host before refusing to replay the request.
+The refusal also carries the cause its transport observed, for the request-log row only: `header_timeout`
+with the deadline in milliseconds, or `connection_reset` for a pre-header reset. The client body, status
+and retry directive do not depend on it. `recordSyntheticReplayRefusal` in
+`src/server/request-log-failure-detail.ts` writes it to `failureDetail` beside `failureCause: transport-ambiguous`
+and `terminalSource: synthetic` on the HTTP, WebSocket, Compact, native Chat, managed native Messages and Combo rows.
+A refusal with no observed cause (an answered replacement, a sealed turn, a code read from a wire body) and
+rows from earlier versions have no such detail, which means unknown.
 Kiro and Google classify POST header deadlines using the attempt’s physical-send receipt. The shared classifier accepts the owned deadline reason either as the executor rejection or as the direct cause of its Error. Caller cancellation takes precedence and propagates the caller reason. Before the receipt, Kiro returns HTTP 504 and Google retains its ordinary timeout handling.
 
 Image dispatch distinguishes a deadline before a physical send from one after that POST left;

@@ -20,6 +20,8 @@ import { unprivilegedOwnershipMutationEnvironment } from "../service/ownership-m
 import { withUpdateOwnershipLease, readUpdateRuntimeTarget } from "./ownership-transaction";
 import { createUpdateServiceHomePolicy, parseUpdateWorkerHome, UPDATE_PACKAGE_ONLY_EXIT_CODE } from "./service-home-policy.mjs";
 import { npmInvocation } from "./npm-invocation.mjs";
+import { probeInstallDirectoryWritable } from "./install-dir-access.mjs";
+import { detectWindowsPathShadowing } from "./windows-path-shadow.mjs";
 import { pnpmInvocation, pnpmInvocationForPath, resolvePnpmCommands } from "./pnpm-invocation.mjs";
 import { detectInstallOwnershipFromPath } from "./install-detection.mjs";
 import type {
@@ -500,6 +502,10 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
   const current = currentVersion();
   const tag = updateTag(current);
   console.log(`opencodex v${current} (installed via ${installer}, tag ${tag})`);
+  if (process.platform === "win32") {
+    const shadow = detectWindowsPathShadowing({ env: process.env, currentPath: process.execPath });
+    if (shadow.shadowed && shadow.warning) console.warn(`⚠️  ${shadow.warning}`);
+  }
 
   if (installer === "mise") {
     const command = miseUpdateCommand(ownership);
@@ -560,6 +566,15 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     if (!cachePreflight.ok) {
       console.error(`⚠️  ${npmCachePreflightFailureMessage(cachePreflight.reason)}. Aborting before stopping the proxy.`);
       process.exit(1);
+    }
+  }
+  if (installer === "npm" || installer === "bun") {
+    const installAccess = probeInstallDirectoryWritable(dirname(packageRoot()));
+    if (!installAccess.ok) {
+      console.error(`⚠️  ${installAccess.message}`);
+      session?.refuse("install-dir-not-writable");
+      process.exitCode = 1;
+      return;
     }
   }
 
@@ -1200,7 +1215,7 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
       if (isCodexShimInstalled?.()) {
         if (!homePolicy.authorizeMutation("shim")) { restoreOwnStoppedTray(); return 1; }
         const shim = guardedSpawnSync(homePolicy.authorizeMutation, "shim", process.execPath, [postUpdateLauncher, "codex-shim", "install"], {
-          stdio: "inherit",
+          stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
           windowsHide: true,
           env: mutation.unprivilegedEnvironment(),
         });
@@ -1212,7 +1227,11 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
     if (trayWasInstalled) {
       const trayArgs = planWindowsTrayUpdate({ installed: trayWasInstalled, running: trayWasRunning }).installArgs;
       if (!homePolicy.authorizeMutation("tray")) { restoreOwnStoppedTray(); return 1; }
-      const tray = guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayArgs], { stdio: "inherit", windowsHide: true, env: mutation.unprivilegedEnvironment() });
+      const tray = guardedSpawnSync(homePolicy.authorizeMutation, "tray", process.execPath, [postUpdateLauncher, ...trayArgs], {
+        stdio: process.stdin?.isTTY && process.env?.OCX_SERVICE !== "1" ? "inherit" : ["ignore", "inherit", "inherit"],
+        windowsHide: true,
+        env: mutation.unprivilegedEnvironment(),
+      });
       if (tray.status === 0) {
         console.log("🔧 Refreshed Windows tray startup paths.");
       } else {
@@ -1287,12 +1306,14 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           return homePolicy.authorizeMutation("publish") ? undefined : 1;
         }
         const svcStdio = updateChildStdio();
+        const svcBaseEnv = mutation.controlEnvironment();
+        const svcEnv = svcBaseEnv;
         if (!homePolicy.authorizeMutation("runtime")) return 1;
         if (!homePolicy.serviceAllowed) return [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
         if (!homePolicy.authorizeMutation("service")) return homePolicy.authorizeMutation("runtime") && [true, "vetoed"].includes(await startProxyDirectly()) && homePolicy.authorizeMutation("publish") ? undefined : 1;
         const svc = guardedSpawnSync(homePolicy.authorizeMutation, "service", process.execPath, [postUpdateLauncher, ...serviceReinstallArgs()], {
-          env: mutation.controlEnvironment(),
-          stdio: svcStdio,
+          env: svcEnv,
+          stdio: svcStdio === "pipe" ? ["ignore", "pipe", "pipe"] : ["ignore", "inherit", "inherit"],
           encoding: svcStdio === "pipe" ? "utf8" : undefined,
           windowsHide: true,
         });
@@ -1308,6 +1329,9 @@ async function runUpdateWithSession(child: Extract<OrchestratedChildArgs, { ok: 
           } catch {
             serviceViable = false;
           }
+        }
+        if (!serviceRefreshed && process.platform === "win32" && (process.env.OCX_UPDATE_NO_UAC === "1" || process.env.CI || process.env.SSH_CONNECTION !== undefined || process.env.SSH_CLIENT !== undefined || process.env.SSH_TTY !== undefined)) {
+          console.warn("⚠️  Service refresh failed without UAC. Run 'ocx service repair' from an elevated terminal (Run as administrator).");
         }
         if (!serviceRefreshed || !serviceViable) {
           // #7043: the manager first. Only a proxy it owns counts as recovered; everything
