@@ -15,6 +15,18 @@ const UNIX_SHIM_REVISION_MARKER = "opencodex unix codex shim revision 4";
 // template and carries the Unix revision.)
 const WINDOWS_SHIM_REVISION_MARKER = "opencodex windows codex shim revision 1";
 
+/**
+ * Whether a Windows wrapper (CMD, PowerShell, or Git Bash with the Unix revision) needs no rewrite.
+ *
+ * The first PowerShell wrappers of revision 1 did not double typographic quotation marks in paths. Only a
+ * wrapper with such a mark is wrong, and its text shows it: marks that are doubled come in equal pairs. So the
+ * revision stays. "ocx codex" starts a CMD wrapper only if it matches the current template, and that one was right.
+ */
+export function isCurrentWindowsShimText(text: string): boolean {
+  if (!/^\uFEFF?#!\/usr\/bin\/env pwsh\r?\n/.test(text)) return text.includes(WINDOWS_SHIM_REVISION_MARKER) || text.includes(UNIX_SHIM_REVISION_MARKER);
+  return text.includes(WINDOWS_SHIM_REVISION_MARKER) && (text.match(/[\u2018-\u201b]+/g) ?? []).every(marks => /^(?:(.)\1)+$/.test(marks));
+}
+
 const CODEX_SHIM_REENTRY_EXIT_CODE = 126;
 const CODEX_SHIM_REENTRY_DIAGNOSTIC = "opencodex: saved Codex launcher resolved back to the autostart shim; run ocx codex-shim uninstall and reinstall Codex before enabling codexAutoStart.";
 
