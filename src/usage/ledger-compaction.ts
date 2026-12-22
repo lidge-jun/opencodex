@@ -243,7 +243,7 @@ class Run {
       else if (outgoing.name === REPLACED_NAME && readRestoreMark(this.options.ledgerPath).state !== "committed") {
         // With a lost manifest this can also be a finished restore, which the layout recognizes and explains.
         readLedgerLayout(this.options.ledgerPath, { allowOverflow: true });
-        throw new LedgerCompactionError(`usage.jsonl was replaced by another program while a restore ran. The rows it held before are in ${path}`);
+        throw new LedgerCompactionError(strandedRowsMessage(path));
       }
       else clear = this.deleteOutgoingFile(path) && clear;
     }
@@ -519,6 +519,19 @@ function readRestoredPlain(ledgerPath: string): Record<string, number> {
   const mark = readRestoreMark(ledgerPath);
   if (mark.state !== "committed") throw new LedgerCompactionError("usage.jsonl was replaced while the old history files were removed");
   return mark.plain;
+}
+
+function strandedRowsMessage(path: string): string {
+  return `usage.jsonl was replaced by another program while a restore ran. The rows it held before are in ${path}, and the history lacks them. To get them back, run \`ocx stop\`, append that file to usage.jsonl unless usage.jsonl already has its rows, move that file to another folder, and run \`ocx storage ledger restore --yes\``;
+}
+
+/** Rows that no run can bring back on its own, and what to do about them. */
+export function strandedRows(ledgerPath: string): string | null {
+  const dir = usageSegmentsDir(ledgerPath);
+  if (!existsSync(dir)) return null;
+  const name = readdirSync(dir).find(candidate => parseOutgoingName(candidate)?.name === REPLACED_NAME && !sameFile(join(dir, candidate), ledgerPath));
+  // Asked last: a restore that is switching files right now is finished by then.
+  return name === undefined || readRestoreMark(ledgerPath).state === "committed" ? null : strandedRowsMessage(join(dir, name));
 }
 
 /**

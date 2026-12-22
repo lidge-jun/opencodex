@@ -3,6 +3,7 @@ import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { recordServingRuntime } from "../../src/config/serving-runtimes";
 import { olderInstallOnHome, startUsageLedgerCompaction, type UsageLedgerCompaction, type UsageLedgerCompactionOptions } from "../../src/server/usage-ledger-compaction";
 import { startServer } from "../../src/server";
 import { configureUsageLedger, startConfiguredLedgerCompaction, usageLedgerSettings } from "../../src/server/usage-ledger-retention";
@@ -143,6 +144,26 @@ describe("when it runs", () => {
         rmSync(usageSegmentsDir(usageLogPath()), { recursive: true, force: true });
       } finally { warnings.mockRestore(); }
     }
+  });
+
+  test("after a damaged list was written again it waits 30 days, because an older install may be missing in it", async () => {
+    writeFileSync(usageLogPath(), rows(0, 100));
+    const path = join(home, "serving-runtimes.json");
+    const own = { command: [process.execPath], version: "2.100.40", servedAt: new Date().toISOString(), readsCompressedUsage: true as const };
+    writeFileSync(path, "{");
+    recordServingRuntime(own, home);
+    const { promise: warned, resolve } = Promise.withResolvers<string>();
+    const warnings = spyOn(console, "warn").mockImplementation(message => { resolve(String(message)); });
+    try {
+      const { requests } = start();
+      expect(await warned).toContain("may be missing in it");
+      expect(requests).toEqual([]);
+      active!.stop();
+    } finally { warnings.mockRestore(); }
+    writeFileSync(path, JSON.stringify({ runtimes: [own], incompleteSince: new Date(Date.now() - 31 * 86_400_000).toISOString() }));
+    const { requests, called } = start();
+    await called;
+    expect(requests).toHaveLength(1);
   });
 
   test("a pass that is stopped while its folder is prepared starts no work", async () => {

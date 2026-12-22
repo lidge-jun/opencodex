@@ -27,6 +27,7 @@ const IN_USE_RETRY_MS = 60_000;
 const MAX_IN_USE_RETRIES = 10;
 const FAILURE_RETRY_MS = DAY_MS;
 const OLDER_INSTALL_DAYS = 30;
+const FORGET_INSTALLS = "Update or remove every other OpenCodex install that uses it. Then delete that file, if it is there, and restart OpenCodex";
 
 export interface UsageLedgerCompactionSettings { enabled: boolean; maxBytes?: number }
 
@@ -122,11 +123,14 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
     if (!enabled && !split()) return;
     const path = usageLogPath();
     const home = getConfigDir();
-    const served = enabled ? readCompleteServingRuntimes(home) : [];
+    const served = enabled ? readCompleteServingRuntimes(home) : { runtimes: [] };
     if (!served) {
-      throw new Error(`${servingRuntimesPath(home)} is missing or damaged, so OpenCodex cannot tell whether an older version also uses this folder. Restart OpenCodex to write it again`);
+      throw new Error(`${servingRuntimesPath(home)} is missing or damaged, so OpenCodex cannot tell whether an older version also uses this folder. ${FORGET_INSTALLS}`);
     }
-    const older = olderInstallOnHome(served, Date.now());
+    if (served.incompleteSince !== undefined && Date.now() - Date.parse(served.incompleteSince) < OLDER_INSTALL_DAYS * DAY_MS) {
+      throw new Error(`${servingRuntimesPath(home)} was damaged and written again on ${served.incompleteSince.slice(0, 10)}, so an older version that also uses this folder may be missing in it. Compression waits ${OLDER_INSTALL_DAYS} days from then. To start earlier: ${FORGET_INSTALLS}`);
+    }
+    const older = olderInstallOnHome(served.runtimes, Date.now());
     if (older) {
       throw new Error(`OpenCodex ${older.version} at ${older.command.at(-1)} also uses this folder and cannot read compressed history. Update it and start it once, or remove it`);
     }

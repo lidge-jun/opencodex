@@ -14,7 +14,7 @@
  * only then are the rows behind `<position>` compared, because some may have arrived. The file is deleted
  * when it holds nothing after `<covered>`.
  */
-import { closeSync, fstatSync, openSync, readSync, statSync, unlinkSync, writeSync } from "node:fs";
+import { closeSync, fstatSync, ftruncateSync, openSync, readSync, statSync, unlinkSync, writeSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import { flushDirectoryToDisk, flushFileToDisk, renameDurably } from "../lib/durable-sync";
 
@@ -113,6 +113,33 @@ function countArrivedRows(path: string, from: number, rows: Buffer[]): { arrived
 }
 
 /**
+ * After a failed append, usually on a full disk: the ledger must not end inside a row, because the next
+ * program's row would continue it and be lost with it. What the append reported says little about that, so
+ * this looks at the file. Without room for a line feed it takes the started row back, which the old file has.
+ */
+function endCutOffRow(fd: number, ledgerPath: string, before: number, bytes: Buffer): void {
+  const { size, dev, ino } = fstatSync(fd, { bigint: true });
+  const added = readExactly(fd, before, Math.max(0, Number(size) - before));
+  const rowStart = added.lastIndexOf(LF) + 1;
+  if (rowStart === added.length) return;
+  try {
+    writeSync(fd, "\n");
+    return;
+  } catch { /* not even one byte */ }
+  // Only the start of a row of this append, and only while nothing follows it. Whole rows stay: an index may
+  // know them.
+  const started = added.subarray(rowStart);
+  if (!bytes.subarray(0, started.length).equals(started) && !bytes.includes(Buffer.concat([Buffer.from("\n"), started]))) return;
+  const writable = openSync(ledgerPath, "r+");
+  try {
+    const now = fstatSync(writable, { bigint: true });
+    if (now.dev === dev && now.ino === ino && now.size === size) ftruncateSync(writable, before + rowStart);
+  } finally {
+    closeSync(writable);
+  }
+}
+
+/**
  * Appends the rows between two offsets to the ledger and flushes. `resumed` says that an earlier try may
  * have written some of them after `movingTo`. Otherwise an equal row there is another program's.
  */
@@ -130,15 +157,15 @@ export function moveRows(fd: number, from: number, to: number, ledgerPath: strin
   const missing = rows.slice(arrived).flatMap(row => [row, Buffer.from("\n")]);
   // The ledger, or an earlier try, may end in the middle of a row.
   if (endsInRow) missing.unshift(Buffer.from("\n"));
-  const target = openSync(ledgerPath, "a", 0o600);
+  const target = openSync(ledgerPath, "a+", 0o600);
   try {
     const bytes = Buffer.concat(missing);
+    const before = fstatSync(target).size;
     let written = 0;
     try {
       while (written < bytes.length) written += writeSync(target, bytes, written, bytes.length - written);
     } catch (error) {
-      // A full disk can end this inside a row. The next program's row must not continue it.
-      if (written > 0 && bytes[written - 1] !== LF) try { writeSync(target, "\n"); } catch { /* the error below says it */ }
+      try { endCutOffRow(target, ledgerPath, before, bytes); } catch { /* the first error says why */ }
       throw error;
     }
     // Also when nothing was missing: an earlier try may have ended before its flush.

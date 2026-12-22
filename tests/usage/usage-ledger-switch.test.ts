@@ -83,7 +83,23 @@ describe("the switch at the end of a restore", () => {
     const replaced = oldFiles().find(name => name.startsWith("replaced"))!;
     expect(readFileSync(join(usageSegmentsDir(ledger), replaced), "utf8")).toBe(rows(500, 510));
     expect(waitingRowBytes(ledger)).toBe(rows(500, 510).length);
-  });
+    // No run brings these rows back, so nothing may say so. What it says instead has to work.
+    const path = join(usageSegmentsDir(ledger), replaced);
+    const shown = cli();
+    const refused = cli("print");
+    for (const text of [shown.out, refused.err]) {
+      expect(text).toContain(path);
+      expect(text).toContain("append that file to usage.jsonl");
+      expect(text).not.toContain("on its own");
+    }
+    expect(refused).toMatchObject({ code: 1, out: "" });
+    expect(JSON.parse(cli("--json").out).strandedRows).toContain(path);
+    appendFileSync(ledger, readFileSync(path));
+    renameSync(path, join(home, "kept.jsonl"));
+    await restore();
+    expect(ids().toSorted((a, b) => a - b)).toEqual(range(512));
+    expect(existsSync(usageSegmentsDir(ledger))).toBe(false);
+  }, 60_000);
 
   test("deletes nothing when the restored file was changed before the next run, wherever the change is", async () => {
     const all = Array.from({ length: 1000 }, (_, id) => JSON.stringify({ requestId: "r" + id, timestamp: id, note: "x".repeat(200) }) + "\n").join("");

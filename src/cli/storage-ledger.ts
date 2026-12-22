@@ -32,11 +32,13 @@ interface LedgerStatus {
   waitingFiles: number;
   /** Bytes of late rows that readers do not see until a run that was cut off has been finished. */
   waitingRowBytes: number;
+  /** Set when those rows only come back by hand. */
+  strandedRows?: string;
   problem?: { since: string; reason: string };
 }
 
 async function readStatus(): Promise<LedgerStatus> {
-  const [{ loadConfig }, { usageLogPath }, layoutModule, { readCompactionFailure, waitingRowBytes }] = await Promise.all([
+  const [{ loadConfig }, { usageLogPath }, layoutModule, { readCompactionFailure, strandedRows, waitingRowBytes }] = await Promise.all([
     import("../config"), import("../usage/log"), import("../usage/ledger-layout"), import("../usage/ledger-compaction"),
   ]);
   const path = usageLogPath();
@@ -71,8 +73,9 @@ async function readStatus(): Promise<LedgerStatus> {
       if (attempt === MEASURE_ATTEMPTS || (error as NodeJS.ErrnoException).code !== "ENOENT") throw error;
     }
   }
+  const stranded = strandedRows(path);
   const problem = readCompactionFailure(path);
-  return problem ? { ...status, problem } : status;
+  return { ...status, ...(stranded ? { strandedRows: stranded } : {}), ...(problem ? { problem } : {}) };
 }
 
 function statusLines(status: LedgerStatus): string[] {
@@ -82,7 +85,7 @@ function statusLines(status: LedgerStatus): string[] {
     `Request history: ${megabytes(status.historyBytes)}, on disk: ${megabytes(status.storedBytes)}${saved > 0 ? ` (${megabytes(saved)} saved)` : ""}`,
     ...(status.compressedParts > 0 ? [`Compressed parts: ${status.compressedParts}`] : []),
     ...(status.waitingFiles > 0 ? ["An older plain file is kept until its compressed copy has been checked."] : []),
-    ...(status.waitingRowBytes > 0 ? [`${status.waitingRowBytes} bytes of late rows are not shown yet. ${FINISH_HINT}`] : []),
+    ...(status.waitingRowBytes > 0 ? [`${status.waitingRowBytes} bytes of ${status.strandedRows ? `rows are not shown: ${status.strandedRows}.` : `late rows are not shown yet. ${FINISH_HINT}`}`] : []),
     ...(status.problem ? [`Not saving more space since ${status.problem.since}: ${status.problem.reason}`, "No rows were lost. OpenCodex tries again after a day or after a restart."] : []),
   ];
 }
@@ -97,9 +100,15 @@ const FINISH_HINT = "The proxy adds them on its own when it is idle. Without it,
  * refuses while rows wait in an old file, because a script would take the output for the whole history.
  */
 async function print(): Promise<void> {
-  const [{ openUsageLedger }, { usageLogPath }, { waitingRowBytes }] = await Promise.all([
+  const [{ openUsageLedger }, { usageLogPath }, { strandedRows, waitingRowBytes }] = await Promise.all([
     import("../usage/ledger-file"), import("../usage/log"), import("../usage/ledger-compaction"),
   ]);
+  const stranded = strandedRows(usageLogPath());
+  if (stranded) {
+    // With a lost manifest it is a finished restore instead, and opening the ledger explains that.
+    openUsageLedger().close();
+    throw new Error(`Nothing was printed: ${stranded}`);
+  }
   // While the proxy moves such rows this lasts milliseconds.
   for (let attempt = 1, waiting = 0; (waiting = waitingRowBytes(usageLogPath())) > 0; attempt += 1) {
     if (attempt === LATE_ROW_ATTEMPTS) throw new Error(`${waiting} bytes of late rows are not in the history yet, so nothing was printed. ${FINISH_HINT}`);

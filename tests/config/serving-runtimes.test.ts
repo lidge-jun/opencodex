@@ -10,6 +10,7 @@ import {
   isManagedServiceEnvironment,
   deferToNewerServiceRuntime,
   probeServedRuntimeVersion,
+  readCompleteServingRuntimes,
   readServingRuntimes,
   recordServingRuntime,
   selectNewerServingRuntime,
@@ -60,6 +61,22 @@ describe("serving runtime census", () => {
     expect(readServingRuntimes(dir)).toEqual([old]);
     recordServingRuntime(current, dir, () => true);
     expect(readServingRuntimes(dir)).toEqual([current, old]);
+  });
+
+  test("a damaged list is written again with a note that entries may be missing, and the note stays", () => {
+    const dir = freshDir();
+    const old = record([fakeBinary(dir, "old")], "2.67.0");
+    const current = record([fakeBinary(dir, "current")], "2.68.0");
+    recordServingRuntime(old, dir);
+    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: [old] });
+    writeFileSync(servingRuntimesPath(dir), "{");
+    expect(readCompleteServingRuntimes(dir)).toBeNull();
+    recordServingRuntime(current, dir);
+    const { runtimes, incompleteSince } = readCompleteServingRuntimes(dir)!;
+    expect(runtimes).toEqual([current]);
+    expect(Math.abs(Date.now() - Date.parse(incompleteSince!))).toBeLessThan(60_000);
+    recordServingRuntime(old, dir);
+    expect(readCompleteServingRuntimes(dir)).toEqual({ runtimes: [old, current], incompleteSince });
   });
 
   test("a later publication wins even when it occurs after an older ownership check", () => {

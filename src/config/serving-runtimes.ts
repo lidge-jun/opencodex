@@ -113,12 +113,15 @@ function isValidRecord(value: unknown): value is ServedRuntimeRecord {
 /**
  * The census for a decision that every listed install has to survive: null when it is missing, unreadable or
  * has an entry nobody can interpret. An install could then have served this home without being listed.
+ * `incompleteSince` says when such a file was written again, which forgot the entries it had.
  */
-export function readCompleteServingRuntimes(dir: string = getConfigDir()): ServedRuntimeRecord[] | null {
+export function readCompleteServingRuntimes(dir: string = getConfigDir()): { runtimes: ServedRuntimeRecord[]; incompleteSince?: string } | null {
   try {
-    const { runtimes } = JSON.parse(readFileSync(servingRuntimesPath(dir), "utf-8")) as { runtimes?: unknown };
-    return Array.isArray(runtimes) && runtimes.every((record): record is ServedRuntimeRecord =>
-      isValidRecord(record) && Number.isFinite(Date.parse(record.servedAt))) ? runtimes : null;
+    const { runtimes, incompleteSince } = JSON.parse(readFileSync(servingRuntimesPath(dir), "utf-8")) as { runtimes?: unknown; incompleteSince?: unknown };
+    const isDate = (value: unknown): value is string => typeof value === "string" && Number.isFinite(Date.parse(value));
+    if (!Array.isArray(runtimes) || !runtimes.every((record): record is ServedRuntimeRecord => isValidRecord(record) && isDate(record.servedAt))) return null;
+    if (incompleteSince === undefined) return { runtimes };
+    return isDate(incompleteSince) ? { runtimes, incompleteSince } : null;
   } catch {
     return null;
   }
@@ -159,7 +162,9 @@ export function recordServingRuntime(
           if (stillOwner && !stillOwner()) return;
           const key = servingRuntimeCommandKey(record.command);
           const merged = [record, ...readServingRuntimes(dir).filter(entry => servingRuntimeCommandKey(entry.command) !== key)];
-          atomicWriteFile(servingRuntimesPath(dir), JSON.stringify({ runtimes: merged.slice(0, MAX_SERVING_RUNTIME_RECORDS) }, null, 2) + "\n");
+          const known = existsSync(servingRuntimesPath(dir)) ? readCompleteServingRuntimes(dir) : { incompleteSince: undefined };
+          const incompleteSince = known ? known.incompleteSince : new Date().toISOString();
+          atomicWriteFile(servingRuntimesPath(dir), JSON.stringify({ runtimes: merged.slice(0, MAX_SERVING_RUNTIME_RECORDS), incompleteSince }, null, 2) + "\n");
         }, dir);
         break;
       } catch (error) {

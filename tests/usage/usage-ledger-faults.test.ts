@@ -6,7 +6,10 @@
  * - "fail": it does nothing and reports an error.
  * - "late": it is carried out and then reports an error, like a flush that the disk does not confirm.
  * - "kill": it and everything after it never happens, as when the process ends.
- * - "short": a write stores half of its bytes and reports an error, like a disk that just became full.
+ * - "short": a write stores half of its bytes and reports an error in the same call.
+ * - "full": the disk is full from here on. The next write stores half of its bytes and says so, and every write
+ *   after it fails. The other programs cannot write either until the run has ended.
+ * - "almost full": the same, but there is still room for one single byte.
  * - "twice": as "kill", and the run that continues afterwards is stopped as well, each time elsewhere.
  *
  * The one documented limit is left out: a program that opened the file before the wait and writes to it
@@ -20,13 +23,30 @@ import { basename, join } from "node:path";
 const real = { ...nodeFs };
 const realFfi = { ...(await import("bun:ffi")) };
 
-type Mode = "fail" | "late" | "kill" | "short" | "twice";
+const MODES = ["kill", "fail", "late", "short", "full", "almost full", "twice"] as const;
+type Mode = typeof MODES[number];
 class Stopped extends Error {}
 /** Called before each operation. Throws for "fail" and "kill"; true asks for an error afterwards. */
 let before: ((operation: string, target: string) => boolean) | null = null;
+/** Called after each operation that was carried out. */
+let after: (() => void) | null = null;
 /** While this file runs, a flush of macOS only counts as an operation. */
 let running = false;
 let shortWrite = false;
+/** Bytes that still fit once the disk is full. Null while it is not, "cut" until the write that fills it. */
+let room: number | "cut" | null = null;
+
+function writeToFullDisk(fd: number, data: string | Uint8Array, offset = 0, length?: number, position: number | null = null): number {
+  const bytes = typeof data === "string" ? Buffer.from(data) : data.subarray(offset, length === undefined ? undefined : offset + length);
+  if (room === "cut" && bytes.length > 1) {
+    room = almostFull ? 1 : 0;
+    return real.writeSync(fd, bytes, 0, bytes.length >> 1, position);
+  }
+  if (typeof room === "number" && bytes.length > room) throw Object.assign(new Error("no space left on device"), { code: "ENOSPC" });
+  if (typeof room === "number") room -= bytes.length;
+  return real.writeSync(fd, bytes, 0, bytes.length, position);
+}
+let almostFull = false;
 
 const ERROR = (operation: string): Error => Object.assign(new Error("injected " + operation), { code: "EIO" });
 function guarded<T extends unknown[], R>(operation: string, work: (...args: T) => R): (...args: T) => R {
@@ -40,7 +60,8 @@ function guarded<T extends unknown[], R>(operation: string, work: (...args: T) =
       real.writeSync(args[0] as number, bytes.subarray(0, bytes.length >> 1), 0, bytes.length >> 1, args[4] as number | null);
       throw ERROR(operation);
     }
-    const result = work(...args);
+    const result = operation === "writeSync" && room !== null ? writeToFullDisk(...(args as unknown as Parameters<typeof writeToFullDisk>)) as R : work(...args);
+    after?.();
     if (late) {
       // Nobody gets this handle, and on Windows an open file blocks the next run.
       if (operation === "openSync") real.closeSync(result as number);
@@ -52,7 +73,7 @@ function guarded<T extends unknown[], R>(operation: string, work: (...args: T) =
 
 const OPERATIONS = [
   "openSync", "closeSync", "readSync", "writeSync", "fstatSync", "statSync", "existsSync", "readdirSync", "readFileSync",
-  "linkSync", "unlinkSync", "renameSync", "mkdirSync", "rmdirSync", "statfsSync", "fsyncSync",
+  "linkSync", "unlinkSync", "renameSync", "mkdirSync", "rmdirSync", "statfsSync", "fsyncSync", "ftruncateSync",
 ] as const;
 
 let compaction: typeof import("../../src/usage/ledger-compaction");
@@ -125,6 +146,12 @@ class World {
     if (this.held !== null) real.closeSync(this.held);
     this.held = null;
   }
+  /** Whether the file that the program holds is on its way out: its rows are stored, and readers ignore it. */
+  heldIsOutgoing(): boolean {
+    const folder = layouts.usageSegmentsDir(this.ledger);
+    if (this.held === null || !real.existsSync(folder)) return false;
+    return real.readdirSync(folder).some(name => name.endsWith(".retired") && this.holds(join(folder, name))) && !this.holds(this.ledger);
+  }
   /** Whether the program holds this very file. */
   holds(path: string): boolean {
     if (this.held === null) return false;
@@ -151,7 +178,13 @@ class World {
 
 /** Windows does not replace a file that a program has open, so there the program ends right before that. */
 const WINDOWS = process.platform === "win32";
-interface Scenario { restores: boolean; prepare(world: World): Promise<void>; run(world: World): Promise<unknown> }
+interface Scenario {
+  restores: boolean;
+  /** Three more rows arrive right after the file got its outgoing name, when only the last step still sees them. */
+  burst?: boolean;
+  prepare(world: World): Promise<void>;
+  run(world: World): Promise<unknown>;
+}
 
 const scenarios: Record<string, Scenario> = {
   "compressing a plain ledger": {
@@ -188,31 +221,52 @@ const scenarios: Record<string, Scenario> = {
   },
 };
 
+for (const name of ["compressing it and deleting the plain file", "restoring while no usage.jsonl exists", "restoring parts, a renamed file with late rows and a current file"]) {
+  scenarios[name + ", with rows after the last rename"] = { ...scenarios[name]!, burst: true };
+}
+
 /** Runs a scenario once and returns what is wrong afterwards. */
-async function attempt({ prepare, run, restores }: Scenario, position: number, mode: Mode, writes: boolean): Promise<{ operations: string[]; problems: string[] }> {
+async function attempt({ prepare, run, restores, burst }: Scenario, position: number, mode: Mode, writes: boolean): Promise<{ operations: string[]; problems: string[]; hitMove: boolean }> {
   const world = new World();
   const operations: string[] = [];
   const problems: string[] = [];
   let dead = false;
+  /** Whether this case hit the write that moves rows of an old file to usage.jsonl. */
+  let hitMove = false;
   shortWrite = mode === "short";
+  almostFull = mode === "almost full";
   try {
     await prepare(world);
+    let bursts = burst ? 1 : 0;
+    after = () => {
+      if (bursts === 0 || room !== null || !world.heldIsOutgoing()) return;
+      bursts -= 1;
+      for (let count = 0; count < 3; count += 1) world.appendHeld();
+    };
     before = (operation, target) => {
       if (dead) throw new Stopped();
       const index = operations.push(operation + " " + basename(target)) - 1;
       if (WINDOWS && restores && operation === "linkSync") world.letGo();
-      const near = writes && Math.abs(index - position) <= 1;
+      // Right after a write was cut off nobody else writes: a row that comes before the code can look at the
+      // file continues the cut-off one, as in any file that several programs append to.
+      const cutNow = index === position + 1 && hitMove && mode === "short";
+      const near = writes && room === null && !cutNow && Math.abs(index - position) <= 1;
       if (near) world.append();
       // See the limit at the top of this file.
       if (operation === "unlinkSync" && target.endsWith(".retired") && world.holds(target)) world.letGo();
       if (near) world.appendHeld();
       if (index !== position) return false;
+      hitMove = operation === "writeSync" && new Error().stack!.includes("moveRows");
+      if (mode === "full" || mode === "almost full") {
+        room = "cut";
+        return false;
+      }
       if (mode === "late" || (mode === "short" && operation === "writeSync")) return true;
       dead = mode === "kill" || mode === "twice";
       throw dead ? new Stopped() : ERROR(operation);
     };
     let failure: unknown;
-    try { await run(world); } catch (error) { failure = error; } finally { before = null; }
+    try { await run(world); } catch (error) { failure = error; } finally { before = null; after = null; room = null; }
     // The other programs go on.
     world.append();
     world.appendHeld();
@@ -228,7 +282,9 @@ async function attempt({ prepare, run, restores }: Scenario, position: number, m
       for (const row of seen) count.set(row, (count.get(row) ?? 0) + 1);
       const lost = world.written.filter(row => !count.has(row));
       const twice = [...count].filter(([, times]) => times > 1);
-      const unknown = [...count.keys()].filter(row => !world.written.includes(row));
+      // What a full disk cut off may stay as a line of its own, which readers skip. The row itself has to be there too.
+      const cutOff = (line: string): boolean => (mode === "short" || mode === "almost full") && world.written.some(row => row.startsWith(line));
+      const unknown = [...count.keys()].filter(row => !world.written.includes(row) && !cutOff(row));
       if (lost.length > 0 && (exact || compaction.waitingRowBytes(world.ledger) === 0)) problems.push(when + ": " + lost.length + " lost, for example " + lost[0]);
       if (twice.length > 0) problems.push(when + ": " + twice.length + " more than once");
       if (unknown.length > 0) problems.push(when + ": " + unknown.length + " damaged, for example " + unknown[0]);
@@ -253,19 +309,23 @@ async function attempt({ prepare, run, restores }: Scenario, position: number, m
     before = null;
     world.remove();
   }
-  return { operations, problems };
+  return { operations, problems, hitMove };
 }
 
 describe.each(Object.keys(scenarios))("%s", name => {
-  test.each(["kill", "fail", "late", "short", "twice"] as const)("%s at every file operation keeps every row exactly once", async mode => {
+  test.each(MODES)("%s at every file operation keeps every row exactly once", async mode => {
     const problems: string[] = [];
     let position = 0;
+    let movesHit = 0;
     for (let reached = true; reached; position += 1) {
       const outcome = await attempt(scenarios[name]!, position, mode, true);
       problems.push(...outcome.problems);
+      if (outcome.hitMove) movesHit += 1;
       reached = position < outcome.operations.length;
     }
     expect(problems.slice(0, 12)).toEqual([]);
+    // Without this the most dangerous write could go untested without anybody noticing.
+    if (scenarios[name]!.burst) expect(movesHit).toBeGreaterThan(0);
     // Windows has no flushes of folders, so there are fewer.
     expect(position).toBeGreaterThan(40);
   }, 600_000);

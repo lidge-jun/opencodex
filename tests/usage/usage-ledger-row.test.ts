@@ -197,10 +197,10 @@ test("if paid attempts have to go, tokens and attempts stay exact for every filt
   expect(row.droppedAttempts!.some(group => group.costUnknown)).toBe(true);
   expect(row.droppedAttempts!.some(group => group.missing)).toBe(false);
   expect(reports(row)).toEqual(reports(full));
-  // Its tokens belong to many attempts, so a price for them would be made up.
   // One whose speed cannot be measured only ever stands for others like it.
   const durations = new Map(attempts.map(leg => [leg.ordinal, leg.durationMs]));
   for (const leg of row.attempts!) if (leg.merged && durations.get(leg.ordinal) === 0) expect(leg.merged.durationMs).toBe(0);
+  // Its tokens belong to many attempts, so a price for them would be made up.
   const folded = row.attempts!.find(leg => leg.merged && leg.usage)!;
   expect(folded.durationMs).toBeLessThan(1_010);
   const shown = requestLogDto(requestLogEntryFromPersistedUsage(row)).attempts!.find(leg => leg.ordinal === folded.ordinal)!;
