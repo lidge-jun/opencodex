@@ -342,7 +342,9 @@ Claude Code yoksa veya sistem ortamı entegrasyonu etkin değilse başlangıç i
 ve `ocx ensure`, OpenCodex tarafından eklenen kancayı kaldırır. Claude Desktop ayrı
 bir profil kullanır ve shell kancasının kurulmasını tetiklemez.
 
-Opus ve Sonnet yuvaları ayarlanmamışken paylaşılan değerler, proxy'nin bulduğu Claude Code sürümünü izler. Yeni bir kabuğun kendi `claude` komutu 2.1.354'ten eskiyse `claude-env.sh` o kabuğu `claude-opus-5-5[1m]` ve `claude-sonnet-5-5[1m]` değerlerine geçirir. Sürümü, Claude Code'u başlatmadan kurulu dosyalardan ve dosyanın yüklendiği andaki `PATH` değerine göre okur. Sürümü belirleyemezse paylaşılan değerler kalır. Ortamını yalnızca `launchctl` üzerinden alan uygulamalar her zaman paylaşılan değerleri kullanır. Böyle bir uygulama daha eski bir Claude Code çalıştırıyorsa iki yuvayı da OpenCodex'te ayarlayın; bu seçim her yerde geçerli olur.
+Opus ve Sonnet yuvaları ayarlanmamışken paylaşılan değerler, proxy'nin bulduğu Claude Code sürümünü izler. Yeni bir kabuğun kendi `claude` komutu 2.1.354'ten eskiyse `claude-env.sh` o kabuğu `claude-opus-5-5[1m]` ve `claude-sonnet-5-5[1m]` değerlerine geçirir. Sürümü, Claude Code'u başlatmadan kurulu dosyalardan ve dosyanın yüklendiği andaki `PATH` değerine göre okur. Sürümü belirleyemezse paylaşılan değerler kalır. Ortamını yalnızca `launchctl` üzerinden alan uygulamalar her zaman paylaşılan değerleri kullanır. Böyle bir uygulama daha eski bir Claude Code çalıştırıyorsa iki yuvayı da OpenCodex'te ayarlayın. `launchctl` ile veya kabuğunuzda kendiniz ayarladığınız bir değer yine önceliklidir; önce onu değiştirin veya kaldırın.
+
+Her yuva ayrı ele alınır. `claude-env.sh` bir yuvayı yalnızca OpenCodex'te ayarlanmamışsa ve tam olarak otomatik değeri taşıyorsa değiştirir. Kendi dışa aktardığınız bir değer, otomatik değerle aynı olmadığı sürece korunur.
 
 Yapılandırmada `claudeCode.systemEnv: false` ile veya GUI anahtarıyla devre dışı
 bırakın. Bu özellik yalnızca macOS içindir; diğer platformlarda `ocx claude`
