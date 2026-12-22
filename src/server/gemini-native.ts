@@ -1,3 +1,4 @@
+import { chargeRequestContainers } from "./request-container-budget";
 import { JsonContainerCounter, jsonContainerLimitMessage } from "../lib/json-container-count";
 import type { OcxConfig, OcxUsage } from "../types";
 import { markNativeGeminiProtocol } from "../protocols/trace";
@@ -160,6 +161,7 @@ export async function handleGeminiNative(
       return geminiNativeError(400, "Gemini request body must be readable UTF-8 JSON");
     } finally { clearTimeout(bodyReadTimer); bodyReadTimer = undefined; }
     if (raw === null) { finish(); return geminiNativeError(413, "Gemini native request exceeds the body limit"); }
+    try { chargeRequestContainers(req, containers.count); } catch (error) { finish(); throw error; }
     let reasoning: ReturnType<typeof geminiNativeReasoningFields> | undefined;
     try {
       const payload = validateGeminiObject(raw);

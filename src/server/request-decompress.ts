@@ -1,3 +1,4 @@
+import { chargeRequestContainers, countRequestContainersFrom } from "./request-container-budget";
 import { Buffer } from "node:buffer";
 import { gunzipSync, inflateRawSync, inflateSync, zstdDecompressSync } from "node:zlib";
 import { JsonContainerCounter, jsonContainerLimitMessage } from "../lib/json-container-count";
@@ -236,6 +237,7 @@ async function readRequestBodyBytesBoxCapped(
   signal?: AbortSignal,
   largeJsonLength?: number,
   containers?: JsonContainerCounter,
+  countFrom = 0,
 ): Promise<{ bytes: Uint8Array | undefined }> {
   if (signal?.aborted) {
     cancelStreamWithoutWaiting(body, signal.reason);
@@ -320,8 +322,8 @@ async function readRequestBodyBytesBoxCapped(
       }
       retained.set(value, retainedBytes);
       retainedBytes = required;
-      // A body has fewer containers than bytes, so counting starts only once it is longer than the limit.
-      if (containers && retainedBytes > containers.limit) {
+      // A body has fewer containers than bytes, so a short one needs no count.
+      if (containers && retainedBytes > countFrom) {
         if (containers.add(retained.subarray(countedBytes, retainedBytes))) {
           throw new TooManyJsonContainersError(containers.limit, retainedBytes, maxBytes);
         }
@@ -413,12 +415,13 @@ export async function readBoundedJsonRequestBody(
     : undefined;
   let rawBox: { bytes: Uint8Array | undefined };
   const containers = internalBodies.has(req) ? undefined : new JsonContainerCounter();
+  const countFrom = containers ? countRequestContainersFrom(req, containers.limit) : 0;
   const identity = ["", "identity"].includes((encoding ?? "").trim().toLowerCase());
   try {
     const largeJsonLength = declaredLength !== null && Number.isSafeInteger(declaredLength)
       && declaredLength >= 2 * 1024 * 1024 ? declaredLength : undefined;
     rawBox = await readRequestBodyBytesBoxCapped(req.body, maxBytes, options?.signal ?? req.signal, largeJsonLength,
-      identity ? containers : undefined);
+      identity ? containers : undefined, countFrom);
   } finally {
     releaseReservation?.();
   }
@@ -430,9 +433,10 @@ export async function readBoundedJsonRequestBody(
   try {
     let decoded: Uint8Array | undefined = decodeRequestBody(rawBox.bytes!, encoding, maxBytes);
     const decodedBytes = decoded.byteLength;
-    if (!identity && containers && decodedBytes > containers.limit && containers.add(decoded)) {
+    if (!identity && containers && decodedBytes > countFrom && containers.add(decoded)) {
       throw new TooManyJsonContainersError(containers.limit, decodedBytes, maxBytes);
     }
+    if (containers) chargeRequestContainers(req, containers.count);
     const rawDistinctFromDecoded = decoded !== rawBox.bytes;
     // Release the wire copy once decoding produced its own buffer; clearing the box drops it
     // from the async-resume frame too so it is collectable before TextDecoder.decode and JSON.parse.

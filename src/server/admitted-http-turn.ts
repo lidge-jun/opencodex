@@ -1,6 +1,7 @@
 import { normalizeMessagesProxyRefusal } from "../lib/messages-error-body";
 import { withCors, type RequestPolicyView } from "./auth-cors";
-import { runAdmittedBodyWork } from "./inbound-body-admission";
+import { requestContainerCapacityResponse, runAdmittedBodyWork } from "./inbound-body-admission";
+import { bindRequestContainerOwner, RequestContainerCapacityError } from "./request-container-budget";
 import { tryAdmitTurn, type ActiveTurnLease } from "./lifecycle";
 import { addFinalRequestLog } from "./request-log";
 import { requestBodyFactsHolder } from "./request-body-facts";
@@ -44,6 +45,7 @@ export function createAdmittedHttpTurn(
       return withCors(await normalizeMessagesProxyRefusal(req, map(workflowDecisionRefusalResponse(workflow, undefined, refusalLog))), req, policy);
     }
     if (workflow?.admitted) lease.attach(workflow.lease);
+    bindRequestContainerOwner(req, lease);
     try {
       const response = await runAdmittedBodyWork(req, policy, configuredLimit(), () => work(lease), refusalLog,
         options?.mapRefusal, options?.onAdmissionError ? error => {
@@ -64,6 +66,9 @@ export function createAdmittedHttpTurn(
       return response;
     } catch (error) {
       lease.release();
+      if (error instanceof RequestContainerCapacityError) {
+        return requestContainerCapacityResponse(error, req, policy, refusalLog, options?.mapRefusal);
+      }
       throw error;
     }
   };

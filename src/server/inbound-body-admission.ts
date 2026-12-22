@@ -64,7 +64,7 @@ function cancelUnreadBody(req: Request, reason: unknown): void {
   } catch { /* Non-standard streams may throw synchronously. */ }
 }
 
-function capacityResponse(pathname: string, error: InboundBodyCapacityError): Response {
+function capacityResponse(pathname: string, error: Error): Response {
   const anthropic = pathname === "/v1/messages" || pathname === "/v1/messages/count_tokens";
   return Response.json({
     ...(anthropic ? { type: "error" } : {}),
@@ -210,6 +210,30 @@ export async function withRaisedInboundBodyAdmission(
   }
 }
 
+/** Record a temporary refusal as this proxy's own and answer it for the receiving listener. */
+function ownedCapacityRefusal(
+  refused: Response, req: Request, policy: RequestPolicyView,
+  refusalLog?: WorkflowRefusalLog, mapRefusal?: (response: Response) => Response,
+): Response {
+  if (refusalLog) {
+    markLocalRequestLogRefusal(refusalLog.logCtx, "server_busy");
+    refusalLog.logCtx.errorCode = "server_busy";
+    addFinalRequestLog(refusalLog.requestId, refusalLog.start, refusalLog.logCtx, refused.status, {
+      closeReason: "terminal",
+    });
+    refusalLog.onLogged?.();
+  }
+  return withCors(mapRefusal ? mapRefusal(refused) : refused, req, policy);
+}
+
+/** The answer when a request was read but does not fit beside the other large ones. */
+export function requestContainerCapacityResponse(
+  error: Error, req: Request, policy: RequestPolicyView,
+  refusalLog?: WorkflowRefusalLog, mapRefusal?: (response: Response) => Response,
+): Response {
+  return ownedCapacityRefusal(capacityResponse(codexCompatibleUrl(req.url).pathname, error), req, policy, refusalLog, mapRefusal);
+}
+
 /**
  * The admitted HTTP call site. Refusal is recorded as a local terminal and
  * carries the receiving listener's CORS headers, so a browser dashboard can
@@ -224,15 +248,6 @@ export function runAdmittedBodyWork(
   mapRefusal?: (response: Response) => Response,
   onAdmissionError?: (error: unknown) => Response,
 ): Promise<Response> {
-  return withRaisedInboundBodyAdmission(req, codexCompatibleUrl(req.url).pathname, configuredLimit, work, refused => {
-    if (refusalLog) {
-      markLocalRequestLogRefusal(refusalLog.logCtx, "server_busy");
-      refusalLog.logCtx.errorCode = "server_busy";
-      addFinalRequestLog(refusalLog.requestId, refusalLog.start, refusalLog.logCtx, refused.status, {
-        closeReason: "terminal",
-      });
-      refusalLog.onLogged?.();
-    }
-    return withCors(mapRefusal ? mapRefusal(refused) : refused, req, policy);
-  }, onAdmissionError ? { onAdmissionError } : undefined);
+  return withRaisedInboundBodyAdmission(req, codexCompatibleUrl(req.url).pathname, configuredLimit, work,
+    refused => ownedCapacityRefusal(refused, req, policy, refusalLog, mapRefusal), onAdmissionError ? { onAdmissionError } : undefined);
 }
