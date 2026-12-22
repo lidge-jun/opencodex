@@ -82,7 +82,8 @@ import {
 import { runWithSendAdmission } from "./send-admission";
 import { canDescribeComboImages } from "./request-sidecar-auth";
 import {
-  captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, resolvedComboDestination, routeConcreteModel, type RouteResult,
+  captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, ComboCodexAccountBindingUnavailableError,
+  resolvedComboDestination, routeConcreteModel, type RouteResult,
 } from "../../router";
 import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { admittedBindingSelectionConfig, boundComboTargetRoute, captureComboTargetBindings, routeAdmittedComboTarget, withComboTargetBinding } from "./combo-target-binding";
@@ -1000,7 +1001,14 @@ export async function executeComboResponses(
     // classified by where the request really goes, not by the selector the combo names. Null when
     // the destination is denied (recorded by `denial.route`); a denied pick is never dispatched.
     const targetResolvedProvider = resolveComboTargetProvider(config, pick.target);
-    const targetRoute = denial.route(pick.target.provider, pick.target.model);
+    let targetRoute: ReturnType<typeof denial.route>;
+    try {
+      targetRoute = denial.route(pick.target.provider, pick.target.model);
+    } catch (error) {
+      // An admitted namespace binding that became unusable is a skipped member, not a ladder failure.
+      if (!(error instanceof ComboCodexAccountBindingUnavailableError)) throw error;
+      targetRoute = null;
+    }
     // Every child send rechecks live metered consent and the key's current scope; a member that
     // fails either is skipped and an eligible sibling may still run.
     const dispatchScope = currentAdmissionScope();

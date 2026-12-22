@@ -24,13 +24,14 @@ import type { ComboPick } from "../../src/combos";
 import * as requestCapability from "../../src/combos/request-capability";
 import { captureConfigGeneration } from "../../src/lib/state-store-sweeper";
 import { clearResponseStateForTests, flushResponseState } from "../../src/responses/state";
-import { routeComboTargetModel, routeModel } from "../../src/router";
+import { ComboCodexAccountBindingUnavailableError, routeComboTargetModel, routeModel } from "../../src/router";
 import { handleResponses } from "../../src/server/responses";
 import * as coreAuth from "../../src/server/responses/core-auth";
 import { clearRequestLogsForTests, getRequestLogEntries, type RequestLogContext } from "../../src/server/request-log";
 import { responseWithDeferredRequestLog } from "../../src/server/relay";
 import { admittedBindingSelectionConfig, captureComboTargetBindings, withComboTargetBinding } from "../../src/server/responses/combo-target-binding";
 import { dispatchedComboQuotaBinding } from "../../src/server/responses/core-combo-failure";
+import * as comboModelDenial from "../../src/server/responses/combo-model-denial";
 import { clearComboRecallForTests, rememberComboForLane } from "../../src/server/responses/combo-session-recall";
 import { comboToolLoopRouteIdentity, toolLoopPinnedPick } from "../../src/server/responses/combo-tool-loop-pin";
 import { readUsageEntries } from "../../src/usage/log";
@@ -806,6 +807,59 @@ describe("combo target Codex account namespace dispatch", () => {
       expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
     } finally {
       authSpy.mockRestore();
+    }
+  });
+
+  test("a held pick whose admitted account becomes unusable skips to a sibling target", async () => {
+    const config = baseConfig();
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    let unavailableThrown = 0;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A && unavailableThrown++ === 0) {
+            throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          }
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config);
+      expect(response.status, text).toBe(200);
+      expect(unavailableThrown).toBe(1);
+      expect(hits).toEqual([{ account: "fixture-account-b", model: MODEL }]);
+    } finally {
+      denialSpy.mockRestore();
+    }
+  });
+
+  test("a held pick whose admitted account becomes unusable fails closed without a sibling", async () => {
+    const config = baseConfig({
+      combos: { single: { strategy: "failover", targets: [{ provider: NS_A, model: MODEL }] } },
+    });
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const originalDenial = comboModelDenial.comboDenialPolicy;
+    const denialSpy = spyOn(comboModelDenial, "comboDenialPolicy").mockImplementation((...args) => {
+      const policy = originalDenial(...args);
+      return {
+        ...policy,
+        route(provider, model) {
+          if (provider === NS_A) throw new ComboCodexAccountBindingUnavailableError(NS_A);
+          return policy.route(provider, model);
+        },
+      };
+    });
+    try {
+      const { response, text } = await post(config, "combo/single");
+      expect(response.status, text).toBe(503);
+      expect(text).toContain("combo_unavailable");
+      expect(hits).toEqual([]);
+    } finally {
+      denialSpy.mockRestore();
     }
   });
 
