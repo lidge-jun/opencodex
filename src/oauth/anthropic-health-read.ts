@@ -20,5 +20,6 @@ export function readAnthropicAccountHealth(
   accountId: string,
   now: number,
 ): AnthropicAccountHealthSnapshot | null {
-  return readAnthropicAccountHealthImpl?.(instance, accountId, now) ?? null;
+  if (!readAnthropicAccountHealthImpl) throw new Error("Anthropic account health reader is not initialized");
+  return readAnthropicAccountHealthImpl(instance, accountId, now);
 }

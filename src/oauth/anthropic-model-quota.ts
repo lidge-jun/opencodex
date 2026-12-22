@@ -4,7 +4,7 @@ import type { ProviderQuota, ProviderQuotaWindow } from "../providers/quota-type
 import type { AnthropicInstanceId } from "../providers/anthropic-instance-id";
 
 type CachedAnthropicQuota = (instance: AnthropicInstanceId, accountId: string) => ProviderQuota | null;
-let cachedAnthropicQuota: CachedAnthropicQuota = () => null;
+let cachedAnthropicQuota: CachedAnthropicQuota | null = null;
 export function publishAnthropicCachedQuotaRead(read: CachedAnthropicQuota): void {
   cachedAnthropicQuota = read;
 }
@@ -36,6 +36,7 @@ function createAnthropicModelQuota(instance: AnthropicInstanceId) {
     return anthropicFamilyQuotaGeneration(id);
   }
   function anthropicModelExhausted(accountId: string, model?: string): boolean {
+    if (!cachedAnthropicQuota) throw new Error("Anthropic cached quota reader is not initialized");
     return anthropicModelPercents(cachedAnthropicQuota(instance, accountId), model).some(percent => percent >= 100);
   }
   function ownedObservation(id: string, family: string): FamilyObservation | undefined {
