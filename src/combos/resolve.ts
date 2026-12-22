@@ -211,11 +211,12 @@ function comboTargetWaitExpiry(
   if (reason === "account unavailable") return undefined;
   if (reason === undefined) return targetExpiry;
   if (reason === "quota exhausted" && isCodexAccountHeldAtUsageLimit(config, resolved.codexAccountId, now)) return undefined;
-  const accountExpiry = getCodexQuotaHealthSnapshot(
-    resolved.codexAccountId, codexQuotaScopeForModel(target.model), now,
-  )?.cooldownUntil;
+  const scope = codexQuotaScopeForModel(target.model);
+  const accountExpiry = getCodexQuotaHealthSnapshot(resolved.codexAccountId, scope, now)?.cooldownUntil;
   if (typeof accountExpiry !== "number" || !Number.isFinite(accountExpiry) || accountExpiry <= now) return undefined;
-  return Math.max(accountExpiry, targetExpiry ?? 0);
+  const scopedUntil = scope ? scopedHealthFor(resolved.codexAccountId, scope)?.cooldownUntil : undefined;
+  const scopedExpiry = typeof scopedUntil === "number" && Number.isFinite(scopedUntil) ? scopedUntil : 0;
+  return Math.max(accountExpiry, scopedExpiry, targetExpiry ?? 0);
 }
 
 function earliestWaitCooldown(

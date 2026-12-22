@@ -17,6 +17,7 @@ import { saveCodexAccountCredential } from "../../src/codex/account-store";
 import { clearAccountNeedsReauth } from "../../src/codex/account-runtime-state";
 import { clearAccountQuota } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, recordCodexUpstreamOutcome } from "../../src/codex/routing";
+import { noteSubagentModelFailure, resetSubagentModelFallbackStateForTests } from "../../src/codex/subagent-model-fallback";
 import { configSchema } from "../../src/config/schema/config-schema";
 import { comboPickQuotaBinding } from "../../src/combos/resolve";
 import type { ComboPick } from "../../src/combos";
@@ -109,12 +110,43 @@ async function post(
   return { response: logged, text: await logged.text(), requestId };
 }
 
+function collapsedNamespaceConfig(): OcxConfig {
+  const config = baseConfig();
+  config.providers.home = {
+    adapter: "openai-chat",
+    baseUrl: "https://home.example.test/v1",
+    apiKey: "fixture-home",
+    models: ["m0"],
+  };
+  config.combos = {
+    single: {
+      strategy: "failover",
+      quotaOnlyFallback: true,
+      allowMeteredTargets: true,
+      alias: "auto-model",
+      targets: [{ provider: NS_A, model: MODEL }],
+    },
+  };
+  config.subagentModelFallback = ["auto-model"];
+  noteSubagentModelFailure("home/m0", "429", config);
+  return config;
+}
+
+function spawnRequest(input: unknown, lane: string): Request {
+  return new Request("http://localhost/v1/responses", {
+    method: "POST",
+    headers: { "content-type": "application/json", "x-openai-subagent": "collab_spawn", "thread-id": lane },
+    body: JSON.stringify({ model: "home/m0", input, stream: false }),
+  });
+}
+
 beforeEach(() => {
   temp = createTempHome("ocx-combo-account-namespace-");
   releaseSpendHome = acquireOwnedSpendHome();
   clearCodexUpstreamHealth();
   clearComboSelectionState();
   clearComboRecallForTests();
+  resetSubagentModelFallbackStateForTests();
   clearComboTargetCooldowns();
   clearAccountQuota();
   clearAccountNeedsReauth(ACCOUNT_A);
@@ -146,6 +178,7 @@ afterEach(async () => {
   clearCodexUpstreamHealth();
   clearComboSelectionState();
   clearComboRecallForTests();
+  resetSubagentModelFallbackStateForTests();
   clearComboTargetCooldowns();
   clearAccountQuota();
   clearRequestLogsForTests();
@@ -350,15 +383,12 @@ describe("combo target Codex account namespace routing", () => {
     const slept: number[] = [];
     const pick = await pickComboTargetWithWait(config, "single", {
       now,
-      waitForCooldownMs: 180_000,
+      waitForCooldownMs: 130_000,
       sleep: async ms => { slept.push(ms); },
     });
-    expect(slept).toHaveLength(2);
-    expect(slept[0]).toBe(60_000);
-    expect(slept[1]).toBeGreaterThan(0);
-    expect(slept[1]).toBeLessThanOrEqual(60_000);
-    expect(slept[0]! + slept[1]!).toBeGreaterThanOrEqual(118_000);
-    expect(slept[0]! + slept[1]!).toBeLessThanOrEqual(120_000);
+    expect(slept).toHaveLength(1);
+    expect(slept[0]).toBeGreaterThanOrEqual(118_000);
+    expect(slept[0]).toBeLessThanOrEqual(120_000);
     expect(pick?.target.provider).toBe(NS_A);
     const tooShort: number[] = [];
     expect(await pickComboTargetWithWait(config, "single", {
@@ -366,7 +396,7 @@ describe("combo target Codex account namespace routing", () => {
       waitForCooldownMs: 110_000,
       sleep: async ms => { tooShort.push(ms); },
     })).toBeNull();
-    expect(tooShort).toEqual([60_000]);
+    expect(tooShort).toEqual([]);
   });
 
   test("before-last-resort waits through overlapping normal-account cooldowns", async () => {
@@ -401,10 +431,9 @@ describe("combo target Codex account namespace routing", () => {
       waitForCooldownMs: 180_000,
       sleep: async ms => { slept.push(ms); },
     });
-    expect(slept).toHaveLength(2);
-    expect(slept[0]).toBe(60_000);
-    expect(slept[1]).toBeGreaterThan(0);
-    expect(slept[1]).toBeLessThanOrEqual(60_000);
+    expect(slept).toHaveLength(1);
+    expect(slept[0]).toBeGreaterThanOrEqual(118_000);
+    expect(slept[0]).toBeLessThanOrEqual(120_000);
     expect(pick?.target.provider).toBe(NS_A);
     const shortSlept: number[] = [];
     const shortPick = await pickComboTargetWithWait(config, "single", {
@@ -412,7 +441,7 @@ describe("combo target Codex account namespace routing", () => {
       waitForCooldownMs: 110_000,
       sleep: async ms => { shortSlept.push(ms); },
     });
-    expect(shortSlept).toEqual([60_000]);
+    expect(shortSlept).toEqual([]);
     expect(shortPick?.target.provider).toBe(NS_B);
   });
 
@@ -661,6 +690,8 @@ describe("combo target Codex account namespace dispatch", () => {
       );
       const text = await continuation.text();
       expect(continuation.status, text).toBe(200);
+      expect(gateSpy).toHaveBeenCalled();
+      expect(config.codexAccountNamespaces?.[NS_A]).toBe(ACCOUNT_B);
       expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
     } finally {
       gateSpy.mockRestore();
@@ -698,6 +729,81 @@ describe("combo target Codex account namespace dispatch", () => {
       expect(response.status, text).toBe(503);
       expect(text).toContain("combo_unavailable");
       expect(hits).toEqual([]);
+    } finally {
+      authSpy.mockRestore();
+    }
+  });
+
+  test("a collapsed combo route refuses at send admission when its namespace is removed during preparation", async () => {
+    const config = collapsedNamespaceConfig();
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    let entered!: () => void;
+    const authEntered = new Promise<void>(resolve => { entered = resolve; });
+    let release!: () => void;
+    const authRelease = new Promise<void>(resolve => { release = resolve; });
+    const originalAuth = coreAuth.resolveResponsesCodexAuth;
+    const authSpy = spyOn(coreAuth, "resolveResponsesCodexAuth").mockImplementation(async (...args) => {
+      const result = await originalAuth(...args);
+      entered();
+      await authRelease;
+      return result;
+    });
+    try {
+      const pending = handleResponses(spawnRequest("hello", "collapsed-remove"), config, { model: "", provider: "" }, {
+        admission: { kind: "loopback", source: "loopback" },
+      });
+      await authEntered;
+      config.codexAccountNamespaces = {};
+      release();
+      const response = await pending;
+      const text = await response.text();
+      expect(response.status, text).toBe(503);
+      expect(text).toContain("combo_unavailable");
+      expect(hits).toEqual([]);
+    } finally {
+      authSpy.mockRestore();
+    }
+  });
+
+  test("a pinned collapsed continuation keeps its admitted account when the namespace is rebound during preparation", async () => {
+    const config = collapsedNamespaceConfig();
+    reply = account => Response.json(responsesSuccess(`served-${account}`, MODEL));
+    const lane = "collapsed-rebind";
+    const options = { admission: { kind: "loopback" as const, source: "loopback" as const } };
+    const first = await handleResponses(spawnRequest("hello", lane), config, { model: "", provider: "" }, options);
+    const firstText = await first.text();
+    expect(first.status, firstText).toBe(200);
+    expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
+    hits = [];
+    let entered!: () => void;
+    const authEntered = new Promise<void>(resolve => { entered = resolve; });
+    let release!: () => void;
+    const authRelease = new Promise<void>(resolve => { release = resolve; });
+    const originalAuth = coreAuth.resolveResponsesCodexAuth;
+    const authSpy = spyOn(coreAuth, "resolveResponsesCodexAuth").mockImplementation(async (...args) => {
+      const result = await originalAuth(...args);
+      entered();
+      await authRelease;
+      return result;
+    });
+    let rebinds = 0;
+    try {
+      const pending = handleResponses(
+        spawnRequest([{ type: "function_call_output", call_id: "call_1", output: "ok" }], lane),
+        config,
+        { model: "", provider: "" },
+        options,
+      );
+      await authEntered;
+      rebinds += 1;
+      config.codexAccountNamespaces = { [NS_A]: ACCOUNT_B };
+      release();
+      const response = await pending;
+      const text = await response.text();
+      expect(rebinds).toBe(1);
+      expect(config.codexAccountNamespaces?.[NS_A]).toBe(ACCOUNT_B);
+      expect(response.status, text).toBe(200);
+      expect(hits).toEqual([{ account: "fixture-account-a", model: MODEL }]);
     } finally {
       authSpy.mockRestore();
     }

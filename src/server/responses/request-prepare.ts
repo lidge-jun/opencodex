@@ -112,7 +112,7 @@ import {
   AnthropicSecondaryInstanceUnavailableError,
 } from "../../router";
 import { comboTargetRequiresConsent, liveComboSendRequiresConsent } from "./combo-admission-snapshot";
-import { comboExpectedBindingRemoval } from "./combo-target-binding";
+import { admittedRouteSelectionConfig, comboExpectedBindingRemoval } from "./combo-target-binding";
 import { resolvePolicyProfileId } from "../../routing/profile";
 import { OPENAI_CODEX_PROVIDER_ID, isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import { resolveNativeReasoningRetention } from "../../config/schema/native-reasoning-retention";
@@ -900,11 +900,9 @@ export async function prepareResponsesRequest(
     // may fall back to the configured default provider; combo attempts and the
     // later fallback/recovery re-routes keep the ordinary reservation.
     const routeInbound = (modelId: string) => {
-      const resolved = routeBoundComboChildModel(config, modelId, options.comboExpectedCodexAccount) ?? (concreteSelection
-          ? routeConcreteModel(config, modelId)
-          : parsed._compactionRequest === true
-            ? routeCompactionModel(config, modelId, routeEvidence(options, parsed))
-            : routeSelector(modelId));
+      const resolved = routeBoundComboChildModel(config, modelId, options.comboExpectedCodexAccount)
+        ?? (concreteSelection ? routeConcreteModel(config, modelId) : parsed._compactionRequest === true
+          ? routeCompactionModel(config, modelId, routeEvidence(options, parsed)) : routeSelector(modelId));
       // A Pool 2 selector may leave Pool 2 only through an operator-configured cross-provider
       // blocked-model redirect, which the router marks as a credential-domain rewrite. Any other
       // destination means the selector fell through to default resolution, which stays refused.
@@ -1925,11 +1923,13 @@ export async function prepareResponsesRequest(
       if (daybreakDestination && !routeAllowedByScope(liveScope, daybreakDestination)) {
         return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(inboundSelector, daybreakDestination), logCtx));
       }
-      if (!collapsedPick) return comboExpectedBindingRemoval(options.comboExpectedCodexAccount, liveConfig);
+      const removedBinding = comboExpectedBindingRemoval(options.comboExpectedCodexAccount, route, liveConfig);
+      if (removedBinding) return removedBinding;
+      if (!collapsedPick) return undefined;
       // A pinned continuation must reach the target that issued its calls. Its selector is re-resolved from
       // the live config, and a row that changed or no longer resolves refuses the send.
       if (toolLoopPinnedRoutes.has(route) && (!comboStillHasTarget(liveConfig, collapsedPick.comboId, collapsedPick.target)
-        || !pinnedRouteStillResolves(liveConfig, targetKey(collapsedPick.target), admittedPick?.identity))) {
+        || !pinnedRouteStillResolves(admittedRouteSelectionConfig(liveConfig, route), targetKey(collapsedPick.target), admittedPick?.identity))) {
         return new ComboToolTargetUnavailableError().response();
       }
       // The live target, Combo rule and destination row decide too. The prepared destination's requirement is the
