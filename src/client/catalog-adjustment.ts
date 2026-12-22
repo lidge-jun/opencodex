@@ -115,8 +115,8 @@ export function adjustCatalogForCodex(
 }
 
 function label(name: string): string {
-  // Clip before escaping. Keep surrogate pairs together and preserve the complete name in the record.
-  return terminalSafeText(name.length <= 96 ? name : name.slice(0, 96).replace(/[\uD800-\uDBFF]$/, "") + "…");
+  // Keep surrogate pairs together. Escaping belongs to the terminal renderer.
+  return name.length <= 96 ? name : name.slice(0, 96).replace(/[\uD800-\uDBFF]$/, "") + "…";
 }
 
 function summarize<T>(items: readonly T[], format: (item: T) => string): string {
@@ -137,7 +137,7 @@ export function catalogAdjustmentNotice(next: CatalogAdjustment | undefined, pat
   } catch { /* No readable catalog, so nothing was shown yet. */ }
   const { removedLevels, changedModels, omittedModels, unreadableModels = [], unknownCodex } = next;
   const defaults = changedModels.filter(row => row.defaultLevel);
-  return [
+  return terminalSafeText([
     ...(removedLevels.length ? [`${unknownCodex ? "OpenCodex could not find out whether this Codex can use" : "This Codex cannot use"} the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${catalogNames(removedLevels)}.`] : []),
     ...(changedModels.length ? [`Removed from ${summarize(changedModels, row => label(row.model))}.`] : []),
     ...(defaults.length ? [`New default level: ${summarize(defaults, row => `${label(row.model)} (${label(row.defaultLevel!)})`)}.`] : []),
@@ -146,5 +146,5 @@ export function catalogAdjustmentNotice(next: CatalogAdjustment | undefined, pat
       : "Upgrade Codex and run `ocx sync` to restore the full list."] : []),
     ...(unreadableModels.length ? [`Left out, because Codex cannot read ${unreadableModels.length === 1 ? "its" : "their"} reasoning levels: ${catalogNames(unreadableModels)}. `
       + `Correct or remove ${unreadableModels.length === 1 ? "it" : "them"} on the Hub, then run \`ocx sync\`.`] : []),
-  ].join(" ");
+  ].join(" "));
 }

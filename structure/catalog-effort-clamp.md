@@ -56,8 +56,9 @@ levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime rec
 - The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores. The
   user is told when that record differs from the one in the installed catalog.
   The installed copy, including the record, must fit the same UTF-8 byte limit as the download.
-  Check this before changing the selected runtime or replacing the file. Only the displayed names
-  are shortened. The catalog and its change record keep the full names.
+  Check this before changing the selected runtime or replacing the file. If a copy for a newer
+  runtime is too large, still try the current runtime's copy. Only the displayed names are
+  shortened. The catalog and its change record keep the full names.
 - The Hub's catalog is not changed. Each sync downloads it in full, so an upgraded Codex gets it back.
 - A row with a missing or malformed level list, or with an empty level name, makes every Codex reject
   the whole file. Only that row is left out, the user is told which one, and no other Codex is searched

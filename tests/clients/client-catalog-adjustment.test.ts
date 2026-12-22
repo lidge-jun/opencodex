@@ -107,8 +107,11 @@ describe("a catalog with a level this Codex cannot use (#10018)", () => {
     for (const line of [notice, refusal.message, ready.reason]) {
       expect(line.length).toBeLessThan(900);
       expect(line).toContain("a".repeat(95) + "…");
-      expect(line).not.toMatch(/[\u001b\uD800-\uDBFF]/);
+      expect(line).not.toMatch(/[\uD800-\uDBFF]/);
     }
+    expect(notice).not.toContain("\u001b");
+    expect(refusal.message).toContain("\u001b");
+    expect(ready.reason).toContain("\u001b");
     expect(notice).toContain("… (low)");
     expect(ready.affectedModels).toEqual([name]);
   });
@@ -239,25 +242,39 @@ beforeAll(async () => {
   await warmModuleGraph({ graph: "client-connect/adjustment-eval", source: CHILD_IMPORT, cwd: repoRoot() });
 }, COLD_SPAWN_WARMUP_HOOK_BUDGET_MS);
 
-test("an adjusted copy must fit before recovery changes the selected runtime", () => {
-  const body = catalog(row("vendor/new", ["low", "future"]), { slug: "vendor/malformed" });
+test("recovery checks the installed size before selecting, then tries the incumbent if needed", () => {
+  const input = (large: number) => {
+    const model = row("vendor/new", ["low", "future"]);
+    model.supported_reasoning_levels[large]!.description = "long description".repeat(32);
+    return catalog(model, { slug: "vendor/malformed" });
+  };
+  const bodies = [input(0), input(1)];
+  const limit = Math.max(...bodies.map(body => Buffer.byteLength(body)));
   const child = spawnSync(process.execPath, ["--eval", `
-    ${mockLimit(Buffer.byteLength(body))}
+    ${mockLimit(limit)}
     const { assertClientCatalogCompatible } = require("./src/client/catalog-compatibility");
-    let probed = false, selected = false, written = false;
-    try {
-      assertClientCatalogCompatible(${JSON.stringify(body)}, {
-        supportedEfforts: () => new Set(["low"]), observedVersion: () => "0.137.0",
-        recoverRuntime: accepts => {
-          probed = true;
-          selected = accepts(new Set(["low"]), "0.138.0");
-          return selected;
-        },
-      }, () => { written = true; });
-    } catch (error) { console.log(JSON.stringify({ code: error.code, probed, selected, written })); }
+    const results = ${JSON.stringify(bodies)}.map(body => {
+      let probed = false, selected = false, written = null, code = null;
+      try {
+        assertClientCatalogCompatible(body, {
+          supportedEfforts: () => new Set(["low"]), observedVersion: () => "0.137.0",
+          recoverRuntime: accepts => {
+            probed = true;
+            selected = accepts(new Set(["low"]), "0.138.0");
+            return selected;
+          },
+        }, bytes => { written = bytes; });
+      } catch (error) { code = error.code; }
+      return { code, probed, selected, written };
+    });
+    console.log(JSON.stringify(results));
   `], { cwd: repoRoot(), encoding: "utf8", timeout: INTERNAL_DEADLINE_MS });
   expect(child.status).toBe(0);
-  expect(JSON.parse(child.stdout.trim())).toEqual({ code: "body_too_large", probed: true, selected: false, written: false });
+  const [refused, fallback] = JSON.parse(child.stdout.trim());
+  expect(refused).toEqual({ code: "body_too_large", probed: true, selected: false, written: null });
+  expect(fallback).toMatchObject({ code: null, probed: true, selected: false });
+  expect(Buffer.byteLength(fallback.written)).toBeLessThanOrEqual(limit);
+  expect(JSON.parse(fallback.written).models).toEqual([row("vendor/new", ["low"])]);
 }, SPAWN_BUDGET_MS);
 
 test("a connected client is told once per change and gets the full catalog after an upgrade", () => {

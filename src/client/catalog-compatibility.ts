@@ -18,6 +18,7 @@
  */
 import { loadBundledCatalogObservation, type ConfirmCatalogSelection } from "../codex/catalog/bundled";
 import { adjustCatalogForCodex, catalogNames, readableCatalogRow, type CatalogAdjustment } from "./catalog-adjustment";
+import { HubClientError } from "./hub-client";
 import { catalogEffortCompatibility, codexSupportedReasoningEfforts, EVERY_KNOWN_EFFORT } from "../codex/catalog/effort";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import type { RestoreRuntimeSelection } from "../codex/runtime";
@@ -200,14 +201,22 @@ export function assertClientCatalogCompatible(
   const models = onAdjusted ? all.filter(readableCatalogRow) : all;
   const readsAll = (supported: ReadonlySet<string> | null, version: string | null) =>
     catalogEffortCompatibility(models, supported, version).compatible;
-  let recoveredCopy: ReturnType<typeof adjustCatalogForCodex>;
+  let recoveredCopy: ReturnType<typeof adjustCatalogForCodex> | null;
   const recovered = models.length > 0 && !readsAll(judged, incumbentVersion) && recover?.((supported, version) => {
     if (!readsAll(supported, version)) return false;
     if (models.length === all.length) return true;
     // Recovery may persist a new selection. Prepare the copy before consenting to the switch.
     // All matching runtimes keep every readable row, so repeated probes can reuse these bytes.
-    recoveredCopy ??= adjustCatalogForCodex(body, supported, version);
-    return !!recoveredCopy;
+    if (recoveredCopy === undefined) {
+      try {
+        recoveredCopy = adjustCatalogForCodex(body, supported, version) ?? null;
+      } catch (error) {
+        if (!(error instanceof HubClientError) || error.code !== "body_too_large") throw error;
+        // The incumbent can still fit by removing levels that this candidate would keep.
+        recoveredCopy = null;
+      }
+    }
+    return recoveredCopy !== null;
   }, onConfirmed);
   if (recovered && models.length === all.length) return restore;
   const adjusted = recovered ? recoveredCopy : onAdjusted && adjustCatalogForCodex(body, judged, incumbentVersion);
