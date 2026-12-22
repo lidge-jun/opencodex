@@ -14,7 +14,7 @@ import { ProxyOwnershipRefusedError } from "../../src/lib/process-control";
 import * as restartStop from "../../src/service/restart-proxy-stop";
 import { clearPendingTeardown, pendingTeardownPartA } from "../../src/config/pending-teardown";
 import { ROUTE_PART_A_CAP_MS, routeServiceStop } from "../../src/server/stop-service-route";
-import type { WindowsCheckedStopResult } from "../../src/service/windows-checked-stop";
+import { WindowsCheckedStopRefusedError, type WindowsCheckedStopResult } from "../../src/service/windows-checked-stop";
 import { setStopDeadlineMs, windowsStopDeadlineAt } from "../../src/service/windows-stop-deadline";
 
 const sid = "S-1-5-21-111-222-333-1001", launcher = "C:\\fixture\\launcher.vbs";
@@ -398,7 +398,12 @@ describe("a Task Scheduler restart records its own Part A on the receipt (#9270)
       ...(opts.claim === false ? { claim: () => { events.push("claim"); return "c".repeat(32); } } : {}),
       windowsPartA: {
         recheck: () => { events.push("recheck"); },
-        run: async request => { events.push("part-a"); admission = request.admission; return partA(); },
+        run: async request => {
+          await request.authorize!();
+          events.push("part-a");
+          admission = request.admission;
+          return partA();
+        },
       },
     });
     const cleanup = () => { for (const nonce of nonces) if (/^[0-9a-f]{32}$/.test(nonce)) clearPendingTeardown(nonce); };
@@ -409,7 +414,7 @@ describe("a Task Scheduler restart records its own Part A on the receipt (#9270)
     const h = harness(async () => result("stopped", true));
     try {
       expect(await h.run()).toBe(true);
-      expect(h.events).toEqual(["recheck", "part-a", "stop"]);
+      expect(h.events).toEqual(["recheck", "part-a", "recheck", "stop"]);
       expect(h.routeCaps).toEqual([]);
       expect(pendingTeardownPartA(h.held[0]?.nonce ?? null)).toEqual({
         partA: "stopped", manager: { scheduler: true, winsw: false }, wrappers: [{ pid: 7001, startTime: 11 }],
@@ -424,6 +429,7 @@ describe("a Task Scheduler restart records its own Part A on the receipt (#9270)
     try {
       await h.run();
       expect((h.admission()?.deadlineAt ?? 0) - performance.now()).toBeGreaterThan(50_000);
+      expect(h.admission()).toMatchObject({ schedulerRestart: true });
       expect(windowsStopDeadlineAt()).toBe(phase);
     } finally { h.cleanup(); setStopDeadlineMs(null); }
   });
@@ -451,9 +457,67 @@ describe("a Task Scheduler restart records its own Part A on the receipt (#9270)
     await expect(stopProxyForServiceRestart(4242, () => {}, {
       readRuntime: () => ({ port: 10100 }), prove: async () => true,
       claim: () => { h.events.push("claim"); return "c".repeat(32); }, stop: async () => { h.events.push("stop"); return true; },
-      windowsPartA: { ...deps, run: async () => { h.events.push("part-a"); return result("stopped", true); } },
+      windowsPartA: { ...deps, run: async request => { await request.authorize!(); h.events.push("part-a"); return result("stopped", true); } },
     })).rejects.toThrow("Service ownership changed");
     expect(h.events).toEqual(["recheck"]);
+  });
+
+  for (const changed of [false, true]) {
+    test(`a refused Part A boundary sends no stop and preserves changed=${changed}`, async () => {
+      const effects: string[] = [];
+      const refusal = new Error("Service ownership changed during restart.");
+      let current = true;
+      const failure = await stopProxyForServiceRestart(4242, () => { effects.push("hold"); }, {
+        readRuntime: () => ({ port: 10100 }), prove: async () => true,
+        claim: () => { effects.push("claim"); return "c".repeat(32); },
+        stop: async () => { effects.push("stop"); return true; },
+        windowsPartA: {
+          recheck: () => { if (!current) throw refusal; },
+          run: async request => {
+            await request.authorize?.();
+            current = false;
+            try { await request.authorize?.(); }
+            catch (cause) { throw new WindowsCheckedStopRefusedError(result("unknown", changed), { cause }); }
+            effects.push("mutation");
+            return result("stopped", true);
+          },
+        },
+      }).then(() => null, (error: unknown) => error);
+      expect(effects).toEqual([]);
+      expect(failure).toBe(refusal);
+      expect(restartStop.restartStopChangedService(failure)).toBe(changed);
+    });
+  }
+
+  test("rechecks after Part A resolves before claiming a receipt", async () => {
+    let finished = false;
+    const effects: string[] = [];
+    const failure = await stopProxyForServiceRestart(4242, () => { effects.push("hold"); }, {
+      readRuntime: () => ({ port: 10100 }), prove: async () => true,
+      claim: () => { effects.push("claim"); return "d".repeat(32); },
+      stop: async () => { effects.push("stop"); return true; },
+      windowsPartA: {
+        recheck: () => { if (finished) throw new Error("Registration changed"); },
+        run: async () => { finished = true; return result("stopped", true); },
+      },
+    }).then(() => null, (error: unknown) => error);
+    expect(effects).toEqual([]);
+    expect(String(failure)).toContain("Registration changed");
+    expect(restartStop.restartStopChangedService(failure)).toBe(true);
+  });
+
+  test("a failed receipt claim preserves the service change without sending a stop", async () => {
+    const failure = new Error("cannot save receipt");
+    let sent = false;
+    const error = await stopProxyForServiceRestart(4242, () => {}, {
+      readRuntime: () => ({ port: 10100 }), prove: async () => true,
+      windowsPartA: { recheck: () => {}, run: async () => result("stopped", true) },
+      claim: () => { throw failure; },
+      stop: async () => { sent = true; return true; },
+    }).then(() => null, (caught: unknown) => caught);
+    expect(error).toBe(failure);
+    expect(restartStop.restartStopChangedService(error)).toBe(true);
+    expect(sent).toBe(false);
   });
 
   test("a stop that fails after the restart's Part A ended the wrappers is not reported as leaving them in place", async () => {

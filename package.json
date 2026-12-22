@@ -46,7 +46,7 @@
   "trustedDependencies": [
     "bun"
   ],
-  "testRunnerBun": "1.4.4",
+  "testRunnerBun": "1.5.0",
   "scripts": {
     "dev": "bun run src/cli/index.ts start",
     "dev:proxy": "bun run src/cli/index.ts start",
@@ -93,11 +93,11 @@
     "@bufbuild/protobuf": "^2.14.0",
     "@modelcontextprotocol/sdk": "^1.32.1",
     "@napi-rs/keyring": "1.3.0",
-    "bun": "1.4.4",
+    "bun": "1.5.0",
     "zod": "4.6.6"
   },
   "devDependencies": {
-    "@types/bun": "1.4.4",
+    "@types/bun": "1.5.0",
     "typescript": "7.0.2"
   },
   "optionalDependencies": {

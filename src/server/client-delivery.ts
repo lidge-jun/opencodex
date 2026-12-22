@@ -8,6 +8,8 @@
  * translator has processed the chunk that carried it. `deferFinalRequestLogUntilTranslated` holds
  * that write until the translator has settled (finished, failed or been cancelled) and then performs
  * the ordinary write, so the row carries the complete count without waiting on the client to read.
+ * On the collected-JSON branch the same hold keeps a synchronously finalized or failed buffered
+ * body from recording a mode before the handler knows whether it produced an answer.
  */
 import {
   clientDeliveryField,
@@ -80,8 +82,8 @@ export function startClientTextDelivery(
 type FinalMeta = Pick<RequestLogEntry, "terminalStatus" | "closeReason">;
 
 /**
- * Hold the core's final-log request until the translator has settled, then write it the ordinary
- * way. Returns the callback the translator calls when it settles. An outer owner that already
+ * Hold the core's final-log request until the translated response has settled, then write it the
+ * ordinary way. Returns the callback that releases the hold. An outer owner that already
  * intercepts this context keeps its ownership, and the callback does nothing.
  */
 export function deferFinalRequestLogUntilTranslated(

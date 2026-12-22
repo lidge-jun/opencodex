@@ -37,13 +37,9 @@ export const CODEX_WS_COMMITTED_SILENT_INTERVALS = 2;
 // an upstream that outruns the consumer must be disconnected.
 export const MAX_CODEX_WS_FRAME_BYTES = MAX_CLIENT_SSE_FRAME_BYTES;
 export const MAX_CODEX_WS_QUEUE_BYTES = 8 * 1024 * 1024;
-// The backend drops any inbound message of 16 MiB or more: it closes the socket
-// (1009) without a Responses terminal event, which reaches clients as a bare
-// 502 upstream_server_error. Measured against the live endpoint 2026-08-23:
-// 16,777,000 B completed, 16,777,300 B closed in ~1s, every time. The same
-// request body succeeds over HTTP SSE, so the ceiling belongs to this transport
-// alone (see #2426). A full-replay thread reaches it with ~11 pasted
-// screenshots, and then never recovers, because each retry resends the frame.
+// Fallback only for connections without a usable advertisement. In #2426 the backend
+// accepted 16,777,000 B and closed with 1009 at 16,777,300 B. Newer connections can
+// advertise a different message limit in either direction.
 export const MAX_CODEX_WS_CREATE_FRAME_BYTES = 16 * 1024 * 1024;
 // Bun frames the payload it is handed, so the send-side budget is the JSON text
 // itself, and nothing is appended between the check and the send. The margin is
@@ -675,15 +671,14 @@ export function closedBeforeTerminalMessage(event: unknown, stage?: CodexWsFailu
   const suffix = reason ? ` ${code} ${reason}` : ` ${code}`;
   if (code === WS_CLOSE_MESSAGE_TOO_BIG) {
     return `codex websocket rejected the request frame as too large (close${suffix});`
-      + ` requests at or above ${MAX_CODEX_WS_CREATE_FRAME_BYTES} bytes must use the HTTP SSE transport`
+      + " reduce the request size or use HTTP SSE"
       + stageDetail;
   }
   return `${CLOSED_BEFORE_TERMINAL} (close${suffix})${stageDetail}`;
 }
 
 /**
- * True when the `response.create` frame is at or above the backend's inbound
- * message ceiling, so this turn must take the HTTP SSE path instead.
+ * True at or above an exclusive byte threshold. Defaults to the legacy fallback.
  *
  * Sizing a 16 MiB string should not cost a 16 MiB copy. UTF-8 never encodes
  * below one byte per UTF-16 code unit and never above three, so both tails are
@@ -700,10 +695,9 @@ export function codexWsCreateFrameExceedsLimit(
 }
 
 /**
- * True when the frame is strictly larger than the ceiling the connection advertised
- * (`x-codex-websocket-max-message-bytes`), the comparison Codex itself makes before it sends
- * (openai/codex ed7ca22bb6). No advertisement leaves only the static ceiling above.
+ * The advertised maximum is inclusive (openai/codex ed7ca22bb6). Use the conservative
+ * exclusive threshold only when this connection supplied no usable maximum. Zero is valid.
  */
-export function codexWsFrameExceedsAdvertisedLimit(frameText: string, advertisedBytes: number | undefined): boolean {
-  return advertisedBytes !== undefined && codexWsCreateFrameExceedsLimit(frameText, advertisedBytes + 1);
+export function codexWsFrameExceedsMessageLimit(frameText: string, advertisedBytes: number | undefined): boolean {
+  return codexWsCreateFrameExceedsLimit(frameText, advertisedBytes === undefined ? undefined : advertisedBytes + 1);
 }

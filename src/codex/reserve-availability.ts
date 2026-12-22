@@ -27,6 +27,7 @@ type Input = {
   token: Token;
   writer: MainQuotaWriter | undefined;
   signal?: AbortSignal;
+  onDispatch?: () => void;
   observeOrdinaryQuota: (data: WhamUsageResponse, writer: MainQuotaWriter) => void;
 };
 type Slot = {
@@ -143,6 +144,7 @@ async function readAuthorization(slot: Slot, input: Input & { writer: MainQuotaW
     timer = setTimeout(() => controller.abort(), WHAM_REQUEST_TIMEOUT_MS);
   });
   const operation = (async () => {
+    input.onDispatch?.();
     const response = await fetch(USAGE_URL, {
       method: "GET", redirect: "error", signal: controller.signal,
       headers: {

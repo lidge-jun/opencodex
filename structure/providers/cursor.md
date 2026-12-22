@@ -47,7 +47,7 @@ For native `grep` directory searches, `src/adapters/cursor/native-exec-fs.ts` co
 filter once with `Bun.Glob`. A pattern without `/` matches each basename at every depth; a pattern
 with `/` matches the path relative to the selected search root, using `/` on every platform;
 an optional leading `./` keeps that root-relative scope.
-This supports `**/*.ts`, brace alternatives and character classes; Bun 1.4.4 also supplies extglobs
+This supports `**/*.ts`, brace alternatives and character classes; Bun 1.5.0 also supplies extglobs
 and brace ranges. Empty filters keep the unfiltered search. The existing directory walk skips
 `node_modules`, `.git` and symlink entries, collects at most 500 matching files, reads only files
 at most 1,000,000 bytes, and returns at most 200 files with text matches. Glob matching never
@@ -99,7 +99,7 @@ names assumed shell/edit tools. Catalog-less dispatcher fallback uses its advert
 They impose no tool-routing narration restrictions. `src/adapters/cursor.ts` leaves the routing-
 commentary sniffer unarmed for these targets so factual routing prose can precede a tool call;
 tool-envelope echo guards remain active under their existing predicates.
-`src/adapters/cursor/protobuf-request.ts` uses the final request model for system guidance;
+`systemPromptBlobs` in `src/adapters/cursor/protobuf-history.ts` uses the final request model for system guidance;
 `src/adapters/cursor/live-transport.ts` re-derives the redirect and `plainToolWording` exec flag
 on every turn. The flag also covers catalog-less fallback and apply-patch mutation refusals.
 Other targets, including Auto/default whose underlying family is unknown, retain byte-identical
@@ -276,8 +276,8 @@ These are adapter guidance and replay repairs, not a guarantee of identical prov
 
 ## Cursor root replay budgets
 
-`src/adapters/cursor/protobuf-request.ts` bounds the replayed root set at 192 blobs and 512 KiB, and
-caps the serialized arguments named inside one replayed tool-result envelope at 2 KiB. That per-call
+`src/adapters/cursor/protobuf-request.ts` enforces the final replayed root limits of 192 blobs and 512 KiB.
+`src/adapters/cursor/protobuf-history.ts` owns history pruning, the 2 KiB per-call argument cap inside replayed tool-result envelopes, and the later restoration pass. That per-call
 cap is what keeps a 600 KiB argument from consuming the aggregate budget and evicting the output it
 describes, and it still decides admission. Because it is charged while the envelope is being built,
 a small replay would otherwise clip a completed call's arguments with nearly the whole envelope

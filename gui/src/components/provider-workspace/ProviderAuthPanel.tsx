@@ -15,6 +15,8 @@ import { oauthAccountDisplayLabel, providerAuthSurface } from "../../provider-wo
 import { oauthCredentialSlot } from "../../../../src/oauth/credential-siblings";
 import { oauthLabel } from "../../pages/providers-shared";
 import AccountAutoSwitchControl from "../AccountAutoSwitchControl";
+import AccountPriorityControl from "../AccountPriorityControl";
+import { normalizeAccountPriority } from "../../account-priority";
 import {
   formatOAuthHealthSummary,
   oauthHealthIsCooldown,
@@ -771,6 +773,9 @@ export default function ProviderAuthPanel({
                   const probeEntry = probeEnabled ? accountProbe.entries[account.id] : undefined;
                   const threshold = isAnthropicPool && account.autoSwitchThresholdOverride !== undefined
                     && account.autoSwitchThreshold !== undefined && authHandlers.onAccountThreshold;
+                  // The same selection-order control the Codex cards use; it needs a second account to order against.
+                  const priority = isAnthropicPool && account.priority !== undefined && accounts.length > 1
+                    && authHandlers.onAccountPriority;
                   const parts = [
                     healthSummary && <p key="health">{healthSummary}</p>,
                     inCooldown && <p key="cooldown">{t("pws.healthCooldownHint")}</p>,
@@ -781,6 +786,15 @@ export default function ProviderAuthPanel({
                       </a>
                     ),
                     probeEntry && <AccountProbeResultLine key="probe" entry={probeEntry} />,
+                    priority && (
+                      <AccountPriorityControl key="priority"
+                        value={account.priority!} selectId={`anthropic-priority-${account.id}`}
+                        disabled={busy || controlsLocked}
+                        onChange={value => {
+                          if (value !== normalizeAccountPriority(account.priority)) void authHandlers.onAccountPriority!(item.name, account, value);
+                        }}
+                      />
+                    ),
                     threshold && (
                       <AccountAutoSwitchControl key="threshold"
                         accountLabel={row.account.label} inputId={`anthropic-threshold-${account.id}`}

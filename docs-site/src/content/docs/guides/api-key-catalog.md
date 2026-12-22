@@ -964,7 +964,7 @@ without an active conversation owner, and persistent/resumable sessions with `--
   machine and can neither read, write, exec nor browse. Turns without an active conversation resume
   owner run statelessly (`--no-session-persistence`) so no session is persisted between turns.
   Verified owned conversations — including authenticated or admitted keyless loopback WebSocket
-  threads carrying a `thread-id` — start without `--no-session-persistence` (`--session-id` /
+  threads carrying a `thread-id` — can start without `--no-session-persistence` (`--session-id` /
   `--resume`) so follow-up turns can reuse a live CLI child (up to 15 minutes idle, capped at 8 live
   processes) or cold-resume by `session_id` (up to 30 minutes, capped at 64 entries). On those owned
   turns, Claude Code persists session transcripts on the host under `<CLAUDE_CONFIG_DIR>/projects/`
@@ -973,6 +973,23 @@ without an active conversation owner, and persistent/resumable sessions with `--
   delete OpenCodex's temporary `0600` prompt/MCP staging directories, but do not delete Claude CLI's
   own transcript files. The official CLI is found on `PATH`, or at the native install location
   (`~/.local/bin/claude`) when a service starts OpenCodex with an older `PATH`.
+- **Transcript storage:** at 256 MiB of JSONL or 512 entries in the current project's transcript
+  directory, OpenCodex switches to stateless replay for subsequent turns. Replay can use more
+  input tokens. The same fallback applies if the directory cannot be checked safely, including
+  [long project names that Claude Code hashes](https://code.claude.com/docs/en/sessions).
+  The check times out after 1.5 seconds. If replay would omit history from a matching session,
+  OpenCodex refuses the turn and leaves any retained session intact. This also applies if
+  the session expires or is evicted during the check or if resuming fails. For conversations
+  with a verified owner, each successful stateless turn protects the history for 30 minutes
+  (up to 64 conversations), starting with the first turn. When stateless turns overlap on
+  the same thread, only the last successfully completed branch stays protected. Use a
+  separate `thread-id` for each independent branch. If the session expires during the
+  check, the protection covers only the current request; compact the conversation before retrying the refused turn. Revoking resume access during the storage check
+  cancels the turn. For HTTP 413, restore storage access if the session is still available
+  or compact the conversation. If all four checks are busy, retry after HTTP 503
+  (`claude_transcript_check_busy`). Direct streaming requests can open with HTTP 200 and
+  report the failure in the event stream. Check the error code before retrying.
+  Existing transcripts stay in place. Active turns can still write past the threshold.
 - **System prompt:** the caller's system and developer prompts replace the Claude Code preset
   (`--system-prompt-file`), so the turn answers the client's contract rather than the harness
   persona. The folded prompt is staged in a private per-turn file (mode `0600`) and passed by path,
@@ -991,6 +1008,28 @@ without an active conversation owner, and persistent/resumable sessions with `--
   only the client's selected tools (the same bridge CodeBuddy uses). The CLI captures the call and
   the turn ends there; approval, sandboxing, execution and the returned result stay with Codex,
   Pi, or another client. Built-in tools and every other MCP server remain disabled.
+- **Structured output:** Responses `text.format` (`json_schema` and `json_object`) and Messages
+  `output_config.format` are enforced by OpenCodex around the existing Claude CLI route. The
+  supported `json_schema` subset is a root object using `string`, `number`, `boolean`, `integer`,
+  `object`, `array`, `null`, `properties`, `required`, `additionalProperties: false`, `items`,
+  `enum`, `const`, `type`, `title`, `description`; references, composition, unions, bounds,
+  patterns, formats and unsupported keywords are refused before any usage check or CLI launch with
+  `structured_output_schema_invalid`, as are missing schemas (including malformed Messages
+  `output_config.format` objects) and `strict: true` schemas outside the certifiable strict
+  subset. Chat Completions and Anthropic Messages return HTTP 400 for that refusal; Responses
+  returns HTTP 200 with `status: "failed"` and the same error code. `json_object` requires only a
+  plain JSON object. The original schema is staged as guidance in the private system prompt
+  (never in arguments, replay input or logs), while final JSON is buffered and validated against
+  the original caller schema (1 MiB, 64 levels, 100,000 values) before release; tool-call events
+  still stream immediately and a tool-use turn is not treated as the final structured answer.
+  Invalid, truncated, oversized, deep or cancelled output is never delivered as success; a
+  completed turn whose final output fails validation ends as `structured_output_not_conforming`.
+  Streaming Responses promotes that refusal to `response.failed` with the terminal-refusal
+  `invalid_prompt` error code and the structured-output message so Codex does not resend it;
+  buffered Responses keeps the reason on `response.incomplete`. Chat Completions and Anthropic
+  Messages return an explicit 502 error with code `structured_output_not_conforming` rather than a
+  finish frame or a retryable overload. Live Claude CLI schema enforcement is not assumed;
+  OpenCodex validates the returned JSON itself.
 - **Subscription limits and paid usage:** OpenCodex checks Anthropic's usage endpoint using
   the CLI's own sign-in. Measured 5-hour, weekly and model-specific exhaustion is cached for at
   most a minute, so a top-up or subscription reset can be detected before the old reset date.
@@ -1081,7 +1120,7 @@ Each tool call accepts arguments up to 2 MiB of serialized UTF-8, 64 levels deep
   An undeclared loopback relay or SSH port forward can appear local when it passes no recognized forwarding headers.
   Declare the reverse proxy for the public listener or keep this port out of the relay. Keep the other local listeners
   out of relays, since the declared-proxy setting applies only to the public listener.
-- With the npm or pnpm Node launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
+- For the standalone executable, direct Bun runs and the npm or pnpm launcher, set the variable in the parent process environment before starting the proxy. A project `.env` file cannot enable delegation. Delegation stays off if the runtime cannot confirm the inherited value. Starting the proxy with `OCX_AGY_ACP_DELEGATION=1` lifts both request refusals above (`agy_acp_interactive_only`
   and `agy_acp_local_only`), for a single user's own authorized clients. Every request that the proxy's
   authentication and admission accept and whose route resolves to this provider then runs, including Codex subagent
   and spawned-thread turns, memory and automatic compaction turns and requests from a hub link or another remote

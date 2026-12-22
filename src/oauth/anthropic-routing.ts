@@ -24,7 +24,6 @@ import { REFRESH_SKEW_MS } from "./refresh-policy";
 import { captureOAuthAccountSelection, commitOAuthAccountSelection, credentialGeneration, getAccountSet, getAccountCredential, getAccountCredentialWithStatus } from "./store";
 import type { OAuthAccessSnapshot } from "./index";
 import { getCachedProviderAccountQuota } from "../providers/quota";
-import { fallbackCodexAccountLogLabel } from "../codex/account-label";
 import {
   normalizeAccountPoolStickyLimit,
   normalizeAccountPoolStrategy,
@@ -34,9 +33,31 @@ import {
   peekRoundRobinAccount,
   seedPoolRotationAccount,
 } from "../codex/pool-rotation";
-import type { OcxAccountPoolQuotaWindow, OcxAccountPoolRotationStrategy, OcxConfig } from "../types";
+import type { OcxAccountPoolRotationStrategy, OcxConfig } from "../types";
 import { sweepExpiredOnWrite } from "../lib/state-store-sweeper";
-import { retainedUtf8Bytes } from "../lib/admission";
+import {
+  anthropicQuotaWindow,
+  compareScoredAccounts,
+  formatAnthropicAccountOrdinal,
+  formatAnthropicProviderForLog,
+  normalizeAccountPoolQuotaWindow,
+  normalizeAffinityComponent,
+  parseAccountPoolQuotaWindow,
+  parseRateLimitReset,
+  parseRetryAfterMs,
+  rejectedQuotaWindowsIn,
+  rejectedWindowsResetAt,
+  usesDeclaredRouteOrder,
+  type OAuthAccountSelection,
+  type ScoredAccount,
+} from "./anthropic-routing-score";
+export {
+  anthropicQuotaWindow,
+  formatAnthropicAccountOrdinal,
+  formatAnthropicProviderForLog,
+  normalizeAccountPoolQuotaWindow,
+  parseAccountPoolQuotaWindow,
+};
 import { resolveAnthropicModelRouteForInstance, routeCandidates, type AnthropicRouteDecision } from "./anthropic-model-routes";
 import type { ProviderQuota } from "../providers/quota-types";
 import { clearAllAnthropicCooldownGenerations, anthropicCooldownRecoveryFor } from "../providers/quota/anthropic-cooldown-recovery";
@@ -47,7 +68,7 @@ import { effectiveAnthropicAccountThresholdForInstance } from "./anthropic-accou
 import type { AnthropicAccountPoolConfig } from "../types/anthropic-account-pool";
 import { configuredAnthropicInstance, isAnthropicInstanceId, type AnthropicInstanceId } from "../providers/anthropic-instance";
 import { resolveAnthropicAccountPoolConfig } from "./anthropic-pool-config";
-import { anthropicPoolKey } from "./pool-kernel";
+import { anthropicPoolKey, normalizeAccountPriority, selectPriorityTier } from "./pool-kernel";
 import type { GenerationContext } from "../lib/state-store-sweeper";
 import { AnthropicSessionAffinityStore, anthropicAffinityDigest, AFFINITY_IDLE_TTL_MS } from "./anthropic-session-affinity-store";
 
@@ -61,11 +82,8 @@ export type AnthropicRateLimitHeaders = Pick<Headers, "get">;
 /** Backoff only when upstream supplies no usable deadline. */
 const DEFAULT_COOLDOWN_MS = 60_000;
 const ACCOUNT_REFUSAL_COOLDOWN_MS = 10 * 60_000;
-const MAX_AFFINITY_COMPONENT_BYTES = 512;
 const UNKNOWN_USAGE_SCORE = 100;
 const DEFAULT_AUTO_SWITCH_THRESHOLD = 80;
-const DEFAULT_QUOTA_WINDOW: OcxAccountPoolQuotaWindow = "five-hour";
-const VALID_QUOTA_WINDOWS = new Set<OcxAccountPoolQuotaWindow>(["five-hour", "weekly", "max-utilization"]);
 /** Cap same-request 429 rotations so short Retry-After cannot infinite-loop. */
 export const ANTHROPIC_POOL_MAX_FAILOVERS_PER_REQUEST = 3;
 
@@ -139,140 +157,6 @@ interface AnthropicAccountHold {
   resetAt?: number;
 }
 
-function normalizeAffinityComponent(value: string | null | undefined): string {
-  const normalized = value?.trim() ?? "";
-  return normalized && retainedUtf8Bytes(normalized) <= MAX_AFFINITY_COMPONENT_BYTES ? normalized : "";
-}
-
-function delayUntil(timestamp: number, now: number): number | undefined {
-  const delay = timestamp - now;
-  return Number.isFinite(new Date(timestamp).getTime()) && Number.isFinite(delay) && delay > 0
-    ? delay : undefined;
-}
-
-function parseRetryAfterMs(value: string | null | undefined, now: number): number | undefined {
-  const text = value?.trim();
-  if (!text) return undefined;
-  if (/^\d+(?:\.\d+)?$/.test(text)) {
-    const seconds = Number(text);
-    if (!Number.isFinite(seconds) || seconds <= 0) return undefined;
-    return delayUntil(now + Math.max(Math.ceil(seconds * 1000), 1), now);
-  }
-  return delayUntil(Date.parse(text), now);
-}
-
-/** Windows whose unified status a refusal reported as rejected, independent of any reset header. */
-function rejectedQuotaWindowsIn(headers: AnthropicRateLimitHeaders | null | undefined): AnthropicQuotaWindow[] {
-  if (!headers) return [];
-  return ([["5h", "five-hour"], ["7d", "weekly"]] as const)
-    .filter(([window]) => headers.get(`anthropic-ratelimit-unified-${window}-status`)?.trim() === "rejected")
-    .map(([, quotaWindow]) => quotaWindow);
-}
-
-function parseRateLimitReset(
-  headers: AnthropicRateLimitHeaders | null | undefined,
-  now: number,
-): { delayMs: number; rejectedQuotaWindows: AnthropicQuotaWindow[] } | undefined {
-  if (!headers) return undefined;
-  let latest: number | undefined;
-  const rejectedQuotaWindows: AnthropicQuotaWindow[] = [];
-  for (const [window, quotaWindow] of [["5h", "five-hour"], ["7d", "weekly"]] as const) {
-    if (headers.get(`anthropic-ratelimit-unified-${window}-status`)?.trim() !== "rejected") continue;
-    rejectedQuotaWindows.push(quotaWindow);
-    const resetSeconds = Number(headers.get(`anthropic-ratelimit-unified-${window}-reset`)?.trim());
-    if (!Number.isFinite(resetSeconds) || resetSeconds <= 0) continue;
-    const resetAt = resetSeconds * 1000;
-    if (delayUntil(resetAt, now) === undefined) continue;
-    if (latest === undefined || resetAt > latest) latest = resetAt;
-  }
-  if (latest === undefined && !rejectedQuotaWindows.length
-    && headers.get("anthropic-ratelimit-unified-status")?.trim() === "rejected") {
-    const resetAt = Number(headers.get("anthropic-ratelimit-unified-reset")?.trim()) * 1000;
-    if (delayUntil(resetAt, now) !== undefined) latest = resetAt;
-  }
-  if (latest === undefined) return undefined;
-  return { delayMs: latest - now, rejectedQuotaWindows };
-}
-
-/**
- * When every window a refusal reported as rejected reopens, per upstream's reset headers; undefined
- * unless each rejected window carries a usable reset. Unlike `parseRateLimitReset`, which picks the
- * best available admission deadline, this is reported to the client as the usage-limit reset, so a
- * weekly window with no reset cannot hide behind a five-hour one that has one.
- */
-function rejectedWindowsResetAt(headers: AnthropicRateLimitHeaders | null | undefined, now: number): number | undefined {
-  if (!headers) return undefined;
-  const usableReset = (header: string): number | undefined => {
-    const resetAt = Number(headers.get(header)?.trim()) * 1000;
-    return Number.isFinite(resetAt) && delayUntil(resetAt, now) !== undefined ? resetAt : undefined;
-  };
-  const rejected = rejectedQuotaWindowsIn(headers);
-  if (!rejected.length) {
-    return headers.get("anthropic-ratelimit-unified-status")?.trim() === "rejected"
-      ? usableReset("anthropic-ratelimit-unified-reset") : undefined;
-  }
-  let latest = 0;
-  for (const window of rejected) {
-    const resetAt = usableReset(`anthropic-ratelimit-unified-${window === "five-hour" ? "5h" : "7d"}-reset`);
-    if (resetAt === undefined) return undefined;
-    latest = Math.max(latest, resetAt);
-  }
-  return latest;
-}
-
-interface ScoredAccount {
-  accountId: string;
-  hasKnownUsage: boolean;
-  score: number;
-  fiveHourTieBreak: number;
-  /** True only under the opt-in weekly window; see compareScoredAccounts. */
-  knownFirst: boolean;
-}
-
-function compareScoredAccounts(a: ScoredAccount, b: ScoredAccount): number {
-  // known-before-unknown belongs to the OPT-IN windows (weekly, max-utilization), not the
-  // legacy five-hour default. Applying it unconditionally changed ordering for operators who
-  // never opted in: an account measured at 100% would sort ahead of an unmeasured one purely
-  // because it had a reading. The accepted scope preserves the five-hour default exactly.
-  if (a.knownFirst && b.knownFirst && a.hasKnownUsage !== b.hasKnownUsage) {
-    return a.hasKnownUsage ? -1 : 1;
-  }
-  return a.score - b.score || a.fiveHourTieBreak - b.fiveHourTieBreak;
-}
-
-function usesDeclaredRouteOrder(eligible: readonly string[], decision: AnthropicRouteDecision | null): boolean {
-  return decision !== null && (!decision.fallback || eligible.some(id => decision.accounts.includes(id)));
-}
-
-type OAuthAccountSelection = NonNullable<ReturnType<typeof captureOAuthAccountSelection>>;
-
-export function parseAccountPoolQuotaWindow(raw: unknown): OcxAccountPoolQuotaWindow | null {
-  if (typeof raw === "string" && VALID_QUOTA_WINDOWS.has(raw as OcxAccountPoolQuotaWindow)) {
-    return raw as OcxAccountPoolQuotaWindow;
-  }
-  return null;
-}
-
-export function normalizeAccountPoolQuotaWindow(raw: unknown): OcxAccountPoolQuotaWindow {
-  return parseAccountPoolQuotaWindow(raw) ?? DEFAULT_QUOTA_WINDOW;
-}
-
-export function anthropicQuotaWindow(config: AnthropicAccountPoolConfig): OcxAccountPoolQuotaWindow {
-  return normalizeAccountPoolQuotaWindow(config.quotaWindow);
-}
-
-export function formatAnthropicAccountOrdinal(accountId: string): string {
-  return fallbackCodexAccountLogLabel(accountId);
-}
-
-export function formatAnthropicProviderForLog(
-  providerName: string,
-  accountId: string | null | undefined,
-  _config?: OcxConfig,
-): string {
-  if (!accountId) return providerName;
-  return `${providerName}-${formatAnthropicAccountOrdinal(accountId)}`;
-}
 
 export { oauthSessionKeyFromParts as anthropicSessionKeyFromParts } from "./session-affinity-key";
 
@@ -816,9 +700,31 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     return refusal.usageLimit === null ? null : refusal;
   }
 
+  /**
+   * Operator selection order, layered on eligibility exactly as the Codex pool does it
+   * (`selectPriorityTier`): narrow the candidates to the highest tier that still has an account
+   * under its own threshold. An unordered pool returns the same list, so nothing changes until an
+   * order is stored. A strict model route already declares its account order and keeps it.
+   * Bound sessions and a manual choice never reach this; it only shapes a fresh pick or a recovery.
+   * A disabled pool keeps every stored policy inert, in reactive recovery too, so it is not tiered.
+   * `set` lets a caller that already read the store share that read instead of repeating it.
+   */
+  function preferredTier(config: OcxConfig, ids: string[], decision: AnthropicRouteDecision | null, model?: string,
+    set: { accounts: readonly { id: string; priority?: number }[] } | null = null): string[] {
+    if (ids.length <= 1 || !isAnthropicAccountPoolEnabled(config) || usesDeclaredRouteOrder(ids, decision)) return ids;
+    const priorities = new Map<string, number>();
+    for (const account of (set ?? getAccountSet(PROVIDER))?.accounts ?? []) {
+      if (account.priority !== undefined) priorities.set(account.id, normalizeAccountPriority(account.priority));
+    }
+    if (priorities.size === 0) return ids;
+    const tier = selectPriorityTier(ids, id => priorities.get(id) ?? 0,
+      id => (!model || !anthropicModelExhausted(id, model)) && isActiveUnderFillFirstThreshold(config, id, model));
+    return tier === ids ? ids : [...tier];
+  }
+
   function pickLowestUsage(config: OcxConfig, excludeId: string | undefined, now: number, decision: AnthropicRouteDecision | null = null, model?: string, excludedAccountIds?: ReadonlySet<string>): string | null {
     const window = anthropicQuotaWindow(anthropicAccountPoolConfig(config));
-    const unfiltered = routeCandidates(getEligibleAnthropicAccounts(now, model), decision).filter(id => id !== excludeId && !excludedAccountIds?.has(id));
+    const unfiltered = preferredTier(config, routeCandidates(getEligibleAnthropicAccounts(now, model), decision).filter(id => id !== excludeId && !excludedAccountIds?.has(id)), decision, model);
     const available = window === "weekly" ? unfiltered.filter(id => !exhausted5h(id)
       || isAnthropicAccountPoolEnabled(config) && anthropicAccountAutoSwitchThreshold(config, id) === 0) : unfiltered;
     const modelAvailable = model ? available.filter(id => !anthropicModelExhausted(id, model)) : available;
@@ -899,7 +805,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
   ): string | null {
     if (!admitted(config)) return null;
     const strategy = isAnthropicAccountPoolEnabled(config) ? anthropicPoolStrategy(config) : "quota";
-    const eligible = routeCandidates(getEligibleAnthropicAccounts(now, model), decision).filter(id => id !== excludeId && !excludedAccountIds?.has(id));
+    const eligible = preferredTier(config, routeCandidates(getEligibleAnthropicAccounts(now, model), decision).filter(id => id !== excludeId && !excludedAccountIds?.has(id)), decision, model);
     if (strategy === "round-robin" || strategy === "reset-near-weighted") {
       const weightOf = strategy === "reset-near-weighted" ? anthropicResetNearWeightOf(eligible, now) : undefined;
       return peekRoundRobinAccount(poolKey, eligible, stickyLimitForPool(config), weightOf);
@@ -937,7 +843,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
    * eligible id in stable sorted order after the current active (wrapping).
    */
   function pickFillFirstAnthropicAccount(config: OcxConfig, now: number, decision: AnthropicRouteDecision | null, model?: string): string | null {
-    const eligible = routeCandidates(getEligibleAnthropicAccounts(now, model), decision);
+    const eligible = preferredTier(config, routeCandidates(getEligibleAnthropicAccounts(now, model), decision), decision, model);
     if (eligible.length === 0) return null;
 
     const set = getAccountSet(PROVIDER);
@@ -971,7 +877,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     if (strategy === "quota") return null;
 
     if (strategy === "round-robin" || strategy === "reset-near-weighted") {
-      const eligible = routeCandidates(getEligibleAnthropicAccounts(now, model), decision);
+      const eligible = preferredTier(config, routeCandidates(getEligibleAnthropicAccounts(now, model), decision), decision, model);
       const limit = stickyLimitForPool(config);
       const headroom = model ? eligible.filter(id => !anthropicModelExhausted(id, model)) : eligible;
       const candidates = headroom.length ? headroom : eligible;
@@ -1011,7 +917,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     }
 
     if (manualPreference === undefined) {
-      manualPreference = set.selectionRevision !== undefined
+      manualPreference = set.selectionRevision !== undefined && set.priorityRevision !== set.selectionRevision
         ? { accountId: set.activeAccountId, revision: set.selectionRevision }
         : null;
     }
@@ -1069,12 +975,14 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     }
 
     const strategy = anthropicPoolStrategy(config);
+    // An unbound pick holds the active account only while it sits in the preferred order tier.
+    const preferred = preferredTier(config, eligible, decision, model, set);
     // No session identity (Desktop turns without a sticky key): hold the current
     // active for new-session rotation strategies while it can still serve the turn.
     if (!key && (strategy === "round-robin" || strategy === "fill-first" || strategy === "reset-near-weighted")) {
       const activeOk = set.accounts.some(a => a.id === set.activeAccountId && a.needsReauth !== true)
         && !isCooled(set.activeAccountId, now)
-        && eligible.includes(set.activeAccountId) && (!model || !anthropicModelExhausted(set.activeAccountId, model));
+        && preferred.includes(set.activeAccountId) && (!model || !anthropicModelExhausted(set.activeAccountId, model));
       if (activeOk) {
         return { accountId: set.activeAccountId, reason: "active", routePosition: decision?.position };
       }
@@ -1086,9 +994,10 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
     }
 
     const threshold = anthropicAccountAutoSwitchThreshold(config, set.activeAccountId);
-    const activeOk = set.accounts.some(a => a.id === set.activeAccountId && a.needsReauth !== true)
+    const activeUsable = set.accounts.some(a => a.id === set.activeAccountId && a.needsReauth !== true)
       && !isCooled(set.activeAccountId, now)
       && eligible.includes(set.activeAccountId) && (!model || !anthropicModelExhausted(set.activeAccountId, model));
+    const activeOk = activeUsable && preferred.includes(set.activeAccountId);
 
     let accountId: string | null = null;
     let reason: AnthropicAccountSelectionReason = "none";
@@ -1118,7 +1027,11 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       const picked = pickLowestUsage(config, set.activeAccountId, now, decision, model);
       if (picked) {
         accountId = picked;
-        reason = "only-eligible";
+        // A usable active account passed over for an earlier order tier is a choice, not a last resort.
+        reason = activeUsable ? "lowest-usage" : "only-eligible";
+      } else if (activeUsable) {
+        accountId = set.activeAccountId;
+        reason = "active";
       }
     }
 
@@ -1330,7 +1243,7 @@ function createAnthropicRouting(instance: AnthropicInstanceId): AnthropicRouting
       if (options.reason !== "affinity" && (rotationStrategy === "round-robin" || (weighted && options.reason !== "active"))) {
         const limit = stickyLimitForPool(options.config);
         const now = Date.now();
-        const eligible = routeCandidates(getEligibleAnthropicAccounts(now, options.model), options.routeDecision ?? null);
+        const eligible = preferredTier(options.config, routeCandidates(getEligibleAnthropicAccounts(now, options.model), options.routeDecision ?? null), options.routeDecision ?? null, options.model);
         const headroom = weighted && options.model ? eligible.filter(id => !anthropicModelExhausted(id, options.model)) : eligible;
         const candidates = headroom.length ? headroom : eligible;
         const weightOf = weighted ? anthropicResetNearWeightOf(candidates, now) : undefined;

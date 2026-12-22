@@ -1,6 +1,6 @@
 import type { UpstreamConditionEvidence } from "../lib/upstream-condition";
 import { ownedAnthropicErrorPayload, messagesOverflowPresentation } from "../lib/messages-error-body";
-import { proxyMessagePresentation, markProxyError, hasProxyErrorMessage, hasProxyIncomplete } from "../lib/client-error-body";
+import { proxyMessagePresentation, markProxyError, hasProxyErrorMessage, hasProxyIncomplete, CLIENT_ERROR_CONTRACTS } from "../lib/client-error-body";
 import { admitMessagesFailure, collectMessagesFailure, messagesTerminalErrorPayload, messagesTerminalReplay, type MessagesTerminalReplay, type MessagesFailureVerdictSink } from "./failure-verdict";
 import { anthropicProgressEnvelope, isAnthropicProgressMirror } from "../responses/anthropic-progress";
 import { ADVISOR_SERVER_TOOL_NAME, isAdvisorCallInput, isAdvisorResultContent } from "../adapters/anthropic/advisor-tool";
@@ -27,6 +27,7 @@ import {
 } from "../lib/translator-budget";
 import { sseFieldOffset, sseFieldValue } from "../lib/sse-decoder";
 import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX } from "../responses/reasoning-envelope";
+import { STRUCTURED_OUTPUT_NOT_CONFORMING_REASON } from "../responses/incomplete-reason";
 
 type Rec = Record<string, unknown>;
 
@@ -377,9 +378,26 @@ export function messageSnapshot(model: string, confirmedUsage?: Rec, inputTokenF
 export function anthropicIncompleteOutcome(
   reason: unknown,
   message: unknown,
-): { stopReason: "max_tokens" | "refusal" } | { failMessage: string } {
+): { stopReason: "max_tokens" | "refusal" } | {
+  failMessage: string;
+  status?: number;
+  type?: string;
+  code?: string;
+  upstreamDerived?: boolean;
+  contract?: "structured_output_not_conforming";
+} {
   if (reason === "max_output_tokens") return { stopReason: "max_tokens" };
   if (reason === "content_filter") return { stopReason: "refusal" };
+  if (reason === STRUCTURED_OUTPUT_NOT_CONFORMING_REASON) {
+    return {
+      failMessage: CLIENT_ERROR_CONTRACTS.structured_output_not_conforming,
+      status: 502,
+      type: "api_error",
+      code: STRUCTURED_OUTPUT_NOT_CONFORMING_REASON,
+      upstreamDerived: false,
+      contract: "structured_output_not_conforming",
+    };
+  }
   return {
     failMessage: typeof message === "string" && message.trim()
       ? message
@@ -616,7 +634,7 @@ export function responsesSseToAnthropicSse(
       // (devlog/_plan/260716_claudecode_hardening/020). On win32 mid-stream socket
       // resets reach the reader catch (no failed-tail relay) and stay api_error —
       // same as today, deliberate residual.
-      const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed", evidence?: UpstreamConditionEvidence, replay?: MessagesTerminalReplay) => {
+      const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed" | "structured_output_not_conforming", evidence?: UpstreamConditionEvidence, replay?: MessagesTerminalReplay) => {
         // finish/fail sets terminated before closeOpenBlock. A closure-time
         // allocation failure must still emit one error, without retrying closure.
         if (terminated && (code !== "translation_buffer_limit" || terminalDelivered)) return;
@@ -913,7 +931,24 @@ export function responsesSseToAnthropicSse(
             const details = isRec(response.incomplete_details) ? response.incomplete_details : {};
             const outcome = anthropicIncompleteOutcome(details.reason, details.message);
             if ("stopReason" in outcome) finish(outcome.stopReason, response.usage);
-            else fail(529, outcome.failMessage, true, undefined, hasProxyIncomplete(opts.proxyErrorContext ?? upstream, details.reason, details.message), "stream_incomplete");
+            else {
+              const local = hasProxyIncomplete(opts.proxyErrorContext ?? upstream, details.reason, details.message);
+              const explicitVeto = response.retryable === false || details.retryable === false;
+              const replay = explicitVeto
+                ? messagesTerminalReplay({ code: outcome.code, type: outcome.type, status: outcome.status },
+                  outcome.failMessage, true, outcome.status ?? 529, local)
+                : undefined;
+              fail(
+                outcome.status ?? 529,
+                outcome.failMessage,
+                outcome.upstreamDerived ?? true,
+                outcome.code,
+                local,
+                outcome.contract ?? "stream_incomplete",
+                undefined,
+                replay,
+              );
+            }
             break;
           }
           case "response.failed": {
@@ -928,9 +963,10 @@ export function responsesSseToAnthropicSse(
             // Unclassified status-absent response.failed (relaySseWithFailedTail synthetic
             // tail) still lands on a transient 5xx here — the mid-stream reset shape maps to
             // overloaded_error by design.
-            // The undeclared-tool refusal is deterministic and proxy-owned, not an upstream
-            // condition: keep its api_error type and code instead of a retryable overload.
-            const deterministic = code === UNDECLARED_TOOL_CALL_ERROR_CODE;
+            // The undeclared-tool refusal and structured-output schema refusal are deterministic
+            // and proxy-owned, not upstream conditions: keep their type and code instead of a
+            // retryable overload.
+            const deterministic = code === UNDECLARED_TOOL_CALL_ERROR_CODE || code === "structured_output_schema_invalid";
             const fields = { type: typeof error.type === "string" ? error.type : undefined, code };
             const replay = messagesTerminalReplay(error, message, response.retryable === false || error.retryable === false,
               status, proxyMessagePresentation(opts.proxyErrorContext, message, fields) !== undefined);
@@ -1174,6 +1210,16 @@ export function responsesJsonToAnthropicMessage(json: unknown, model: string, tr
   }
 
   const details = isRec(body.incomplete_details) ? body.incomplete_details : {};
+  if (body.status === "incomplete" && details.reason === STRUCTURED_OUTPUT_NOT_CONFORMING_REASON) {
+    const message = CLIENT_ERROR_CONTRACTS.structured_output_not_conforming;
+    return ownedAnthropicErrorPayload({
+      status: 502,
+      type: "api_error",
+      code: STRUCTURED_OUTPUT_NOT_CONFORMING_REASON,
+      evidence: { status: 502, type: "api_error", code: STRUCTURED_OUTPUT_NOT_CONFORMING_REASON, message },
+      contract: "structured_output_not_conforming",
+    });
+  }
   if (body.status === "incomplete"
     && details.reason !== "max_output_tokens"
     && details.reason !== "content_filter") {

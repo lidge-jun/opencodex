@@ -145,7 +145,7 @@ test("addresses compare canonically and CIDR blocks cover both families", () => 
   }
 });
 
-test("every entry form Bun 1.4.4 treats as a bypass is a bypass here", () => {
+test("every entry form Bun 1.5.0 treats as a bypass is a bypass here", () => {
   const url = new URL("http://api.example.com/x");
   // Each of these made Bun connect directly to api.example.com despite an explicit proxy.
   for (const entry of ["example.com", ".example.com", "*.example.com", "api.example.com", "api.example.com:80", "EXAMPLE.COM",

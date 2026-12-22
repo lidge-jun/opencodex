@@ -422,8 +422,9 @@ test("releasing the reader delivers the whole replay frame and the callback orde
  * own return value. `true` would mean the runtime handed the whole frame over within the call, which
  * rules the precondition out, so that is checked before anything is read.
  */
-test.skipIf(!ASYNC_STDOUT_PIPES)("exiting before the replay write drains drops the frame, which the reader reports as malformed", async () => {
-  const probe = spawnProbe("exit-before-flush", replayContent(REPLAY_CHARS));
+test.skipIf(!ASYNC_STDOUT_PIPES)("exiting before the replay write drains never yields a truncated frame as valid", async () => {
+  const content = replayContent(REPLAY_CHARS);
+  const probe = spawnProbe("exit-before-flush", content);
   let stdout: HeldStream | undefined;
   try {
     const exitingMark = probe.waitForMark("exiting-before-flush");
@@ -437,9 +438,15 @@ test.skipIf(!ASYNC_STDOUT_PIPES)("exiting before the replay write drains drops t
     const { frames, readError } = await drain(probe.child, stdout);
     await probe.closed;
 
-    // The pre-fix behavior, kept as the red case. Only the small init frame survives: the replay
-    // frame is cut mid-JSON, so the reader rejects it rather than yielding a prefix, and the result
-    // frame after it never arrives at all.
+    // The pre-fix behavior, kept as the red case. Under Bun 1.4.4 the replay frame was cut mid-JSON
+    // here, so only the small init frame survived and the reader rejected the rest rather than yielding a
+    // prefix. Bun 1.5.0 on Linux sometimes finishes the queued write at exit, and then every frame
+    // arrives whole. Either way the reader must never accept a partial frame.
+    if (readError === undefined) {
+      expect(frames.map(frame => frame.type)).toEqual(["system", "stream_event", "result"]);
+      expect(replayText(frames)).toBe(JSON.stringify(content));
+      return;
+    }
     expect(readError?.name).toBe("CodingAgentProtocolError");
     expect(readError?.message).toContain("Malformed stream-json frame");
     expect(frames.map(frame => frame.type)).toEqual(["system"]);

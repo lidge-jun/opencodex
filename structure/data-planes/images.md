@@ -240,6 +240,14 @@ falls through to another paid upstream. The relay accepts bounded JSON generatio
 then forwards the decoded JSON without rewriting Codex's edit schema. Each paid Images POST receives
 one upstream attempt; client cancellation aborts the upstream and pool-only failures update the
 existing account-health state. Unknown Images subpaths still reach the JSON `/v1/*` 404 guard.
+A successful relay response keeps its exact bytes, status, content type and bounded image request
+ID. Image usage is read best-effort from those bounded bytes only when the 2xx response Content-Type is `application/json` or `*/*+json` (case-insensitive, ignoring parameters)
+within the shared response-log inspection bound; a complete input/output or prompt/completion pair
+is read as detailed usage, and a valid lone `total_tokens` safe non-negative integer is recorded as a
+reported total-only observation without fabricated input/output or cost. Explicit zero is preserved,
+detail subtotals are never added twice, and missing, unsupported, malformed or oversized usage leaves
+the row unreported. Non-image wires keep the pair-only parser. Hosted Responses image-tool usage
+remains separate.
 
 When the OpenAI credential path is unavailable or its authentication fails, `generations` (not
 `edits`) may fall back to Google Antigravity if that provider has an unpaused account. A paused
