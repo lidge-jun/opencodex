@@ -146,6 +146,8 @@ Las entradas GPT-5.6 fijadas preservan la escalera aguas arriba exacta. Sol y Te
 
 ## Conmutadores de modelo nativo y enrutado
 
+Cuando la detección oculta modelos nuevos o los añade a una selección personalizada, conserva esas decisiones automáticas mientras los modelos figuren en la lista activa o en el historial de bajas. Las actualizaciones posteriores pueden retirar las entradas automáticas que ya no figuran en ninguna de las dos listas. Se conservan las opciones anteriores sin marcar y las listas editadas.
+
 La página Modelos del panel de control expone `disabledModels` alterna para ids nativos desnudos y `provider/model` ids enrutados. Los identificadores `<selector>/<native-openai-model>` calificados para la cuenta también son compatibles con `disabledModels`, pero el panel de control no enumera ni cambia esas filas de selector exactas; agréguelas a la configuración manualmente:
 
 - Los identificadores de ruta son namespaced (`provider/model` ). Deshabilitar uno lo excluye del catálogo sincronizado y `/v1/models`.
@@ -175,6 +177,8 @@ El backend de ChatGPT acepta niveles desde `none` hasta `max`, así que una soli
 La publicidad del catálogo de los dos niveles superiores es incondicional: `ocx sync` ya no elimina `max` o `ultra` cuando el binario Codex instalado es demasiado viejo para ofrecerlos: las versiones Codex sin esos peldaños están fuera de soporte, y ocultarlos de los clientes actuales cuesta más de lo que compra. Otros peldaños todavía se intersectan con la escalera de entorno de ejecución observada, y un diagnóstico de pinza registrado por un binario anterior deja de aplicarse una vez que el binario en esa ruta informa una versión diferente (el caso de actualización en el lugar), por lo que `ocx status` y `ocx doctor` dejan de advertir sobre una pinza que el entorno de ejecución actualizado ya no necesita. La visibilidad del catálogo no es un derecho: la publicidad `max` / `ultra` no garantiza que la cuenta ascendente o el proveedor acepte el nivel, y para los modelos nativos más antiguos cuya escalera real se detenga en `xhigh`, la limitación aplicada al protocolo descrita antes aún mapea la selección en el momento de la solicitud.
 
 <a id="auto-speed"></a>
+
+Un modelo GPT recién publicado puede funcionar antes de que OpenCodex incluya sus datos. Cuando la lista de modelos de su cuenta ya lo contiene, OpenCodex usa los niveles de razonamiento de esa lista. Hasta entonces envía `max` sin cambios en GPT-5.6 y posteriores, y lo reduce a `xhigh` en modelos anteriores. OpenAI puede rechazar `max` si el modelo nuevo no lo admite. OpenCodex también lee el formato de `models_cache.json` que escriben las versiones actuales de Codex.
 
 ## Velocidad automática
 

@@ -1,15 +1,16 @@
-import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { existsSync, mkdtempSync, rmSync } from "node:fs";
+import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
+import { existsSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
   NativeMainBusyError,
   resetCodexQuotaAutoRefreshForTests,
   runCodexQuotaAutoRefresh,
-  type CodexQuotaAutoRefreshWindows,
 } from "../../src/codex/quota-auto-refresh";
 import { clearAccountQuota, type StoredAccountQuota } from "../../src/codex/quota";
-import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
+import * as accounts from "../../src/codex/account-store";
+import { readCodexAccountRecord, saveCodexAccountCredential, saveCodexAccountCredentialIfGeneration } from "../../src/codex/account-store";
+import { loadConfig, setPersistedConfigMutationBeforeCommitForTests } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 
 /**
@@ -45,15 +46,6 @@ function quota(): StoredAccountQuota {
   return { shortWindowSeconds: 5 * 60 * 60, shortResetAt: RESET_SECONDS, weeklyResetAt: RESET_SECONDS, updatedAt: NOW };
 }
 
-function recordMarkers(cfg: OcxConfig, accountId: string, completed: CodexQuotaAutoRefreshWindows): boolean {
-  cfg.codexQuotaAutoRefresh = { ...cfg.codexQuotaAutoRefresh, [accountId]: {
-    ...cfg.codexQuotaAutoRefresh?.[accountId],
-    ...(completed.fiveHour !== undefined ? { lastFiveHourResetAt: completed.fiveHour } : {}),
-    ...(completed.weekly !== undefined ? { lastWeeklyResetAt: completed.weekly } : {}),
-  } };
-  return true;
-}
-
 beforeEach(() => {
   previousHome = process.env.OPENCODEX_HOME;
   testHome = mkdtempSync(join(tmpdir(), "ocx-quota-generation-"));
@@ -61,6 +53,7 @@ beforeEach(() => {
   clearAccountQuota();
   resetCodexQuotaAutoRefreshForTests();
   writePoolCredential("generation-one");
+  writeFileSync(join(testHome, "config.json"), JSON.stringify(config()));
 });
 
 afterEach(() => {
@@ -72,13 +65,113 @@ afterEach(() => {
 });
 
 describe("quota auto-refresh retry evidence follows the credential", () => {
+  test.each(["after warmup", "before retry", "during retry", "ordinary refresh"])(
+    "completion and failed marker retry follow quota history (%s)", async phase => {
+      const cfg = config();
+      const before = readCodexAccountRecord("pool-a")!;
+      let attempts = 0;
+      let writes = 0;
+      await runCodexQuotaAutoRefresh(cfg, NOW, {
+        getQuota: quota, warmAccount: async () => {
+          attempts++;
+          if (phase === "after warmup") writePoolCredential("replacement");
+        },
+        persistCompleted: () => { writes++; return false; },
+      });
+      expect(writes).toBe(phase === "after warmup" ? 0 : 1);
+      if (phase === "before retry") writePoolCredential("replacement");
+      if (phase === "during retry") setPersistedConfigMutationBeforeCommitForTests(() => writePoolCredential("replacement"));
+      if (phase === "ordinary refresh") {
+        expect(saveCodexAccountCredentialIfGeneration("pool-a", before.generation, {
+          ...before.credential!, accessToken: "refreshed-token",
+        })).toBe(true);
+      }
+      try {
+        await runCodexQuotaAutoRefresh(cfg, NOW + 60_000, {
+          getQuota: quota, warmAccount: async () => { attempts++; return false as const; },
+        });
+      } finally {
+        setPersistedConfigMutationBeforeCommitForTests(null);
+      }
+      expect(readCodexAccountRecord("pool-a")!.generation).toBeGreaterThan(before.generation);
+      const same = phase === "ordinary refresh";
+      expect(attempts).toBe(same ? 1 : 2);
+      const saved = loadConfig().codexQuotaAutoRefresh?.["pool-a"];
+      expect(saved?.lastFiveHourResetAt).toBe(same ? NOW : undefined);
+      expect(saved?.lastWeeklyResetAt).toBe(same ? NOW : undefined);
+    },
+  );
+
+  test("post-send read failure preserves the receipt until the same account returns", async () => {
+    const cfg = config();
+    const original = accounts.readCodexAccountRecord;
+    let unavailable = false;
+    let sends = 0;
+    const probe = spyOn(accounts, "readCodexAccountRecord").mockImplementation(id =>
+      unavailable ? null : original(id));
+    try {
+      await runCodexQuotaAutoRefresh(cfg, NOW, {
+        getQuota: quota, warmAccount: async () => { unavailable = true; sends++; },
+      });
+      expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.lastFiveHourResetAt).toBeUndefined();
+    } finally { probe.mockRestore(); }
+    await runCodexQuotaAutoRefresh(cfg, NOW + 60_000, {
+      getQuota: quota, warmAccount: async () => { sends++; },
+    });
+    expect(sends).toBe(1);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.lastFiveHourResetAt).toBe(NOW);
+  });
+
+  test("an expired hold removed by an older writer does not suppress ordinary completion", async () => {
+    const cfg = config();
+    cfg.codexQuotaAutoRefresh!["pool-a"]!.nextWeeklyResetAt = NOW;
+    cfg.codexQuotaActivationHolds = { "pool-a": { weekly: NOW } };
+    const path = join(testHome, "config.json");
+    writeFileSync(path, JSON.stringify(cfg));
+    let sends = 0;
+    await runCodexQuotaAutoRefresh(cfg, NOW, { getQuota: quota, warmAccount: async () => {
+      sends++;
+      const older = loadConfig();
+      delete older.codexQuotaActivationHolds;
+      writeFileSync(path, JSON.stringify(older));
+    } });
+    resetCodexQuotaAutoRefreshForTests();
+    const saved = loadConfig();
+    expect(saved.codexQuotaAutoRefresh?.["pool-a"]?.lastWeeklyResetAt).toBe(NOW);
+    await runCodexQuotaAutoRefresh(saved, NOW + 60_000, {
+      getQuota: quota, warmAccount: async () => { sends++; },
+    });
+    expect(sends).toBe(1);
+  });
+
+  test.each([false, true])("a transient account read after a failed completion save (replaced: %p)", async replaced => {
+    const cfg = config();
+    let sends = 0;
+    const deps = { getQuota: quota, warmAccount: async () => { sends++; } };
+    await runCodexQuotaAutoRefresh(cfg, NOW, { ...deps, persistCompleted: () => false });
+    expect(sends).toBe(1);
+    expect(loadConfig().codexQuotaAutoRefresh?.["pool-a"]?.lastWeeklyResetAt).toBeUndefined();
+    if (replaced) writePoolCredential("replacement");
+    const read = spyOn(accounts, "readCodexAccountRecord").mockReturnValueOnce(null);
+    try {
+      await runCodexQuotaAutoRefresh(cfg, NOW + 60_000, deps);
+      expect(read.mock.calls[0]?.[0]).toBe("pool-a");
+      expect(read.mock.calls.length).toBeGreaterThan(1);
+    } finally {
+      read.mockRestore();
+    }
+    expect(sends).toBe(replaced ? 2 : 1);
+    const saved = loadConfig().codexQuotaAutoRefresh?.["pool-a"];
+    expect(saved?.lastFiveHourResetAt).toBe(NOW);
+    expect(saved?.lastWeeklyResetAt).toBe(NOW);
+  });
+
   test("a replaced credential does not wait out its predecessor's backoff", async () => {
     const cfg = config();
     let attempts = 0;
     const deps = {
       getQuota: () => quota(),
       warmAccount: async () => { attempts++; if (attempts === 1) throw new Error("fixture failure"); },
-      persistCompleted: recordMarkers,
     };
     await runCodexQuotaAutoRefresh(cfg, NOW, deps);
     expect(attempts).toBe(1);
@@ -106,7 +199,6 @@ describe("quota auto-refresh retry evidence follows the credential", () => {
           throw new Error("fixture failure from the old credential");
         }
       },
-      persistCompleted: recordMarkers,
     };
     await runCodexQuotaAutoRefresh(cfg, NOW, deps);
     expect(cfg.codexQuotaAutoRefresh?.["pool-a"]?.lastFiveHourResetAt).toBeUndefined();
@@ -126,7 +218,6 @@ describe("quota auto-refresh retry evidence follows the credential", () => {
         if (outcome === "busy") throw new NativeMainBusyError();
         if (outcome === "fail") throw new Error("fixture upstream failure");
       },
-      persistCompleted: recordMarkers,
     };
     await runCodexQuotaAutoRefresh(cfg, NOW, deps);
     await runCodexQuotaAutoRefresh(cfg, NOW + 60_000 - 1, deps);

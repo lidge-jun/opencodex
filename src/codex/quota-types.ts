@@ -190,6 +190,9 @@ export function isTerminalShortWindow(
   return resetAtToMs(resetAt) > now;
 }
 
+/** Match the provider-report last-good freshness bound. */
+export const CODEX_CAPACITY_MAX_QUOTA_AGE_MS = 30 * 60_000;
+
 export type StoredAccountQuota = {
   weeklyPercent?: number;
   monthlyPercent?: number;
@@ -203,6 +206,8 @@ export type StoredAccountQuota = {
   shortWindowSeconds?: number;
   /** Runtime projection of identity-bound WHAM evidence that no long windows exist. */
   shortOnlyObservedAt?: number;
+  /** An accepted WHAM topology proves there is no account-level short window. */
+  shortWindowAbsent?: true;
   customWindows?: Array<{ label: string; percent: number; resetAt?: number }>;
   resetCredits?: number;
   /** Spendable usage credits; resetCredits are separate, manually redeemed reset tickets. */

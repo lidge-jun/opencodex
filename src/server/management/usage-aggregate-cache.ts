@@ -22,7 +22,7 @@ import {
   type UsageFilterIndexSnapshot,
   type UsageFilterQueryStats,
 } from "../../usage/filter-index";
-import { isPassiveRead } from "../../lib/passive-read";
+import { isPassiveRead, runPassiveRead } from "../../lib/passive-read";
 import { awaitHomeUsageFilterIndexWork } from "../../usage/filter-index-home-work";
 import { scanUsageLedgerShared } from "../../usage/shared-ledger-scan";
 import {
@@ -124,6 +124,26 @@ let baseFlight: Promise<UsageAggregateResult> | null = null;
 const filteredFlights = new Map<string, Promise<UsageAggregateResult>>();
 const retainedFilteredAggregates = new Map<string, RetainedFilteredAggregate>();
 const MAX_CONCURRENT_FILTERED_AGGREGATES = 4;
+const MAX_WAITING_FILTERED_AGGREGATES = 32;
+const FILTERED_SLOT_WAIT_MS = 2_000;
+interface FilteredWaiter {
+  key: string;
+  deadline: number;
+  start: () => Promise<UsageAggregateResult>;
+  finish: (flight?: Promise<UsageAggregateResult>) => void;
+}
+const filteredWaiters = new Set<FilteredWaiter>();
+
+// Timers may run after a scan's completion microtask. Equal timeouts keep the
+// set in deadline order, including callers waiting for the same filter.
+function expireFilteredWaiters(): void {
+  const now = performance.now();
+  for (const waiter of filteredWaiters) {
+    if (waiter.deadline > now) break;
+    waiter.finish();
+  }
+}
+
 const retainedJevStatsAggregates = new Map<string, RetainedJevStatsAggregate>();
 const jevStatsFlights = new Map<string, Promise<JevStatsAggregateResult>>();
 export const MAX_RETAINED_JEV_STATS_AGGREGATES = 32;
@@ -338,10 +358,13 @@ function normalizeExactFilterValue(value: string | null | undefined): string | n
   return normalized || null;
 }
 
-export async function getFilteredUsageAggregate(filter: UsageSummaryFilterInput, window?: UsageTimeWindow): Promise<UsageAggregateResult> {
+export async function getFilteredUsageAggregate(
+  filter: UsageSummaryFilterInput, window?: UsageTimeWindow, signal?: AbortSignal,
+): Promise<UsageAggregateResult> {
   // A passive read cannot rebuild the projection, so it waits for Home work already in flight (a
   // dashboard refresh or the maintenance rebuild) rather than streaming the whole ledger past it.
   const waitedForHome = isPassiveRead() && await awaitHomeUsageFilterIndexWork();
+  if (waitedForHome) signal?.throwIfAborted();
   const fixedWindow = window ? Object.freeze({ ...window }) : undefined;
   const normalizedFilter = {
     provider: normalizeFilterValue(filter.provider),
@@ -359,24 +382,53 @@ export async function getFilteredUsageAggregate(filter: UsageSummaryFilterInput,
     fixedWindow?.since ?? null,
     fixedWindow?.until ?? null,
   ]);
-  // Readers released together by the end of a rebuild would otherwise meet the bound at once and
-  // fail although each now reads the projection cheaply; they queue for a slot instead.
-  while (waitedForHome && !filteredFlights.has(key)
-    && filteredFlights.size >= MAX_CONCURRENT_FILTERED_AGGREGATES) {
-    await Promise.race([...filteredFlights.values()].map(flight => flight.then(() => {}, () => {})));
-  }
   const existing = filteredFlights.get(key);
   if (existing) return existing;
-  if (filteredFlights.size >= MAX_CONCURRENT_FILTERED_AGGREGATES) {
-    throw new Error("too many concurrent filtered usage aggregates");
-  }
+  const start = () => runFilteredFlight(key, normalizedFilter, fixedWindow);
+  if (filteredFlights.size < MAX_CONCURRENT_FILTERED_AGGREGATES) return start();
 
-  const flight = refreshFilteredAggregate(key, normalizedFilter, fixedWindow);
+  // Bound callers, including duplicates. Only attach a caller to a flight once it starts.
+  const busy = () => new Error("too many concurrent filtered usage aggregates");
+  if (!waitedForHome) throw busy();
+  if (filteredWaiters.size >= MAX_WAITING_FILTERED_AGGREGATES) expireFilteredWaiters();
+  if (filteredWaiters.size >= MAX_WAITING_FILTERED_AGGREGATES) throw busy();
+  return new Promise<UsageAggregateResult>((resolve, reject) => {
+    const waiter: FilteredWaiter = { key, start, finish, deadline: performance.now() + FILTERED_SLOT_WAIT_MS };
+    const abort = () => finish();
+    const timer = setTimeout(abort, FILTERED_SLOT_WAIT_MS);
+    function finish(flight?: Promise<UsageAggregateResult>): void {
+      if (!filteredWaiters.delete(waiter)) return;
+      clearTimeout(timer);
+      signal?.removeEventListener("abort", abort);
+      if (flight) resolve(flight);
+      else reject(signal?.aborted ? signal.reason : busy());
+    }
+    filteredWaiters.add(waiter);
+    signal?.addEventListener("abort", abort, { once: true });
+  });
+}
+
+async function runFilteredFlight(
+  key: string, filter: NormalizedUsageFilter, window?: UsageTimeWindow,
+): Promise<UsageAggregateResult> {
+  const flight = refreshFilteredAggregate(key, filter, window);
   filteredFlights.set(key, flight);
   try {
     return await flight;
   } finally {
-    if (filteredFlights.get(key) === flight) filteredFlights.delete(key);
+    if (filteredFlights.get(key) === flight) {
+      filteredFlights.delete(key);
+      expireFilteredWaiters();
+      const next = filteredWaiters.values().next().value;
+      if (next) {
+        // The slot may have been released by an active dashboard read.
+        const shared = runPassiveRead(next.start);
+        next.finish(shared);
+        for (const waiter of filteredWaiters) {
+          if (waiter.key === next.key) waiter.finish(waiter.deadline > performance.now() ? shared : undefined);
+        }
+      }
+    }
   }
 }
 
@@ -1112,6 +1164,7 @@ export function resetUsageAggregateCacheForTests(): void {
   pinnedAggregates.clear();
   baseFlight = null;
   filteredFlights.clear();
+  for (const waiter of filteredWaiters) waiter.finish();
   retainedFilteredAggregates.clear();
   jevStatsFlights.clear();
   retainedJevStatsAggregates.clear();

@@ -31,6 +31,9 @@ const NATIVE_ROUTE_PREFIX = "native/";
  * restriction, so any `claude-` id is accepted.
  */
 export const DESKTOP_PICKER_ID_SUGGESTIONS: readonly string[] = [
+  // 261222: 5.6 released 2026-12-21; preemptive suggestions, Desktop owns the live picker.
+  "claude-opus-5-6",
+  "claude-sonnet-5-6",
   "claude-opus-5-5",
   "claude-sonnet-5-5",
   "claude-sonnet-5",

@@ -8,7 +8,17 @@ export type CodexQuotaAutoRefreshWindows = { fiveHour?: number; weekly?: number 
  */
 export type CodexQuotaRetry = { after: number; delay: number; generation: string };
 
-export const completedByAccount = new Map<string, CodexQuotaAutoRefreshWindows>();
+export const completedByAccount = new Map<string, {
+  windows: CodexQuotaAutoRefreshWindows;
+  historyOwner?: string;
+  rearmed?: CodexQuotaAutoRefreshWindows;
+  /** The original reservation can differ from a successful response's reported reset. */
+  claims?: Partial<Record<keyof CodexQuotaAutoRefreshWindows, { until: number; last?: number }>>;
+}>();
+/** At most one still-current, confirmed refusal per account and window. */
+export const pendingRefusals = new Map<string, Partial<Record<keyof CodexQuotaAutoRefreshWindows, {
+  owner: string; until: number; original: number; last?: number;
+}>>>();
 export const retryAfterByAccount = new Map<string, CodexQuotaRetry>();
 export const scheduledByAccount = new Map<string, CodexQuotaAutoRefreshWindows>();
 export const quotaRefreshAfterByAccount = new Map<string, CodexQuotaRetry>();
@@ -16,6 +26,7 @@ export const quotaRefreshAfterByAccount = new Map<string, CodexQuotaRetry>();
 /** Drop every activation record when its account is removed. */
 export function forgetCodexQuotaAutoRefreshAccount(accountId: string): void {
   completedByAccount.delete(accountId);
+  pendingRefusals.delete(accountId);
   retryAfterByAccount.delete(accountId);
   scheduledByAccount.delete(accountId);
   quotaRefreshAfterByAccount.delete(accountId);
@@ -24,6 +35,7 @@ export function forgetCodexQuotaAutoRefreshAccount(accountId: string): void {
 /** Clear the dependency-free activation bookkeeping for isolated tests. */
 export function resetCodexQuotaAutoRefreshStateForTests(): void {
   completedByAccount.clear();
+  pendingRefusals.clear();
   retryAfterByAccount.clear();
   scheduledByAccount.clear();
   quotaRefreshAfterByAccount.clear();

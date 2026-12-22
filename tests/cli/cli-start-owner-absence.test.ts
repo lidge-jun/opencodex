@@ -79,7 +79,7 @@ for (const scenario of ["start", "ensure", "service", "supervised", "sibling", "
         observeProxyLiveness: budget => liveness.observeProxyLiveness(probeIo(budget)),
         readPidFileValue, readRuntimePort: () => ({ pid, port: 10100 }),
         removePidIfValueIs: value => { events.push("pid-remove"); removePidIfValueIs(value); },
-        acquireOwnershipMutationLease: () => { leased = true; events.push("lease"); return { release() { leased = false; events.push("release"); } }; },
+        acquireHomeMutationLease: () => { leased = true; events.push("lease"); return { release() { leased = false; events.push("release"); } }; },
         recoverStartStateUnderOwnershipLease, decideStartWithLiveOwner, startupOwnershipRefusal,
         serviceStatePaths: () => ({}), serviceChildOwnershipDecisionForClassifiedChild: () => ({ kind: "proceed" }),
         isSupervisedServiceChild: () => scenario === "supervised", serviceStayOutExitCode: () => 0,

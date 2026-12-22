@@ -346,13 +346,13 @@ export const CAPABILITIES: readonly Capability[] = [
   },
   {
     command: ["account","history"],
-    summary: "Cached quota observations for one stored Codex pool account.",
-    routes: [{"method":"GET","path":"/api/codex-auth/quota/history"}],
-    flags: [{"name":"--json","value":"boolean","summary":"Emit the bounded observation history."},{"name":"--limit","value":"number","summary":"Return the newest 1 to 200 observations."}],
+    summary: "Cached quota observations for one stored Codex pool account or the read-only pool-window diagnostic.",
+    routes: [{"method":"GET","path":"/api/codex-auth/quota/history"},{"method":"GET","path":"/api/codex-auth/quota/pool-windows"}],
+    flags: [{"name":"--json","value":"boolean","summary":"Emit the bounded observation history or pool-window diagnostic."},{"name":"--limit","value":"number","summary":"Return the newest 1 to 200 observations."},{"name":"--pool-windows","value":"boolean","summary":"Read the cached pool-wide five-hour window diagnostic without an account id."}],
     mutates: false,
     json: "payload",
-    details: ["Use account history openai <pool-account-id>. Reads cached observations only; no refresh or warmup. Native main is not included."],
-    usage: "ocx account history openai <pool-account-id> [--limit <1-200>] [--json]",
+    details: ["Use account history openai <pool-account-id> for one account, or account history openai --pool-windows for the pool diagnostic. Reads cached observations only; no refresh, warmup, timer or synthetic activation. Native main is not included.","The pool diagnostic uses fresh current-generation shared five-hour windows with known weekly headroom, reports stale, missing, weekly-blocked and unknown rows separately, and labels the spacing target hypothetical without proposing an activation time."],
+    usage: "ocx account history openai <pool-account-id> [--limit <1-200>] [--json] | ocx account history openai --pool-windows [--json]",
   },
   {
     command: ["account","main","reauth"],

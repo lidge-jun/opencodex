@@ -286,6 +286,7 @@ for (const ingress of ["HTTP", "WebSocket"] as const) {
       expect(code).toBe("upstream_reset_replay_refused");
       expect(row.errorCode).toBe("upstream_reset_replay_refused");
       expect(row.failureCause).toBe("transport-ambiguous");
+      expect(row.failureDetail).toEqual({ code: "connection_reset" });
       expect(row.terminalSource).toBe("synthetic");
       expect(row.failureStage).toBe("headers-only");
       expect(row.attempts![0]!.errorCode).toBe("upstream_reset_replay_refused");
@@ -300,6 +301,7 @@ for (const ingress of ["HTTP", "WebSocket"] as const) {
       expect(code).toBe("rate_limit_exceeded");
       expect(row.errorCode).toBe("rate_limit_exceeded");
       expect(row.failureCause).toBe("rate-limit");
+      expect(row.failureDetail?.code).not.toBe("connection_reset");
       expect(row.attempts![0]!.failureCause).toBe("rate-limit");
       expect(row.terminalSource).not.toBe("synthetic");
     }, budget);

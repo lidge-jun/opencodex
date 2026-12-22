@@ -249,6 +249,16 @@ export function readCodexCatalogBinding(configPath?: string, configText?: string
   } catch { return null; }
 }
 
+/** Only an absent file or a readable, valid root without a binding proves the hub catalog is unbound. */
+export function hasUnboundCodexCatalog(configPath: string): boolean {
+  try {
+    const root = Bun.TOML.parse(readFileSync(configPath, "utf8"));
+    return !Object.hasOwn(root, "model_catalog_json");
+  } catch (error) {
+    return (error as NodeJS.ErrnoException).code === "ENOENT";
+  }
+}
+
 export function readCodexCatalogPath(): string {
   const configPath = activeCodexConfigPath();
   return readCodexCatalogBinding(configPath) ?? defaultCodexCatalogPathForConfig(configPath);
