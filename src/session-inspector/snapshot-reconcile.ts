@@ -7,6 +7,22 @@ type Origin = Pick<CapturedTurn, "id" | "timestamp" | "payloadSource">;
 export const MAX_SNAPSHOT_SOURCES = 8;
 type RelocatedTurn = CapturedTurn & { priorCaptures?: string[] };
 
+// Pending cleanup lives only as long as the destination turn. Object spreads carry it,
+// JSON serialization does not. Never retire a different incarnation of the same request.
+export const movedFrom = Symbol("movedFrom");
+export type Move = Origin & {
+  source: string; token?: symbol; recovered?: string;
+};
+export type MovingTurn = CapturedTurn & { [movedFrom]?: Move[] };
+
+export function rememberLoadedMove(source: string, old: CapturedTurn, destination: MovingTurn, tag: string): boolean {
+  // Only two matching loaded sessions qualify. A receipt alone never authorizes a disk edit.
+  const moves = destination[movedFrom] ??= [];
+  if (moves.length >= MAX_SNAPSHOT_SOURCES) return false;
+  moves.push({ source, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource, recovered: tag });
+  return true;
+}
+
 function history(turn: RelocatedTurn): string[] {
   const values = turn.priorCaptures;
   return Array.isArray(values) && values.length <= MAX_SNAPSHOT_SOURCES

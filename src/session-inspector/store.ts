@@ -35,7 +35,11 @@ import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString } from "../l
 import { computeCacheCutoff, placeTurnInTree } from "./analyzer";
 import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, supportsSnapshotRemoval } from "./snapshot-removal";
 import { parsePromptPayload } from "./parser";
-import { fingerprint, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, reconcileLoadedCopies, retireSavedTurn, savedTurnsCovered } from "./snapshot-reconcile";
+import { expandedRetainedBytes, MEMORY_LIMIT_DEFAULTS } from "./retained-size";
+import {
+  fingerprint, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom, reconcileLoadedCopies,
+  rememberLoadedMove, retireSavedTurn, savedTurnsCovered, type Move, type MovingTurn,
+} from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
 import {
@@ -59,60 +63,7 @@ const MAX_RAW_BODY_JSON_CHARS = 512 * 1024;
 const MAX_RAW_BODY_TURNS_PER_SESSION = 3;
 const DISK_PRESSURE_MIN_TURNS_PER_SESSION = 20;
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
-const MEMORY_LIMIT_DEFAULTS = {
-  maxTurnBytes: 16 * 1024 * 1024,
-  maxSessionBytes: 64 * 1024 * 1024,
-  maxTotalBytes: 128 * 1024 * 1024,
-};
 let memoryLimits = { ...MEMORY_LIMIT_DEFAULTS };
-
-/** Conservative expanded-size accounting without serializing another copy of captured content. */
-function expandedRetainedBytes(value: unknown, limit = Number.MAX_SAFE_INTEGER): number {
-  const seen = new Set<object>();
-  type Frame = { value: unknown } | { array: unknown[]; index: number } | {
-    record: Record<string, unknown>;
-    keys: string[];
-    index: number;
-  };
-  const stack: Frame[] = [{ value }];
-  let total = 0;
-  while (stack.length > 0 && total <= limit) {
-    const frame = stack.pop()!;
-    if ("array" in frame) {
-      if (frame.index < frame.array.length) {
-        stack.push({ ...frame, index: frame.index + 1 }, { value: frame.array[frame.index] });
-      }
-      continue;
-    }
-    if ("record" in frame) {
-      if (frame.index < frame.keys.length) {
-        const key = frame.keys[frame.index]!;
-        stack.push({ ...frame, index: frame.index + 1 }, { value: key }, { value: frame.record[key] });
-      }
-      continue;
-    }
-    const current = frame.value;
-    if (typeof current === "string") {
-      total += Math.max(Buffer.byteLength(current, "utf8"), current.length * 2);
-    } else if (typeof current === "number" || typeof current === "bigint") {
-      total += 8;
-    } else if (typeof current === "boolean") {
-      total += 4;
-    } else if (current && typeof current === "object" && !seen.has(current)) {
-      seen.add(current);
-      if (Array.isArray(current)) {
-        total += 32 + current.length * 8;
-        if (total <= limit && current.length > 0) stack.push({ array: current, index: 0 });
-      } else {
-        const record = current as Record<string, unknown>;
-        const keys = Object.keys(record);
-        total += 64 + keys.length * 16;
-        if (total <= limit && keys.length > 0) stack.push({ record, keys, index: 0 });
-      }
-    }
-  }
-  return total > limit ? limit + 1 : total;
-}
 
 /** Test seam for exercising production memory-admission behavior with small fixtures. */
 export function setSessionInspectorMemoryLimitsForTests(
@@ -903,22 +854,6 @@ function readSavedPayload(path: string, id: string, budget: ReadBudget): unknown
   const payload = JSON.parse(json.toString("utf8"));
   const saved = payload?.format === 2 ? payload.session : payload;
   return saved?.id === id && Array.isArray(saved.turns) ? payload : undefined;
-}
-
-// Pending cleanup lives only as long as the destination turn. Object spreads carry it,
-// JSON serialization does not. Never retire a different incarnation of the same request.
-const movedFrom = Symbol("movedFrom");
-type Move = Pick<CapturedTurn, "id" | "timestamp" | "payloadSource"> & {
-  source: string; token?: symbol; recovered?: string;
-};
-type MovingTurn = CapturedTurn & { [movedFrom]?: Move[] };
-
-function rememberLoadedMove(source: string, old: CapturedTurn, destination: MovingTurn, tag: string): boolean {
-  // Only two matching loaded sessions qualify. A receipt alone never authorizes a disk edit.
-  const moves = destination[movedFrom] ??= [];
-  if (moves.length >= MAX_SNAPSHOT_SOURCES) return false;
-  moves.push({ source, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource, recovered: tag });
-  return true;
 }
 
 function returningSourceCovered(id: string): boolean {
