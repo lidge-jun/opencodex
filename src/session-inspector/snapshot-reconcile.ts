@@ -409,12 +409,26 @@ export function savedRecord(payload: unknown): { id: string; turns: CapturedTurn
 export function verifiedRemovalNames(
   names: Iterable<string>, id: string, live: ReadonlyMap<string, MovingSession>,
   read: (name: string) => unknown, onlyName?: string,
-): string[] {
+): string[] | null {
   const stem = safeSessionStem(id);
   const matches: string[] = [];
   const other: string[] = [];
   const tags = new Set<string>();
   const ids = new Set<string>();
+  function collect(turns: MovingTurn[]) {
+    for (const turn of turns) {
+      const pending = turn[movedFrom] ?? [];
+      for (const tag of [...history(turn), ...pending.map(move => move.tag)]) {
+        tags.add(tag);
+        ids.add(turn.id);
+        if (tags.size > 1024 || ids.size > 1024) return false;
+      }
+    }
+    return true;
+  }
+  // Persistence may have been disabled after the original capture. Its destination
+  // can be entirely in memory or newer than a file with the same session ID.
+  if (!onlyName && !collect(live.get(id)?.turns ?? [])) return null;
   for (const name of names) {
     if (onlyName && name !== onlyName) continue;
     const key = snapshotStem(name);
@@ -424,26 +438,20 @@ export function verifiedRemovalNames(
       continue;
     }
     const target = savedRecord(read(name));
-    if (!target || target.id !== id) return [];
+    if (!target || target.id !== id) return null;
     matches.push(name);
-    if (!onlyName) for (const turn of target.turns) {
-      for (const tag of history(turn)) {
-        tags.add(tag);
-        ids.add(turn.id);
-        if (tags.size > 1024 || ids.size > 1024) return [];
-      }
-    }
+    if (!onlyName && !collect(target.turns)) return null;
   }
   if (!tags.size) return matches;
-  if (other.length > 1024) return [];
+  if (other.length > 1024) return null;
   const hasOrigin = (s: MovingSession) => s.turns.some(t =>
     ids.has(t.id) && tags.has(fingerprint(s.id, t)));
   for (const session of live.values()) {
-    if (session.id !== id && hasOrigin(session)) return [];
+    if (session.id !== id && hasOrigin(session)) return null;
   }
   for (const name of other) {
     const saved = savedRecord(read(name));
-    if (!saved || safeSessionStem(saved.id) !== snapshotStem(name) || hasOrigin(saved)) return [];
+    if (!saved || safeSessionStem(saved.id) !== snapshotStem(name) || hasOrigin(saved)) return null;
   }
   return matches;
 }

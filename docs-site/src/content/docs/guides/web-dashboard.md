@@ -287,7 +287,9 @@ such copy, use its session ID if the inspector can verify the file. Reducing
 the session or turn limits also applies to saved copies within the read
 budget. Check the saved files if the inspector cannot read them.
 
-If a single delete returns 409, the inspector could not verify cleanup. A previous copy
+If a single delete returns 409, the inspector could not verify cleanup. Turning off
+disk persistence does not remove earlier files. If a turn moved after you turned it off,
+the inspector keeps the live session when the original is still saved. A previous copy
 may still exist outside the list. Keep the current proxy version while resolving the
 conflict. If the session limit excluded the original, raise the limit so both copies can
 load on restart, then retry. A 501 response means this build cannot safely complete

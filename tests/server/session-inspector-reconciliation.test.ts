@@ -450,7 +450,8 @@ test.skipIf(!removal.supportsSnapshotRemoval())("deleting an unsaved split child
   const child = listCapturedSessions().find(s => s.isSubagent)!;
   expect(child?.subagentThreadId).toBe("child");
   expect(existsSync(file(child.id))).toBe(false);
-  expect(deleteCapturedSession(child.id)).toBe(true);
+  expect(deleteCapturedSession(child.id)).toBe(false);
+  expect(getCapturedSessionTurn(child.id, "first")?.id).toBe("first");
   expect(readFileSync(file("earlier"))).toEqual(fileData);
   resetSessionInspectorForTests();
   expect(getCapturedSessionTurn(child.id, "first")?.id).toBe("first");
@@ -1534,4 +1535,42 @@ test("count preflight accounts for the active turn removed by the same settings 
     expect(getCapturedSessionTurn("protected", "first")?.inFlight).toBe(true);
     expect(readFileSync(file("protected"))).toEqual(before);
   } finally { probe.mockRestore(); }
+});
+
+for (const alreadySaved of [false, true]) {
+  test.skipIf(!removal.supportsSnapshotRemoval())(`unsaved live move keeps the original until cleanup is verified (existing destination ${alreadySaved})`, async () => {
+    if (alreadySaved) {
+      capture("new", "sibling");
+      finish("sibling");
+    }
+    capture("old", "moving", "fallback", true);
+    const source = readFileSync(file("old"));
+    const previous = alreadySaved ? readFileSync(file("new")) : undefined;
+    persist(false);
+    capture("new", "moving", "outbound");
+    expect(getCapturedSessionTurn("new", "moving")?.inFlight).toBe(true);
+    const reply = await deleteRequest("new");
+    expect(reply?.status).toBe(409);
+    expect(await reply?.json()).toEqual({ error: "session_delete_incomplete" });
+    expect(readFileSync(file("old"))).toEqual(source);
+    if (previous) expect(readFileSync(file("new"))).toEqual(previous);
+    else expect(existsSync(file("new"))).toBe(false);
+    expect(getCapturedSessionTurn("new", "moving")?.inFlight).toBe(true);
+
+    persist(true);
+    finish("moving");
+    expect(existsSync(file("old"))).toBe(false);
+    expect((await deleteRequest("new"))?.status).toBe(200);
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions()).toHaveLength(0);
+  });
+}
+
+test("a move confined to memory can be deleted without writing a snapshot", async () => {
+  persist(false);
+  capture("old", "moving", "fallback", true);
+  capture("new", "moving", "outbound");
+  expect((await deleteRequest("new"))?.status).toBe(200);
+  expect(existsSync(file("old")) || existsSync(file("new"))).toBe(false);
+  expect(listCapturedSessions()).toHaveLength(0);
 });
