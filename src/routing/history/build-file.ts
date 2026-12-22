@@ -10,7 +10,7 @@ import { Database } from "bun:sqlite";
 import { readdirSync, rmSync } from "node:fs";
 import { basename, dirname, join } from "node:path";
 import type { UsageLogRevision } from "../../usage/log";
-import { ingestSourceTail, recordSourceMeta, resetAndCreateSchema, setMeta } from "./ingest";
+import { ingestSourceTail, metaValue, recordSourceMeta, RequestHistoryIndexStaleError, resetAndCreateSchema, setMeta } from "./ingest";
 import { HISTORY_INDEX_DDL, HISTORY_META_KEYS } from "./schema";
 
 /** A larger cache did not build a 3.4 million row index faster, it only kept more memory. */
@@ -131,6 +131,12 @@ export function appendToIndexFile(
   try {
     index.exec("PRAGMA busy_timeout = 5000");
     index.exec("PRAGMA synchronous = NORMAL");
+    // Another process may have put a new index here. Appending to it from this offset would mark
+    // rows as indexed that it never read.
+    if (metaValue(index, HISTORY_META_KEYS.indexedOffset) !== String(fromOffset)
+      || metaValue(index, HISTORY_META_KEYS.sourceIno) !== String(revision.ino)) {
+      throw new RequestHistoryIndexStaleError("the index was replaced before the append");
+    }
     return ingestSourceTail(index, revision.path, fromOffset, {
       expected: revision,
       endOffset: Number(revision.size),

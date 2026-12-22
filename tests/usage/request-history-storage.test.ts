@@ -8,14 +8,15 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
-  appendFileSync, closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync,
+  appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, statSync, truncateSync, writeFileSync, writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
-import { retiredFilePath } from "../../src/routing/history/build-file";
+import { appendToIndexFile, retiredFilePath } from "../../src/routing/history/build-file";
+import { recordSourceMeta, RequestHistoryIndexStaleError, resetAndCreateSchema } from "../../src/routing/history/ingest";
 import { flushHistoryFileDeletionsForTests, setHistoryFreeBytesForTests, withSoleAccess } from "../../src/routing/history/index-files";
 import {
   closeRequestHistoryIndex,
@@ -36,9 +37,10 @@ import { ROW_LOCATION_COLUMNS, type HistoryRowLocation } from "../../src/routing
 import { handleManagementAPI } from "../../src/server/management-api";
 import { setHistoryBuildWaitMsForTests } from "../../src/server/management/history-response";
 import { createRequestHistoryMaintenance } from "../../src/server/request-history-maintenance";
-import { appendUsageEntry, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageEntry } from "../../src/usage/log";
+import { appendUsageEntry, currentUsageLogRevision, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageEntry } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
 import { ManagementRequest } from "../helpers/management-auth";
+import { repoPath } from "../helpers/repo-root";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { FORMAT_3_DDL, writeFormat3Index } from "../helpers/request-history-format-3";
 
@@ -120,16 +122,30 @@ describe("rows stay in the ledger", () => {
     expect(ids((await queryRequestHistory({ provider: "b" }, undefined, 10)).rows)).toEqual(["req-1"]);
   });
 
-  test.skipIf(process.platform === "win32")("an index another process replaced is opened again", async () => {
+  test.skipIf(process.platform === "win32")("an index another process rebuilt is opened again", async () => {
     seed(3);
     await openRequestHistoryIndex();
-    const replacement = join(home, "replacement.sqlite");
-    copyFileSync(indexPath(), replacement);
-    renameSync(replacement, indexPath());
-    for (const suffix of ["-wal", "-shm"]) rmSync(indexPath() + suffix, { force: true });
+    const other = Bun.spawnSync([process.execPath, "-e", `
+      const index = await import(${JSON.stringify(repoPath("src/routing/history/indexer.ts"))});
+      const { renameSync, copyFileSync } = require("node:fs");
+      const ledger = ${JSON.stringify(usageLogPath())};
+      copyFileSync(ledger, ledger + ".next");
+      renameSync(ledger + ".next", ledger);
+      console.log((await index.openRequestHistoryIndex()).indexedRows);
+      index.closeRequestHistoryIndex();
+    `], { env: { ...process.env, OPENCODEX_HOME: home } });
+    expect([other.exitCode, other.stdout.toString().trim(), other.stderr.toString()]).toEqual([0, "3", ""]);
     seed(1, 3);
     expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-3", "req-2", "req-1", "req-0"]);
-    expect((await requestHistoryRowById("req-3"))?.timestamp).toBe(1003);
+  });
+
+  test("a page whose cursor row is gone repeats rows of that millisecond instead of skipping them", async () => {
+    for (const id of ["a", "b", "c"]) appendUsageEntry(entry(id, 1000));
+    const first = await queryRequestHistory({}, undefined, 1);
+    expect(ids(first.rows)).toEqual(["c"]);
+    writeFileSync(`${usageLogPath()}.next`, readFileSync(usageLogPath(), "utf8").split("\n").slice(0, 2).join("\n") + "\n");
+    renameSync(`${usageLogPath()}.next`, usageLogPath());
+    expect(ids((await queryRequestHistory({}, first.nextCursor, 10)).rows)).toEqual(["b", "a"]);
   });
 
   test("a ledger that keeps moving is reported as unavailable instead of guessed", async () => {
@@ -240,15 +256,31 @@ describe("an index in the old format", () => {
     expect(maintainRequestHistoryIndex()).toBe("removed");
   });
 
-  test.skipIf(process.platform === "win32")("nobody can start using the file while it is being moved", () => {
+  test.skipIf(process.platform === "win32")("a process that comes too early is refused, and a new index under the old name keeps its WAL", () => {
     seed(1);
     writeFormat3Index(indexPath());
     let refused: unknown;
-    expect(withSoleAccess(indexPath(), () => {
-      const late = new Database(indexPath());
-      try { late.exec("PRAGMA journal_mode = WAL"); } catch (error) { refused = (error as { code?: string }).code; } finally { late.close(); }
-    })).toBe(true);
-    expect(refused).toBe("SQLITE_BUSY");
+    let next: Database | undefined;
+    try {
+      expect(withSoleAccess(indexPath(), () => {
+        const early = new Database(indexPath());
+        try { early.exec("PRAGMA journal_mode = WAL"); } catch (error) { refused = (error as { code?: string }).code; } finally { early.close(); }
+        renameSync(indexPath(), keptPath());
+        next = new Database(indexPath());
+        next.exec("PRAGMA journal_mode = WAL; CREATE TABLE fresh (n); INSERT INTO fresh VALUES (7)");
+      })).toBe(true);
+      expect(refused).toBe("SQLITE_BUSY");
+      expect(existsSync(`${indexPath()}-wal`)).toBe(true);
+      expect(next!.query("SELECT n FROM fresh").get()).toEqual({ n: 7 });
+    } finally { next?.close(); }
+  });
+
+  test.skipIf(process.platform === "win32")("a permission error is reported as one", () => {
+    seed(1);
+    writeFormat3Index(indexPath());
+    expect(() => withSoleAccess(indexPath(), () => { throw Object.assign(new Error("denied"), { code: "EACCES" }); })).toThrow("denied");
+    // The lock is gone again.
+    expect(maintainRequestHistoryIndex()).toBe("removed");
   });
 
   test("an older version's table creation leaves the new rows alone", async () => {
@@ -328,6 +360,20 @@ describe("indexing does not block the proxy", () => {
     expect(page.meta.indexedRows).toBe(405);
     expect(page.meta.indexedOffset).toBe(statSync(usageLogPath()).size);
     expect(requestHistoryDb()).toBe(handle);
+  });
+
+  test("an append refuses an index that was replaced meanwhile", async () => {
+    seed(3);
+    const { indexedOffset } = await openRequestHistoryIndex();
+    closeRequestHistoryIndex();
+    seed(2, 3);
+    const revision = currentUsageLogRevision()!;
+    const replaced = new Database(indexPath());
+    resetAndCreateSchema(replaced);
+    recordSourceMeta(replaced, revision);
+    replaced.close();
+    expect(() => appendToIndexFile(indexPath(), indexedOffset, revision)).toThrow(RequestHistoryIndexStaleError);
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toHaveLength(5);
   });
 
   test("an unterminated last line does not restart the worker forever", async () => {

@@ -66,8 +66,9 @@ export function selectHistoryPage(
 ): HistoryRowLocation[] {
   const { clauses, values } = historyWhere(filters);
   if (cursor) {
-    // The cursor names a request, so it survives a rebuild that moved every offset.
-    clauses.push("(timestamp < ? OR (timestamp = ? AND byte_offset < (SELECT byte_offset FROM history_rows WHERE request_id = ?)))");
+    // The cursor names a request, so it survives a rebuild that moved every offset. If that request
+    // is gone, rows of the same millisecond are shown again instead of being skipped.
+    clauses.push(`(timestamp < ? OR (timestamp = ? AND byte_offset < COALESCE((SELECT byte_offset FROM history_rows WHERE request_id = ?), ${Number.MAX_SAFE_INTEGER})))`);
     values.push(cursor.t, cursor.t, cursor.i);
   }
   const where = clauses.length > 0 ? ` WHERE ${clauses.join(" AND ")}` : "";

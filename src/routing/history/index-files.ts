@@ -94,8 +94,9 @@ export function withSoleAccess(path: string, move: () => void): boolean {
     }
     if (process.platform === "win32") handle.close();
     else handle.exec("BEGIN EXCLUSIVE");
-    move();
+    // Before the rename: afterwards the name may already belong to another process's new index.
     removeSideFiles(path);
+    move();
     return true;
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
@@ -107,7 +108,9 @@ export function withSoleAccess(path: string, move: () => void): boolean {
   }
 }
 
+/** Windows refuses to rename or delete an open file; elsewhere these codes mean what they say. */
 function isSharingViolation(error: unknown): boolean {
+  if (process.platform !== "win32") return false;
   const code = (error as { code?: unknown } | null)?.code;
   return code === "EBUSY" || code === "EPERM" || code === "EACCES";
 }
