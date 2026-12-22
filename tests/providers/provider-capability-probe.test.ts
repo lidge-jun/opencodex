@@ -52,10 +52,20 @@ describe("capability probe: gates", () => {
     test(`${reason} is not applicable and sends nothing`, async () => {
       const f = probeFixture(ok, overrides as Partial<OcxProviderConfig>);
       const result = await f.probe({ name: "fixture", model: "test-model", confirmMetered: true });
-      expect(result.body).toMatchObject({ applicable: false, reason, sent: false });
+      expect(result.body).toMatchObject({ applicable: false, reason, sent: false,
+        ...(reason === "unsupported_adapter" ? { adapter: "anthropic" } : {}) });
       expect(f.calls).toHaveLength(0);
     });
   }
+  test("anthropic bearer provider remains unsupported_adapter for the capability probe", async () => {
+    const f = probeFixture(ok, { adapter: "anthropic", apiKeyTransport: "bearer" });
+    expect(await f.probe({ name: "fixture", model: "test-model", confirmMetered: true })).toEqual({
+      status: 200,
+      body: { applicable: false, reason: "unsupported_adapter", adapter: "anthropic", sent: false,
+        provider: "fixture", model: "test-model" },
+    });
+    expect(f.calls).toHaveLength(0);
+  });
   const invalid: unknown[] = [null, [], {}, { name: "fixture" }, { model: "test-model" }, { name: "fixture", model: " " },
     { name: "fixture", model: "a\nb" }, { name: "fixture", model: "x".repeat(257) }, { name: "fixture", model: "m", extra: 1 },
     { name: "fixture", model: "m", checks: [] }, { name: "fixture", model: "m", checks: ["video"] },
@@ -143,6 +153,23 @@ describe("capability probe: wire variants and classification", () => {
     const result = await f.probe({ name: "fixture", model: "test-model", checks: ["reasoning"], efforts: ["low", "high"], confirmMetered: true });
     expect(result.body).toMatchObject({ baseline: { status: "accepted" }, reasoning: { accepted: ["low", "high"], rejected: [], inconclusive: [] } });
     expect(f.calls).toHaveLength(3);
+  });
+  test("changing the effective wire to anthropic after baseline neither sends a variant nor applies results", async () => {
+    const done = frame({ type: "response.output_text.delta", delta: "OK" }) + frame({ type: "response.completed", response: {} });
+    let f!: ReturnType<typeof probeFixture>;
+    f = probeFixture(() => new Response(chat()), {
+      adapter: "anthropic", modelAdapters: { "test-model": "openai-responses" },
+    }, () => {
+      delete f.row.modelAdapters;
+      return new Response(done);
+    });
+    const result = await f.probe({ name: "fixture", model: "test-model", checks: ["image"], confirmMetered: true, apply: true });
+    expect(result.status).toBe(409);
+    expect(result.body).toMatchObject({ baseline: { status: "accepted" },
+      image: { status: "inconclusive", error: { code: "provider_changed" } } });
+    expect(result.body.applied).toBeUndefined();
+    expect(f.calls).toHaveLength(1);
+    expect(f.saves).toHaveLength(0);
   });
   test("default efforts come from the model's configured ladder", async () => {
     const f = probeFixture(ok, { modelReasoningEfforts: { "test-model": ["high", "low"] } });
