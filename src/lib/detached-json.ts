@@ -1,25 +1,19 @@
 type Container = unknown[] | Record<string, unknown>;
 type Frame = { source: Container; copy: Container; keys: readonly string[] | undefined; index: number };
 
-/**
- * Upper bounds for the memory a copied container takes, not its JSON size: an empty array is two
- * characters of JSON and about 72 bytes of heap. Measured on Bun 1.5.0, where a key costs most when
- * no other object shares its shape. The container figure includes the walk's own frame.
- */
-const CONTAINER_BYTES = 112;
-const ARRAY_SLOT_BYTES = 8;
-const OBJECT_KEY_BYTES = 88;
+/** Own keys JSON.stringify would keep. The usual object has no undefined value and needs one list. */
+function jsonKeys(source: Record<string, unknown>): readonly string[] {
+  const keys = Object.keys(source);
+  return keys.some(key => source[key] === undefined) ? keys.filter(key => source[key] !== undefined) : keys;
+}
 
 /**
  * Copy plain JSON data into new containers, as a JSON.stringify/JSON.parse round trip would, while
  * sharing the immutable string values instead of duplicating them. Neither side can observe a later
  * mutation of the other.
- *
- * `admit` receives the estimated memory of each container before that container is copied, so a
- * budget can refuse the copy first.
  * The walk is iterative because caller-controlled data can nest deeper than the call stack.
  */
-export function detachJson<T>(value: T, admit: (bytes: number) => void): T {
+export function detachJson<T>(value: T): T {
   const stack: Frame[] = [];
   const copyOf = (item: unknown): unknown => {
     if (item === null || typeof item === "string" || typeof item === "boolean") return item;
@@ -27,8 +21,7 @@ export function detachJson<T>(value: T, admit: (bytes: number) => void): T {
     if (typeof item === "number") return Number.isFinite(item) ? item + 0 : null;
     if (typeof item !== "object") throw new TypeError("Expected plain JSON data to detach");
     const source = item as Container;
-    const keys = Array.isArray(source) ? undefined : Object.keys(source).filter(key => source[key] !== undefined);
-    admit(CONTAINER_BYTES + (keys ? keys.length * OBJECT_KEY_BYTES : (source as unknown[]).length * ARRAY_SLOT_BYTES));
+    const keys = Array.isArray(source) ? undefined : jsonKeys(source);
     const copy: Container = keys ? {} : new Array((source as unknown[]).length);
     stack.push({ source, copy, keys, index: 0 });
     return copy;

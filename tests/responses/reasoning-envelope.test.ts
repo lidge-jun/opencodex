@@ -5,9 +5,8 @@ import { anthropicToResponsesBody, anthropicToResponsesTranslation } from "../..
 import { decodeReasoningEnvelope, encodeReasoningEnvelope, OCX_REASONING_PREFIX, type ReasoningEnvelope } from "../../src/responses/reasoning-envelope";
 import { responsesJsonToAnthropicMessage, responsesSseToAnthropicSse } from "../../src/claude/outbound";
 import { createTranslatorBudget, TranslatorBudgetExceededError, translatorObservedBufferSnapshot } from "../../src/lib/translator-budget";
-import { jsonUtf8Bytes } from "../../src/lib/json-byte-size";
+import { jsonUtf8Bytes, jsonUtf8BytesWithoutStringValues } from "../../src/lib/json-byte-size";
 import * as budgets from "../../src/lib/translator-budget";
-import { detachJson } from "../../src/lib/detached-json";
 import * as internalRequests from "../../src/server/claude-internal-request";
 import * as requestBodies from "../../src/server/request-decompress";
 
@@ -722,12 +721,8 @@ describe("reasoning allocation admission", () => {
     const beforeBytes = budgets.translatorObservedBufferSnapshot().currentBytes;
     const beforeCount = budgets.translatorLiveBudgetCountForTests();
     const budget = budgets.createTranslatorBudget({ maxTurnBytes: 512 });
-    const originalCharge = budget.chargeRetained.bind(budget);
-    const copies: string[] = [];
-    const charge = spyOn(budget, "chargeRetained").mockImplementation((bytes, scope) => {
-      if (scope.kind !== "request_copies") return originalCharge(bytes, scope);
-      try { originalCharge(bytes, scope); copies.push("admitted"); } catch (error) { copies.push("refused"); throw error; }
-    });
+    const charge = spyOn(budget, "chargeRetained");
+    const reserve = spyOn(budget, "reserveTransient");
     const factory = spyOn(budgets, "createTranslatorBudget").mockReturnValue(budget);
     const attach = spyOn(requestBodies, "attachParsedRequestBody");
     const upstream = spyOn(globalThis, "fetch").mockImplementation(async () => { throw new Error("unexpected upstream dispatch"); });
@@ -735,13 +730,15 @@ describe("reasoning allocation admission", () => {
       const response = await handleClaudeMessages(request, { port: 0, providers: {} }, { model: "", provider: "" });
       expect(response.status).toBe(413);
       expect(await response.json()).toMatchObject({ type: "error", error: { type: "request_too_large", code: "translation_buffer_limit" } });
-      // The translated body fits; the first container of its copy does not.
-      expect(copies).toEqual(["admitted", "refused"]);
+      // The translated body fits; the reservation for its copy does not.
+      expect(charge.mock.calls.filter(([, scope]) => scope.kind === "request_copies")).toHaveLength(1);
+      expect(reserve.mock.calls.filter(([, scope]) => scope.kind === "request_copies")).toHaveLength(1);
+      expect(budget.snapshot().overflows).toBe(1);
       expect(attach).not.toHaveBeenCalled();
       expect(upstream).not.toHaveBeenCalled();
       expect(budgets.translatorObservedBufferSnapshot().currentBytes).toBe(beforeBytes);
       expect(budgets.translatorLiveBudgetCountForTests()).toBe(beforeCount);
-    } finally { factory.mockRestore(); attach.mockRestore(); upstream.mockRestore(); charge.mockRestore(); budget.dispose(); }
+    } finally { factory.mockRestore(); attach.mockRestore(); upstream.mockRestore(); charge.mockRestore(); reserve.mockRestore(); budget.dispose(); }
   });
 
   test("the internal request carries a separate, unserialized copy charged on top of the translated body", async () => {
@@ -776,10 +773,8 @@ describe("reasoning allocation admission", () => {
       const source = new Set(containers(translated));
       expect(source.size).toBeGreaterThan(examples.length);
       expect(containers(handoff!.body).filter(container => source.has(container))).toHaveLength(0);
-      // tests/lib/detached-json.test.ts holds this charge to the measured memory of a copy.
-      let copyCharge = 0;
-      detachJson(translated, bytes => { copyCharge += bytes; });
-      expect(handoff!.charged).toBeGreaterThanOrEqual(jsonUtf8Bytes(translated) + copyCharge);
+      expect(handoff!.charged).toBeGreaterThanOrEqual(
+        jsonUtf8Bytes(translated) + 3 * jsonUtf8BytesWithoutStringValues(translated));
       expect(budget.snapshot().currentBytes).toBe(0);
     } finally { stringify.mockRestore(); factory.mockRestore(); create.mockRestore(); attach.mockRestore(); budget.dispose(); }
   });
