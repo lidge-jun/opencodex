@@ -118,6 +118,7 @@
   "codex-cli-update-windows-apply-shared.test.ts": "codex-integration",
   "codex-cli-update-windows-apply.test.ts": "codex-integration",
   "codex-cli-update-windows-layout.test.ts": "codex-integration",
+  "codex-cli-update-windows-observer.test.ts": "codex-integration",
   "codex-cli-update-windows-pending.test.ts": "codex-integration",
   "codex-cli-update-windows-recovery.test.ts": "codex-integration",
   "codex-cli-update-windows-review.test.ts": "codex-integration",
