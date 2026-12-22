@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { chmodSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, linkSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, renameSync, rmSync, statSync, symlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { basename, join } from "node:path";
 import { nativeMainClaimPath, withNativeMainSharedClaim } from "../../src/codex/native-main-claim";
@@ -22,6 +22,7 @@ import { writeServiceApiTokenFile } from "../../src/service/guards";
 import { checkPrivateFiles } from "../../src/cli/doctor-private-files";
 import { doctorFailed, runDoctor } from "../../src/cli/doctor-command";
 import { listOwnedConfigPaths, recordOwnedConfigPath } from "../../src/lib/config-ownership";
+import { setWindowsElevationProbeForTests } from "../../src/lib/windows-elevation";
 import { windowsListRefusesUser, type WindowsPermissionRead } from "../../src/lib/windows-file-permissions";
 import {
   resetWindowsPrincipalForTests,
@@ -84,6 +85,7 @@ beforeEach(() => {
 });
 
 afterEach(() => {
+  setWindowsElevationProbeForTests(null);
   setIcaclsRunnerForTests(null);
   setAsyncIcaclsRunnerForTests(null);
   setWindowsPermissionReaderForTests(null);
@@ -392,6 +394,47 @@ describe("ocx doctor in a process that can open everything", () => {
       expect(report.failed).toBe(true);
       expect(report.lines[0]).toContain("auth.json (OpenCodex home) cannot be opened without administrator rights and was not repaired.");
     }
+  });
+
+  test("a list that cannot be read leaves the file unchecked unless the process has no administrator rights", () => {
+    writeFileSync(join(root, "auth.json"), "made-up");
+    for (const state of ["unknown", "unavailable"] as const) {
+      setWindowsPermissionReaderForTests(() => state);
+      setIcaclsRunnerForTests(args => { commands.push(args); return { ...OK, success: false, exitCode: 5 }; });
+      for (const elevated of [true, null, false]) {
+        setWindowsElevationProbeForTests(() => elevated);
+        const report = checkPrivateFiles(root, join(root, "codex"), () => {})!;
+        expect(report).toEqual({ failed: false, lines: elevated === false ? [HEALTHY] : [
+          "  !!  auth.json (OpenCodex home) was not checked, because its permission list could not be read.",
+          "      Run 'ocx doctor' in a terminal without administrator rights to see whether your account can open it.",
+        ] });
+      }
+      expect(commands.filter(args => args[1] !== "/save")).toEqual([]);
+    }
+  });
+
+  test("an open that is refused once and a list that stays unread are no proof that the file is fine", () => {
+    writeFileSync(join(root, "auth.json"), "made-up");
+    setWindowsPermissionReaderForTests(() => "unknown");
+    setIcaclsRunnerForTests(() => ({ ...OK, success: false, exitCode: 5 }));
+    setWindowsElevationProbeForTests(() => true);
+    let opens = 0;
+    const report = checkPrivateFiles(root, join(root, "codex"), () => {
+      if (opens++ === 0) throw Object.assign(new Error("refused"), { code: "EPERM" });
+    })!;
+    expect(report.lines[0]).toBe("  !!  auth.json (OpenCodex home) was not checked, because its permission list could not be read.");
+  });
+
+  test.each(["first", "last"])("says nothing about a file that disappears at the %s open", when => {
+    const path = join(root, "auth.json"); writeFileSync(path, "made-up");
+    setWindowsPermissionReaderForTests(() => ({ ownerSid: USER, protected: true, list: "present", entries: [entry("S-1-5-21-9-9-9-2002", 0x1f01ff, { type: 1 })] }));
+    let opens = 0;
+    const report = checkPrivateFiles(root, join(root, "codex"), () => {
+      if (++opens === (when === "first" ? 1 : 4)) rmSync(path);
+      throw Object.assign(new Error("refused"), { code: "EPERM" });
+    })!;
+    expect(existsSync(path)).toBe(false);
+    expect(report).toEqual({ lines: [HEALTHY], failed: false });
   });
 
   test("the order of the entries counts, and the built-in Administrator is always elevated", () => {

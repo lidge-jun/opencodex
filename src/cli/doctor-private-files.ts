@@ -4,6 +4,7 @@ import { nativeMainClaimPath } from "../codex/native-main-claim";
 import { NATIVE_MAIN_OWNER_DB } from "../codex/native-main-owner";
 import type { NativeProfileContext } from "../codex/native-profile-store";
 import { listOwnedConfigPaths } from "../lib/config-ownership";
+import { isCurrentWindowsProcessElevated } from "../lib/windows-elevation";
 import { windowsFileLostItsUserEntry, windowsListRefusesUser } from "../lib/windows-file-permissions";
 import { readWindowsSecretPermissions, windowsSecretAclApplies } from "../lib/windows-secret-acl";
 import { repairOwnedSecretPathSync, type SecretRepairOutcome } from "../lib/windows-secret-repair";
@@ -37,6 +38,11 @@ function openIsRefused(open: OpenPrivateFile, path: string, mode: "r" | "r+"): b
 function isPlainFile(path: string): boolean {
   try { return lstatSync(path).isFile(); }
   catch { return false; }
+}
+
+function isGone(path: string): boolean {
+  try { lstatSync(path); return false; }
+  catch (error) { return (error as NodeJS.ErrnoException).code === "ENOENT"; }
 }
 
 /** The read-only attribute refuses writing whatever the permissions say. It is the user's choice. */
@@ -109,7 +115,7 @@ interface PrivateFileAccess {
   readonly process: boolean;
   /** The list is damaged, even if this account gets in another way. */
   readonly lost: boolean;
-  /** Whether the list could be read. Without it a successful open proves nothing for an elevated process. */
+  /** Whether the list could be read. */
   readonly listed: boolean;
 }
 
@@ -133,6 +139,11 @@ function refusedAccess(path: string, open: OpenPrivateFile): PrivateFileAccess {
   return { read: read || list.read, write: write || list.write, process: read || write, lost, listed };
 }
 
+/** Without a readable list, opening a file only proves something for a process known to have no administrator rights. */
+function isUndecided(access: PrivateFileAccess): boolean {
+  return !access.read && !access.write && !access.listed && isCurrentWindowsProcessElevated() !== false;
+}
+
 /**
  * Repair private files their owner can no longer open, and explain the ones left over.
  * Null outside Windows. Names are relative to their home: the folders are listed under "Paths" in the same output.
@@ -141,17 +152,26 @@ export function checkPrivateFiles(configDir: string, codexHome: string, open: Op
   if (!windowsSecretAclApplies()) return null;
   const lines: string[] = [];
   let failed = false;
+  // No failure: nothing is known to be wrong, and only a normal terminal can tell.
+  const undecided = (name: string, folder: string) => lines.push(
+    `  !!  ${name} (${folder}) was not checked, because its permission list could not be read.`,
+    "      Run 'ocx doctor' in a terminal without administrator rights to see whether your account can open it.",
+  );
   for (const { folder, root, files } of uniqueCandidates(configDir, codexHome)) {
     for (const path of files) {
       if (!isPlainFile(path)) continue;
       const before = refusedAccess(path, open);
-      if (!before.read && !before.write && !before.lost) continue;
+      if (isGone(path)) continue;
       const name = relative(root, path);
+      if (isUndecided(before)) { undecided(name, folder); continue; }
+      if (!before.read && !before.write && !before.lost) continue;
       const outcome = repairOwnedSecretPathSync(path, { accessRefused: before.process, allowAdministratorsOwner: true });
       const seen = refusedAccess(path, open);
+      if (isGone(path)) continue;
       // A repair has checked its result. Otherwise a list that cannot be read any more changes nothing about the first look.
       const after = seen.listed || !before.listed || outcome === "repaired" ? seen
         : { ...seen, read: seen.read || before.read, write: seen.write || before.write, lost: before.lost };
+      if (outcome !== "repaired" && !after.lost && isUndecided(after)) { undecided(name, folder); continue; }
       if (!after.read && !after.write && !after.lost) {
         lines.push(outcome === "repaired"
           ? `  ok  ${name} (${folder}) had lost its permissions and was repaired. Its content is unchanged.`

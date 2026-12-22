@@ -217,7 +217,8 @@ service install only. readServiceApiTokenState never changes permissions and rep
 it opens needs no repair. `src/cli/doctor-private-files.ts` applies it in `ocx doctor` to the files the
 ownership manifest lists, a fixed list for homes without one, and the two lock files in CODEX_HOME.
 It judges a file by what the list gives the user's own account, because an elevated process can open
-files the user cannot open later. Trying to open the file only adds a refusal the list does not show.
+files the user cannot open later. Trying to open the file only adds a refusal the list does not show. If the list cannot be read, a successful
+open counts only in a process without administrator rights. Otherwise doctor says that the file was not checked.
 Only that command may also try a file owned by the Administrators group, which succeeds in an elevated
 terminal. Codex's own `auth.json` is never touched, also when both homes are one folder.
 
