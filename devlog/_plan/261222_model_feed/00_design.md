@@ -11,11 +11,11 @@ There are two layers.
 1. A model that a provider already lists appears and works with safe defaults.
 2. The owner publishes a small signed data file, the model feed. It fills in or corrects details for every install.
 
-The feed never makes a model appear. It only describes models that a provider lists or that the user configured. A provider with a fixed model list (`liveModels: false`) therefore still needs a config entry or an app release to gain a model.
+Most of the feed only describes models that a provider lists or that the user configured. The one exception is a later step called offers, which can add a model id to a built-in provider whose list is fixed. See [Offers](#offers).
 
 ## What happens today
 
-Measured on `c7e7e8587` with empty homes.
+Measured on `c7e7e8587` with empty homes, before #10016. That change turns the Claude request rules into version floors, so the Claude column must be measured again after it lands.
 
 | Question | `claude-opus-5-9` | `gpt-6.4` |
 | --- | --- | --- |
@@ -103,6 +103,16 @@ All values above are invented for the example. `gpt-6.4` has no price row on pur
 - `successorOf` is information only. The drafting command uses it to prefill a row. The client never follows a chain of successors.
 - The format has no field for a URL, header, credential, code or prompt text. An unknown field makes the client ignore that row.
 
+### Older clients and newer feeds
+
+| The client meets | What it does |
+| --- | --- |
+| An unknown top-level list | Ignores that list and uses the rest |
+| An unknown field, rule name or rule value in a row | Ignores that row and uses the rest |
+| An unknown `schema` version | Refuses the file and keeps its last good copy |
+
+Ignored lists and rows are counted in the status output. The size limits apply to the whole payload, so an unknown list cannot be used to get around them. This behavior ships in step 1, because later lists such as offers depend on it.
+
 ### Request rules
 
 A rule has a name and one value from a fixed list. Both values are needed, because the feed must also be able to lift a restriction that the built-in version rule assumes wrongly.
@@ -151,6 +161,38 @@ Two limits come from Codex itself. A native GPT model needs a base prompt in its
 - **Status.** `ocx status` and the dashboard show revision, issue date, last successful check, last error, number of ignored rows, and whether the copy is stale. A copy is stale after seven days without a successful check. Stale data stays in use.
 - **No network.** With no stored copy, every lookup falls through to today's behavior.
 
+## Offers
+
+Some built-in providers have no usable live model list, so their models are fixed in the app. The third list, `offers`, lets the feed add a model id to one of them.
+
+```json
+{ "offers": [ { "provider": "claude-cli", "id": "claude-opus-5-9" } ] }
+```
+
+- A row holds an existing built-in provider id and a model id. It has no other field.
+- It adds the id to that provider's built-in list. It cannot remove a model, change the default, add a provider or change a destination.
+- It applies only while the configured row still matches the built-in destination and adapter. An edited or custom base URL never receives offers.
+- It applies only to providers whose list is fixed. For all others the live list decides.
+- `selectedModels` and `disabledModels` are never changed by the offer itself. An offered model follows `newModelPolicy` like any other arrival. The policy code skips fixed-list providers today, so this step has to include them.
+- Each provider takes at most 50 offered ids.
+- Withdrawing an offer removes the id again, unless the user has configured it.
+
+An offered id is not proof that the account may use the model. The provider's own error is shown if it refuses.
+
+### Which providers it helps
+
+The loaded registry has 21 providers with a fixed list, out of 126. A text search finds more because it also counts comments.
+
+| Group | Providers | Offers |
+| --- | --- | --- |
+| Command-line tools that do not publish a list over HTTP | `claude-cli`, `step-cli` | Useful |
+| Subscription plans whose live list is missing, wrong or includes models outside the plan | `dsh-account`, `meta-muse`, `cline-pass`, `morph`, `zhipu-bigmodel-responses`, `volcengine-coding-plan`, `volcengine-agent-plan`, `alibaba-token-plan`, `alibaba-token-plan-intl` | Useful, after checking that the plan includes the model |
+| API services whose public list mixes in other model types or cannot check a key | `meta-model`, `volcengine`, `abliteratedllm`, `notholy`, `nodecode`, `nodehelix` | Useful for chat models only |
+| Already adds models from the signed-in account | `kiro` | Rarely needed |
+| One fixed choice by design | `jev`, `mistral-vibe-acp`, `mimo-free` | Stay fixed. They offer a decision service, the model set in Vibe itself and one automatic model |
+
+The group of each provider follows the comments in the registry. Before publishing the first offer for a provider, its current documentation has to be checked.
+
 ## Safety
 
 | Risk | Handling |
@@ -162,7 +204,8 @@ Two limits come from Codex itself. A native GPT model needs a base prompt in its
 | Server withholds updates | Cannot be prevented by a signature. The stale state makes it visible |
 | Oversized or hostile file | 1 MiB payload, 2,000 rows per list, 128 characters per id, 16 aliases per row, fixed number ranges, strict UTF-8 |
 | Two rows claim the same model | Both rows are ignored for that model |
-| Mistaken or malicious signed data | Worst case is a wrong price, limit or request shape. The format cannot change a destination, credential, prompt or model selection |
+| Mistaken or malicious signed data | Worst case is a wrong price, limit or request shape. The format cannot change a destination, credential, prompt or saved model selection |
+| Mistaken or malicious offer | Worst case is an extra model id shown under a built-in provider. A request for it goes to the provider and account the user already set up, and could cost more than expected if the user picks it. Destination matching, the 50 id limit and `newModelPolicy` apply |
 | Lost or stolen feed key | The app accepts two built-in keys so a replacement can ship ahead of time. Removing a key needs an app release |
 
 The user can always override a wrong value with their own setting or turn the feed off.
@@ -187,13 +230,16 @@ The proposed location is one asset on a fixed GitHub release named `model-feed`,
 | 6 | Anthropic request rules, after the Claude 5.6 change lands | 2 |
 | 7 | Home to child delivery | 2 |
 | 8 | Drafting command, authoring files and the check in pull requests | 1 |
-| 9 | Publishing workflow and the real public key | All above, and owner approval |
+| 9 | Offers, with a separate security review | 1, 2 |
+| 10 | Publishing workflow and the real public key | All above, and owner approval |
 
-Until step 9 ships a real key, the app has no trusted feed key and makes no feed requests.
+Until step 10 ships a real key, the app has no trusted feed key and makes no feed requests.
 
-## Decisions for the owner
+## Decisions
 
-1. **Signing key.** Recommendation: a separate key, stored so that only the publishing workflow can read it after a manual approval.
-2. **Default state.** Recommendation: on, because the goal is that every install benefits. This adds one background request to GitHub per refresh.
-3. **Lower limits than the provider reports.** Recommendation: allow the feed to lower a limit but never raise it above the live value.
-4. **Providers with a fixed model list.** Recommendation: leave them out of the first version. Letting the feed add models to a provider would be a larger grant of trust.
+| Question | Decision |
+| --- | --- |
+| Default state | On, with a setting to turn it off. The documentation must mention the extra background request |
+| Limits | The feed may lower a limit and never raises it above the live value |
+| Providers with a fixed list | Covered by offers as a separate step before publishing is switched on |
+| Signing key | Open. The owner decides. The recommendation is a separate key that only the publishing workflow can read after a manual approval |
