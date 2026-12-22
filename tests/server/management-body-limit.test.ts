@@ -121,13 +121,26 @@ describe("management routes that read a body", () => {
     }
   });
 
-  test("a refused body leaves the disabled models alone", async () => {
-    const config = { defaultProvider: "mock", providers: {}, disabledModels: ["mock/a"] } as unknown as OcxConfig;
-    const req = new Request("http://localhost/api/disabled-models", {
-      method: "PUT", body: "[]", headers: { "content-type": "application/json", host: "localhost" },
-    });
-    expect((await handleManagementAPI(req, new URL(req.url), config, {}, "gui-session"))?.status).toBe(400);
-    expect(config.disabledModels).toEqual(["mock/a"]);
+  test.each(["disabled-models", "selected-models"])("%s is only replaced by a list, and an empty list clears it", async route => {
+    const config = {
+      defaultProvider: "mock", disabledModels: ["mock/a"],
+      providers: { mock: { adapter: "openai-chat", baseUrl: "https://example.test/v1", selectedModels: ["a"] } },
+    } as unknown as OcxConfig;
+    const put = async (body: string) => {
+      const req = new Request("http://localhost/api/" + route, {
+        method: "PUT", body, headers: { "content-type": "application/json", host: "localhost" },
+      });
+      const response = await handleManagementAPI(req, new URL(req.url), config, {}, "gui-session");
+      return { status: response?.status, disabled: config.disabledModels, selected: config.providers.mock!.selectedModels };
+    };
+    const kept = { status: 400, disabled: ["mock/a"], selected: ["a"] };
+    for (const fields of ["", ',"model":["b"]', ',"models":"b"', ',"models":null', ',"models":{"0":"b"}']) {
+      expect({ fields, ...await put('{"provider":"mock"' + fields + "}") }).toEqual({ fields, ...kept });
+    }
+    for (const body of ["{}", "[]"]) expect({ body, ...await put(body) }).toEqual({ body, ...kept });
+    const cleared = await put('{"provider":"mock","models":[]}');
+    expect(cleared.status).toBe(200);
+    expect(route === "disabled-models" ? cleared.disabled : cleared.selected ?? []).toEqual([]);
   });
 
   test("a body is decoded by its Content-Encoding, like on the other management routes", async () => {
