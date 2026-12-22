@@ -106,9 +106,10 @@ test('a run that GitHub does not start again fails with the way out, and is not 
     assert.deepEqual(it.acted(), []);
   }
   assert.deepEqual(await outcome({ runs: [run(1, { created_at: at(-29 * day), run_attempt: 49 })] }), RESTARTED);
-  // GitHub has the last word. Other errors stay as they are.
-  await assert.rejects(world({ rerunError: 403 }).apply(), /Push a commit to start a new run/);
-  await assert.rejects(world({ rerunError: 500 }).apply(), /refused/);
+  // GitHub has the last word. The run is stopped by then, and the message has to say so whatever the reason was.
+  for (const rerunError of [403, 500]) {
+    await assert.rejects(world({ rerunError }).apply(), /Run 1 is stopped, and GitHub did not start it again \(.+\)\. .*push a commit/);
+  }
 });
 
 test('a label never starts a fork run that nobody has approved', async () => {

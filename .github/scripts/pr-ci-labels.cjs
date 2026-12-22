@@ -100,7 +100,7 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
     try {
       await github.rest.actions.reRunWorkflow({ ...params, run_id: id });
     } catch (error) {
-      throw error.status === 403 ? tooOld(id) : error;
+      throw new Error('Run ' + id + ' is stopped, and GitHub did not start it again (' + error.message + '). Run it again by hand, or push a commit to start a new run');
     }
   };
 
