@@ -185,6 +185,14 @@ the bare `grok-4.7-fast` id is rejected. For 4.5 and 4.6, live discovery recogni
 `cursor-grok-{version}-{effort}-fast` variants, plus the older
 `grok-{version}-fast-{effort}` ordering, as availability evidence only.
 
+Claude Opus 5.6 and Sonnet 5.6 are documented Cursor models with 1M context, 128K output, image
+input and flat `low` through `max` effort ids with `medium` as the default. `src/adapters/cursor/catalog.ts`
+models them like the 5.5 regular family: neither has a thinking variant, and only Opus has the
+documented `-fast` dimension. `src/adapters/cursor/effort-map.ts` carries the matching regular
+and `claude-opus-5-6-fast` ladders. Cursor's docs list both models, but the live GetUsableModels
+roster was not observed; the rows therefore remain documented, capability-shaped seeds until a
+live roster observation is available.
+
 ## Cursor live discovery is seed-gated
 
 `filterCursorConfiguredModelsByLiveDiscovery` filters the configured roster by live

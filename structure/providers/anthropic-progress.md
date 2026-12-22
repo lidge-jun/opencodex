@@ -1,7 +1,7 @@
 # Anthropic progress updates
 
 `src/adapters/anthropic.ts` selects `thinking: {type: "adaptive", display: "updates"}` with
-`thinking-display-updates-2026-08-18` by default only for Opus 5.5 on `api.anthropic.com`, for key and OAuth sends.
+`thinking-display-updates-2026-08-18` by default only for Opus 5.5 and later on `api.anthropic.com`, for key and OAuth sends.
 An explicit request `reasoning.summary` of `concise` or `detailed` selects
 `display: "summarized"` instead, without the updates beta or progress-to-commentary classification.
 This display choice also applies when effort is absent or `none`; it does not add or change effort.

@@ -786,8 +786,26 @@ describe("systemEnv lever keys (devlog 136 B6)", () => {
       expect(shell).not.toContain(fableSlot);
       expect(commands).not.toContain(`launchctl setenv ${fableSlot} ${fable52}`);
       expect(commands).toContain("launchctl setenv ANTHROPIC_DEFAULT_OPUS_MODEL claude-opus-5-5[1m]");
-      expect(probe).not.toHaveBeenCalled();
       expect(buildClaudeEnv(config, 4096, { [fableSlot]: fable52 }, windows, deps)[fableSlot]).toBe(fable52);
+    } finally {
+      probe.mockRestore();
+      gather.mockRestore();
+    }
+  });
+
+  test.each([
+    ["2.1.353", "claude-opus-5-5[1m]"],
+    ["2.1.354", "claude-opus-5-6[1m]"],
+  ])("system-env fills Opus for the installed Claude Code %s and never the versioned Fable slot", async (version, expected) => {
+    const rows = ["claude-fable-5-2", "claude-opus-5-5", "claude-opus-5-6"].map(id => ({ id, provider: "anthropic", contextWindow: 1_000_000 }));
+    const gather = spyOn(catalog, "gatherRoutedModels").mockResolvedValue(rows);
+    const probe = spyOn(claudeVersion, "probeInstalledClaudeCodeVersion").mockResolvedValue(version);
+    capturedWrites();
+    try {
+      expect(await injectSystemEnv(4096, { ...baseConfig, claudeCode: { systemEnv: true, authMode: "subscription" } } satisfies OcxConfig)).toEqual({ injected: true });
+      const commands = launchctlCommands();
+      expect(commands).toContain("launchctl setenv ANTHROPIC_DEFAULT_OPUS_MODEL " + expected);
+      expect(commands.some(command => command.includes("setenv ANTHROPIC_DEFAULT_FABLE_MODEL"))).toBe(false);
     } finally {
       probe.mockRestore();
       gather.mockRestore();
