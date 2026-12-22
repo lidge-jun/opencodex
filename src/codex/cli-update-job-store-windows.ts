@@ -877,13 +877,14 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
     }
     const entries: WindowsAclEntry[] = chain.map((entry, index) => ({ path: entry.path, directory: true,
       policy: index >= prefixDepth - 2 ? "write-private" : "trusted-ancestry" }));
-    let stage: { path: string; handle: bigint; identity: StoreInspection } | undefined;
+    // Without a handle, removal has begun: only the rest of the folder is left to delete.
+    let stage: { path: string; handle: bigint | null; identity: StoreInspection } | undefined;
     const verifyIdentitySync = () => {
       for (const entry of chain) if (!sameIdentity(entry.inspection, inspect(ctx, entry.handle, true))) throw unsafe();
       if (held && (!sameIdentity(held.dirIdentity, inspect(ctx, held.dir, true))
         || !sameIdentity(held.ownerIdentity, inspect(ctx, held.owner, false))
         || !readAll(ctx, held.owner, Buffer.byteLength(held.record)).equals(Buffer.from(held.record)))) throw unsafe();
-      if (stage && !sameIdentity(stage.identity, inspect(ctx, stage.handle, true))) throw unsafe();
+      if (stage && stage.handle !== null && !sameIdentity(stage.identity, inspect(ctx, stage.handle, true))) throw unsafe();
     };
     const verifyHeld = async () => {
       verifyIdentitySync();
@@ -917,12 +918,15 @@ export async function openWindowsCliApplyAuthority(prefix: string, acquire: bool
       async removeStaging(): Promise<void> {
         if (closed || !stage) throw unsafe();
         await verify();
-        if (!sameIdentity(stage.identity, inspect(ctx, stage.handle, true))) throw unsafe();
         await verifyAcl([{ path: stage.path, directory: true, policy: "private" }]);
         if (closed) throw unsafe();
-        if (!pins.release(stage.handle, kernel)) throw unsafe();
+        if (stage.handle !== null) {
+          if (!sameIdentity(stage.identity, inspect(ctx, stage.handle, true))) throw unsafe();
+          if (!pins.release(stage.handle, kernel)) throw unsafe();
+          stage.handle = null;
+        }
         // Ancestors remain pinned and all writers are within the verified trust boundary.
-        rmSync(stage.path, { recursive: true });
+        rmSync(stage.path, { recursive: true, force: true });
         stage = undefined;
       },
       async release(): Promise<boolean> {

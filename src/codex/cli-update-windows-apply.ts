@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { win32 } from "node:path";
 import type { CodexCliApplyDeps, CodexCliApplyResult, CodexCliApplyCleanupError } from "./cli-update-apply";
 import { createCodexCliUpdatePlan, createNpmConfigIsolation } from "./cli-update-plan";
+import type { CodexCliUpdateCommitWindow } from "./cli-update-selection-gate";
 import { inspectCodexCliInstall, observeCodexCliSelectedCommand } from "./cli-install-provenance";
 import { holdWindowsCodexCliPlanToolchain, windowsCodexCliPlanEvidence, windowsCodexCliSelectionMatches } from "./cli-windows-plan-provenance";
 import { openWindowsCliApplyAuthority, WindowsCliToolchainCleanupError, type WindowsApplyAcquisition } from "./cli-update-job-store-windows";
@@ -22,6 +23,9 @@ interface Owner { retention?: { release(): void }; authority: Authority; staging
 // Strong owners survive an uncertain native wait and the HTTP/CLI caller returning.
 // Never collect these as ordinary cleanup, infer terminal from a PID, or start a retry.
 const retained = new Set<Owner>();
+/** Durable arming failed, so no process was created. Nothing is uncertain and nothing has to stay locked. */
+class ChildNeverStarted extends Error {}
+const STAGING_REMOVAL_ATTEMPTS = 3, STAGING_REMOVAL_PAUSE_MS = 1_000;
 /** Explicit same-process reconciliation, using only the retained original native
  * process/Job handles. Never retry installation or infer termination from a PID.
  */
@@ -93,9 +97,11 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
   };
   const startOwned = (invocation: WindowsCliChildInvocation): WindowsCliChild => {
     if (!owner || owner.child) throw new Error("child_cleanup_pending");
-    uncertain = true; // A throwing start may already have created native resources.
     const jobName = installerStarted ? `Global\\ocx-cli-${randomUUID()}` : undefined;
-    const proof = jobName ? deps.commitWindow?.childStarting?.(jobName) : undefined;
+    let proof: ReturnType<NonNullable<CodexCliUpdateCommitWindow["childStarting"]>> | undefined;
+    try { proof = jobName ? deps.commitWindow?.childStarting?.(jobName) : undefined; }
+    catch { uncertain = false; throw new ChildNeverStarted(); }
+    uncertain = true; // A throwing start may already have created native resources.
     const child = owner.child = (deps.startWindowsChild ?? startWindowsCliChild)({ ...invocation,
       recoveryJobName: jobName, recoveryProof: proof || undefined });
     if (jobName && child.pid && child.creationTime) deps.commitWindow?.childStarted?.(child.pid,
@@ -240,7 +246,10 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
     // Trusted injection must begin its start synchronously, like native Create/Assign/Resume.
     if (deps.install) injectedInstall = deps.install({ bin: invocation.executable,
       args: invocation.args, cwd: invocation.cwd, env: invocation.env });
-    else nativeChild = startOwned(invocation);
+    else {
+      try { nativeChild = startOwned(invocation); }
+      catch (error) { if (error instanceof ChildNeverStarted) installerStarted = false; throw error; }
+    }
     const installed = nativeChild ? await settle(nativeChild, "installer") : await injectedInstall!;
     uncertain = !installed.terminal; exitCode = installed.exitCode;
     if (uncertain) return finish("ambiguous", "installer_state_unknown");
@@ -277,6 +286,7 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
       && sameWindowsInstall(original, observed)) return finish("not_applied", "original_install_unchanged");
     return finish("ambiguous", "installation_readback_unverified");
   } catch (error) {
+    if (error instanceof ChildNeverStarted) explain(installerStarted ? "version" : "installer", "recovery_record_failed");
     if (error instanceof WindowsCliToolchainCleanupError) {
       deps.retainExecution?.(error.acquisition);
       ownerRegistrationPending = true; cleanupPending = true;
@@ -299,7 +309,14 @@ export async function applyWindowsCodexCliUpdate(planId: string, deps: CodexCliA
       let resourcesReleased = true;
       try {
         await flushWindowsSecretAclReapsBeforeRemoval(owner.staging);
-        await owner.authority.removeStaging();
+        // Every attempt repeats all checks. One that could not finish on a busy computer must not leave a lasting lock.
+        for (let attempt = 1; ; attempt++) {
+          try { await owner.authority.removeStaging(); break; }
+          catch (error) {
+            if (attempt === STAGING_REMOVAL_ATTEMPTS) throw error;
+            await Bun.sleep(STAGING_REMOVAL_PAUSE_MS);
+          }
+        }
       } catch { errors.push("staging_cleanup_failed"); resourcesReleased = false; }
       try { if (owner.toolchain && !await owner.toolchain.release()) {
         errors.push("lease_release_unverified"); resourcesReleased = false;
