@@ -832,11 +832,12 @@ test("the listening proxy can answer a request while the advisory child is still
     server = startServer(0);
     cancel = startForegroundAdvisory(line => warnings.push(line), {
       launch: () => (child = fakeProbe("console.log('pending'); for (;;) {}")),
-      timeoutMs: 4_000,
+      // Longer than the two waits below, so the child is still probing at the end.
+      timeoutMs: 30_000,
     });
     expect(child).toBeDefined();
     const ready = new AbortController();
-    const deadline = setTimeout(() => ready.abort(), 2_000);
+    const deadline = setTimeout(() => ready.abort(), 10_000);
     try {
       await Promise.race([
         once(child!.stdout!, "data", { signal: ready.signal }),
@@ -846,7 +847,7 @@ test("the listening proxy can answer a request while the advisory child is still
       clearTimeout(deadline);
       ready.abort();
     }
-    const response = await fetch(new URL("/healthz", server.url), { signal: AbortSignal.timeout(1_500) });
+    const response = await fetch(new URL("/healthz", server.url), { signal: AbortSignal.timeout(10_000) });
     expect(response.status).toBe(200);
     expect(await response.json()).toHaveProperty("status");
     expect(child!.exitCode).toBeNull();

@@ -187,3 +187,35 @@ file, the busy lock, a home without metadata, and log rotation.
 `tests/config/config-ownership-removal.test.ts` and `tests/config/config-ownership-uninstall.test.ts`
 cover linked and dangling parents, unreadable entries, a directory replaced after it is listed,
 final-component links, aliased roots, and the elevated refusal.
+
+## Windows permission steps
+
+`src/lib/windows-secret-acl.ts` sets the permissions of private files and folders. Asynchronous steps
+of one process run in order (`src/lib/windows-secret-acl-order.ts`): a file step waits for earlier steps
+on its folders, a folder step for earlier steps on or below it. Each step only waits for steps
+registered before it, so no circle can form, and the wait counts against its own deadline. A command
+that never exits holds later steps back for five seconds at most. Synchronous steps cannot wait.
+
+Every sequence is read back before it counts (`src/lib/windows-secret-acl-verify.ts`): inheritance off,
+full control for the user that no deny entry takes back, no inherited entry, no broad group, and the
+read entries of elevated staging when they were asked for. Another entry somebody set explicitly is
+accepted, and so is a deny entry for a group other than those, because membership is not known here;
+it grants nothing, and an open it blocks fails by itself. A wrong result repeats the sequence once, then fails with `EACLVERIFY`.
+`src/lib/windows-file-permissions.ts` reads the list without a child process on x64; elsewhere one
+`icacls /save` supplies it with account identifiers, because printed names depend on the console code
+page. A file or folder that already grants only the user, and is unchanged since before the read,
+needs no command.
+
+`src/lib/windows-secret-repair.ts` restores a private file whose permission list is empty. It accepts a
+regular file with one name and no entry at all that belongs to the user, checks before the first
+command that it is still the same file, never changes owner or content, and never elevates. A list
+with entries is left alone, even if none gives access. The native main claim, the owner lock, the installation secret, the service token and the
+Windows service lock use it when an open is refused, then open once more. A caller that hardens before
+it opens needs no repair. `src/cli/doctor-private-files.ts` applies it in `ocx doctor` to the files the
+ownership manifest lists, a fixed list for homes without one, and the two lock files in CODEX_HOME.
+Only that command may also try a file owned by the Administrators group, which succeeds in an elevated
+terminal. Codex's own `auth.json` is never touched, also when both homes are one folder.
+
+`tests/windows/windows-secret-acl-order.test.ts`, `tests/windows/windows-secret-acl-verify.test.ts` and
+`tests/windows/windows-secret-repair.test.ts` cover these rules;
+`tests/windows/windows-secret-repair-native.test.ts` repairs real files on Windows.

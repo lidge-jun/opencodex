@@ -1,10 +1,13 @@
-import { afterEach, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
+import { afterEach, beforeAll, beforeEach, describe, expect, mock, spyOn, test } from "bun:test";
 import { createHash } from "node:crypto";
 import { chmodSync, existsSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, unlinkSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { dirname, join } from "node:path";
 import { createBatchClient } from "../../src/cli/openai-batch-wire";
 import { prepareBatch } from "../../src/cli/openai-batch-input";
+import { creationParentRefusal } from "../../src/lib/config-ownership-removal";
+import { setWindowsOwnerAclRunnerForTests, windowsOwnerAclDefaultRunnerForTests } from "../../src/lib/windows-owner-acl";
+import { hardenSecretDir } from "../../src/lib/windows-secret-acl";
 import { batchCredential, handleOpenAiBatchCommand } from "../../src/cli/openai-batch";
 import { usageLogPath } from "../../src/usage/log";
 import * as z from "zod/v4";
@@ -144,6 +147,30 @@ describe("deferred OpenAI Responses work", () => {
 });
 
 describe("offline Batch JSONL export", () => {
+  // Other software can widen the permissions on a Windows user's TEMP, and export then refuses it on
+  // purpose (#10020). On such a machine each test directory is made private and still gets the real
+  // check, while the directories above it, which the tests cannot choose, are reported as trusted.
+  // Never on CI: there a refused TEMP must fail, or a broken ancestor check would hide itself here.
+  let openTemp = false;
+  beforeAll(() => { openTemp = process.platform === "win32" && !process.env.CI && creationParentRefusal(realpathSync.native(tmpdir())) !== null; });
+  beforeEach(() => {
+    if (!openTemp) return;
+    hardenSecretDir(home, { required: true });
+    setWindowsOwnerAclRunnerForTests(checkOnlyInsideHome);
+  });
+  afterEach(() => { if (openTemp) setWindowsOwnerAclRunnerForTests(null); });
+
+  const checkOnlyInsideHome: typeof windowsOwnerAclDefaultRunnerForTests = (entries, timeout) => {
+    const root = realpathSync.native(home).toLowerCase();
+    const outside = entries.findIndex(entry => !realpathSync.native(entry.path).toLowerCase().startsWith(root));
+    if (outside === -1) return windowsOwnerAclDefaultRunnerForTests(entries, timeout);
+    const checked = windowsOwnerAclDefaultRunnerForTests(entries.slice(0, outside), timeout);
+    const lines = (typeof checked.stdout === "string" ? checked.stdout : Buffer.from(checked.stdout).toString("utf8")).trimEnd().split(/\r?\n/);
+    if (lines.pop() !== "END") return { ...checked, success: false };
+    const above = entries.slice(outside).map((_, index) => "E|" + (outside + index) + "|S-1-5-18|4|0");
+    return { ...checked, stdout: [...lines, ...above, "END", ""].join("\n") };
+  };
+
   const model = "gpt-4.1-mini";
   const prompt = "한 줄로 요약";
   const submit = ["submit", "--model", model, "--prompt", prompt];
@@ -278,7 +305,6 @@ describe("offline Batch JSONL export", () => {
   });
 
   test.skipIf(process.platform !== "win32")("refuses an unverified output parent before attempting fallback staging", async () => {
-    const { setWindowsOwnerAclRunnerForTests } = await import("../../src/lib/windows-owner-acl");
     const load = mock(never);
     const fetcher = mock(never);
     const out = spyOn(console, "log").mockImplementation(() => {});
@@ -316,9 +342,31 @@ describe("offline Batch JSONL export", () => {
     }
   });
 
+  test.skipIf(process.platform !== "win32").each([
+    [0, "can change the output directory itself."],
+    [1, "can change its parent directory."],
+    [2, "can change the directory 2 levels above it."],
+  ])("names the refused directory by its position, %i levels up", async (refused, phrase) => {
+    const { checkBatchParent } = await import("../../src/cli/openai-batch-export");
+    const user = "S-1-5-21-1-2-3-1001";
+    setWindowsOwnerAclRunnerForTests(entries => ({ success: true, timedOut: false, stdout: [
+      "U|" + user + "|" + user + "|False",
+      ...entries.flatMap((_, index) => ["E|" + index + "|" + user + "|4|1",
+        "A|" + index + "|0|0|2032127|" + (index >= refused ? "S-1-5-21-9-9-9-1002" : user) + "|False"]),
+      "END", "",
+    ].join("\n") }));
+    try {
+      let message = "";
+      try { checkBatchParent(home); } catch (error) { message = (error as Error).message; }
+      expect(message).toContain(phrase);
+      expect(message).toContain("volume root");
+      expect(message).not.toContain(home);
+      expect(message).not.toContain("S-1-5");
+    } finally { setWindowsOwnerAclRunnerForTests(null); }
+  });
+
   test.skipIf(process.platform !== "win32")("checks inherited permissions on the direct Windows staging parent", async () => {
     const { createBatchStage } = await import("../../src/cli/openai-batch-stage");
-    const { setWindowsOwnerAclRunnerForTests, windowsOwnerAclDefaultRunnerForTests } = await import("../../src/lib/windows-owner-acl");
     const policies: string[][] = [];
     setWindowsOwnerAclRunnerForTests((entries, timeout) => {
       policies.push(entries.map(entry => "policy" in entry ? String(entry.policy) : "private"));

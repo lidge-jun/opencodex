@@ -4,6 +4,25 @@
 efforts. This projection runs on each sync; its diagnostic is an observation, not a heartbeat.
 
 The CLI probe, retained sync and convergence pair each bundled catalog with its runtime version.
+For downloaded catalogs, Codex 0.138.0 and newer accept nonempty custom effort names; earlier
+versions and unknown versions use the observed closed ladder. Empty names are never accepted.
+A prerelease of 0.138.0 is older than the release. Each recovery candidate uses its own version.
+This check does not change the clamp used for catalogs written locally.
+
+When no installed Codex can read a downloaded catalog, connect and sync write a copy without the
+levels it cannot use (`src/client/catalog-adjustment.ts`). Installed-runtime recovery always comes first.
+- A row keeps its other levels and fields. A row without a usable level is left out.
+- A removed default becomes the highest remaining level at or below it, or at or below `medium` when
+  its order is unknown, and otherwise the lowest remaining level. It is never left out, because Codex
+  shows a missing default as `none` and its model picker sends that value.
+- The copy records the change in the top-level `opencodex_adjusted` field, which Codex ignores. The
+  user is told when that record differs from the one in the installed catalog.
+- The Hub's catalog is not changed. Each sync downloads it in full, so an upgraded Codex gets it back.
+- A row with a missing or malformed level list, or with an empty level name, makes every Codex reject
+  the whole file. Only that row is left out, the user is told which one, and no other Codex is searched
+  for it. A catalog without a usable model is still refused.
+See `tests/clients/client-catalog-adjustment.test.ts`.
+
 Codex 0.177.0 and newer understand the Persistent turn budget even when the bundled rows predate
 GPT-6.3 Astra. A nonempty observed ladder on those versions therefore accepts `persistent` for
 both sync and client compatibility checks. Accepting `persistent` in the supported set does not

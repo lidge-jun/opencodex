@@ -313,24 +313,31 @@ export function windowsPrivateEntriesAclMatches(stdout: string | Uint8Array, ent
  * so the ACL snapshot is taken once per operation phase, not per path.
  */
 export function windowsEntriesAclMatches(stdout: string | Uint8Array, entries: readonly WindowsAclEntry[]): boolean {
-  if (entries.length === 0) return false;
+  return firstRefusedWindowsEntry(stdout, entries) === null;
+}
+
+/** Index of the first entry its policy refuses, null when all pass, undefined when the read is unusable. */
+function firstRefusedWindowsEntry(stdout: string | Uint8Array, entries: readonly WindowsAclEntry[]): number | null | undefined {
+  if (entries.length === 0) return undefined;
   const run = parseAclProtocol(stdout, entries.length);
-  if (!run) return false;
-  return entries.every((entry, index) => {
-    const parsed = run.entries[index] ?? null;
-    // Runtime roots can predate this token's default owner. Enabled membership is
-    // authoritative here; pairing/secret-file admission retains its stricter policy.
-    switch (entry.policy) {
-      case undefined:
-      case "private": return privateEntryOk(parsed, entry.directory, run);
-      case "private-runtime-directory": return entry.directory && privateEntryOk(parsed, true, run, true);
-      case "write-private": return confinedEntryOk(parsed, run, false, false);
-      case "trusted-ancestry": return confinedEntryOk(parsed, run, true, false);
-      case "machine-write-private": return confinedEntryOk(parsed, run, false, true);
-      case "machine-trusted-ancestry": return entry.directory && confinedEntryOk(parsed, run, true, true);
-      default: return false;
-    }
-  });
+  if (!run) return undefined;
+  const refused = entries.findIndex((entry, index) => !entryMatchesPolicy(run.entries[index] ?? null, entry, run));
+  return refused === -1 ? null : refused;
+}
+
+function entryMatchesPolicy(parsed: ParsedEntry | null, entry: WindowsAclEntry, run: ParsedAclRun): boolean {
+  // Runtime roots can predate this token's default owner. Enabled membership is
+  // authoritative here; pairing/secret-file admission retains its stricter policy.
+  switch (entry.policy) {
+    case undefined:
+    case "private": return privateEntryOk(parsed, entry.directory, run);
+    case "private-runtime-directory": return entry.directory && privateEntryOk(parsed, true, run, true);
+    case "write-private": return confinedEntryOk(parsed, run, false, false);
+    case "trusted-ancestry": return confinedEntryOk(parsed, run, true, false);
+    case "machine-write-private": return confinedEntryOk(parsed, run, false, true);
+    case "machine-trusted-ancestry": return entry.directory && confinedEntryOk(parsed, run, true, true);
+    default: return false;
+  }
 }
 
 /** Fresh, read-only verification; runner failures never disclose paths, SIDs or ACL output. */
@@ -409,9 +416,14 @@ export async function verifyWindowsPrivateEntriesAsync(entries: readonly Windows
 
 /** Synchronous admission/commit boundaries use the identical mixed-policy parser. */
 export function verifyWindowsEntriesAcl(entries: readonly WindowsAclEntry[], timeoutMs: number): boolean {
-  if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return false;
+  return refusedWindowsEntry(entries, timeoutMs) === null;
+}
+
+/** The same check, naming the refused entry by index: null when all pass, undefined when the ACLs could not be read. */
+export function refusedWindowsEntry(entries: readonly WindowsAclEntry[], timeoutMs: number): number | null | undefined {
+  if (entries.length === 0 || !Number.isFinite(timeoutMs) || timeoutMs <= 0) return undefined;
   try {
     const result = ownerAclRunner(entries, Math.max(1, Math.min(WINDOWS_OWNER_ACL_TIMEOUT_MS, Math.floor(timeoutMs))));
-    return result.success && !result.timedOut && windowsEntriesAclMatches(result.stdout, entries);
-  } catch { return false; }
+    return result.success && !result.timedOut ? firstRefusedWindowsEntry(result.stdout, entries) : undefined;
+  } catch { return undefined; }
 }

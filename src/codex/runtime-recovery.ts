@@ -23,7 +23,7 @@ export function runtimeRecoveryResolved(result: RuntimeRecoveryResult): boolean 
   return result.kind === "repinned" || result.kind === "already-compatible";
 }
 
-export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<string>) => boolean,
+export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<string>, version: string | null) => boolean,
   deps: RuntimeRecoveryDeps = {}): RuntimeRecoveryResult {
   const stamp = observeCodexRuntimeSelection(deps);
   if (stamp.envPath?.trim()) return { kind: "environment-override" };
@@ -53,7 +53,7 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
     const effective = observation.result.runtime;
     if (proposed && effective.command === chosen.command) return true;
     const supported = ladder(effective);
-    return Boolean(supported && accepts(supported));
+    return Boolean(supported && accepts(supported, effective.version));
   };
   const confirmAndPersist = (chosen: ResolvedCodexRuntime): Extract<RuntimeRecoveryResult, { kind: "none" }> | null => {
     const proposed = chosen.source !== "configured";
@@ -79,7 +79,7 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
     return null;
   };
   if (!judgedLadder) return { kind: "none", reason: "selection_unverified" };
-  if (accepts(judgedLadder) && (configured || upgradesIncumbent(judged))) {
+  if (accepts(judgedLadder, judged.version) && (configured || upgradesIncumbent(judged))) {
     // Full discovery may have chosen a different runtime than the priority-only resolver the catalog
     // gate and readiness use (a broken pin with an older PATH CLI in front of a newer install). Record
     // it, under the same compare-and-swap, so the next priority-only resolve selects it too.
@@ -91,7 +91,7 @@ export function recoverCodexRuntimeForCatalog(accepts: (supported: ReadonlySet<s
     .sort((a, b) => compareCodexVersions(b.version, a.version));
   for (const candidate of candidates) {
     const supported = ladder(candidate);
-    if (!supported || !accepts(supported)) continue;
+    if (!supported || !accepts(supported, candidate.version)) continue;
     const failure = confirmAndPersist(candidate);
     if (failure) return failure;
     console.warn(`[opencodex] Changed incompatible Codex runtime ${displayCodexRuntimePath(from.command)} (${from.version ?? "unknown"}) to ${displayCodexRuntimePath(candidate.command)} (${candidate.version}).`);
