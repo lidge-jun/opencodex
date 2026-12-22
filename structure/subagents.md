@@ -292,9 +292,7 @@ stays. Version 4 replaces bare `gpt-6-astra` and `gpt-6.1-sol` in place with the
 `subagentModelsVersion: 5` records completion, so later user edits (including an empty list or
 removing Astra) persist. The migration rebases on the latest disk config under the existing
 mutation lock; failed persistence degrades to an in-memory roster for that run without a stale
-whole-config overwrite. The roster and helper-model steps (`src/server/subagent-models-startup.ts`) continue with the document
-they saved, so each first repeats the earlier provider and roster moves on it: a move whose own save failed stays active and is
-saved, and one already recorded is not repeated. Existing disabled-model visibility rules remain unchanged.
+whole-config overwrite, and the next startup step that can save repeats the move on the file. Existing disabled-model visibility rules remain unchanged.
 
 Quota-aware fallback walks a configured chain when the featured model is exhausted, probing
 availability on a bounded interval (default 60 s, `src/codex/subagent-model-fallback.ts`). It rewrites
