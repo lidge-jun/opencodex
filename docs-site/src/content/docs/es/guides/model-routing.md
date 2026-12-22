@@ -31,6 +31,10 @@ Antes de estas reglas, un `policy/<id>` explícito o un alias de perfil de enrut
 
    Esta es la forma explícita del proveedor de rutas, y el selector de modelos de Codex utiliza para los modelos enrutados. Si el mismo id público es un alias combinado configurado, gana la regla 2. Si el proveedor nombrado está deshabilitado, esta forma explícita lanza en lugar de enrutamiento.
 
+   El selector escribe las barras del id de un modelo como guiones, así que `openrouter/openai-gpt-5.6-sol` también lleva a `openai/gpt-5.6-sol`. Tras un reinicio, OpenCodex interpreta esos nombres con la última lista de modelos que el proveedor devolvió para su URL base actual, hasta que pueda obtener una nueva. En un proveedor en el que inicias sesión, esa lista también tiene que ser de la cuenta activa. Las listas de GitHub Copilot no se conservan entre reinicios.
+
+   Un nombre que coincide con dos modelos de la lista se rechaza. Tras un reinicio, hasta que la lista se vuelva a obtener, ese nombre se envía al proveedor sin cambios.
+
 4. **Id sin calificar de la familia nativa de OpenAI** — un id como `gpt-*`, `o1-*`, `o3-*` o `o4-*` usa el proveedor canónico `openai` habilitado y su modo de cuenta Pool o Direct configurado.
 
 5. **`defaultModel` de un proveedor** - si el `defaultModel` de cualquier proveedor es igual al id, ese proveedor se usa (id pasó sin cambios).

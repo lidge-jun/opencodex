@@ -47,6 +47,15 @@ policy selector fails instead of falling through to provider or default routing.
    models. If the same public id is a configured combo alias, rule 2 wins. If the named provider is
    disabled, this explicit form throws instead of routing.
 
+   The picker writes slashes inside a model id as dashes, so `openrouter/openai-gpt-5.6-sol` also
+   routes to `openai/gpt-5.6-sol`. After a restart, OpenCodex reads those names from the last model
+   list that the provider returned for its current base URL, until it can fetch a new one. For a
+   provider you sign in to, that list also has to come from the active account. GitHub Copilot lists
+   are not kept across restarts.
+
+   A name that fits two listed models is refused. After a restart, until the list has been fetched
+   again, such a name is sent to the provider unchanged.
+
 4. **Bare native OpenAI-family id** — an id such as `gpt-*`, `o1-*`, `o3-*`, or `o4-*` uses the
    canonical enabled `openai` provider and its configured Pool or Direct account mode.
 
