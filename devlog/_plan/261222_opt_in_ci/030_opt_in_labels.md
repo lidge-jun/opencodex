@@ -16,6 +16,8 @@ Drafts run the same default lane. The readiness gate marks a pull request ready 
 
 Only people with triage access can add a label, so a fork cannot request these jobs itself. They run on hosted runners with `contents: read` and no secrets.
 
+A label from a maintainer does not start unapproved fork code. The repository requires approval for all external contributors, and GitHub checks the pull request author as well as the person who caused the event. After a label change on a fork's pull request, a maintainer has to approve the new run.
+
 ## Files
 
 MODIFY `.github/workflows/ci.yml`
