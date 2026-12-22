@@ -1,5 +1,5 @@
 import type { OcxConfig } from "../types";
-import { routedSlug, slugEquals } from "./slug-codec";
+import { hasRoutedSlug, routedSlug, slugEquals } from "./slug-codec";
 import {
   antigravityEffortFamilyIds, antigravityFamilyDisabled,
   type AntigravityEffortFamilyRow,
@@ -64,6 +64,17 @@ function baselineDiffers(prior: KnownModelBaseline | undefined, next: KnownModel
   return false;
 }
 
+/**
+ * Older builds stopped saving a provider once its active and removed ids passed one shared limit.
+ * Models that arrived after that have been visible ever since and may be in use, so the first refresh
+ * takes the current roster as known: nothing is hidden, announced or added to a selection. The size
+ * alone cannot tell, because a baseline saved with separate limits may legitimately be this large.
+ */
+function frozenByCombinedLimit(prior: KnownModelBaseline, discovered: readonly string[]): boolean {
+  if (prior.separateLimits === true) return false;
+  return new Set([...prior.ids, ...discovered]).size + new Set(prior.removed).size > MAX_KNOWN_MODELS_PER_PROVIDER;
+}
+
 /** Pure successful-discovery transition. An absent baseline bootstraps without hiding anything. */
 export function applyNewModelPolicy(options: {
   provider: string;
@@ -84,21 +95,28 @@ export function applyNewModelPolicy(options: {
 }): NewModelPolicyResult {
   const discovered = [...new Set(options.discoveredIds)].sort();
   const prior = options.baseline;
+  // An oversized roster is never saved, so every poll lands here again: answer before any per-id work.
+  if (discovered.length > MAX_KNOWN_MODELS_PER_PROVIDER) {
+    return {
+      newIds: [],
+      nextBaseline: prior ?? { ids: discovered, removed: [], updatedAt: options.now, separateLimits: true },
+      slugsToDisable: [], idsToAdmit: [], arrivals: [], overflow: true,
+    };
+  }
   if (!prior) {
     return {
       newIds: [],
-      nextBaseline: { ids: discovered, removed: [], updatedAt: options.now },
-      slugsToDisable: [], idsToAdmit: [], arrivals: [],
-      overflow: discovered.length > MAX_KNOWN_MODELS_PER_PROVIDER,
+      nextBaseline: { ids: discovered, removed: [], updatedAt: options.now, separateLimits: true },
+      slugsToDisable: [], idsToAdmit: [], arrivals: [], overflow: false,
     };
   }
   const active = new Set(prior.ids);
   const removed = new Set(prior.removed);
   const seen = new Set(discovered);
-  const candidates = discovered.filter(id => !active.has(id) && !removed.has(id));
-  const newIds = candidates.length && options.disabledModels?.length
-    ? candidates.filter(id => !options.disabledModels!.some(slug => slugEquals(slug, options.provider, id)))
-    : candidates;
+  const candidates = frozenByCombinedLimit(prior, discovered)
+    ? [] : discovered.filter(id => !active.has(id) && !removed.has(id));
+  const disabled = candidates.length && options.disabledModels?.length ? new Set(options.disabledModels) : undefined;
+  const newIds = disabled ? candidates.filter(id => !hasRoutedSlug(disabled, options.provider, id)) : candidates;
   // Active membership wins over stale history, including overlaps loaded from disk.
   for (const id of active) removed.delete(id);
   const missing: Record<string, number> = {};
@@ -120,22 +138,21 @@ export function applyNewModelPolicy(options: {
     } else missing[id] = count;
   }
   for (const id of discovered) { active.add(id); removed.delete(id); }
-  const overflow = discovered.length > MAX_KNOWN_MODELS_PER_PROVIDER;
   const retainedRemoved = [...removed].slice(-MAX_REMOVED_MODELS_PER_PROVIDER);
   const arrivals = newIds.map(id => ({ id, at: options.now }));
   return {
     newIds,
     nextBaseline: {
-      ids: [...active].sort(), removed: retainedRemoved, updatedAt: options.now,
+      ids: [...active].sort(), removed: retainedRemoved, updatedAt: options.now, separateLimits: true,
       ...(Object.keys(missing).length ? { missing } : {}),
     },
     // A non-empty preset/custom allowlist already excludes arrivals. This explicit no-op is
     // deliberate: preset mode owns which matching flagships arrive on.
-    slugsToDisable: !overflow && options.policy === "off" && !options.hasSelectedModels
+    slugsToDisable: options.policy === "off" && !options.hasSelectedModels
       ? newIds.map(id => routedSlug(options.provider, id)) : [],
-    idsToAdmit: !overflow && options.policy === "admit" && options.customSelection === true ? newIds : [],
+    idsToAdmit: options.policy === "admit" && options.customSelection === true ? newIds : [],
     arrivals,
-    overflow,
+    overflow: false,
   };
 }
 

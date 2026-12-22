@@ -1,12 +1,13 @@
 import { describe, expect, test } from "bun:test";
 import { applyNewModelPolicy, reconcileSuccessfulModelDiscoveries } from "../../src/providers/new-model-policy";
+import { validateConfigCandidate } from "../../src/config";
 import type { OcxConfig } from "../../src/types";
 
 const now = "2026-12-22T00:00:00Z";
 const list = (prefix: string, count: number) => Array.from({ length: count }, (_, i) => `${prefix}${i.toString().padStart(4, "0")}`);
-const makeConfig = (ids: string[], removed: string[], policy: "off" | "admit" = "off"): OcxConfig => ({
+const makeConfig = (ids: string[], removed: string[], policy: "on" | "off" | "admit" = "off", separateLimits = true): OcxConfig => ({
   port: 10100, defaultProvider: "vendor", providers: { vendor: policy === "admit" ? { selectedModels: ["keep"] } : {} },
-  modelDiscovery: { newModelPolicy: policy, knownModels: { vendor: { ids, removed, updatedAt: now } } },
+  modelDiscovery: { newModelPolicy: policy, knownModels: { vendor: { ids, removed, updatedAt: now, ...(separateLimits ? { separateLimits: true as const } : {}) } } },
 });
 const reconcile = (config: OcxConfig, ids: string[], mode: "converge" | "discovery" = "converge") =>
   reconcileSuccessfulModelDiscoveries({ config, models: ids.map(id => ({ provider: "vendor", id })), authoritativeProviders: ["vendor"], now, mode });
@@ -49,10 +50,48 @@ describe("removed model history", () => {
     expect(config.modelDiscovery!.recentArrivals?.vendor ?? []).toEqual([]);
     if (policy === "admit") expect(config.providers.vendor!.selectedModels).toEqual(["keep"]);
   });
-  test("a live roster over 2000 skips reconciliation", () => {
+  test("a live roster over 2000 skips reconciliation without reading the user's disables", () => {
     const config = makeConfig(["a"], []); const before = structuredClone(config);
     expect(reconcile(config, list("live", 2001))).toBe(false);
     expect(config).toEqual(before);
+    // The baseline is never saved, so this answer repeats on every poll and must do no per-id work.
+    const disabledModels = new Proxy(["vendor/live0001"], { get() { throw new Error("disables were read"); } });
+    const poll = (baseline = before.modelDiscovery!.knownModels!.vendor) => applyNewModelPolicy({ provider: "vendor",
+      discoveredIds: list("live", 2001), baseline, policy: "off", disabledModels, now });
+    expect(poll()).toMatchObject({ overflow: true, newIds: [], slugsToDisable: [], idsToAdmit: [], arrivals: [] });
+    expect(applyNewModelPolicy({ provider: "vendor", discoveredIds: list("live", 2001), policy: "off", disabledModels, now }).overflow).toBe(true);
+  });
+  test.each(["converge", "discovery"] as const)("a baseline frozen by an older build hides nothing once, then follows the policy (%s)", mode => {
+    const known = list("live", 1200); const config = makeConfig(known, list("old", 801), "off", false);
+    const current = [...known, "arrived-a", "arrived-b"];
+    expect(reconcile(config, current, mode)).toBe(true);
+    expect(config.disabledModels).toBeUndefined();
+    expect(config.modelDiscovery!.recentArrivals).toBeUndefined();
+    expect(config.modelDiscovery!.knownModels!.vendor).toMatchObject({ separateLimits: true });
+    expect(config.modelDiscovery!.knownModels!.vendor!.ids).toEqual(expect.arrayContaining(["arrived-a", "arrived-b"]));
+    expect(reconcile(config, current, mode)).toBe(false);
+    expect(reconcile(config, [...current, "next"], mode)).toBe(true);
+    expect(config.disabledModels).toEqual(["vendor/next"]);
+    expect(config.modelDiscovery!.recentArrivals!.vendor!.map(row => row.id)).toEqual(["next"]);
+  });
+  test("a frozen baseline adds nothing to a hand-picked selection under admit", () => {
+    const known = list("live", 1200); const config = makeConfig(known, list("old", 801), "admit", false);
+    reconcile(config, [...known, "arrived"]);
+    expect(config.providers.vendor!.selectedModels).toEqual(["keep"]);
+    reconcile(config, [...known, "arrived", "next"]);
+    expect(config.providers.vendor!.selectedModels).toEqual(["keep", "next"]);
+  });
+  test("an older baseline under the combined limit was never frozen and follows the policy at once", () => {
+    const config = makeConfig(["a"], ["b"], "off", false);
+    reconcile(config, ["a", "new"]);
+    expect(config.disabledModels).toEqual(["vendor/new"]);
+    expect(config.modelDiscovery!.knownModels!.vendor!.separateLimits).toBe(true);
+  });
+  test("the marker survives config validation", () => {
+    const config = makeConfig(["a"], []);
+    config.providers = { vendor: { adapter: "openai-chat", baseUrl: "https://vendor.example/v1" } };
+    const validated = validateConfigCandidate(config);
+    expect(validated.ok && validated.config.modelDiscovery!.knownModels!.vendor!.separateLimits).toBe(true);
   });
   test("Antigravity family normalization deduplicates history in order and removes overlap", () => {
     const config = makeConfig(["family-low"], ["z", "family-high", "y", "family-medium"]);
