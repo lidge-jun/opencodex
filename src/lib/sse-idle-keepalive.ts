@@ -13,6 +13,13 @@ const defaultClock: SseKeepaliveClock = {
   clearTimeout: timer => clearTimeout(timer),
 };
 const comment = new TextEncoder().encode(": opencodex keepalive\n\n");
+const LF = 10;
+const CR = 13;
+const DONE_LINE = Buffer.from("\ndata: [DONE]");
+const LF_BOUNDARY = Buffer.from("\n\n");
+const CRLF_BOUNDARY = Buffer.from("\r\n\r\n");
+/** The longest terminal line that can still be waiting for its final line feed. */
+const TAIL_BYTES = DONE_LINE.length + 1;
 
 /** Add comments only between complete events, on demand, without reading ahead. */
 export function withSseIdleKeepalive(
@@ -27,28 +34,23 @@ export function withSseIdleKeepalive(
   let timer: ReturnType<typeof setTimeout> | undefined;
   let cancelled = false;
   let lastEmit = clock.now();
-  let tail = "\n\n";
-  let line = "";
+  // The end of the forwarded bytes, starting as if a blank line preceded the stream. Long enough to
+  // hold a split "[DONE]" line and the terminator that decides whether a comment may follow.
+  let tail: Buffer = Buffer.from("\n\n");
   let terminal = false;
   const clearTimer = () => {
     if (timer !== undefined) clock.clearTimeout(timer);
     timer = undefined;
   };
   const observe = (chunk: Uint8Array) => {
-    for (const byte of chunk) {
-      const char = String.fromCharCode(byte);
-      tail = (tail + char).slice(-4);
-      if (char === "\n") {
-        if (line.replace(/\r$/, "") === "data: [DONE]") terminal = true;
-        line = "";
-      } else if (line.length < 32) {
-        line += char;
-      } else {
-        // Keep an overlong line from matching the terminal prefix.
-        line = "!".repeat(32);
-      }
+    const bytes = Buffer.concat([tail, chunk]);
+    for (let at = bytes.indexOf(DONE_LINE); !terminal && at !== -1; at = bytes.indexOf(DONE_LINE, at + 1)) {
+      const end = at + DONE_LINE.length;
+      terminal = bytes[end] === LF || (bytes[end] === CR && bytes[end + 1] === LF);
     }
+    tail = Buffer.from(bytes.subarray(-TAIL_BYTES));
   };
+  const atEventBoundary = () => tail.subarray(-2).equals(LF_BOUNDARY) || tail.subarray(-4).equals(CRLF_BOUNDARY);
   return new ReadableStream<Uint8Array>({
     async pull(controller) {
       try {
@@ -68,7 +70,7 @@ export function withSseIdleKeepalive(
           clearTimer();
           if (cancelled) return;
           if (result === "timer") {
-            if (tail.endsWith("\n\n") || tail.endsWith("\r\n\r\n")) {
+            if (atEventBoundary()) {
               controller.enqueue(comment);
               lastEmit = clock.now();
               return;

@@ -112,7 +112,9 @@ function shortOnlyProofIsLive(accountId: string, proof: ShortOnlyProof): boolean
     : proof.poolIdentity !== undefined && poolQuotaHistoryIdentity(accountId) === proof.poolIdentity;
 }
 const poolShortWindowEvidence = new WeakMap<StoredAccountQuota, PoolShortWindowEvidence>();
-const mainShortWindowEvidence = new WeakMap<StoredAccountQuota, number>();
+const mainShortWindowEvidence = new WeakMap<StoredAccountQuota, { generation: number; observedAt: number }>();
+/** When a pool WHAM read last left the topology unknown. Header usage updates must not hide that a read is due. */
+const poolTopologyUnknownAt = new WeakMap<StoredAccountQuota, number>();
 const quotaHistory = new CodexQuotaHistory();
 let lastReconciledGeneration = 0;
 let liveAccountIds = new Set<string>();
@@ -473,9 +475,11 @@ export function setAccountQuotaFromParsed(
       const previous = accountQuota.get(accountId);
       if (previous?.shortWindowAbsent === true) {
         const { shortWindowAbsent: _absent, ...retained } = previous;
-        accountQuota.set(accountId, stampCodexQuotaUsageObservation(retained, {}, previous));
+        const unproven = stampCodexQuotaUsageObservation(retained, {}, previous);
+        accountQuota.set(accountId, unproven);
+        if (!isMain) poolTopologyUnknownAt.set(unproven, Date.now());
         schedulePersistAccountQuotas();
-      }
+      } else if (previous && poolTopologyUnknownAt.has(previous)) poolTopologyUnknownAt.set(previous, Date.now());
     }
     return acceptedTopology;
   }
@@ -527,9 +531,17 @@ export function setAccountQuotaFromParsed(
       next.shortWindowAbsent = true;
       poolShortWindowEvidence.set(next, evidence);
     }
+    const unknownAt = poolTopologyUnknownAt.get(legacyExisting);
+    if (unknownAt !== undefined) poolTopologyUnknownAt.set(next, unknownAt);
   }
-  if (isMain && wham && mainWriter && next.shortWindowAbsent === true) {
-    mainShortWindowEvidence.set(next, getMainQuotaCredentialGeneration());
+  if (isMain && mainWriter) {
+    if (wham && next.shortWindowAbsent === true) {
+      mainShortWindowEvidence.set(next, { generation: getMainQuotaCredentialGeneration(), observedAt: updatedAt });
+    } else if (!wham && legacyExisting && !snapshotHasShort(quota) && hasCurrentMainShortWindowAbsence()) {
+      // Same rule as the pool branch above: a partial header keeps the original WHAM evidence clock.
+      next.shortWindowAbsent = true;
+      mainShortWindowEvidence.set(next, mainShortWindowEvidence.get(legacyExisting)!);
+    }
   }
   accountQuota.set(accountId, next);
   if (isMain) {
@@ -1157,8 +1169,14 @@ export function getAccountQuota(accountId: string): StoredAccountQuota | null {
 export function hasCurrentMainShortWindowAbsence(): boolean {
   hydrateAccountQuotasFromDisk();
   const quota = accountQuota.get(MAIN_CODEX_ACCOUNT_ID);
-  return !!quota && quota.shortWindowAbsent === true
-    && mainShortWindowEvidence.get(quota) === getMainQuotaCredentialGeneration();
+  const evidence = quota && mainShortWindowEvidence.get(quota);
+  return !!evidence && quota.shortWindowAbsent === true
+    && evidence.generation === getMainQuotaCredentialGeneration() && isCurrentCapacityEvidence(evidence.observedAt);
+}
+
+function isCurrentCapacityEvidence(observedAt: number): boolean {
+  const age = Date.now() - observedAt;
+  return age >= 0 && age <= CODEX_CAPACITY_MAX_QUOTA_AGE_MS;
 }
 
 function poolShortWindowObservedAt(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): number | undefined {
@@ -1170,14 +1188,12 @@ function poolShortWindowObservedAt(quota: StoredAccountQuota, record: CodexAccou
 
 export function hasCurrentPoolShortWindowAbsence(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): boolean {
   const observedAt = poolShortWindowObservedAt(quota, record);
-  if (observedAt === undefined) return false;
-  const age = Date.now() - observedAt;
-  return age >= 0 && age <= CODEX_CAPACITY_MAX_QUOTA_AGE_MS;
+  return observedAt !== undefined && isCurrentCapacityEvidence(observedAt);
 }
 
 /** Partial headers can renew usage, but cannot postpone the next topology read. */
 export function poolQuotaRefreshObservedAt(quota: StoredAccountQuota, record: CodexAccountCredentialRecord | null): number {
-  const observedAt = poolShortWindowObservedAt(quota, record);
+  const observedAt = poolShortWindowObservedAt(quota, record) ?? poolTopologyUnknownAt.get(quota);
   return observedAt === undefined ? quota.updatedAt : Math.min(quota.updatedAt, observedAt);
 }
 

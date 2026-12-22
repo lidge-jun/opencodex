@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { capturePoolQuotaWriter, readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { captureMainQuotaWriter, clearMainAccountInfoCache, observeMainQuotaCredential } from "../../src/codex/main-account-cache";
-import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, getAccountQuota, updateAccountQuota } from "../../src/codex/quota";
+import { applyAccountQuotaFromUpstreamHeaders, clearAccountQuota, getAccountQuota, hasCurrentMainShortWindowAbsence, poolQuotaRefreshObservedAt, updateAccountQuota } from "../../src/codex/quota";
 import type { WhamUsageResponse } from "../../src/codex/quota-types";
 import { listCodexAuthAccountsSnapshot } from "../../src/codex/auth-api/account-list";
 import { fetchChatGptForwardQuota } from "../../src/providers/quota/vendor-probes-oauth";
@@ -273,4 +273,52 @@ test.each(["empty WHAM", "credential replacement"])("captured Main absence is in
     if (!result || typeof result !== "object" || !("aggregation" in result)) throw new Error("missing report");
     expect(result.aggregation).toMatchObject({ fiveHour: { includedAccounts: 1, excludedAccounts: 1, incomplete: true } });
   } finally { upstream.mockRestore(); }
+});
+
+test("Main weekly-only headers carry WHAM absence without renewing its clock", async () => {
+  const start = Date.now();
+  setSystemTime(start);
+  const upstream = wham(weeklyOnly, dual);
+  try { await listCodexAuthAccountsSnapshot(configForPool(), true); } finally { upstream.mockRestore(); }
+  const writer = captureMainQuotaWriter("main-wham");
+  const weeklyHeader = () => applyAccountQuotaFromUpstreamHeaders("__main__", new Headers({
+    "x-codex-primary-window-minutes": "10080", "x-codex-primary-used-percent": "35",
+  }), undefined, writer);
+  setSystemTime(start + 25 * 60_000);
+  weeklyHeader();
+  expect(getAccountQuota("__main__")?.weeklyPercent).toBe(35);
+  expect(hasCurrentMainShortWindowAbsence()).toBe(true);
+  setSystemTime(start + 31 * 60_000);
+  weeklyHeader();
+  expect(hasCurrentMainShortWindowAbsence()).toBe(false);
+});
+
+test("headers cannot postpone the topology read owed after an empty pool WHAM", async () => {
+  const start = Date.now();
+  setSystemTime(start);
+  const config = configForPool();
+  const read = async (rate: WhamUsageResponse["rate_limit"]) => {
+    const upstream = wham(dual, rate);
+    try { await listCodexAuthAccountsSnapshot(config, true); } finally { upstream.mockRestore(); }
+  };
+  await read({ ...weeklyOnly, primary_window: teamWeek });
+  await read({});
+  const record = readCodexAccountRecord("team-seat");
+  if (!record?.credential) throw new Error("missing fixture credential");
+  const poolWriter = capturePoolQuotaWriter("team-seat", { ...record.credential, generation: record.generation });
+  const refreshAge = () => Date.now() - poolQuotaRefreshObservedAt(getAccountQuota("team-seat")!, record);
+  for (const minute of [2, 4, 6]) {
+    setSystemTime(start + minute * 60_000);
+    applyAccountQuotaFromUpstreamHeaders("team-seat", new Headers({
+      "x-codex-primary-window-minutes": "10080", "x-codex-primary-used-percent": "61",
+    }), undefined, undefined, { poolWriter, poolResponse: true });
+    expect(getAccountQuota("team-seat")?.updatedAt).toBe(Date.now());
+  }
+  expect(refreshAge()).toBe(6 * 60_000);
+  // Another inconclusive read restarts the interval, so it cannot turn into a request per read.
+  await read({});
+  expect(refreshAge()).toBe(0);
+  setSystemTime(Date.now() + 11 * 60_000); // Past the shared usage-read pacing for a second failure.
+  await read({ ...weeklyOnly, primary_window: teamWeek });
+  expect(getAccountQuota("team-seat")?.shortWindowAbsent).toBe(true);
 });
