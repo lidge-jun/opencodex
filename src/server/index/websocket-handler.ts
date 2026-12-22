@@ -348,8 +348,8 @@ export function createWebsocketHandler(
         const previousModel = ws.data.lastModel;
         ws.data.hasDispatchedTurn = true;
         if (typeof frame.model === "string") ws.data.lastModel = frame.model;
-        // A request that was never built, or is refused before it is parsed, is not a turn: the next one still gets
-        // what this one would have.
+        // A request that was never built, or that the budget refused, is not a turn: the next one still gets what
+        // this one would have.
         const restoreTurnState = () => {
           ws.data.hasDispatchedTurn = isSubsequentTurn;
           ws.data.lastModel = previousModel;

@@ -11,6 +11,8 @@ import {
   requestContainerBudget,
   UNCHARGED_REQUEST_CONTAINERS,
 } from "../../src/server/request-container-budget";
+import { createWebsocketHandler } from "../../src/server/index/websocket-handler";
+import { getActiveTurnCount } from "../../src/server/lifecycle";
 import * as forwardHeaders from "../../src/server/ws-bridge";
 import { observeRequestLogsForTests } from "../../src/server/request-log";
 import { drainAndRemoveFixtureRoots } from "../helpers/fixture-teardown";
@@ -328,6 +330,35 @@ describe("over the real listener", () => {
       ws.close();
       await settled(() => charged() === 0);
     }, 30_000);
+
+    test("a frame whose request cannot be built returns the charge and its turn", async () => {
+      const turns = getActiveTurnCount();
+      const spy = spyOn(forwardHeaders, "buildWsTurnForwardHeaders").mockImplementationOnce(() => { throw new Error("fixture"); });
+      try {
+        const { ws, frames } = await connect();
+        ws.send(create);
+        await settled(() => charged() === 0 && getActiveTurnCount() === turns && spy.mock.calls.length === 1);
+        await settled(() => frames.some(frame => frame.type === "error" && frame.status === 502));
+        ws.send(create);
+        await settled(() => frames.some(frame => frame.type === "response.completed"));
+        ws.close();
+      } finally {
+        spy.mockRestore();
+      }
+    }, 30_000);
+
+    test("a frame that fails before its turn starts leaves nothing behind", () => {
+      const turns = getActiveTurnCount();
+      const handler = createWebsocketHandler({ config: getDefaultConfig() } as Parameters<typeof createWebsocketHandler>[0]);
+      const data: Record<string, unknown> = {
+        kind: "responses", lastModel: "before",
+        responsesActivity: { touch() {}, beginTurn() { throw new Error("fixture activity failure"); } },
+      };
+      const socket = { data, readyState: 1, send: () => 1, getBufferedAmount: () => 0, close() {} };
+      expect(() => handler.message(socket as unknown as Parameters<typeof handler.message>[0], create)).toThrow("fixture activity failure");
+      expect({ charged: charged(), turns: getActiveTurnCount(), dispatched: data.hasDispatchedTurn, model: data.lastModel, cancel: data.cancel })
+        .toEqual({ charged: 0, turns, dispatched: false, model: "before", cancel: undefined });
+    });
 
     test("a refused first frame leaves the next one the first turn of the socket", async () => {
       const turns: boolean[] = [];
