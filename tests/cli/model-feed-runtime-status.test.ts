@@ -1,19 +1,23 @@
 import { describe, expect, test } from "bun:test";
 import { readFileSync } from "node:fs";
 import { repoPath } from "../helpers/repo-root";
-import { resolveModelFeedStatus } from "../../src/cli/model-feed-status";
+import { formatModelFeedStatus, resolveModelFeedStatus } from "../../src/cli/model-feed-status";
 import type { ModelFeedStatus } from "../../src/model-feed/reader";
 
 const status = (state: ModelFeedStatus["state"]): ModelFeedStatus => ({
   state,
   revision: state === "current" || state === "stale" || state === "unchecked" ? 7 : null,
   issuedAt: "2027-02-10T09:00:00.000Z",
+  ageMs: 0,
   lastSuccessfulCheck: "2027-02-10T09:00:00.000Z",
   lastError: null,
   ignored: {},
 });
 
 describe("CLI model-feed runtime status", () => {
+  test("human status shows issue time, age and last check", () => {
+    expect(formatModelFeedStatus({ ...status("current"), ageMs: 7200000 })).toContain("issued 2027-02-10T09:00:00.000Z, age 2h; last check 2027-02-10T09:00:00.000Z");
+  });
   test("uses the running proxy's management API answer", async () => {
     let calls = 0;
     const result = await resolveModelFeedStatus({ enabled: true }, {

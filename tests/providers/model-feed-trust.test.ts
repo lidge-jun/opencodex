@@ -16,8 +16,10 @@ import {
   modelFeedFilePath,
   modelFeedStatus,
   resetModelFeedForTests,
+  setModelFeedCheckState,
   saveModelFeedEnvelopeForTests,
 } from "../../src/model-feed/reader";
+import { checkModelFeedBaseline } from "../../scripts/model-feed-baseline";
 import { DESKTOP_UPDATER_PUBKEY } from "../../src/desktop-update/trust";
 import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 
@@ -73,6 +75,13 @@ afterEach(() => {
 });
 
 describe("model feed envelope trust", () => {
+  test("release baseline binds key ids and published revision", () => {
+    expect(checkModelFeedBaseline([], [], 1, null).ok).toBe(true);
+    expect(checkModelFeedBaseline(["a"], [], 1, null).ok).toBe(false);
+    expect(checkModelFeedBaseline(["a"], ["a"], 3, 4)).toEqual({ ok: false, message: "Set MODEL_FEED_MIN_REVISION to at least 4" });
+    expect(checkModelFeedBaseline(["a"], ["a"], 4, 4).ok).toBe(true);
+  });
+
   test("minisign key mismatches carry a stable error code", () => {
     const signed = signer();
     const other = signer();
@@ -187,6 +196,7 @@ describe("model feed storage and synchronous reader", () => {
     expect(currentModelFeed(dir, [])).toBeNull();
     expect(modelFeedStatus({ enabled: true }, dir, [])).toMatchObject({ state: "no-key", revision: null });
     expect(modelFeedStatus({ enabled: false }, dir, [signed.key]).state).toBe("off");
+    setModelFeedCheckState(dir, { successfulAt: Date.now() });
     expect(modelFeedStatus({ enabled: true }, dir, [signed.key], Date.now() + 8 * 24 * 60 * 60 * 1000)).toMatchObject({ state: "stale", revision: 42 });
   });
 

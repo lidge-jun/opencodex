@@ -34,6 +34,14 @@ function response(status: number, body: Uint8Array | ReadableStream<Uint8Array>,
 }
 
 describe("model feed refresh", () => {
+  test("status reports the issue time and age of the active feed", async () => {
+    const signed = keyAndEnvelope(1);
+    const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
+    const now = Date.parse("2027-02-12T09:00:00Z");
+    await refreshModelFeed({ configDir: dir, trustedKeys: [signed.key], fetchImpl: async () => response(200, signed.envelope), now: () => now });
+    expect(modelFeedStatus(undefined, dir, [signed.key], now)).toMatchObject({ issuedAt: "2027-02-10T09:00:00Z", ageMs: 172_800_000, lastSuccessfulCheck: "2027-02-12T09:00:00.000Z" });
+  });
+
   test("a verified stored feed is unchecked after restart until a refresh", async () => {
     const signed = keyAndEnvelope(1);
     const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);

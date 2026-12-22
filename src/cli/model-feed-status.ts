@@ -17,6 +17,7 @@ function isModelFeedStatus(value: unknown): value is ModelFeedStatus {
     && MODEL_FEED_STATES.has(candidate.state)
     && (candidate.revision === null || Number.isSafeInteger(candidate.revision))
     && (candidate.issuedAt === null || typeof candidate.issuedAt === "string")
+    && (candidate.ageMs === null || typeof candidate.ageMs === "number" && Number.isFinite(candidate.ageMs) && candidate.ageMs >= 0)
     && (candidate.lastSuccessfulCheck === null || typeof candidate.lastSuccessfulCheck === "string")
     && (candidate.lastError === null || typeof candidate.lastError === "string")
     && candidate.ignored !== null && typeof candidate.ignored === "object";
@@ -45,4 +46,10 @@ export async function resolveModelFeedStatus(
     // Status is diagnostic: a stopped proxy must not make the CLI command fail.
   }
   return unchecked(local);
+}
+
+export function formatModelFeedStatus(status: ModelFeedStatus): string {
+  const revision = status.revision === null ? "" : ` (revision ${status.revision})`;
+  const issue = status.issuedAt === null ? "" : `; issued ${status.issuedAt}, age ${Math.floor((status.ageMs ?? 0) / 3600000)}h`;
+  return `Model feed: ${status.state}${revision}${issue}; last check ${status.lastSuccessfulCheck ?? "never"}`;
 }

@@ -97,6 +97,7 @@ All values above are invented for the example. `gpt-6.4` has no price row on pur
 
 ### Field rules
 
+- Vendors are lowercase lookup keys starting with a letter and containing at most 64 letters, digits or hyphens. New well-formed reasoning levels are accepted without assigning them a rank.
 - In a model row, only `vendor`, `id`, `source` and `verifiedAt` are required. A missing field means the next authority answers. A default reasoning level may come without a list of levels. The client uses it only if the levels it ends up with include it.
 - A price row is complete or it is ignored. It needs all four rates and `effectiveFrom`. Input and output cannot both be zero, because the cost code already reads that as no price.
 - `source` is one of `vendor-docs`, `vendor-api`, `vendor-announcement` or `measured`. The source link lives in the repository's authoring file and is removed when the feed is built, because the feed carries no URLs.
@@ -104,14 +105,15 @@ All values above are invented for the example. `gpt-6.4` has no price row on pur
 - Ids are compared the way existing lookups compare them, ignoring upper and lower case and treating `.` and `-` as equal. Two rows that differ only in that way claim the same model.
 - The payload is compact JSON exactly as the builder writes it. The client writes the parsed value out again and refuses the file if the text differs. This rules out repeated keys, which JSON parsers silently resolve.
 - `successorOf` is information only. The drafting command uses it to prefill a row. The client never follows a chain of successors.
-- The format has no field for a URL, header, credential, code or prompt text. An unknown field makes the client ignore that row.
+- The format has no field for a URL, header, credential, code or prompt text. Unknown fields are counted and discarded without exposing their names or values. A bounded `requires` list names fields or features the row needs; an unknown requirement or malformed list makes the client ignore the row.
 
 ### Older clients and newer feeds
 
 | The client meets | What it does |
 | --- | --- |
 | An unknown top-level list | Ignores that list and uses the rest |
-| An unknown field, rule name or rule value in a row | Ignores that row and uses the rest |
+| An unknown field in a row | Counts and discards the field, keeping the rest of the row |
+| An unknown required field or feature, rule name or rule value in a row | Ignores that row and uses the rest |
 | An unknown `schema` version | Refuses the file and keeps its last good copy |
 
 Ignored lists and rows are counted in the status output. An unknown list has no row limit of its own, because the 1 MiB limit on the whole payload already bounds it. This behavior ships in step 1, because later lists such as offers depend on it.
@@ -168,12 +170,12 @@ Two limits come from Codex itself. A native GPT model needs a base prompt in its
 - **Reading.** Request code reads an in-memory snapshot synchronously. It never waits for a download or a file. `src/router.ts`, `src/server/lifecycle.ts` and `src/server/responses/core.ts` must not import the downloader. The import graph test gains that rule.
 - **Storage.** The last accepted envelope is kept as one file in the OpenCodex home, replaced atomically, and verified again when it is loaded. Its own revision is the highest accepted revision, so the two cannot disagree after a crash. A new envelope must have a higher revision. The same revision is accepted only with identical payload bytes, which changes nothing.
 - **Lost or damaged copy.** A missing, unreadable or unverifiable file counts as no copy, and the minimum revision built into the app applies. Someone who can also control the download could then replay an older signed feed down to that minimum. Turning the feed off keeps the file, so this does not happen through the setting.
-- **Refresh.** It runs with the existing catalog refresh, at most once an hour, and uses `If-None-Match` only while a verified copy is in memory. An unexpected "not modified" answer counts as a failure. A failure keeps the last good copy and is recorded.
+- **Refresh.** It runs with the existing catalog refresh, at most once an hour, and uses `If-None-Match` only while a verified copy is in memory. An unexpected "not modified" answer counts as a failure. A failure keeps the last good copy and is recorded. Consecutive failures increase the retry pause from one minute to at most one hour; success resets it.
 - **Installs that do not manage Codex.** The refresh currently stops early for them. The feed and OpenCodex's own model list are refreshed before that point. `CODEX_HOME` is still written only with opt-in.
 - **Linked machines.** A child asks only its Home, through a read-only route that returns the same envelope. The child verifies the signature itself, so a Home cannot alter the feed. If the Home is too old to have the route, the child keeps what it has.
 - **Hand-picked lists.** The feed never changes `selectedModels` or `disabledModels`. The `admit` policy remains the opt-in.
 - **Setting.** `modelFeed.enabled: false` stops downloads and ignores the stored copy.
-- **Status.** `ocx status` and the dashboard show revision, issue date, last successful check, last error, number of ignored rows, and whether the copy is stale. A copy is stale after seven days without a successful check. Stale data stays in use.
+- **Status.** `ocx status` and the dashboard show revision, issue date and age, last successful check, last error, number of ignored rows, and whether the copy is stale. A copy is stale after seven days without a successful check. Stale data stays in use.
 - **No network.** With no stored copy, every lookup falls through to today's behavior.
 
 ## Offers
@@ -235,7 +237,7 @@ The user can always override a wrong value with their own setting or turn the fe
 
 1. `bun run model-feed:draft claude-opus-5-9` reads vendor and public listings and writes one authoring file with a source link for each value. Values it could not confirm are left out and listed.
 2. The owner edits the file and opens a pull request. The validator runs in the normal checks. It rejects unknown rules, duplicates, missing sources and values that disagree with the bundled data without a stated reason.
-3. After merging, the owner starts one manual workflow. It builds the payload, raises the revision, signs it and publishes it. There is no trigger on `dev`.
+3. After merging, the owner starts one manual workflow. It builds the payload, sets the revision to exactly the previous published revision plus 1, signs it and publishes it. There is no trigger on `dev`.
 
 The proposed location is one asset on a fixed GitHub release named `model-feed`, marked so that it never becomes the latest release. The docs deployment and the desktop updater both read the latest release, so the publishing change must prove that they still see the app release.
 

@@ -1,3 +1,4 @@
+import { formatModelFeedStatus } from "./model-feed-status";
 import { join } from "node:path";
 import { findGuiDist } from "../server/gui-static";
 import { inspectGuiBundleFreshness, staleGuiBundleLines } from "../server/gui-freshness";
@@ -92,7 +93,7 @@ export async function runStatusCommand(argv: string[]): Promise<void> {
   }))) {
     console.log(`     ${line}`);
   }
-  console.log(`   Config: ${status.json.paths.config}${local} | Model feed: ${status.json.modelFeed.state}${status.json.modelFeed.revision === null ? "" : ` (revision ${status.json.modelFeed.revision})`}`);
+  console.log(`   Config: ${status.json.paths.config}${local} | ${formatModelFeedStatus(status.json.modelFeed)}`);
   console.log(`   PID file: ${status.json.paths.pid}${local}`);
   console.log(`   Runtime: ${status.json.paths.runtime}${local}`);
   if (runtimeSupervisorLine(status.json.startup)) console.log(`   ${runtimeSupervisorLine(status.json.startup)}`);

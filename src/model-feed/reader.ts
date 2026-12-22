@@ -14,11 +14,12 @@ import {
 } from "./envelope";
 import type { MinisignKey } from "../update/minisign.mjs";
 import type { ModelFeed } from "./index";
+import { MODEL_FEED_MIN_REVISION } from "./baseline";
+export { MODEL_FEED_MIN_REVISION } from "./baseline";
 
 export { MODEL_FEED_ENVELOPE_MAX_BYTES } from "./envelope";
 
 export const MODEL_FEED_FILENAME = "model-feed.json";
-export const MODEL_FEED_MIN_REVISION = 1;
 export const MODEL_FEED_STALE_AFTER_MS = 7 * 24 * 60 * 60 * 1000;
 
 export type ModelFeedConfig = Pick<NonNullable<OcxConfig["modelFeed"]>, "enabled"> | { enabled?: boolean };
@@ -43,6 +44,7 @@ export interface ModelFeedStatus {
   readonly state: ModelFeedStatusState;
   readonly revision: number | null;
   readonly issuedAt: string | null;
+  readonly ageMs: number | null;
   readonly lastSuccessfulCheck: string | null;
   readonly lastError: ModelFeedErrorCode | null;
   readonly ignored: Readonly<Record<string, number>>;
@@ -236,8 +238,8 @@ export function modelFeedStatus(
   trustedKeys: readonly MinisignKey[] = MODEL_FEED_TRUSTED_KEYS,
   now = Date.now(),
 ): ModelFeedStatus {
-  if (!enabledValue(config)) return { state: "off", revision: null, issuedAt: null, lastSuccessfulCheck: null, lastError: null, ignored: emptyIgnored() };
-  if (trustedKeys.length === 0) return { state: "no-key", revision: null, issuedAt: null, lastSuccessfulCheck: null, lastError: null, ignored: emptyIgnored() };
+  if (!enabledValue(config)) return { state: "off", revision: null, issuedAt: null, ageMs: null, lastSuccessfulCheck: null, lastError: null, ignored: emptyIgnored() };
+  if (trustedKeys.length === 0) return { state: "no-key", revision: null, issuedAt: null, ageMs: null, lastSuccessfulCheck: null, lastError: null, ignored: emptyIgnored() };
   const state = loadState(configDir, trustedKeys);
   const hasFeed = state.feed !== null;
   const stale = hasFeed && (state.lastSuccessfulCheck === null || now - state.lastSuccessfulCheck >= MODEL_FEED_STALE_AFTER_MS);
@@ -245,6 +247,7 @@ export function modelFeedStatus(
     state: hasFeed ? (state.lastSuccessfulCheck === null && state.lastAttemptAt === null && state.lastError === null ? "unchecked" : stale ? "stale" : "current") : "none",
     revision: state.feed?.revision ?? null,
     issuedAt: state.feed?.issuedAt ?? null,
+    ageMs: state.feed ? Math.max(0, now - Date.parse(state.feed.issuedAt)) : null,
     lastSuccessfulCheck: state.lastSuccessfulCheck === null ? null : new Date(state.lastSuccessfulCheck).toISOString(),
     lastError: state.lastError,
     ignored: state.ignored,

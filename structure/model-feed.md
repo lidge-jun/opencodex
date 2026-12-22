@@ -7,11 +7,12 @@ performs no network, filesystem, signature, settings, timer, or caller work, and
 graph does not reach `src/providers/registry.ts` or `src/generated/`.
 
 The parser validates `models` and `prices` independently. Unknown top-level fields and lists are
-counted and ignored, while unknown row fields, invalid rules, invalid values and conflicts drop only
-the affected rows. Successful output owns frozen copies; `findModel` resolves IDs and aliases and
+counted and ignored, while unknown model and price fields are counted and discarded. A bounded `requires` list drops a row
+when it names an unknown field or feature. Invalid rules, malformed requirements, invalid values and
+conflicts drop only the affected rows. No ignored value or field name reaches output or logs. Successful output owns frozen copies; `findModel` resolves IDs and aliases and
 `pricesFor` returns prices ordered by effective date. Comparisons fold case and dots to hyphens
-without removing prefixes or suffixes. The original-vendor list in `src/model-feed/vendors.ts` is
-independent of the broader price-source vendor list in `src/usage/price-catalog.ts`.
+without removing prefixes or suffixes. Vendor names are lowercase lookup keys with letters, digits and hyphens, starting with a letter.
+New well-formed reasoning level names are accepted alongside known levels.
 
 `src/model-feed/envelope.ts` owns the separate `ocx.model-feed.envelope/1` boundary. It checks the
 envelope size before decoding, requires exactly `schema`, `payload` and `signature`, validates
@@ -33,7 +34,7 @@ is synchronous and never downloads.
 `src/router.ts`, `src/server/lifecycle.ts` or `src/server/responses/core.ts`. It uses one fixed
 HTTPS release URL, injected fetches in tests, manual redirects to the GitHub asset hosts, a timeout,
 and `readBoundedResponseBytes` before verification. It sends no credential or identifying headers,
-allows one in-flight request per config directory, enforces the hourly interval and failure backoff,
+allows one in-flight request per config directory, enforces the hourly interval and exponential failure backoff from one minute to one hour, resetting on success,
 uses `If-None-Match` only for a verified in-memory copy, and rechecks `isCurrent` before publishing.
 Failures retain the last good snapshot and return fixed error codes without URL, path or row data.
 
@@ -43,7 +44,7 @@ key list is populated, status is `no-key` and no request or stored copy is used.
 owns the status projection; `ocx status` and `ocx models feed status` read it through the runtime API.
 If the proxy is unavailable, those CLI commands report a stored revision as `unchecked`, never
 `stale`. The projection has state `off`, `no-key`, `none`, `current`, `stale` or `unchecked`; it
-reports revision, issue time, last successful check, a fixed last-error code and ignored counters.
+reports revision, issue time and age, last successful check, a fixed last-error code and ignored counters.
 Stale data stays in use. The projection is included in `ocx status`, `ocx status --json`,
 `ocx models feed status` and `GET /api/model-feed/status`.
 
@@ -52,3 +53,10 @@ When the setting becomes user-facing, update these docs-site pages together:
 `docs-site/src/content/docs/ko/reference/configuration.md`,
 `docs-site/src/content/docs/tr/reference/configuration.md`, and
 `docs-site/src/content/docs/reference/cli.md`.
+
+The revision floor and the key IDs it was set for live in `src/model-feed/baseline.ts`. Before each
+app release or key change, the release owner must run `bun scripts/model-feed-baseline.ts --check
+--published <file>` against the verified published feed and raise the floor as needed. This required
+step must be wired in together with publishing, which waits for the owner. With no trusted keys the
+check reports that it is skipped. An empty home is claimed before the refresh writes its lock or feed;
+a populated unowned home is never claimed.

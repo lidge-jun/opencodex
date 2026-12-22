@@ -34,7 +34,7 @@ import { findLiveProxy } from "../server/proxy-liveness";
 import { modelInList, type OcxConfig, type OcxCustomModel } from "../types";
 import type { RuntimeApiDeps } from "./runtime-api";
 import { projectLocalSyncResult, type LocalSyncResult } from "./local-sync-result";
-import { resolveModelFeedStatus } from "./model-feed-status";
+import { formatModelFeedStatus, resolveModelFeedStatus } from "./model-feed-status";
 
 export interface ModelsCommandDeps extends RuntimeApiDeps { syncModels?: typeof syncModelsToCodex; }
 
@@ -528,7 +528,7 @@ export async function handleModels(args: string[], deps: ModelsCommandDeps = {})
     }
     const status = await resolveModelFeedStatus(loadConfig().modelFeed, deps);
     if (json) printJson({ modelFeed: status });
-    else console.log(`Model feed: ${status.state}${status.revision === null ? "" : ` (revision ${status.revision})`}`);
+    else console.log(formatModelFeedStatus(status));
     return;
   }
   const live = rest.filter(arg => arg === "--live" || arg.startsWith("--live="));
