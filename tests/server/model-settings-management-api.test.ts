@@ -412,6 +412,10 @@ describe("per-model settings API", () => {
     expect(refused.status).toBe(400);
     expect((await refused.json() as { error: string }).error).toContain("2000");
     expect(JSON.stringify(h.config)).toBe(before);
+    // Repeated ids count once.
+    h.config.providers[PROVIDER]!.userReasoningEffortModels = Array.from({ length: 2000 }, () => "chosen-0");
+    expect((await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "high"] })).status).toBe(200);
+    expect(h.config.providers[PROVIDER]!.userReasoningEffortModels).toEqual(["chosen-0", MODEL]);
     h.config.providers[PROVIDER]!.userReasoningEffortModels = [...marks.slice(1), MODEL];
     expect((await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "high"] })).status).toBe(200);
   });

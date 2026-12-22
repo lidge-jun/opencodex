@@ -1012,8 +1012,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
       : (ladder ?? inheritedModelReasoningEfforts(config, provider, modelId));
     const defaultEffort = readDefaultReasoningEffort(body.defaultReasoningEffort, resultingLadder);
     if (defaultEffort.error) return jsonResponse({ error: defaultEffort.error }, 400);
-    const chosen = providerConfig.userReasoningEffortModels ?? [];
-    if (ladder && chosen.length >= MODEL_DISCOVERY_MAX_MODELS && !chosen.includes(modelId)) {
+    const chosen = new Set(providerConfig.userReasoningEffortModels ?? []);
+    if (ladder && chosen.size >= MODEL_DISCOVERY_MAX_MODELS && !chosen.has(modelId)) {
       return jsonResponse({ error: `this provider already has ${MODEL_DISCOVERY_MAX_MODELS} models with a reasoning list of your own; restore one of them first` }, 400);
     }
 
