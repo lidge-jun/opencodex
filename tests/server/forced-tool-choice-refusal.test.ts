@@ -276,6 +276,41 @@ describe("Messages choices are judged on the original body", () => {
     expect(wires[0]!.body.tool_choice).toEqual({ type: "auto" });
     expect(JSON.stringify(wires[0]!.body.messages)).toContain("tool_definition");
   });
+  test("the declared type decides for every pair of tools, at top level and inline", () => {
+    const client = [{ name: "todo" }, { type: "custom", name: "web_search" }, { name: "advisor" }, typed("bash_20250124", "bash"), typed("memory_20250818", "memory")];
+    const hosted = [typed("web_search_20250305", "web_search"), typed("web_fetch_20250910", "web_fetch"), typed("code_execution_20250825", "code_execution"), typed("advisor_20260301", "advisor"), { type: "mcp_toolset", mcp_server_name: "docs" }];
+    const all: Record<string, unknown>[] = [...client, ...hosted];
+    const declare = (entries: { tool: Record<string, unknown>; place: string }[]) => ({
+      tools: entries.filter(entry => entry.place === "top").map(entry => entry.tool),
+      messages: [{ role: "user", content: "hi" }, { role: "system", content: entries.filter(entry => entry.place === "inline")
+        .map(entry => ({ type: "tool_addition", tool: { type: "tool_definition", definition: entry.tool } })) }],
+    });
+    const wrong: string[] = [];
+    let checked = 0;
+    for (const first of all) for (const second of all) for (const placeOne of ["top", "inline"]) for (const placeTwo of ["top", "inline"]) {
+      const body = declare([{ tool: first, place: placeOne }, { tool: second, place: placeTwo }]);
+      const isClient = (tool: Record<string, unknown>) => (client as Record<string, unknown>[]).includes(tool);
+      const cases: [Record<string, unknown>, boolean][] = [[{ type: "any" }, isClient(first) || isClient(second)]];
+      // Two inline definitions with one name: the later one is the active one.
+      const replaced = first !== second && first.name === second.name && placeOne === "inline" && placeTwo === "inline";
+      if (first.name !== undefined) cases.push([{ type: "tool", name: first.name }, (!replaced && isClient(first)) || (first.name === second.name && isClient(second))]);
+      if (replaced) cases[0]![1] = isClient(second);
+      for (const [tool_choice, expected] of cases) {
+        checked++;
+        if (forcesClientMessagesTool({ ...body, tool_choice }) !== expected) wrong.push(JSON.stringify({ ...body, tool_choice, expected }));
+      }
+    }
+    expect(wrong).toEqual([]);
+    expect(checked).toBeGreaterThan(700);
+  });
+  test("an inline client tool beside an MCP server is refused, an inline hosted advisor is not", async () => {
+    const add = (definition: Record<string, unknown>) => [{ role: "user", content: "hi" }, { role: "system", content: [{ type: "tool_addition", tool: { type: "tool_definition", definition } }] }];
+    for (const native of [true, false]) {
+      expectRefusal("messages", await send("messages", { native, override: { tools: [{ type: "mcp_toolset", mcp_server_name: "docs" }],
+        messages: add({ name: "lookup", input_schema: { type: "object" } }), tool_choice: { type: "tool", name: "lookup" } } }));
+      expect((await send("messages", { native, override: { tools: [], messages: add({ type: "advisor_20260301", name: "advisor", model: OPUS }), tool_choice: { type: "any" } } })).wires).toHaveLength(1);
+    }
+  });
   test("a withdrawn inline tool, a withheld hosted advisor and an MCP tool are not client tools", () => {
     const [user, added] = inline.messages;
     const withdrawn = { role: "system", content: [{ type: "tool_removal", tool: { type: "tool_reference", name: "lookup" } }] };

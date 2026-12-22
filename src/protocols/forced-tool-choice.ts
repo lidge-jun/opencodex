@@ -86,17 +86,33 @@ export function forcesClientTool(rawBody: unknown): boolean {
 // Anthropic defines these tools and the client runs them. Its other typed tools run at the provider.
 const ANTHROPIC_CLIENT_TOOL = /^(?:custom$|bash_|text_editor_|computer_|memory_)/;
 
-/** The same question for an Anthropic Messages body. */
+/** Every tool a Messages body offers: the catalog, then the active declarations inside system messages. */
+function messagesToolEntries(body: Readonly<Rec>): Rec[] {
+  const active = nativeMessagesInlineToolNames(body);
+  const named = new Map<string, Rec>();
+  const unnamed: Rec[] = [];
+  for (const message of Array.isArray(body.messages) ? body.messages : []) {
+    if (!isRec(message) || message.role !== "system" || !Array.isArray(message.content)) continue;
+    for (const block of message.content) {
+      if (!isRec(block) || block.type !== "tool_addition" || !isRec(block.tool) || block.tool.type !== "tool_definition" || !isRec(block.tool.definition)) continue;
+      const definition = block.tool.definition;
+      if (typeof definition.name !== "string" || definition.name === "") unnamed.push(definition);
+      else if (active.has(definition.name)) named.set(definition.name, definition);
+    }
+  }
+  return [...(Array.isArray(body.tools) ? body.tools : []).filter(isRec), ...named.values(), ...unnamed];
+}
+
+/** The same question for an Anthropic Messages body. The declared type decides here too. */
 export function forcesClientMessagesTool(body: Readonly<Rec>): boolean {
   const choice = body.tool_choice;
   if (!isRec(choice) || (choice.type !== "any" && choice.type !== "tool")) return false;
-  const tools = (Array.isArray(body.tools) ? body.tools : []).filter(isRec);
+  const tools = messagesToolEntries(body);
   const runsAtClient = (tool: Rec) => tool.type === undefined || ANTHROPIC_CLIENT_TOOL.test(String(tool.type));
-  // Tools can also be declared inside system messages; those are always the client's.
-  if (choice.type === "any") return tools.some(runsAtClient) || nativeMessagesInlineToolNames(body).size > 0;
+  if (choice.type === "any") return tools.some(runsAtClient);
   const named = tools.filter(tool => tool.name === choice.name);
   if (named.length > 0) return named.some(runsAtClient);
-  // Not declared at top level: inline, or unknown. Only the hosted advisor, which the spend policy
+  // Not declared. Only the hosted advisor, which the spend policy
   // may have withheld, and a tool of a declared MCP server run at the provider.
   return choice.name !== ADVISOR_SERVER_TOOL_NAME && !tools.some(tool => tool.type === "mcp_toolset");
 }
