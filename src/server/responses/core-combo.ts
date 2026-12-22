@@ -535,7 +535,7 @@ export async function executeComboResponses(
     payloadEligible(target) && recoveryEligible(target) && !denial.denies(target.provider, target.model);
   jevFallback.setPeerEligible((member, route) => {
     const target = combo.targets.find(row => targetKey(row) === targetKey(member));
-    return !!target && payloadEligible(target) && capabilityCandidate(target) && routeAllowedByScope(currentAdmissionScope(), route)
+    return !!target && capabilityCandidate(target) && routeAllowedByScope(currentAdmissionScope(), route)
       && (omittingImages && capability.unservable !== "image" ? capability.imageDegradationEligible(target) : capability.eligible(target))
       && jevChoiceEfforts(config, target, false) !== undefined;
   });
@@ -625,6 +625,7 @@ export async function executeComboResponses(
           blockedByConsent = true;
         return allowed && (pickOptions.eligible?.(target) ?? true);
       },
+      exhaustionRecoveryEligible: target => jevFallback.recoveryAllowed(target),
       waitForCooldownMs: combo.waitForCooldownMs,
       abortSignal: options.abortSignal,
     });
@@ -648,6 +649,7 @@ export async function executeComboResponses(
         if (!allowed && combo.quotaOnlyFallback) pinBlockedByConsent = true;
         return allowed && targetEligible(target);
       },
+      exhaustionRecoveryEligible: target => jevFallback.recoveryAllowed(target),
       quotaExhausted,
       now: initialNow,
     });
@@ -772,7 +774,8 @@ export async function executeComboResponses(
     // The decision call is a paid send: offer only members that live consent and scope still admit.
     const decisionScope = currentAdmissionScope();
     const choices = eligibleJevComboChoices(config, comboId,
-      target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets);
+      target => targetEligible(target) && spendAllowed(decisionScope)(target), Date.now(), pick.cooldownReprobeTargets,
+      target => jevFallback.recoveryAllowed(target));
     const first = (admittedJevFallback ? choices.find(choice => !comboTargetRequiresConsent(config, choice.pick.target, true)) : undefined)
       ?? choices[0];
     if (!first) {
@@ -895,7 +898,8 @@ export async function executeComboResponses(
       let currentChoices: typeof choices;
       try {
         const available = new Set(eligibleJevComboChoices(requestStartComboConfig(config, comboId, admissionSnapshot.rawCombo),
-          comboId, spendAllowed(currentAdmissionScope()), Date.now(), pick.cooldownReprobeTargets)
+          comboId, spendAllowed(currentAdmissionScope()), Date.now(), pick.cooldownReprobeTargets,
+          target => jevFallback.recoveryAllowed(target))
           .map(choice => choice.candidate.key));
         currentChoices = choices.filter(choice => available.has(choice.candidate.key));
       } catch {
@@ -1875,6 +1879,7 @@ export async function executeComboResponses(
       recordFailure: !localDeadline && !(combo.quotaOnlyFallback && locallyConfirmedExhaustion),
       cooldownScope: failureCooldownScope,
       eligible: targetEligible,
+      exhaustionRecoveryEligible: target => jevFallback.recoveryAllowed(target),
       status: failure.response.status,
       code: failure.upstreamCode,
       message: failure.classificationText,

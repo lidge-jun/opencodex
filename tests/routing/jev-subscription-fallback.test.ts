@@ -12,6 +12,8 @@ import { clearCachedProviderQuotas } from "../../src/providers/quota-routing-cac
 import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
 import { anthropicRoutingFor, clearAllAnthropicAccountPoolState } from "../../src/oauth/anthropic-routing";
 import { credentialGeneration, getAccountSet, saveCredential } from "../../src/oauth/store";
+import { clearComboTargetCooldowns, coolComboTarget, isComboTargetInCooldown } from "../../src/combos/failover";
+import { pickComboTarget, tryPickComboModel } from "../../src/combos/resolve";
 import type { CodexAuthContext } from "../../src/codex/auth-context";
 import { publishDecisionAccountQuota, publishDecisionQuotaRoster } from "../../src/providers/quota-decision-snapshot";
 import { routeConcreteModel } from "../../src/router";
@@ -69,6 +71,7 @@ beforeEach(() => {
 
 afterEach(() => {
   clearAllAnthropicAccountPoolState();
+  clearComboTargetCooldowns();
   deactivateJevQuotaEvidence();
   clearAccountQuota();
   clearCodexUpstreamHealth();
@@ -303,6 +306,55 @@ describe("JEV subscription exhaustion gate", () => {
     } finally {
       clock.mockRestore();
     }
+  });
+
+  test("an Anthropic receipt requires quota proof for every account, not any health cooldown", async () => {
+    config = anthropicConfig();
+    const now = Date.now();
+    await saveCredential("anthropic", { access: "fixture-a", refresh: "fixture-a-refresh",
+      expires: now + 3_600_000, source: "oauth", accountId: "fixture-a" });
+    await saveCredential("anthropic", { access: "fixture-b", refresh: "fixture-b-refresh",
+      expires: now + 3_600_000, source: "oauth", accountId: "fixture-b" });
+    const accounts = getAccountSet("anthropic")!.accounts;
+    expect(accounts).toHaveLength(2);
+    const [a, b] = accounts;
+    const routing = anthropicRoutingFor("anthropic");
+    const quotaHeaders = new Headers({ "anthropic-ratelimit-unified-7d-status": "rejected" });
+    routing.recordAnthropicAccountRefusal(config, a!.id, 429, "120", now, quotaHeaders);
+    routing.recordAnthropicAccountRefusal(config, b!.id, 403, "120", now);
+    const subscription = { provider: "anthropic", model: ANTHROPIC_MODEL };
+    const route = routeConcreteModel(config, `anthropic/${ANTHROPIC_MODEL}`);
+    const receipt = createJevSubscriptionExhaustionReceipt(config, { target: subscription, route, now, retryAfter: "120" });
+    expect(receipt?.accounts).toHaveLength(2);
+    expect(receipt?.refusedHealthObserved).toBe(true);
+    expect(jevSubscriptionExhaustionReceiptActive(config, receipt, route, now)).toBe(false);
+    routing.recordAnthropicAccountRefusal(config, b!.id, 429, "120", now, quotaHeaders);
+    expect(jevSubscriptionExhaustionReceiptActive(config, receipt, route, now)).toBe(true);
+  });
+
+  test("exhaustion-only cooldowns lift only for a recovery-aware enabled JEV fallback predicate", () => {
+    const subscription = { provider: "anthropic", model: ANTHROPIC_MODEL };
+    config = anthropicConfig();
+    config.combos = { j: combo([subscription]) };
+    coolComboTarget("j", subscription, { cooldownMs: 60_000, exhaustionOnly: true });
+    expect(pickComboTarget(config, "j", { eligible: () => true })).toBeNull();
+    expect(isComboTargetInCooldown("j", subscription)).toBe(true);
+    expect(() => tryPickComboModel(config, "combo/j", false, undefined, () => true)).toThrow();
+    expect(isComboTargetInCooldown("j", subscription)).toBe(true);
+    config.combos.j = { ...config.combos.j!, jevSubscriptionFallback: false };
+    expect(pickComboTarget(config, "j", {
+      eligible: () => true, exhaustionRecoveryEligible: () => true,
+    })).toBeNull();
+    expect(isComboTargetInCooldown("j", subscription)).toBe(true);
+    config.combos.j = { ...config.combos.j!, jevSubscriptionFallback: true };
+    expect(pickComboTarget(config, "j", {
+      eligible: () => true, exhaustionRecoveryEligible: () => false,
+    })).toBeNull();
+    expect(isComboTargetInCooldown("j", subscription)).toBe(true);
+    expect(pickComboTarget(config, "j", {
+      eligible: () => true, exhaustionRecoveryEligible: () => true,
+    })?.target).toEqual(expect.objectContaining(subscription));
+    expect(isComboTargetInCooldown("j", subscription)).toBe(false);
   });
 
   test("a bounded exhaustion receipt is invalidated by capacity recovery, roster change or expiry", () => {

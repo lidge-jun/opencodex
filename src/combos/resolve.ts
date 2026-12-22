@@ -491,6 +491,8 @@ export function pickComboTarget(
   options: {
     exclude?: Iterable<string>;
     eligible?: (target: NormalizedComboTarget) => boolean;
+    /** Request-aware permission to lift a reversible exhaustion-only cooldown. */
+    exhaustionRecoveryEligible?: (target: NormalizedComboTarget) => boolean;
     quotaExhausted?: (target: NormalizedComboTarget, now: number) => boolean;
     /** Disable recovery for picks without request context or picks already in flight. */
     allowCooldownReprobe?: boolean;
@@ -537,9 +539,12 @@ export function pickComboTarget(
   const eligible = (target: NormalizedComboTarget): boolean => {
     if (!targetProviderIsUsable(config, target, now) || excluded.has(targetKey(target))) return false;
     const cooled = !reprobeBypass(target) && isComboTargetInCooldown(comboId, target, now);
-    if (cooled && !comboTargetCooldownIsExhaustionOnly(comboId, target, now)) return false;
-    const eligibleVerdict = options.eligible?.(target);
-    if (eligibleVerdict === false || (cooled && eligibleVerdict !== true)) return false;
+    if (cooled) {
+      if (!comboTargetCooldownIsExhaustionOnly(comboId, target, now)
+        || combo.strategy !== "jev" || combo.jevSubscriptionFallback !== true
+        || options.eligible?.(target) !== true
+        || options.exhaustionRecoveryEligible?.(target) !== true) return false;
+    } else if (options.eligible?.(target) === false) return false;
     if (cooled && !options.preview) {
       const revision = comboTargetCooldownRevision(comboId, target, now);
       if (revision !== undefined) clearComboTargetCooldownIfUnchanged(comboId, target, revision);
@@ -685,6 +690,7 @@ export function advanceComboAfterFailure(
     now?: number;
     cooldownMs?: number;
     eligible?: (target: NormalizedComboTarget) => boolean;
+    exhaustionRecoveryEligible?: (target: NormalizedComboTarget) => boolean;
     quotaExhausted?: (target: NormalizedComboTarget, now: number) => boolean;
     cooldownScope?: ComboFailureCooldownScope;
     /** A request-local deadline can advance the ladder without penalizing its target. */
@@ -744,6 +750,7 @@ export function advanceComboAfterFailure(
     preview: !recordFailure,
     now: options.now,
     quotaExhausted: options.quotaExhausted,
+    exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
     cooldownReprobeTargets: pick.cooldownReprobeTargets
       ? Object.entries(pick.cooldownReprobeTargets)
       : undefined,
@@ -758,6 +765,7 @@ export async function pickComboTargetWithWait(
   options: {
     exclude?: Iterable<string>;
     eligible?: (target: NormalizedComboTarget) => boolean;
+    exhaustionRecoveryEligible?: (target: NormalizedComboTarget) => boolean;
     quotaExhausted?: (target: NormalizedComboTarget, now: number) => boolean;
     waitForCooldownMs: number;
     abortSignal?: AbortSignal;
@@ -805,6 +813,7 @@ export async function pickComboTargetWithWait(
       cooldownReprobeTargets,
       exclude: excluded,
       eligible: normalOnly,
+      exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
       now,
     });
     if (normalPick) return normalPick;
@@ -838,6 +847,7 @@ export async function pickComboTargetWithWait(
         exclude: excluded,
         now: now + normalDelay,
         eligible: normalOnly,
+        exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
       });
       if (waited) return waited;
     }
@@ -854,6 +864,7 @@ export async function pickComboTargetWithWait(
     cooldownReprobeTargets,
     exclude: excluded,
     eligible: customEligible,
+    exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
     now: clock,
   });
   if (pick || remainingWaitMs <= 0 || options.abortSignal?.aborted) return pick;
@@ -890,6 +901,7 @@ export async function pickComboTargetWithWait(
     cooldownReprobeTargets,
     now: clock + delay,
     eligible: customEligible,
+    exhaustionRecoveryEligible: options.exhaustionRecoveryEligible,
   });
 }
 

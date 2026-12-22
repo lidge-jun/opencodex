@@ -43,9 +43,12 @@ export function createJevSubscriptionGate(input: {
     if (admitted && !allowed(requestStartComboConfig(input.config, input.comboId, input.startCombo), input.startCombo)) return false;
     return true;
   };
+  const recoveryAllowed = (target: NormalizedComboTarget): boolean =>
+    !target.metered && (admitted || jevSubscriptionFallback(liveCombo())) && subscriptionAllowed(target);
   return {
     admitted,
     subscriptionAllowed,
+    recoveryAllowed,
     get peerEligible() { return peerEligible; },
     setPeerEligible(value: ((target: OcxComboTarget, route: RouteResult) => boolean) | undefined) { peerEligible = value; },
     get selectedModel() { return selectedModel; },

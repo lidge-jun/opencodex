@@ -14,6 +14,7 @@ export function eligibleJevComboChoices(
   eligible: (target: NonNullable<ReturnType<typeof getCombo>>["targets"][number]) => boolean,
   now: number,
   cooldownReprobeTargets?: ComboPick["cooldownReprobeTargets"],
+  exhaustionRecoveryEligible?: (target: NonNullable<ReturnType<typeof getCombo>>["targets"][number]) => boolean,
 ): JevComboChoice[] {
   const combo = getCombo(config, comboId);
   if (!combo) return [];
@@ -23,6 +24,7 @@ export function eligibleJevComboChoices(
   while (excluded.size < combo.targets.length) {
     const pick = pickComboTarget(config, comboId, {
       exclude: excluded, eligible, now, allowCooldownReprobe: false, cooldownReprobeTargets: reserved,
+      exhaustionRecoveryEligible,
     });
     if (!pick) break;
     const key = targetKey(pick.target);

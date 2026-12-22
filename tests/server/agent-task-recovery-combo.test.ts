@@ -28,6 +28,8 @@ import {
 } from "../helpers/agent-task-recovery";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { anthropicRoutingFor, clearAllAnthropicAccountPoolState } from "../../src/oauth/anthropic-routing";
+import { getAccountSet, saveCredential } from "../../src/oauth/store";
 
 // Direct handler dispatch never takes the writer lease that startServer would take, so it is
 // refused. Taken inside the block below rather than here, because that block installs its own
@@ -70,6 +72,7 @@ describe("combo path encrypted agent task recovery", () => {
     clearResponseStateMemoryForTests();
     resetAgentTaskRecoveryState();
     clearCachedProviderQuotas();
+    clearAllAnthropicAccountPoolState();
     clearComboTargetCooldowns();
     clearComboSelectionState();
   });
@@ -78,6 +81,7 @@ describe("combo path encrypted agent task recovery", () => {
     globalThis.fetch = originalFetch;
     resetAgentTaskRecoveryState();
     clearCachedProviderQuotas();
+    clearAllAnthropicAccountPoolState();
     clearComboTargetCooldowns();
     clearComboSelectionState();
     clearResponseStateForTests();
@@ -87,6 +91,67 @@ describe("combo path encrypted agent task recovery", () => {
     removeTreeWithRetry(home);
     if (priorHome === undefined) delete process.env["OPENCODEX_HOME"];
     else process.env["OPENCODEX_HOME"] = priorHome;
+  });
+
+  test("recovers an encrypted task for JEV fallback when only the paid Anthropic target remains", async () => {
+    const assignment = "JEV-RECOVERED-PAID-ANTHROPIC";
+    const config = routedConfig();
+    config.defaultProvider = "anthropic";
+    config.providers.anthropic = { adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "oauth" };
+    config.providers["anthropic-apikey"] = {
+      adapter: "anthropic", baseUrl: "https://api.anthropic.com", authMode: "key", apiKey: "fixture-key",
+    };
+    config.providers.jev = {
+      adapter: "jev-decision", liveModels: false, apiKey: "fixture-service-key",
+      baseUrl: "https://api.typesafe.ai/v1/systemone",
+      fetch: (async (_input: unknown, init?: RequestInit) => {
+        const request = JSON.parse(String(init?.body)) as { questions?: { route?: { criteria?: Record<string, unknown> } } };
+        const keys = Object.keys(request.questions?.route?.criteria ?? {});
+        const chosen = keys.find(key => key.startsWith("anthropic-apikey/")) ?? keys[0]!;
+        return Response.json({ answers: { route: { choice: chosen } } });
+      }) as unknown as typeof fetch,
+    };
+    config.anthropicAccountPool = { enabled: true };
+    config.combos = {
+      routed: {
+        strategy: "jev", jevSubscriptionFallback: true, allowMeteredTargets: true,
+        targets: [
+          { provider: "anthropic", model: "claude-sonnet-5" },
+          { provider: "anthropic-apikey", model: "claude-sonnet-5", metered: true },
+        ],
+      },
+    };
+    const now = Date.now();
+    await saveCredential("anthropic", { access: "fixture-access", refresh: "fixture-refresh",
+      expires: now + 3_600_000, source: "oauth", accountId: "fixture-anthropic-account" });
+    const account = getAccountSet("anthropic")!.accounts[0]!;
+    anthropicRoutingFor("anthropic").recordAnthropicAccountRefusal(config, account.id, 429, "120", now,
+      new Headers({ "anthropic-ratelimit-unified-7d-status": "rejected" }));
+    const urls: string[] = [];
+    const forwarded: string[] = [];
+    globalThis.fetch = (async (input, init) => {
+      const url = String(input);
+      urls.push(url);
+      if (url.includes("chatgpt.com/backend-api/codex/responses")) {
+        return new Response(recoverySse(assignment), { headers: { "content-type": "text/event-stream" } });
+      }
+      forwarded.push(typeof init?.body === "string" ? init.body : "");
+      return Response.json({
+        id: "msg_jev_recovery", type: "message", role: "assistant", model: "claude-sonnet-5",
+        content: [{ type: "text", text: "done" }], stop_reason: "end_turn",
+        usage: { input_tokens: 1, output_tokens: 1 },
+      });
+    }) as typeof fetch;
+    const response = await post(config, "combo/routed", encryptedInput(), codexHeaders(), undefined, {
+      admission: { kind: "loopback", source: "loopback" },
+    });
+    await response.text();
+    expect(response.status).toBe(200);
+    expect(urls[0]).toContain("chatgpt.com/backend-api/codex/responses");
+    expect(urls).toHaveLength(2);
+    expect(forwarded).toHaveLength(1);
+    expect(forwarded[0]).toContain(assignment);
+    expect(forwarded[0]).not.toContain(FERNET_TASK);
   });
 
   test("recovers an all-third-party combo once without retaining plaintext continuation state", async () => {

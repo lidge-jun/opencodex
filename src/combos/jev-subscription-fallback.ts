@@ -192,6 +192,20 @@ function failureHoldDeadline(failure: { retryAfter?: string; resetAt?: readonly 
 }
 
 export type JevSubscriptionFallbackPair = Pair;
+function anthropicAccountQuotaHold(
+  routing: ReturnType<typeof anthropicRoutingFor>,
+  accountId: string,
+  modelId: string,
+  now: number,
+): boolean {
+  const health = routing.getAnthropicAccountHealthSnapshot(accountId, now);
+  if (!health || typeof health.cooldownUntil !== "number" || health.cooldownUntil <= now) return false;
+  // Scope the usage-limit verdict to this account: it is non-null only for a quota hold,
+  // never for an entitlement (403) or transient refusal.
+  return routing.anthropicPoolUsageLimitAfterRefusal(now,
+    { position: 1, accounts: [accountId], fallback: false }, modelId) !== null;
+}
+
 export interface JevSubscriptionExhaustionReceipt {
   providerName: string;
   modelId: string;
@@ -301,9 +315,12 @@ export function jevSubscriptionExhaustionReceiptActive(
     const routing = anthropicRoutingFor(instance);
     if (routing.anthropicPoolUsageLimitAfterRefusal(now, captured.rule.decision, route.modelId) !== null) return true;
     if (receipt.refusedHealthObserved) {
+      const pool = instance === "anthropic" ? readLoadedDecisionQuotaPool("anthropic") : undefined;
+      const byId = pool ? new Map(pool.filter(row => row.usable).map(row => [row.id, row])) : undefined;
       return captured.accounts.every(row => {
-        const health = routing.getAnthropicAccountHealthSnapshot(row.id, now);
-        return health !== null && typeof health.cooldownUntil === "number" && health.cooldownUntil > now;
+        const poolRow = byId?.get(row.id);
+        return (poolRow !== undefined && anthropicWindowsConfirmExhaustion(poolRow.windows, route.modelId, now))
+          || anthropicAccountQuotaHold(routing, row.id, route.modelId, now);
       });
     }
     return false;
