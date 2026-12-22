@@ -856,6 +856,8 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
    * `getDefaultConfig()` — absence is the default state.
    */
   catalogAutoRefresh?: OcxCatalogAutoRefreshConfig;
+  /** Signed remote model-feed setting. Default on; the feed remains inert until a trusted key ships. */
+  modelFeed?: OcxModelFeedConfig;
   /** Active provider context limits; native long windows remain within their supported ceilings. */
   providerContextCaps?: Record<string, number>;
   /** Last selected provider caps; retained while a cap is switched off. Not an active limit. */
@@ -1703,6 +1705,12 @@ export interface OcxCatalogAutoRefreshConfig {
    * freshness and only risks a rate limit against every enabled provider at once.
    */
   intervalMinutes?: number;
+}
+
+/** Signed remote model-feed settings. */
+export interface OcxModelFeedConfig {
+  /** Master switch. Default true; false ignores the stored feed and performs no download. */
+  enabled?: boolean;
 }
 
 /**

@@ -1375,5 +1375,7 @@
   "cli-agy-task.test.ts": "cli",
   "agy-delegation-config.test.ts": "config",
   "provider-header-env-refs.test.ts": "providers",
-  "generation-fence.test.ts": "lib"
+  "generation-fence.test.ts": "lib",
+  "model-feed-import-boundary.test.ts": "ci-workflows",
+  "model-feed-config.test.ts": "config"
 }

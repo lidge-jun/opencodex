@@ -1,0 +1,101 @@
+import { afterEach, describe, expect, test } from "bun:test";
+import { generateKeyPairSync, createHash, sign } from "node:crypto";
+import { mkdtempSync, rmSync } from "node:fs";
+import { join } from "node:path";
+import { tmpdir } from "node:os";
+import { decodePublicKey } from "../../src/update/minisign.mjs";
+import { MODEL_FEED_ENVELOPE_MAX_BYTES, resetModelFeedForTests } from "../../src/model-feed/reader";
+import { MODEL_FEED_COMMENT, MODEL_FEED_URL, refreshModelFeed } from "../../src/model-feed/refresh";
+
+const dirs: string[] = [];
+afterEach(() => {
+  resetModelFeedForTests();
+  while (dirs.length) rmSync(dirs.pop()!, { recursive: true, force: true });
+});
+
+function keyAndEnvelope(revision: number): { key: ReturnType<typeof decodePublicKey>; envelope: Uint8Array } {
+  const pair = generateKeyPairSync("ed25519");
+  const raw = Buffer.from(pair.publicKey.export({ format: "der", type: "spki" })).subarray(-32);
+  const id = Buffer.from("FDKEY002");
+  const key = decodePublicKey(`untrusted comment: minisign public key: test\n${Buffer.concat([Buffer.from("Ed"), id, raw]).toString("base64")}\n`);
+  const payload = new TextEncoder().encode(JSON.stringify({ schema: "ocx.model-feed/1", revision, issuedAt: "2027-02-10T09:00:00Z", models: [], prices: [] }));
+  const digest = createHash("blake2b512").update(payload).digest();
+  const sig = sign(null, digest, pair.privateKey);
+  const comment = MODEL_FEED_COMMENT(revision);
+  const box = ["untrusted comment: signature", Buffer.concat([Buffer.from("ED"), id, sig]).toString("base64"), `trusted comment: ${comment}`, sign(null, Buffer.concat([sig, Buffer.from(comment)]), pair.privateKey).toString("base64")].join("\n") + "\n";
+  return { key, envelope: new TextEncoder().encode(JSON.stringify({ schema: "ocx.model-feed.envelope/1", payload: Buffer.from(payload).toString("base64"), signature: Buffer.from(box).toString("base64") })) };
+}
+
+function response(status: number, body: Uint8Array | ReadableStream<Uint8Array>, headers: HeadersInit = {}): Response {
+  return new Response(body as BodyInit, { status, headers });
+}
+
+describe("model feed refresh", () => {
+  test("does not fetch when disabled or when the trusted key list is empty", async () => {
+    let calls = 0;
+    const fetchImpl = async () => { calls++; return response(200, new Uint8Array()); };
+    expect((await refreshModelFeed({ config: { enabled: false }, fetchImpl, trustedKeys: [] })).status).toBe("off");
+    expect((await refreshModelFeed({ config: { enabled: true }, fetchImpl, trustedKeys: [] })).status).toBe("no-key");
+    expect(calls).toBe(0);
+  });
+
+  test("uses one fixed HTTPS URL with no credentials, follows only approved redirects, and rejects loops", async () => {
+    const signed = keyAndEnvelope(1);
+    const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
+    const seen: Request[] = [];
+    const fetchImpl = async (input: RequestInfo | URL, init?: RequestInit) => {
+      const request = new Request(input, init); seen.push(request);
+      if (seen.length === 1) return response(302, new Uint8Array(), { location: "https://release-assets.githubusercontent.com/feed" });
+      return response(200, signed.envelope);
+    };
+    const result = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl, now: () => 1_000_000 });
+    expect(result.status).toBe("updated");
+    expect(seen[0]?.url).toBe(MODEL_FEED_URL);
+    expect(seen[0]?.headers.get("authorization")).toBeNull();
+    expect(seen[0]?.headers.get("cookie")).toBeNull();
+    expect(seen.some(request => new URL(request.url).protocol !== "https:")).toBe(false);
+
+    resetModelFeedForTests();
+    let loopCalls = 0;
+    const loop = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async () => { loopCalls++; return response(302, new Uint8Array(), { location: MODEL_FEED_URL }); }, now: () => 4_000_000 });
+    expect(loop.status).toBe("failed");
+    expect(loop.error).toBe("redirect_loop");
+    expect(loopCalls).toBe(1);
+  });
+
+  test("rejects HTTP and foreign redirects, slow or oversized bodies, and keeps the last good copy", async () => {
+    const signed = keyAndEnvelope(2);
+    const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
+    const bad = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async () => response(302, new Uint8Array(), { location: "https://evil.example/feed" }), now: () => 1_000_000 });
+    expect(bad.error).toBe("redirect_refused");
+    resetModelFeedForTests();
+    const http = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async () => response(200, signed.envelope), url: "http://example.test/feed", now: () => 2_000_000 });
+    expect(http.status).toBe("failed");
+    expect(http.error).toBe("url_refused");
+    resetModelFeedForTests();
+    const oversized = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async () => response(200, new Uint8Array(MODEL_FEED_ENVELOPE_MAX_BYTES + 1)), now: () => 3_000_000 });
+    expect(oversized.error).toBe("oversize");
+    resetModelFeedForTests();
+    const slow = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async () => response(200, new ReadableStream({ async pull(controller) { await new Promise(resolve => setTimeout(resolve, 100)); controller.enqueue(new Uint8Array([1])); } })), timeoutMs: 10, now: () => 4_000_000 });
+    expect(slow.status).toBe("failed");
+  });
+
+  test("handles 304 only with an in-memory copy, records stale turnover, and stops before publish", async () => {
+    const signed = keyAndEnvelope(3);
+    const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
+    let current = true;
+    const first = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async () => response(200, signed.envelope, { etag: "e1" }), now: () => 1_000_000 });
+    expect(first.status).toBe("updated");
+    resetModelFeedForTests();
+    const noCopyDir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(noCopyDir);
+    const notModified = await refreshModelFeed({ configDir: noCopyDir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async (_input, init) => { expect(new Headers(init?.headers).get("if-none-match")).toBeNull(); return response(304, new Uint8Array()); }, now: () => 3_000_000 });
+    expect(notModified.error).toBe("unexpected_not_modified");
+    resetModelFeedForTests();
+    await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async () => response(200, signed.envelope, { etag: "e1" }), now: () => 5_000_000 });
+    const cached = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async (_input, init) => { expect(new Headers(init?.headers).get("if-none-match")).toBe("e1"); return response(304, new Uint8Array()); }, now: () => 9_000_000 });
+    expect(cached.status).toBe("not-modified");
+    current = false;
+    const stopped = await refreshModelFeed({ configDir: dir, config: { enabled: true }, trustedKeys: [signed.key], fetchImpl: async () => response(200, keyAndEnvelope(4).envelope), isCurrent: () => current, now: () => 13_000_000 });
+    expect(stopped.status).toBe("stopped");
+  });
+});

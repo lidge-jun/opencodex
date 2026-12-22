@@ -1800,7 +1800,7 @@ async function handleStatus() {
   }))) {
     console.log(`     ${line}`);
   }
-  console.log(`   Config: ${status.json.paths.config}${local}`);
+  console.log(`   Config: ${status.json.paths.config}${local} | Model feed: ${status.json.modelFeed.state}${status.json.modelFeed.revision === null ? "" : ` (revision ${status.json.modelFeed.revision})`}`);
   console.log(`   PID file: ${status.json.paths.pid}${local}`);
   console.log(`   Runtime: ${status.json.paths.runtime}${local}`);
   if (runtimeSupervisorLine(status.json.startup)) console.log(`   ${runtimeSupervisorLine(status.json.startup)}`);

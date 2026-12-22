@@ -38,7 +38,7 @@ Persisted config, the Codex home it writes into, and the model catalog it publis
 | [`subagents.md`](subagents.md) | Multi-agent surface mode and subagent roster ordering. |
 | [`subagent-capacity.md`](subagent-capacity.md) | Surface mode, hybrid global flag, concurrent child limits and canonical Codex setting ownership. |
 | [`advisor.md`](advisor.md) | The optional expert consultation sidecar: manual/preflight/adaptive policies, evidence, durable task allowance, metadata activity, and loopback routing. |
-| [`model-feed.md`](model-feed.md) | Pure validation and frozen in-memory representation of the ocx.model-feed/1 payload. |
+| [`model-feed.md`](model-feed.md) | Signed ocx.model-feed envelope verification, config-directory storage, synchronous reads, refresh status and bounded optional download. |
 | [`config-proxy.md`](config-proxy.md) | Global proxy activation, start flags, and credential-safe CLI output. |
 | [`account-auto-pause.md`](account-auto-pause.md) | Opt-in permanent account refusal classification, credential fences, durable pause metadata, bounded recovery and resume. |
 

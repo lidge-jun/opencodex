@@ -42,6 +42,7 @@ import { liveDesktopSkew } from "./desktop-runtime-skew";
 import { collectLocalCredentials, type LocalCredentialSnapshot } from "../local-credentials/inventory";
 import { collectLinkConnectionGeneration } from "./status-link";
 import { readChildLinkMarker, readClientLinkState } from "../client/link-state";
+import { modelFeedStatus, type ModelFeedStatus } from "../model-feed/reader";
 
 /**
  * The state of the data-plane admission secret the SERVICE will use. State only -- never the value.
@@ -123,6 +124,7 @@ export type CliRemoteHubStatus = {
 };
 
 export type CliStatusJson = {
+  modelFeed: ModelFeedStatus;
   /**
    * This installation's stored provider credentials, counted passively, with an opaque generation
    * that changes on every credential publication. Omitted when the count cannot be proven complete
@@ -1119,6 +1121,7 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
       ...(localCredentials === undefined ? {} : { localCredentials }),
       ...(connectionGeneration === undefined ? {} : { link: { connectionGeneration } }),
       schemaVersion: 1,
+      modelFeed: modelFeedStatus(config.modelFeed),
       runtimeRole: config.runtimeRole ?? "standalone",
       proxy: {
         running: proxyUp,

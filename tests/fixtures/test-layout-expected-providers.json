@@ -467,5 +467,7 @@
   "zed-retained-budget.test.ts": "providers",
   "zhipu-bigmodel-provider.test.ts": "providers",
   "zhipu-bigmodel-responses-quota.test.ts": "providers",
-  "subq-provider.test.ts": "providers"
+  "subq-provider.test.ts": "providers",
+  "model-feed-trust.test.ts": "providers",
+  "model-feed-refresh.test.ts": "providers"
 }

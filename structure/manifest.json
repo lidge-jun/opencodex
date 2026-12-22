@@ -794,7 +794,7 @@
       "path": "model-feed.md",
       "tier": 2,
       "title": "Model Feed Payload",
-      "scope": "Pure validation and frozen in-memory representation of the ocx.model-feed/1 payload.",
+      "scope": "Signed ocx.model-feed envelope verification, config-directory storage, synchronous reads, refresh status and bounded optional download.",
       "documents": ["src/model-feed/"]
     },
     {

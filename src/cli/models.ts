@@ -34,6 +34,7 @@ import { findLiveProxy } from "../server/proxy-liveness";
 import { modelInList, type OcxConfig, type OcxCustomModel } from "../types";
 import type { RuntimeApiDeps } from "./runtime-api";
 import { projectLocalSyncResult, type LocalSyncResult } from "./local-sync-result";
+import { modelFeedStatus } from "../model-feed/reader";
 
 export interface ModelsCommandDeps extends RuntimeApiDeps { syncModels?: typeof syncModelsToCodex; }
 
@@ -516,6 +517,19 @@ function handleConfiguredModels(args: string[]): void {
 
 export async function handleModels(args: string[], deps: ModelsCommandDeps = {}): Promise<void> {
   const [subcommand, ...rest] = args;
+  if (subcommand === "feed") {
+    const [feedCommand, ...feedArgs] = rest;
+    const json = feedArgs.indexOf("--json") !== -1;
+    if (feedCommand !== "status" || feedArgs.some(arg => arg !== "--json")) {
+      console.error("Usage: ocx models feed status [--json]");
+      process.exitCode = 2;
+      return;
+    }
+    const status = modelFeedStatus(loadConfig().modelFeed);
+    if (json) printJson({ modelFeed: status });
+    else console.log(`Model feed: ${status.state}${status.revision === null ? "" : ` (revision ${status.revision})`}`);
+    return;
+  }
   const live = rest.filter(arg => arg === "--live" || arg.startsWith("--live="));
   if (live.length) {
     if (live.length !== 1 || live[0] !== "--live" || (subcommand !== "add" && subcommand !== "remove")) {
