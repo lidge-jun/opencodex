@@ -48,7 +48,9 @@ import {
   getThreadAffinityScopes,
 } from "./thread-affinity";
 import { applyFailureFailover, pickAlternateCodexAccount } from "./selection";
-import { consumeManualPreference, getEffectiveActiveCodexAccountId, promoteActiveCodexAccount } from "./active-account";
+import {
+  consumeManualPreference, currentManualSelectionRevision, getEffectiveActiveCodexAccountId, promoteActiveCodexAccount,
+} from "./active-account";
 
 /**
  * Is every pin this thread holds on the failing account past its hold window?
@@ -109,7 +111,9 @@ export function recordCodexUpstreamOutcome(
     noteCodexFailureWindowOutcome(config, accountId, false, now, meta);
     // The operator's one-shot is spent by a dispatch that actually worked, and only by that.
     // A failed lookup leaves it unspent so the intent survives the failure.
-    consumeManualPreference(accountId, codexPoolKeyForScope(quotaScope));
+    if (meta.manualSelectionRevision === undefined || meta.manualSelectionRevision === currentManualSelectionRevision()) {
+      consumeManualPreference(accountId, codexPoolKeyForScope(quotaScope));
+    }
     const scopedProbe = meta.probeQuotaScope
       ? scopedHealthFor(accountId, meta.probeQuotaScope)
       : undefined;

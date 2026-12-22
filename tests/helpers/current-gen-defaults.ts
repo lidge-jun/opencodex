@@ -9,6 +9,18 @@ import type { ProviderRegistryEntry } from "../../src/providers/registry/types";
 export const VERIFIED_CURRENT_GEN_DEFAULTS: Readonly<Record<string, string>> = {
   // https://www.cometapi.com/access-gpt-6-2-sol-api/ and the contributor's live /v1/responses run (#9980).
   cometapi: "gpt-6.2-sol",
+  // https://developers.openai.com/api/docs/models/gpt-6.2-sol.md
+  "openai-apikey": "gpt-6.2-sol",
+  // https://api.tokenlab.sh/v1/models
+  tokenlab: "gpt-6.2-sol",
+  // https://api.orcarouter.ai/v1/models?capability=chat
+  orcarouter: "openai/gpt-6.2-sol",
+  // https://api.orcarouter.ai/v1/models?capability=chat
+  "orcarouter-oauth": "openai/gpt-6.2-sol",
+  // https://api.aimlapi.com/v1/models
+  aimlapi: "openai/gpt-6.2-sol",
+  // https://bizrouter.ai/api/web/models/ (Responses API)
+  bizrouter: "openai/gpt-6.2-sol",
 };
 
 /** Every way a registry violates the current-generation default rule for ids matching `pattern`. */

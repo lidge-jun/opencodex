@@ -1243,22 +1243,26 @@ describe("agy acp quota banner classification", () => {
     expect(JSON.stringify(h.events)).not.toContain("Individual quota reached");
   });
 
-  test("returns 429 quota error ahead of missing-required-tool protocol failure", async () => {
+  test("a required tool choice is refused before the prompt, so no quota or protocol failure follows (#10009)", async () => {
     const request = parsed();
     request.context.tools = [{ name: "read_fixture", description: "Read fixture", parameters: { type: "object", properties: {} } }];
     request.options.toolChoice = "required";
+    let prompted = false;
     const h = await run(script((frame, api) => {
       if (frame.method !== "session/prompt") return;
+      prompted = true;
       api.notify({ sessionUpdate: "agent_message_chunk", content: { type: "text", text: "\n⚠ Individual quota reached.\n" } });
       api.reply(frame.id, { stopReason: "end_turn" });
       return true;
     }), { parsed: request, deps: { createWorkspace: () => createTurnWorkspace(tmpdir() + "/test-home") } });
     expect(terminal(h)).toEqual([expect.objectContaining({
       type: "error",
-      status: 429,
-      errorType: "rate_limit_error",
-      code: "agy_acp_quota_exhausted",
+      status: 400,
+      errorType: "invalid_request_error",
+      code: "agy_acp_tool_catalog",
     })]);
+    expect(prompted).toBe(false);
+    expect(h.events.some(e => e.type === "text_delta")).toBe(false);
   });
 
   test("preserves a warning-prefixed answer when thinking or follow-up prose also arrives", async () => {

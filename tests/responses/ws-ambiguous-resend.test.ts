@@ -18,6 +18,7 @@ import {
 } from "../../src/server/responses/codex-ws-wire";
 import {
   isNonReplayableResponse,
+  replayRefusalDetail,
   REPLAY_REFUSED_STATUS,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
 } from "../../src/lib/upstream-retry";
@@ -606,5 +607,7 @@ describe("handleResponses replaces a dead socket's send once under retryOnReset 
     expect(response.status).toBe(REPLAY_REFUSED_STATUS);
     expect(await response.json()).toMatchObject({ error: { code: UPSTREAM_RESET_REPLAY_REFUSED_CODE } });
     expect(http).toHaveLength(1);
+    // Logs keep the reset the replacement observed, like the other refusal paths.
+    expect(replayRefusalDetail(response)).toEqual({ code: "connection_reset" });
   });
 });

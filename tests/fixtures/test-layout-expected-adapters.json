@@ -53,6 +53,7 @@
   "anthropic-fast-speed.test.ts": "adapters/anthropic",
   "anthropic-funded-roster.test.ts": "adapters/anthropic",
   "anthropic-haiku-5-5-contract.test.ts": "adapters/anthropic",
+  "anthropic-5-6-contract.test.ts": "adapters/anthropic",
   "anthropic-hardening.test.ts": "adapters/anthropic",
   "anthropic-image-guard.test.ts": "adapters/anthropic",
   "anthropic-image-normalize.test.ts": "adapters/anthropic",

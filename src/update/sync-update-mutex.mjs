@@ -5,6 +5,7 @@ import { serviceStateFilesFor } from "../service/install-state-contract.mjs";
 import { homedir } from "node:os";
 import { assertNotRealHomeUnderTest, isTestHomeGuardArmed } from "./test-home-guard.mjs";
 import { observeRecordedHolder } from "../lib/process-holder.mjs";
+import { claimEmptyHome } from "../lib/config-ownership-create.mjs";
 
 
 function paths(home) { return [join(home, "sync-update")]; }
@@ -107,6 +108,9 @@ export function refuseSync(reason, args, hint = []) {
 }
 
 export function acquireSyncGuard(home, args) {
+  assertNotRealHomeUnderTest(home);
+  // Before the mutex puts its lock in the home: a home that is not empty can no longer be claimed.
+  claimEmptyHome(home);
   const lease = tryAcquireUpdateSyncMutex(home, "sync");
   if (lease.kind !== "acquired") return { kind: "refused", exit: refuseSync(lease.holder === "sync" ? "sync-in-progress" : "update-in-flight", args) };
   const detail = {};
