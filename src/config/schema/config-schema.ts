@@ -172,6 +172,8 @@ export const configSchema = z.object({
   metricsExport: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
   // Same contract: a malformed hand edit leaves the Batch CLI off; live writes reject it.
   openaiBatch: z.object({ enabled: z.boolean().optional() }).strict().optional().catch(undefined),
+  // Older writers preserve unknown top-level keys but discard unfamiliar fields in openaiBatch.
+  openaiBatchAccess: z.literal("read-only").optional().catch(undefined),
   // Malformed hand edits disable opt-in Antigravity task delegation; live writes reject them in diagnostics.ts.
   agyDelegation: z.object({
     enabled: z.boolean().optional(),

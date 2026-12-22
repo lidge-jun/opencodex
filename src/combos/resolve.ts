@@ -15,6 +15,7 @@ import {
   snapshotComboQuotaCooldowns as snapshotTargetQuotaCooldowns,
   type ComboFailureCooldownScope,
 } from "./failover";
+import { generationAlreadyReconciled, generationWriterMayCommit } from "../lib/generation-fence";
 import { quotaResetRemainingMs } from "./reset-window";
 import { getCombo, resolveComboId, targetKey } from "./types";
 import type { NormalizedComboConfig, NormalizedComboTarget } from "./types";
@@ -57,8 +58,8 @@ function comboTargetOwnerKey(comboId: string, key: string): string {
 }
 
 function mayCommitComboState(comboId: string, key: string, writerGeneration: number): boolean {
-  return writerGeneration >= lastReconciledGeneration
-    || liveComboTargets.has(comboTargetOwnerKey(comboId, key));
+  return generationWriterMayCommit(
+    writerGeneration, lastReconciledGeneration, () => liveComboTargets.has(comboTargetOwnerKey(comboId, key)));
 }
 
 export class UnknownComboError extends Error {
@@ -883,7 +884,7 @@ export async function pickComboTargetWithWait(
 }
 
 export function reconcileComboRotationState(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   let removed = 0;
   for (const [comboId, state] of selectionState) {
     if (!context.comboIds.has(comboId)) {

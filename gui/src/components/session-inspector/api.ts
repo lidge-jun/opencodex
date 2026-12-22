@@ -101,6 +101,8 @@ export async function deleteSessionById(
   return (await res.json()) as { ok: boolean; settings: SessionInspectorSettingsState };
 }
 
+export class SessionClearUnsupported extends Error {}
+
 export async function clearAllSessions(
   apiBase: string,
 ): Promise<{ ok: boolean; cleared: number; settings: SessionInspectorSettingsState }> {
@@ -109,6 +111,9 @@ export async function clearAllSessions(
     headers: { "Content-Type": "application/json" },
     body: "{}",
   });
+  if (res.status === 501 && (await res.json().catch(() => null))?.error === "session_clear_unsupported") {
+    throw new SessionClearUnsupported();
+  }
   if (!res.ok) throw new Error(`${res.status} ${res.statusText}`.trim());
   return (await res.json()) as { ok: boolean; cleared: number; settings: SessionInspectorSettingsState };
 }

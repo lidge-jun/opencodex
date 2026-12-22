@@ -501,6 +501,28 @@ test("Logs: attempt details render exact reasoning wire values without legacy pl
   await act(async () => { root.unmount(); });
 });
 
+test("Logs: requested-only Codex Persistent survives the table, detail and attempt views", async () => {
+  const persistent = {
+    ...sampleLog, client: "codex_desktop", requestedEffort: "disabled",
+    attempts: [{ ordinal: 1, provider: "openai", model: "gpt-test", adapter: "openai-responses", status: 200,
+      durationMs: 10, sendCount: 1, recoveryKinds: [], usageStatus: "reported", requestedEffort: "disabled" }],
+  };
+  globalThis.fetch = (async input => String(input).includes("/api/logs")
+    ? jsonResponse([persistent]) : new Response(null, { status: 404 })) as typeof fetch;
+  const { root, container } = await mountLogs();
+  try {
+    await flushMicrotasks();
+    const cell = container.querySelector<HTMLElement>(".log-reasoning-cell");
+    expect(cell?.textContent).toBe("Persistent");
+    expect(cell?.title).toContain("requestedEffort=disabled");
+    await act(async () => { container.querySelector<HTMLButtonElement>(".log-detail-btn")!.click(); });
+    const dialog = container.querySelector<HTMLElement>(".log-detail-card")!;
+    expect(dialog.querySelectorAll('[title*="requestedEffort=disabled"]')).toHaveLength(2);
+    expect(dialog.querySelector(".log-detail-attempts tbody tr")?.textContent).toContain("Persistent");
+    expect(dialog.textContent).not.toContain("configuration_update=");
+  } finally { await act(async () => { root.unmount(); }); }
+});
+
 test("Logs: a Codex configuration_update of disabled reads as Persistent and keeps the protocol detail (#9733)", async () => {
   const persistentLog = {
     ...sampleLog,
