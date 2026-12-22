@@ -1132,6 +1132,13 @@ export async function handleProviderRoutes(ctx: ManagementContext): Promise<Resp
       const { staticCatalogConnectionTest } = await import("./static-catalog-probe");
       return jsonResponse(await staticCatalogConnectionTest(name, prov, req.signal));
     }
+    if (name === "kiro" && prov.adapter === "kiro" && prov.liveModels === true) {
+      const started = Date.now();
+      const { refreshKiroRoster } = await import("../../providers/kiro-model-catalog");
+      const models = await refreshKiroRoster(prov, true);
+      return jsonResponse({ ok: models > 0, models, latencyMs: Date.now() - started,
+        ...(models ? {} : { error: "Kiro model discovery unavailable" }) });
+    }
     if (prov.adapter === "agy-acp") return jsonResponse(await (await import("../../adapters/agy-acp/live-models")).testAgyProvider(prov));
     if (prov.adapter === "cursor-acp") return jsonResponse(await (await import("../../adapters/cursor-acp/probe")).testCursorAcpProvider(prov));
     const { buildModelsRequest, getModelsOAuthAccessSnapshot, resolveModelsAuthToken } = await import("../../oauth");
