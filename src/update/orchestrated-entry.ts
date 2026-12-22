@@ -122,13 +122,19 @@ export async function inspectNodeOrchestratedIdentity(cliRoot: string, targetVer
   }) };
 }
 
+const sameInstallPath = (left: string | null, right: string | null): boolean => (
+  process.platform === "win32" && typeof left === "string" && typeof right === "string"
+    ? left.toLowerCase() === right.toLowerCase()
+    : left === right
+);
+
 export async function verifyOrchestratedChildIdentity(expected: OrchestratedExpect, targetVersion: string): Promise<boolean> {
-  if (getConfigDir() !== expected.home || expected.pnpmOwner !== undefined) return false;
+  if (!sameInstallPath(getConfigDir(), expected.home) || expected.pnpmOwner !== undefined) return false;
   const install = defaultDeps.install();
   const identity = await defaultDeps.identity();
-  if (install.installer !== "bun" || install.cliRoot !== expected.cliRoot || (identity.kind !== "live" && identity.kind !== "absent")) return false;
+  if (install.installer !== "bun" || !sameInstallPath(install.cliRoot, expected.cliRoot) || (identity.kind !== "live" && identity.kind !== "absent")) return false;
   const live = identity.kind === "live" ? identity : null;
-  if ((live?.servingRoot ?? null) !== expected.servingRoot || (live?.runtime.pid ?? null) !== expected.runtimePid) return false;
+  if (!sameInstallPath(live?.servingRoot ?? null, expected.servingRoot) || (live?.runtime.pid ?? null) !== expected.runtimePid) return false;
   const ownership = defaultDeps.ownership(identity);
   return ownership.permits && createUpdatePlanToken({ currentVersion: defaultDeps.currentVersion(), targetVersion,
     installer: install.installer, cliRoot: install.cliRoot, servingRoot: live?.servingRoot ?? null,
@@ -198,14 +204,14 @@ export async function applyOrchestratedBun(plan: Plan, request: Request, deps: B
     childStarted = false;
     const outcome = channel.read() as Outcome | null;
     const activeRoot = outcome?.phase === "installed" ? outcome.activeRoot : plan.cliPath;
-    const targetVerified = outcome?.phase === "installed" && activeRoot === plan.cliPath
+    const targetVerified = outcome?.phase === "installed" && sameInstallPath(activeRoot, plan.cliPath)
       && verifyOrchestratedInstall(activeRoot, plan.targetVersion, "bun");
     const previousVerified = verifyOrchestratedInstall(plan.cliPath, plan.currentVersion, "bun");
     let runtimeHealthy = !plan.restartRequired, restarted = false;
     if (plan.restartRequired) {
       try {
       const after = await deps.identity();
-      if (after.kind === "live" && after.servingRoot === activeRoot) {
+      if (after.kind === "live" && sameInstallPath(after.servingRoot, activeRoot)) {
         const health = await proxyIdentityAt(after.runtime.port, { hostname: after.runtime.hostname, expectedPid: after.runtime.pid });
         runtimeHealthy = health?.version === (outcome?.phase === "installed" ? plan.targetVersion : plan.currentVersion);
         restarted = after.runtime.pid !== live?.runtime.pid;

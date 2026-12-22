@@ -3,8 +3,8 @@ import { readFileSync } from "node:fs";
 import { repoPath } from "../helpers/repo-root";
 
 const writerContracts: Record<string, string[]> = {
+  "src/server/management/agent-feature-routes.ts": ["multiAgentMode", "keepNativeChatGptOnV1"],
   "src/server/management/agent-settings-routes.ts": [
-    "multiAgentMode", "keepNativeChatGptOnV1",
     "syncCodexSubagentDefaults", "injectionModel", "injectionEffort", "injectionPrompt",
     "subagentModelFallback", "subagentModelFallbackPollMs", "grokExcludedModels",
   ],

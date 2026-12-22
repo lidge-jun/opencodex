@@ -201,6 +201,8 @@ stop has this settlement certified and the updater also confirms a dead endpoint
 service installation runs one service repair and verifies a healthy proxy reporting the unchanged
 installed version; a failed restore is reported without starting a direct fallback. Any uncertain
 or incomplete settlement keeps the refusal guidance and starts nothing.
+When Codex history cleanup did not complete (exit 79), `teardownOutstanding` says whether any other
+teardown receipt is still in the OpenCodex home.
 
 #### Windows service stop
 
@@ -1958,3 +1960,5 @@ On macOS, `ocx service status` distinguishes a loaded Desktop login item from a 
 These commands are local and do not require a running proxy. See
 [custom provider routing](/guides/codex-integration/#opt-in-a-custom-provider-to-managed-local-routing)
 for eligibility, restore behavior and transport preservation.
+
+For Windows update permissions, unattended service repair and PATH warnings, see [update troubleshooting](/troubleshooting/update-failed/).

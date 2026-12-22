@@ -3,8 +3,11 @@
  *
  * The same acceptance the Desktop app applies to its own drain (`desktop/src-tauri/src/runtime_stop.rs`):
  * the `ocx-stop/1` document and the process exit code must agree that this home's runtime is down.
- * Exit 79 (history cleanup incomplete) still stopped the runtime; everything else is a failure.
+ * Exits 79 and 80 (history cleanup incomplete or deferred) still stopped the runtime; everything
+ * else is a failure.
  */
+
+import { STOP_HISTORY_DEFERRED_EXIT_CODE, STOP_HISTORY_INCOMPLETE_EXIT_CODE } from "../update/stop-contract.mjs";
 
 /** The app's Windows drain budget; the CLI receives it as OCX_STOP_DEADLINE_MS. */
 export const DRAIN_DEADLINE_MS = 75_000;
@@ -20,7 +23,9 @@ export function parseDrainResult(stdout: string, exitCode: number | null): { ok:
   const proxyDown = summary.proxy === "stopped" || summary.proxy === "stopped-orphan";
   const stopped = exitCode === 0 && summary.ok === true && summary.exitCode === 0 && summary.runtimeDown === true
     && ((summary.outcome === "stopped" && proxyDown) || (summary.outcome === "not-running" && summary.proxy === "not-running"));
-  const historyOnly = exitCode === 79 && summary.exitCode === 79 && summary.outcome === "history-incomplete"
+  const historyExit = summary.outcome === "history-incomplete" ? STOP_HISTORY_INCOMPLETE_EXIT_CODE
+    : summary.outcome === "history-deferred" ? STOP_HISTORY_DEFERRED_EXIT_CODE : null;
+  const historyOnly = historyExit !== null && exitCode === historyExit && summary.exitCode === historyExit
     && summary.runtimeDown === true && proxyDown;
   if (stopped || historyOnly) return { ok: true };
   const message = typeof summary.message === "string" ? `: ${summary.message.slice(0, 200)}` : "";
