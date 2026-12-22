@@ -189,7 +189,7 @@ const envelopeWriterRows = [
   ["src/claude/outbound.ts", 6, "shared baseline helpers, original verdict and incomplete/unfinished presentation construction"],
   ["src/protocols/encoders/messages.ts", 4, "original verdict construction and fixed local collection failures"],
   ["src/server/messages-native.ts", 5, "local/evidence legacy formatters, original combo and fold envelopes, owned workflow refusal projection"],
-  ["src/server/claude-messages.ts", 29, "mapped local ingress/bypass constructors, original combo and defensive JSON presentation envelopes"],
+  ["src/server/claude-messages.ts", 30, "mapped local ingress/bypass constructors (including the forced tool_choice refusal), original combo and defensive JSON presentation envelopes"],
   ["src/server/claude-native-passthrough.ts", 1, "native passthrough thread-unsupported error_code annotation, moved out of claude-messages.ts (#9642)"],
   ["src/server/index/serve-options.ts", 4, "fixed endpoint auth/origin bypasses"],
   ["src/server/messages-native-tool-guard.ts", 1, "deferred local guard terminal"],

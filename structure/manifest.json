@@ -410,6 +410,13 @@
       "documents": ["src/chat/reasoning-details.ts", "src/server/chat-native-eligibility.ts"]
     },
     {
+      "path": "data-planes/forced-tool-choice.md",
+      "tier": 4,
+      "title": "Forced Tool Choice on Claude",
+      "scope": "Refusal, the auto setting and the OpenCode 1.x exception for Claude models that reject a forced tool_choice.",
+      "documents": ["src/protocols/forced-tool-choice.ts", "src/server/responses/mandatory-tool-choice.ts"]
+    },
+    {
       "path": "data-planes/protocol-paths.md",
       "tier": 3,
       "title": "Protocol Paths",
