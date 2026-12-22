@@ -235,6 +235,15 @@ test("config set marks an explicit reasoning ladder and unset clears its mark", 
     expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other"]);
     expect(runCli(["config", "set", "providers.blsc.modelReasoningEfforts.model", '["low","high"]'], { OPENCODEX_HOME: dir }).status).toBe(0);
     expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other", "model"]);
+    // A whole field or row written back marks only the lists that changed.
+    const unmarked = JSON.parse(readFileSync(configPath, "utf8"));
+    delete unmarked.providers.blsc.userReasoningEffortModels;
+    writeFileSync(configPath, JSON.stringify(unmarked));
+    const edited = { ...unmarked.providers.blsc.modelReasoningEfforts, other: ["low"] };
+    expect(runCli(["config", "set", "providers.blsc.modelReasoningEfforts", JSON.stringify(edited)], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other"]);
+    expect(runCli(["config", "set", "providers.blsc", JSON.stringify({ ...unmarked.providers.blsc, modelReasoningEfforts: edited })], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toEqual(["other"]);
     expect(runCli(["config", "unset", "providers.blsc.modelReasoningEfforts"], { OPENCODEX_HOME: dir }).status).toBe(0);
     expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toBeUndefined();
   } finally { removeTreeWithRetry(dir); }

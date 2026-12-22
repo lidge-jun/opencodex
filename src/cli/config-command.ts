@@ -316,7 +316,7 @@ export async function handleConfigCommand(argv: string[]): Promise<number> {
         const before = JSON.stringify(fresh);
         const candidate = structuredClone(fresh) as unknown as Record<string, unknown>;
         setPath(candidate, path, raw === undefined ? undefined : parseValue(raw), action === "unset");
-        markReasoningConfigWrite(candidate, pathSegments(path), action === "unset");
+        markReasoningConfigWrite(candidate, pathSegments(path), action === "unset", fresh.providers);
         const config = validate(candidate);
         requireDedicatedPlaintextTransition(fresh, config);
         savedValue = action === "unset" ? null : getPath(config, path);

@@ -25,6 +25,7 @@ import {
   modelCapabilitiesConfigError,
   modelCapabilityProbesConfigError,
   userReasoningEffortModelsConfigError,
+  validUserReasoningEffortModels,
   providerInputModalitiesConfigError,
   sanitizeModelCapabilitiesForLoad,
   modelDisplayNamesConfigError,
@@ -496,8 +497,10 @@ export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (me
       delete provider.modelCapabilityProbes;
     }
     if (userReasoningEffortModelsConfigError(provider.userReasoningEffortModels) !== null) {
-      warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed userReasoningEffortModels; dropping it`);
-      delete provider.userReasoningEffortModels;
+      warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed userReasoningEffortModels; dropping the invalid entries`);
+      const valid = validUserReasoningEffortModels(provider.userReasoningEffortModels);
+      if (valid.length) provider.userReasoningEffortModels = valid;
+      else delete provider.userReasoningEffortModels;
     }
     if (provider.modelCapabilities === undefined) continue;
     if (modelCapabilitiesConfigError(provider.modelCapabilities) !== null) {

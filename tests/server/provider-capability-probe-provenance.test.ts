@@ -202,3 +202,12 @@ describe("capability source of a probe-written ladder", () => {
     expect(source(false)).toBe("reported");
   });
 });
+
+test("one malformed entry does not cost the other models their user mark", () => {
+  const config = { providers: { relay: { userReasoningEffortModels: ["model", 42, "", "constructor", "other"] }, broken: { userReasoningEffortModels: "model" } } };
+  const warnings: string[] = [];
+  sanitizeCapabilityDeclarationsForLoad(config, message => warnings.push(message));
+  expect(config.providers.relay.userReasoningEffortModels).toEqual(["model", "other"]);
+  expect(config.providers.broken).toEqual({} as never);
+  expect(warnings).toHaveLength(2);
+});

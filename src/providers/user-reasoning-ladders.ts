@@ -1,22 +1,43 @@
 import type { OcxProviderConfig } from "../types";
 
-/** Preserve explicit per-model choices when a provider form omits reasoning metadata. */
+type Ladders = OcxProviderConfig["modelReasoningEfforts"];
+
+/**
+ * Models of a written whole row or whole field whose list is the user's choice: it was marked
+ * before, or it differs from the list it replaces. A client that sends a row back unchanged must
+ * not turn the built-in lists in it into user choices.
+ */
+function userLadderModels(written: unknown, replaced: Ladders, marked: readonly string[] | undefined): string[] {
+  if (!written || typeof written !== "object" || Array.isArray(written)) return [];
+  return Object.entries(written).filter(([model, list]) => Array.isArray(list) && (marked?.includes(model)
+    || !replaced || !Object.hasOwn(replaced, model) || JSON.stringify(replaced[model]) !== JSON.stringify(list)))
+    .map(([model]) => model);
+}
+
+function setMarks(provider: OcxProviderConfig, models: readonly string[]): void {
+  if (models.length) provider.userReasoningEffortModels = [...models];
+  else delete provider.userReasoningEffortModels;
+}
+
+/**
+ * Preserve explicit per-model choices when a provider form omits reasoning metadata.
+ * `live` is the saved row at the same destination, `builtIn` the preset lists for a new row.
+ */
 export function carryUserReasoningLadders(
   candidate: OcxProviderConfig,
   submitted: Record<string, unknown>,
   live: OcxProviderConfig | undefined,
+  builtIn?: Ladders,
 ): void {
   if (Object.hasOwn(submitted, "userReasoningEffortModels")) return;
   if (Object.hasOwn(submitted, "modelReasoningEfforts")) {
-    const lists = submitted.modelReasoningEfforts;
-    if (lists && typeof lists === "object" && !Array.isArray(lists)) {
-      const models = Object.entries(lists).filter(([, list]) => Array.isArray(list)).map(([model]) => model);
-      if (models.length) candidate.userReasoningEffortModels = models;
-      else delete candidate.userReasoningEffortModels;
-    }
+    setMarks(candidate, userLadderModels(submitted.modelReasoningEfforts,
+      live?.modelReasoningEfforts ?? builtIn, live?.userReasoningEffortModels));
     return;
   }
-  const marks = live?.userReasoningEffortModels;
+  // A mark without a saved list protects nothing, and would claim the built-in list instead.
+  const marks = live?.userReasoningEffortModels?.filter(model => live.modelReasoningEfforts
+    && Object.hasOwn(live.modelReasoningEfforts, model));
   if (!marks?.length) {
     delete candidate.userReasoningEffortModels;
     return;
@@ -50,12 +71,19 @@ export function markChangedEditorReasoningLadders(
     if (JSON.stringify(oldLists[model]) === JSON.stringify(newLists[model])) continue;
     if (Object.hasOwn(newLists, model)) marks.add(model); else marks.delete(model);
   }
-  if (marks.size) candidate.userReasoningEffortModels = [...marks];
-  else delete candidate.userReasoningEffortModels;
+  setMarks(candidate, [...marks]);
 }
 
-/** A direct config set is an explicit choice, including an unchanged list. */
-export function markReasoningConfigWrite(value: unknown, path: readonly string[], removing: boolean): void {
+/**
+ * Setting one model's list is an explicit choice, including an unchanged list. A whole field, row
+ * or provider map marks only the lists that differ from `before`.
+ */
+export function markReasoningConfigWrite(
+  value: unknown,
+  path: readonly string[],
+  removing: boolean,
+  before: Readonly<Record<string, OcxProviderConfig>>,
+): void {
   if (path[0] !== "providers" || !value || typeof value !== "object" || Array.isArray(value)) return;
   const providers = (value as Record<string, unknown>).providers;
   if (!providers || typeof providers !== "object" || Array.isArray(providers)) return;
@@ -66,24 +94,20 @@ export function markReasoningConfigWrite(value: unknown, path: readonly string[]
     if (!raw || typeof raw !== "object" || Array.isArray(raw)) continue;
     const provider = raw as OcxProviderConfig;
     const lists = provider.modelReasoningEfforts;
+    const old = Object.hasOwn(before, name) ? before[name] : undefined;
     if (path.length <= 2) {
-      if (removing || Object.hasOwn(provider, "userReasoningEffortModels") || !lists || typeof lists !== "object" || Array.isArray(lists)) continue;
-      const models = Object.entries(lists).filter(([, list]) => Array.isArray(list)).map(([model]) => model);
-      if (models.length) provider.userReasoningEffortModels = models;
+      if (removing || Object.hasOwn(provider, "userReasoningEffortModels")) continue;
+      setMarks(provider, userLadderModels(lists, old?.modelReasoningEfforts, old?.userReasoningEffortModels));
       continue;
     }
     if (path[2] !== "modelReasoningEfforts") continue;
-    const marks = new Set(Array.isArray(provider.userReasoningEffortModels) ? provider.userReasoningEffortModels : []);
     if (path.length === 3) {
-      marks.clear();
-      if (lists && typeof lists === "object" && !Array.isArray(lists)) {
-        for (const [model, list] of Object.entries(lists)) if (Array.isArray(list)) marks.add(model);
-      }
-    } else {
-      const model = path[3]!;
-      if (lists && Object.hasOwn(lists, model) && Array.isArray(lists[model])) marks.add(model); else marks.delete(model);
+      setMarks(provider, userLadderModels(lists, old?.modelReasoningEfforts, old?.userReasoningEffortModels));
+      continue;
     }
-    if (marks.size) provider.userReasoningEffortModels = [...marks];
-    else delete provider.userReasoningEffortModels;
+    const marks = new Set(Array.isArray(provider.userReasoningEffortModels) ? provider.userReasoningEffortModels : []);
+    const model = path[3]!;
+    if (lists && Object.hasOwn(lists, model) && Array.isArray(lists[model])) marks.add(model); else marks.delete(model);
+    setMarks(provider, [...marks]);
   }
 }

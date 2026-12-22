@@ -16,6 +16,8 @@ import { mkdtempSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { loadConfig, saveConfig } from "../../src/config";
+import { providerConfigSeed } from "../../src/providers/derive";
+import { getProviderRegistryEntry } from "../../src/providers/registry";
 import { startServer } from "../../src/server";
 import * as destinationPolicy from "../../src/lib/destination-policy";
 import { config } from "../helpers/management-relative-send-paths";
@@ -76,6 +78,20 @@ describe("provider saves keep the reasoning-replay model lists", () => {
       } });
       expect(response.status).toBe(200);
       expect(loadConfig().providers.relay?.userReasoningEffortModels).toEqual(["model"]);
+    });
+  });
+  test("a provider POST that sends built-in or unchanged lists back marks only the changed one", async () => {
+    const seed = providerConfigSeed(getProviderRegistryEntry("deepseek")!);
+    const first = Object.keys(seed.modelReasoningEfforts!)[0]!;
+    const row = { ...seed, apiKey: "fixture" };
+    await withServer({}, async url => {
+      expect((await send(url, "/api/providers", "POST", { name: "deepseek", provider: row })).status).toBe(200);
+      expect(loadConfig().providers.deepseek?.userReasoningEffortModels).toBeUndefined();
+      const changed = { ...row, modelReasoningEfforts: { ...seed.modelReasoningEfforts, [first]: ["low"] } };
+      expect((await send(url, "/api/providers", "POST", { name: "deepseek", provider: changed })).status).toBe(200);
+      expect(loadConfig().providers.deepseek?.userReasoningEffortModels).toEqual([first]);
+      expect((await send(url, "/api/providers", "POST", { name: "deepseek", provider: changed })).status).toBe(200);
+      expect(loadConfig().providers.deepseek?.userReasoningEffortModels).toEqual([first]);
     });
   });
   test("PATCH writes, validates and clears both lists", async () => {
