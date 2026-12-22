@@ -255,6 +255,11 @@ test("config set marks an explicit reasoning ladder and unset clears its mark", 
     expect(runCli(["config", "unset", "providers.deepseek"], { OPENCODEX_HOME: dir }).status).toBe(0);
     expect(addPreset({ ...preset.modelReasoningEfforts, "deepseek-v4-pro": ["low"] })).toBe(0);
     expect(JSON.parse(readFileSync(configPath, "utf8")).providers.deepseek.userReasoningEffortModels).toEqual(["deepseek-v4-pro"]);
+    // Setting the field on a row that saved no lists is a choice, even with the preset's values.
+    expect(runCli(["config", "unset", "providers.deepseek.modelReasoningEfforts"], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(runCli(["config", "set", "providers.deepseek.modelReasoningEfforts", JSON.stringify(preset.modelReasoningEfforts)], { OPENCODEX_HOME: dir }).status).toBe(0);
+    expect(JSON.parse(readFileSync(configPath, "utf8")).providers.deepseek.userReasoningEffortModels)
+      .toEqual(Object.keys(preset.modelReasoningEfforts!));
     expect(runCli(["config", "unset", "providers.blsc.modelReasoningEfforts"], { OPENCODEX_HOME: dir }).status).toBe(0);
     expect(JSON.parse(readFileSync(configPath, "utf8")).providers.blsc.userReasoningEffortModels).toBeUndefined();
   } finally { removeTreeWithRetry(dir); }
