@@ -195,5 +195,6 @@ describe("ocx storage ledger", () => {
     expect(readFileSync(usageLogPath(), "utf8")).toBe(original + row(20_000));
     expect(statSync(usageLogPath()).size).toBe(status.historyBytes);
     expect(existsSync(usageSegmentsDir(usageLogPath()))).toBe(false);
-  });
+    // Starts the command line about ten times, which takes longer than the default five seconds on a busy machine.
+  }, 60_000);
 });

@@ -6,7 +6,7 @@
  * (`log.ts`) and replacing the file (`ledger-retention.ts`) are not reads and stay with their owners.
  */
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
-import { fillLedgerGap, readLedgerLayout, UsageLedgerIncompleteError, type LedgerLayout, type LedgerPiece } from "./ledger-layout";
+import { fillLedgerGap, ledgerIdentityText, readLedgerLayout, UsageLedgerIncompleteError, type LedgerLayout, type LedgerPiece } from "./ledger-layout";
 import { openLedgerPart, type LedgerPart } from "./ledger-part";
 import { usageLogPath } from "./log-normalize";
 
@@ -100,7 +100,7 @@ interface OpenPiece extends LedgerPiece {
   close(): void;
 }
 
-function openPiece(piece: LedgerPiece): OpenPiece {
+function openPiece(piece: LedgerPiece, ledgerId: string): OpenPiece {
   if (piece.kind === "pending") {
     const file = openPlainFile(piece.path);
     return {
@@ -118,6 +118,10 @@ function openPiece(piece: LedgerPiece): OpenPiece {
     if (candidate.start !== piece.start || candidate.nextStart !== piece.nextStart) {
       candidate.close();
       throw new UsageLedgerIncompleteError(`${piece.path} holds another range than its name says`);
+    }
+    if (candidate.ledgerId !== ledgerId) {
+      candidate.close();
+      throw new UsageLedgerIncompleteError(`${piece.path} belongs to another ledger`);
     }
     part = candidate;
     return part;
@@ -138,7 +142,8 @@ function openSplitLedger(path: string, layout: LedgerLayout): UsageLedgerFile {
     current?.close();
   };
   try {
-    for (const piece of layout.pieces) pieces.push(openPiece(piece));
+    const ledgerId = ledgerIdentityText(layout.original);
+    for (const piece of layout.pieces) pieces.push(openPiece(piece, ledgerId));
     try {
       current = openPlainFile(path);
     } catch (error) {

@@ -168,6 +168,9 @@ test("if paid attempts have to go, tokens and attempts stay exact for every filt
   expect(row.droppedAttempts!.some(group => group.missing)).toBe(false);
   expect(reports(row)).toEqual(reports(full));
   // Its tokens belong to many attempts, so a price for them would be made up.
+  // One whose speed cannot be measured only ever stands for others like it.
+  const durations = new Map(attempts.map(leg => [leg.ordinal, leg.durationMs]));
+  for (const leg of row.attempts!) if (leg.merged && durations.get(leg.ordinal) === 0) expect(leg.merged.durationMs).toBe(0);
   const folded = row.attempts!.find(leg => leg.merged && leg.usage)!;
   expect(folded.durationMs).toBeLessThan(1_010);
   const shown = requestLogDto(requestLogEntryFromPersistedUsage(row)).attempts!.find(leg => leg.ordinal === folded.ordinal)!;
@@ -223,6 +226,7 @@ test("a filter by a target without any stored attempt counts every one of them, 
     const models = (filter?: { provider: string }) => report(filter).models.map(model => [model.model, model.attemptCount, model.totalTokens]).toSorted();
     expect(models({ provider: "p0" })).toEqual([["model-a", 2, 0], ["model-b", 3, 0]]);
     expect(report({ provider: "p0" }).summary).toMatchObject({ requests: 1, attemptCount: 5, measuredRequests: 0, unreportedRequests: 1 });
+    expect(report({ provider: "p0" }).summary.sends ?? 0).toBe(0);
     expect(models()).toEqual([["gpt-5.5", 2, 2_400], ["model-a", 2, 0], ["model-b", 3, 0]]);
     // The spend record is about the whole request, so only the whole request may show it.
     expect(report().summary.sends).toBe(14);

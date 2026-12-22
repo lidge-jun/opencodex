@@ -10,7 +10,7 @@ import { inspectUsageFilterIndexHealth, refreshUsageFilterIndexForHome } from ".
 import { restoreUsageLedger } from "../../src/usage/ledger-compaction";
 import { currentUsageLogRevision, openUsageLedger, usageLedgerStoredBytes } from "../../src/usage/ledger-file";
 import { LEDGER_MANIFEST_NAME, ledgerManifestText, partFileName, pendingFileName, readLedgerLayout, USAGE_LEDGER_GAP_BYTES, USAGE_LEDGER_MAX_ROW_BYTES, UsageLedgerIncompleteError, usageSegmentsDir } from "../../src/usage/ledger-layout";
-import { writeLedgerPart } from "../../src/usage/ledger-part";
+import { openLedgerPart, writeLedgerPart } from "../../src/usage/ledger-part";
 import { scanUsageLedgerCooperatively } from "../../src/usage/ledger-scanner";
 import { appendUsageEntry, readRecentUsageEntries, readUsageEntries, readUsageSnapshotForManagement, resetUsageReadCacheForTests, usageLogIdentityKey, usageLogPath, usageLogRevisionKey, type PersistedUsageEntry } from "../../src/usage/log";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
@@ -265,6 +265,21 @@ describe("a ledger that is not whole", () => {
     for (const part of await compress(renameLedger())) rmSync(part);
     writeFileSync(usageLogPath(), lines(50, 51));
     expect(() => currentUsageLogRevision()).toThrow("is missing");
+  });
+
+  test("a part of another ledger under the expected name is refused by reading and by restoring", async () => {
+    writeFileSync(usageLogPath(), lines(0, 50));
+    const [first] = await compress(renameLedger());
+    const part = openLedgerPart(first!);
+    const { start, end, nextStart } = part;
+    const foreign = Buffer.from(lines(0, 50).replaceAll('"a"', '"b"')).subarray(0, end - start);
+    part.close();
+    rmSync(first!);
+    await writeLedgerPart(first!, { ledgerId: "1_2_3", start, end, nextStart }, (target, offset, length, position) => foreign.copy(target, offset, position - start, position - start + length));
+    const before = readFileSync(first!);
+    await expect(scanUsageLedgerCooperatively({ onEntry: () => {} })).rejects.toThrow("belongs to another ledger");
+    await expect(restoreUsageLedger({ ledgerPath: usageLogPath(), settleMs: 0 })).rejects.toThrow("belongs to another ledger");
+    expect(readFileSync(first!)).toEqual(before);
   });
 
   test("parts dropped by the size limit are gone for every reader, also before they are deleted", async () => {

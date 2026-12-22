@@ -521,6 +521,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
         const part = openLedgerPart(piece.path);
         try {
           if (part.start !== piece.start || part.nextStart !== piece.nextStart) throw new LedgerCompactionError(`${piece.path} holds another range than its name says`);
+          if (part.ledgerId !== ledgerIdentityText(layout.original)) throw new LedgerCompactionError(`${piece.path} belongs to another ledger`);
           await copy(part.read, part.start, part.end);
         } finally { part.close(); }
         continue;
