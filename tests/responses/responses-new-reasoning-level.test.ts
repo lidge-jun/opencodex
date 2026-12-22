@@ -436,6 +436,9 @@ describe("a new level in the live list of a model that already has a list", () =
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old } }, variant)).toEqual([...old, NEW]);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] }, variant)).toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": ["low"], [variant]: old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] }, variant)).toEqual([...old, NEW]);
+    // The mark belongs to the entry that holds the list: in any case, and not to an id without a list.
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["qwen/qwen3.8-flash"] }, variant)).toEqual(old);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: [variant] }, variant)).toEqual([...old, NEW]);
   });
 
   test("every built-in list is on record, so that a saved copy is recognized later", () => {

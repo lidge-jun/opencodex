@@ -40,7 +40,7 @@ import { modelInList } from "../../types";
 import { declaredModelCapabilities, REASONING_CAPABILITY_FIELDS } from "../../providers/reasoning-capabilities";
 import shippedReasoningLists from "../../providers/data/shipped-reasoning-lists.json";
 import { isReasoningEffortLearnedUnsupported } from "../../providers/reasoning-metadata";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue } from "../../reasoning-effort";
+import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordKey, modelRecordValue } from "../../reasoning-effort";
 import { isModelVisionSidecarConsumer } from "../../vision/eligibility";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider, type ModelMetadata } from "../../generated/model-metadata";
 import { azureVendorModelMetadata, enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
@@ -319,12 +319,12 @@ export function captureUserReasoningLists(provider: OcxProviderConfig, configure
   const shipped = Object.hasOwn(shippedReasoningLists, registryId)
     ? (shippedReasoningLists as Record<string, Record<string, string[]>>)[registryId]! : {};
   const key = (efforts: readonly string[]) => [...new Set(efforts)].toSorted().join(",");
-  const marks = Object.fromEntries((configured.userReasoningEffortModels ?? []).map(id => [id, true]));
-  // A mark covers the models that take their list from the marked entry, so a variant with a list
-  // of its own needs its own mark.
-  const marked = (modelId: string) => Object.hasOwn(configured.modelReasoningEfforts ?? {}, modelId)
-    ? configured.userReasoningEffortModels?.some(id => id.toLowerCase() === modelId.toLowerCase())
-    : modelRecordValue(marks, modelId);
+  // A mark belongs to the entry that holds the list. A variant that takes its list from the base
+  // model takes the mark with it, and a variant with a list of its own needs its own mark.
+  const marked = (modelId: string) => {
+    const owner = modelRecordKey(configured.modelReasoningEfforts, modelId)?.toLowerCase();
+    return owner !== undefined && configured.userReasoningEffortModels?.some(id => id.toLowerCase() === owner) === true;
+  };
   userReasoningLists.set(provider, modelId => {
     const forModel = modelRecordValue(configured.modelReasoningEfforts, modelId);
     const own = forModel ?? configured.reasoningEfforts;

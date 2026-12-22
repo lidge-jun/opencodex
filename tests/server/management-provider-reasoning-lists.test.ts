@@ -102,6 +102,20 @@ describe("provider saves keep the reasoning-replay model lists", () => {
       const edit = { modelDefaultReasoningEfforts: { model: "high" }, modelReasoningEffortMap: { model: { low: "b" } } };
       expect((await send(url, "/api/providers", "POST", { name: "relay", provider: { ...row, ...edit } })).status).toBe(200);
       expect(loadConfig().providers.relay).toMatchObject({ ...saved, ...edit });
+      const refused = await send(url, "/api/providers", "POST", { name: "relay", provider: { ...row, modelDefaultReasoningEfforts: { model: "max" } } });
+      expect(refused.status).toBe(400);
+      expect(((await refused.json()) as { error: string }).error).toContain("modelDefaultReasoningEfforts");
+      expect(loadConfig().providers.relay).toMatchObject({ ...saved, ...edit });
+    });
+  });
+  test("a provider POST beyond the limit of recorded choices is refused and saves nothing", async () => {
+    const lists = Object.fromEntries(Array.from({ length: 2001 }, (_, index) => [`chosen-${index}`, ["low"]]));
+    await withServer({}, async url => {
+      const response = await send(url, "/api/providers", "POST", { name: "relay", provider: {
+        adapter: "openai-chat", baseUrl: "https://relay.example/v1", modelReasoningEfforts: lists,
+      } });
+      expect(response.status).toBe(400);
+      expect(loadConfig().providers.relay).toBeUndefined();
     });
   });
   test("PATCH writes, validates and clears both lists", async () => {
