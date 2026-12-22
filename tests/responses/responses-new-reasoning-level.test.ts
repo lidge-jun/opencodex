@@ -2,6 +2,7 @@ import { afterEach, beforeEach, describe, expect, test } from "bun:test";
 import { mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/model-hints";
 import { clampCatalogModelsToObservedCodexSupport } from "../../src/codex/catalog/effort";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
@@ -244,6 +245,14 @@ describe("a list decides, wherever the request comes from", () => {
     const row = provider("a", { modelReasoningEfforts: { nova: ["low", NEW] } });
     expect(effectiveModelReasoningEfforts({ providers: { a: row } } as unknown as OcxConfig, "a", "nova")).toEqual(["low", NEW]);
   });
+});
+
+test("a new level in Anthropic's own model list is kept, and one it does not support is not", () => {
+  const effort = { supported: true, future: { supported: true }, low: { supported: true }, max: { supported: true }, xhigh: { supported: false },
+    other: { supported: false }, auto: { supported: true }, note: "text" };
+  const hints = (value: object) => catalogHintsFromModelsApiItem("anthropic", { type: "model", id: "claude-nova-9", capabilities: { effort: value } });
+  expect(hints(effort).reasoningEfforts).toEqual(["low", "max", NEW]);
+  expect(hints({ supported: false }).reasoningEfforts).toEqual([]);
 });
 
 describe("new levels in lists", () => {
