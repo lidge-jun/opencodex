@@ -35,7 +35,7 @@ import {
 } from "../../src/routing/history/indexer";
 import { ROW_LOCATION_COLUMNS, type HistoryRowLocation } from "../../src/routing/history/query-sql";
 import { handleManagementAPI } from "../../src/server/management-api";
-import { setHistoryBuildWaitMsForTests } from "../../src/server/management/history-response";
+import { historyResponse, setHistoryBuildWaitMsForTests } from "../../src/server/management/history-response";
 import { createRequestHistoryMaintenance } from "../../src/server/request-history-maintenance";
 import { appendUsageEntry, currentUsageLogRevision, resetUsageReadCacheForTests, usageLogPath, type PersistedUsageEntry } from "../../src/usage/log";
 import type { OcxConfig } from "../../src/types";
@@ -395,6 +395,27 @@ describe("indexing does not block the proxy", () => {
       await expect(openRequestHistoryIndex()).rejects.toThrow("needs about 67 MB of free disk space to build its index, and 1 MB is free");
       expect(spawned).toBe(0);
     } finally { restore(); }
+  });
+
+  test("requests that were told to come back do no work when the build ends", async () => {
+    seed(3);
+    setRequestHistoryWorkerRebuildMinBytesForTests(0);
+    setHistoryBuildWaitMsForTests(0);
+    const config: OcxConfig = { port: 10100, defaultProvider: "a", providers: {} };
+    let reads = 0;
+    const ask = () => historyResponse(async ready => {
+      await ready();
+      reads += 1;
+      return new Response((await queryRequestHistory({}, undefined, 10)).rows.map(row => row.requestId).join());
+    }, new Request("http://localhost/api/request-history"), config);
+    const early = await Promise.all(Array.from({ length: 8 }, ask));
+    expect(early.map(response => response.status)).toEqual(Array(8).fill(503));
+    await openRequestHistoryIndex();
+    // Every waiter of the shared build has run its next step by now.
+    await new Promise<void>(resolve => { setTimeout(resolve, 0); });
+    expect(reads).toBe(0);
+    const answer = await ask();
+    expect([answer.status, await answer.text(), reads]).toEqual([200, "req-2,req-1,req-0", 1]);
   });
 
   test("a request during a long build gets its progress instead of hanging", async () => {

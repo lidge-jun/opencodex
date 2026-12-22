@@ -6,6 +6,7 @@
  */
 import type { OcxConfig } from "../../types";
 import {
+  openRequestHistoryIndex,
   requestHistoryBuildProgress,
   RequestHistoryIndexBusyError,
   RequestHistoryIndexClosedError,
@@ -41,11 +42,22 @@ function buildingResponse(progress: { bytesRead: number; bytesTotal: number }, r
   );
 }
 
-/** Run a history read and map the states in which no answer exists yet to 503. */
+/**
+ * Run a history read and map the states in which no answer exists yet to 503.
+ *
+ * `read` validates its request and then awaits `ready` before it touches any history. A caller that was
+ * told to come back is dropped there, so polling during a long build does not leave a queue of
+ * reads that all run when the build ends.
+ */
 export async function historyResponse<T extends Response | null>(
-  read: () => Promise<T>, req: Request, config: OcxConfig,
+  read: (ready: () => Promise<void>) => Promise<T>, req: Request, config: OcxConfig,
 ): Promise<T | Response> {
-  const pending = read().catch((error: unknown): Response => {
+  let answered = false;
+  const ready = async (): Promise<void> => {
+    await openRequestHistoryIndex();
+    if (answered) throw new Error("the caller already got the build progress");
+  };
+  const pending = read(ready).catch((error: unknown): Response => {
     if (error instanceof RequestHistoryIndexBusyError
       || error instanceof RequestHistoryIndexClosedError
       || error instanceof RequestHistoryRowsUnavailableError) {
@@ -64,7 +76,8 @@ export async function historyResponse<T extends Response | null>(
     }
     const progress = requestHistoryBuildProgress();
     if (progress) {
-      // The build goes on without this reader, whose own answer nobody will see.
+      // The build goes on without this reader, which ends at `ready`.
+      answered = true;
       void pending.catch(() => undefined);
       return buildingResponse(progress, req, config);
     }

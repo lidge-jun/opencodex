@@ -45,10 +45,10 @@ function finalAttemptTarget(entry: PersistedUsageEntry): { provider: string; mod
 
 export async function handleRequestHistoryRoutes(ctx: ManagementContext): Promise<Response | null> {
   if (!ctx.url.pathname.startsWith("/api/request-history")) return null;
-  return historyResponse(() => readRequestHistory(ctx), ctx.req, ctx.config);
+  return historyResponse(ready => readRequestHistory(ctx, ready), ctx.req, ctx.config);
 }
 
-async function readRequestHistory(ctx: ManagementContext): Promise<Response | null> {
+async function readRequestHistory(ctx: ManagementContext, ready: () => Promise<void>): Promise<Response | null> {
   const { url, req, config } = ctx;
 
   if (url.pathname === "/api/request-history" && req.method === "GET") {
@@ -94,6 +94,7 @@ async function readRequestHistory(ctx: ManagementContext): Promise<Response | nu
     }
     const cursor = url.searchParams.get("cursor");
     try {
+      await ready();
       const page = await queryRequestHistory({
         provider: url.searchParams.get("provider")?.trim() || undefined,
         model: url.searchParams.get("model")?.trim() || undefined,
@@ -148,6 +149,7 @@ async function readRequestHistory(ctx: ManagementContext): Promise<Response | nu
       if (!requestId || requestId.includes("/")) {
         return jsonResponse({ error: { code: "not_found", message: "unknown request" } }, 404, req, config);
       }
+      await ready();
       const entry = await requestHistoryRowById(requestId);
       if (!entry) {
         return jsonResponse({ error: { code: "not_found", message: "unknown request" } }, 404, req, config);
@@ -193,6 +195,7 @@ async function readRequestHistory(ctx: ManagementContext): Promise<Response | nu
     if (!requestId || requestId.includes("/")) {
       return jsonResponse({ error: { code: "not_found", message: "unknown request" } }, 404, req, config);
     }
+    await ready();
     const entry = await requestHistoryRowById(requestId);
     if (!entry) {
       return jsonResponse({ error: { code: "not_found", message: "unknown request" } }, 404, req, config);

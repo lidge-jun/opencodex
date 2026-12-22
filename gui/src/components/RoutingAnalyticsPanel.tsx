@@ -32,12 +32,15 @@ function buildPercent(body: unknown): number | null {
   return typeof error.progress?.percent === "number" ? error.progress.percent : 0;
 }
 
+async function stateFromError(refused: Response): Promise<State> {
+  const percent = buildPercent(await refused.json());
+  return percent === null ? { kind: "failed" } : { kind: "building", percent };
+}
+
 async function readAnalytics(apiBase: string, signal: AbortSignal): Promise<State> {
   const response = await fetch(`${apiBase}/api/routing-analytics`, { signal });
-  const body: unknown = await response.json();
-  if (response.ok) return { kind: "ready", analytics: body as Analytics | null };
-  const percent = buildPercent(body);
-  return percent === null ? { kind: "failed" } : { kind: "building", percent };
+  if (!response.ok) return stateFromError(response);
+  return { kind: "ready", analytics: await response.json() as Analytics | null };
 }
 
 function fmtMs(value: number | undefined, unavailable: string): string {

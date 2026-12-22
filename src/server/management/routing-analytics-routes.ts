@@ -63,12 +63,15 @@ export async function handleRoutingAnalyticsRoutes(ctx: ManagementContext): Prom
     );
   }
 
-  return historyResponse(async () => jsonResponse(await computeRoutingAnalytics({
+  return historyResponse(async ready => {
+    await ready();
+    return jsonResponse(await computeRoutingAnalytics({
     provider: url.searchParams.get("provider")?.trim() || undefined,
     model: url.searchParams.get("model")?.trim() || undefined,
     profileId: url.searchParams.get("profileId")?.trim() || undefined,
     surface: url.searchParams.get("surface")?.trim() || undefined,
     from,
     to,
-  }, { maxRows }), 200, req, config), req, config);
+  }, { maxRows }), 200, req, config);
+  }, req, config);
 }
