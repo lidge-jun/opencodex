@@ -1,6 +1,6 @@
 /** A request with too many attempts for one ledger row keeps its totals and says what is missing. */
 import { afterEach, beforeEach, expect, test } from "bun:test";
-import { mkdtempSync, statSync } from "node:fs";
+import { mkdtempSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { closeRequestHistoryIndex, queryRequestHistory } from "../../src/routing/history/indexer";
@@ -121,6 +121,29 @@ test("combo statistics count the dropped attempts too", () => {
   expect(jev(row)).toEqual(jev(full));
   const day = new Date(NOW).toISOString().slice(0, 10);
   expect(aggregateTelemetryEntriesForDay(day, [row])).toEqual(aggregateTelemetryEntriesForDay(day, [full]));
+
+  // The statistics cut very long names, for dropped attempts as for the others.
+  const model = "m".repeat(513);
+  const long: PersistedUsageEntry = { ...full, jevDecision: { ...jevDecision, selected: { ...jevDecision.selected, model: model.slice(0, 512) } }, attempts: attempts.map(leg => ({ ...leg, model })) };
+  rmSync(usageLogPath());
+  resetUsageReadCacheForTests();
+  const shortened = stored(long);
+  expect(shortened.droppedAttempts!.length).toBeGreaterThan(0);
+  expect(jev(shortened)).toEqual(jev(long));
+});
+
+test("paid combo attempts keep their tokens in telemetry when they are dropped", () => {
+  const full: PersistedUsageEntry = { ...request(Array.from({ length: 9_000 }, (_, index) => paid(index + 1))), provider: "combo", model: "combo/smart" };
+  const row = stored(full);
+  expect(row.droppedAttempts!.length).toBeGreaterThan(0);
+  const day = new Date(NOW).toISOString().slice(0, 10);
+  expect(aggregateTelemetryEntriesForDay(day, [row])).toEqual(aggregateTelemetryEntriesForDay(day, [full]));
+});
+
+test("a damaged count of dropped attempts does not stop the request history", async () => {
+  const row = { requestId: "r", timestamp: NOW, provider: "openai", model: "gpt-5.5", status: 200, durationMs: 1, usageStatus: "unreported", droppedAttempts: {} };
+  writeFileSync(usageLogPath(), JSON.stringify(row) + "\n" + JSON.stringify({ ...row, requestId: "next", droppedAttempts: [null, { provider: "a" }] }) + "\n");
+  expect((await queryRequestHistory({}, undefined, 10)).rows.map(({ requestId }) => requestId).sort()).toEqual(["next", "r"]);
 });
 
 test("if paid attempts have to go, the cost is unknown instead of too low", () => {
@@ -128,6 +151,13 @@ test("if paid attempts have to go, the cost is unknown instead of too low", () =
   expect(computeEntryCost(full).isPriced).toBe(true);
   const row = stored(full);
   expect(row.droppedAttempts).toEqual([{ provider: "openai", model: "gpt-5.5", count: 9_000 - row.attempts!.length, sends: 9_000 - row.attempts!.length, costUnknown: true }]);
+  // The breakdowns say the same as the total instead of showing the price of what is left.
+  for (const mode of ["exact", "row-unique"] as const) {
+    const accumulator = createUsageSummaryAccumulator({ mode });
+    accumulator.add(row);
+    const { summary, models, providers } = accumulator.summarize("all", NOW);
+    for (const part of [summary, ...models, ...providers]) expect(part).toMatchObject({ pricedRequests: 0, unpricedRequests: 1 });
+  }
   expect(computeEntryCost(row).isPriced).toBe(false);
   const { totalTokens, attemptCount, unpricedRequests } = totals(row);
   expect({ totalTokens, attemptCount, unpricedRequests }).toEqual({ totalTokens: 1_200 * 9_000, attemptCount: 9_000, unpricedRequests: 1 });

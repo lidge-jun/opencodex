@@ -402,7 +402,11 @@ class StreamingJevStatsAccumulator implements JevStatsAccumulator {
     if (entry.status >= 200 && entry.status < 400) {
       this.successfulRequests = saturatingAdd(this.successfulRequests, 1);
     }
-    const dropped = (entry.droppedAttempts ?? []).filter(group => group.sends > 0);
+    const dropped = (entry.droppedAttempts ?? []).flatMap(group => {
+      const provider = boundedIdentity(group.provider, MAX_TARGET_IDENTITY_CHARS);
+      const model = boundedIdentity(group.model, MAX_TARGET_IDENTITY_CHARS);
+      return provider && model && group.sends > 0 ? [{ provider, model, sends: group.sends }] : [];
+    });
     if ([...attempts, ...dropped].some(({ provider, model }) => provider !== decision.selected.provider
       || model !== decision.selected.model)) {
       this.requestsWithModelFallback = saturatingAdd(this.requestsWithModelFallback, 1);

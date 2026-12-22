@@ -1,10 +1,11 @@
 /** When the server compresses old usage rows, what it reports, and the commands around it. */
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
-import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, statSync, writeFileSync } from "node:fs";
+import { appendFileSync, existsSync, mkdtempSync, readdirSync, readFileSync, renameSync, rmSync, statSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { olderInstallOnHome, startUsageLedgerCompaction, type UsageLedgerCompaction, type UsageLedgerCompactionOptions } from "../../src/server/usage-ledger-compaction";
-import { configureUsageLedger, startConfiguredLedgerCompaction } from "../../src/server/usage-ledger-retention";
+import { startServer } from "../../src/server";
+import { configureUsageLedger, startConfiguredLedgerCompaction, usageLedgerSettings } from "../../src/server/usage-ledger-retention";
 import { readCompactionFailure } from "../../src/usage/ledger-compaction";
 import type { CompactionReply, CompactionRequest } from "../../src/usage/ledger-compaction-worker";
 import { usageSegmentsDir } from "../../src/usage/ledger-layout";
@@ -21,6 +22,7 @@ beforeEach(() => {
   previousHome = process.env.OPENCODEX_HOME;
   home = mkdtempSync(join(tmpdir(), "ocx-ledger-schedule-"));
   process.env.OPENCODEX_HOME = home;
+  writeFileSync(join(home, "serving-runtimes.json"), JSON.stringify({ runtimes: [] }));
   resetUsageReadCacheForTests();
 });
 afterEach(async () => {
@@ -124,6 +126,61 @@ describe("when it runs", () => {
     } finally { warnings.mockRestore(); }
   });
 
+  test("a list of installs that cannot be trusted stops it as well", async () => {
+    writeFileSync(usageLogPath(), rows(0, 100));
+    const path = join(home, "serving-runtimes.json");
+    for (const damage of [() => rmSync(path), () => writeFileSync(path, "{"), () => writeFileSync(path, JSON.stringify({ runtimes: [{ version: "2.100.30" }] }))]) {
+      damage();
+      const { promise: warned, resolve } = Promise.withResolvers<string>();
+      const warnings = spyOn(console, "warn").mockImplementation(message => { resolve(String(message)); });
+      try {
+        const { requests } = start();
+        expect(await warned).toContain("cannot tell whether an older version");
+        expect(requests).toEqual([]);
+        active!.stop();
+        rmSync(usageSegmentsDir(usageLogPath()), { recursive: true, force: true });
+      } finally { warnings.mockRestore(); }
+    }
+  });
+
+  test("a pass that is stopped while its folder is prepared starts no work", async () => {
+    writeFileSync(usageLogPath(), rows(0, 100));
+    // The settings are read last before the folder is prepared.
+    const { requests } = start({ settings: () => { if (existsSync(usageSegmentsDir(usageLogPath()))) throw new Error("not expected"); return { enabled: true }; }, isIdle: () => { queueMicrotask(() => active!.stop()); return true; } });
+    await Bun.sleep(5);
+    await active!.drain();
+    expect(requests).toEqual([]);
+  });
+
+  test("caches are refreshed when a pass fails after it dropped rows", async () => {
+    writeFileSync(usageLogPath(), rows(0, 100));
+    const warnings = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      let replaced = 0;
+      const { promise: called, resolve } = Promise.withResolvers<void>();
+      start({ onLedgerReplaced: () => { replaced += 1; }, run: async () => {
+        rmSync(usageLogPath());
+        writeFileSync(join(home, "other"), rows(50, 100));
+        renameSync(join(home, "other"), usageLogPath());
+        resolve();
+        return { type: "failed", reason: "a file could not be deleted" };
+      } });
+      await called;
+      await active!.drain();
+      expect(replaced).toBe(1);
+    } finally { warnings.mockRestore(); }
+  });
+
+  test("a server that fails to start leaves the settings of the running one alone", () => {
+    configureUsageLedger({ usageLedgerCompression: true, usageLedgerMaxBytes: 5_000_000 });
+    const taken = Bun.serve({ port: 0, hostname: "127.0.0.1", fetch: () => new Response() });
+    try {
+      writeFileSync(join(home, "config.json"), JSON.stringify({ hostname: "127.0.0.1", providers: {}, usageLedgerCompression: false }));
+      expect(() => startServer(taken.port)).toThrow();
+      expect(usageLedgerSettings()).toEqual({ usageLedgerCompression: true, usageLedgerMaxBytes: 5_000_000 });
+    } finally { void taken.stop(true); }
+  });
+
   test("the real worker compresses while requests are appended, and removes the plain file", async () => {
     writeFileSync(usageLogPath(), rows(0, 3000));
     configureUsageLedger({ usageLedgerCompression: true });
@@ -189,7 +246,8 @@ describe("ocx storage ledger", () => {
     };
     await other(["ocx", "batch"], false, "ocx batch");
     await other(["ocx", "start"], true, "a proxy");
-    const restored = run("restore", "--yes");
+    // An `ocx batch` of the developer who runs this test, for another home, must not matter here.
+    const restored = run("restore", "--yes", "--ignore-running");
     expect(restored).toMatchObject({ code: 0, err: "" });
     expect(run("restore", "--yes", "--ignore-running")).toMatchObject({ code: 0, err: "" });
     expect(readFileSync(usageLogPath(), "utf8")).toBe(original + row(20_000));

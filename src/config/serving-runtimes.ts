@@ -110,6 +110,19 @@ function isValidRecord(value: unknown): value is ServedRuntimeRecord {
   return typeof record.servedAt === "string";
 }
 
+/**
+ * The census for a decision that every listed install has to survive: null when it is missing, unreadable or
+ * has an entry nobody can interpret. An install could then have served this home without being listed.
+ */
+export function readCompleteServingRuntimes(dir: string = getConfigDir()): ServedRuntimeRecord[] | null {
+  try {
+    const { runtimes } = JSON.parse(readFileSync(servingRuntimesPath(dir), "utf-8")) as { runtimes?: unknown };
+    return Array.isArray(runtimes) && runtimes.every(isValidRecord) ? runtimes : null;
+  } catch {
+    return null;
+  }
+}
+
 /** Read the census. Malformed entries are dropped; a malformed file reads as empty. */
 export function readServingRuntimes(dir: string = getConfigDir()): ServedRuntimeRecord[] {
   try {

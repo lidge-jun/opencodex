@@ -8,7 +8,7 @@
  */
 import { existsSync, mkdirSync, statSync } from "node:fs";
 import { getConfigDir } from "../config/paths";
-import { readServingRuntimes, type ServedRuntimeRecord } from "../config/serving-runtimes";
+import { readCompleteServingRuntimes, servingRuntimesPath, type ServedRuntimeRecord } from "../config/serving-runtimes";
 import { recordOwnedConfigPath } from "../lib/config-ownership";
 import { hardenSecretDirAsync } from "../lib/windows-secret-acl";
 import { spawnWorker } from "../lib/worker-embed";
@@ -122,7 +122,11 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
     if (!enabled && !split()) return;
     const path = usageLogPath();
     const home = getConfigDir();
-    const older = enabled ? olderInstallOnHome(readServingRuntimes(home), Date.now()) : null;
+    const served = enabled ? readCompleteServingRuntimes(home) : [];
+    if (!served) {
+      throw new Error(`${servingRuntimesPath(home)} is missing or damaged, so OpenCodex cannot tell whether an older version also uses this folder. Restart OpenCodex to write it again`);
+    }
+    const older = olderInstallOnHome(served, Date.now());
     if (older) {
       throw new Error(`OpenCodex ${older.version} at ${older.command.at(-1)} also uses this folder and cannot read compressed history. Update it and start it once, or remove it`);
     }
@@ -131,6 +135,7 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
     recordOwnedConfigPath(home, dir);
     mkdirSync(dir, { recursive: true, mode: 0o700 });
     await hardenSecretDirAsync(dir, { required: true });
+    if (stopped) return;
 
     const before = currentUsageLogRevision();
     const request: CompactionRequest = {
@@ -153,9 +158,10 @@ export function startUsageLedgerCompaction(options: UsageLedgerCompactionOptions
       }
     }
     if (stopped) return;
-    if (reply.type === "failed") throw new Error(reply.reason);
+    // Also after a failure: it can come after old parts were dropped.
     const after = currentUsageLogRevision();
     if (before && after && usageLogIdentityKey(before) !== usageLogIdentityKey(after)) options.onLedgerReplaced();
+    if (reply.type === "failed") throw new Error(reply.reason);
     if (reply.outcome.kind === "in-use") {
       if (++inUse > MAX_IN_USE_RETRIES) throw new Error("another program keeps usage.jsonl open");
       return schedule(IN_USE_RETRY_MS);

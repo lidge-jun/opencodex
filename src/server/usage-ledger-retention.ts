@@ -74,8 +74,15 @@ function installAppendHook(): void {
   });
 }
 
+type UsageLedgerSettings = Pick<OcxConfig, "usageLedgerMaxBytes" | "usageLedgerCompression">;
+
+/** What is in force now, for a start that fails and has to give it back to the server that still runs. */
+export function usageLedgerSettings(): UsageLedgerSettings {
+  return { usageLedgerMaxBytes: configuredMaxBytes, usageLedgerCompression: compressionEnabled };
+}
+
 /** Take over the size limit and the compression setting. Without either there is no append hook. */
-export function configureUsageLedger(config: Pick<OcxConfig, "usageLedgerMaxBytes" | "usageLedgerCompression">): void {
+export function configureUsageLedger(config: UsageLedgerSettings): void {
   configuredMaxBytes = config.usageLedgerMaxBytes;
   compressionEnabled = config.usageLedgerCompression === true;
   installAppendHook();

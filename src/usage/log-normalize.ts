@@ -198,7 +198,8 @@ function normalizeDroppedAttempts(raw: unknown): DroppedUsageAttempts[] {
 
 /** How many attempts a request made, including those its row had no room for. */
 export function usageAttemptCount(entry: Pick<PersistedUsageEntry, "attempts" | "droppedAttempts">): number | undefined {
-  const dropped = entry.droppedAttempts?.reduce((sum, group) => sum + group.count, 0) ?? 0;
+  // Some callers read rows from the file without normalizing them, and a damaged one must not stop them.
+  const dropped = entry.droppedAttempts === undefined ? 0 : normalizeDroppedAttempts(entry.droppedAttempts).reduce((sum, group) => sum + group.count, 0);
   return entry.attempts || dropped > 0 ? (entry.attempts?.length ?? 0) + dropped : undefined;
 }
 

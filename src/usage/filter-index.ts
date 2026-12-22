@@ -109,7 +109,7 @@ import {
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "./log";
-import { usageLedgerStoredBytes } from "./ledger-file";
+import { openUsageLedger, usageLedgerStoredBytes, type UsageLedgerFile } from "./ledger-file";
 import {
   readUsageLedgerRowsAtOffsets,
   scanUsageLedgerCooperatively,
@@ -1713,6 +1713,7 @@ export type UsageFilterIndexHealth =
 export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
   const path = indexPathForCurrentHome();
   if (!existsSync(path)) return { state: "missing", ledgerBytes: usageLedgerStoredBytes() };
+  let ledger: UsageLedgerFile | undefined;
   let db: Database;
   try {
     db = new Database(path, { readonly: true });
@@ -1732,9 +1733,11 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
     const meta = readMeta(db);
     if (!meta.generation) return { state: "stale", reason: "unpublished" };
     testHooks?.afterHealthMetaRead?.({ dbPath: path, generation: meta.generation });
-    const revision = currentUsageLogRevision();
+    // One open ledger for all questions, because dropped parts move the offsets.
+    try { ledger = openUsageLedger(); } catch (error) { if ((error as NodeJS.ErrnoException).code !== "ENOENT") throw error; }
+    const revision = ledger?.revision() ?? null;
     // A projection of a ledger that has since disappeared is stale; the refresh republishes it empty.
-    if (!revision) return meta.revision ? { state: "stale", reason: "ledger_replaced" } : { state: "current", lagBytes: 0 };
+    if (!ledger || !revision) return meta.revision ? { state: "stale", reason: "ledger_replaced" } : { state: "current", lagBytes: 0 };
     // Mirrors refreshOnce: growth is measured against the physical size the snapshot recorded, so a
     // shrink, or a same-size file whose revision moved, is a rewrite and needs a rebuild.
     const recordedSize = meta.revision?.size ?? 0;
@@ -1751,10 +1754,11 @@ export function inspectUsageFilterIndexHealth(): UsageFilterIndexHealth {
     if (meta.indexedRows > 0 && !hasPublishedRows(db, meta.generation)) {
       return { state: "stale", reason: "rows_missing" };
     }
-    return { state: "current", lagBytes: usageLedgerStoredBytes(meta.indexedOffset) };
+    return { state: "current", lagBytes: ledger.storedBytes(meta.indexedOffset, revision.size) };
   } catch (error) {
     return isBusyError(error) ? { state: "busy" } : { state: "stale", reason: "unreadable" };
   } finally {
+    ledger?.close();
     try { db.exec("ROLLBACK"); } catch { /* no transaction was open */ }
     db.close();
   }
