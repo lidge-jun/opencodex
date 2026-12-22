@@ -1,8 +1,9 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
-import { mkdtempSync, writeFileSync } from "node:fs";
+import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
+import * as z from "zod/v4";
 import {
   codexQuotaAutoRefreshStatus,
   dueCodexQuotaAutoRefreshWindows,
@@ -156,6 +157,45 @@ describe("Codex quota window auto refresh", () => {
     };
     return { cfg, now, week, first, retained, publish, zero, calls, deps };
   }
+
+  test.each(["absent", "empty", "flags omitted", "disabled"])(
+    "no opt-in (%s) skips discovery, sliding clocks and due windows across restart",
+    async mode => {
+      const { cfg, now, first, publish, zero, calls, deps } = idleFixture({});
+      let requests = 0;
+      globalThis.fetch = Object.assign(async () => {
+        requests++;
+        return new Response("", { status: 403 });
+      }, { preconnect: previousFetch.preconnect });
+      const flags = mode === "disabled" ? { fiveHour: false, weekly: false } : {};
+      if (mode === "absent") delete cfg.codexQuotaAutoRefresh;
+      else if (mode === "empty") cfg.codexQuotaAutoRefresh = {};
+      else cfg.codexQuotaAutoRefresh = { "pool-a": flags, __main__: flags };
+      const path = join(testHome, "config.json");
+      writeFileSync(path, JSON.stringify(cfg));
+      await runCodexQuotaAutoRefresh(loadConfig(), first, deps); // No metadata.
+
+      for (const at of [first, now]) {
+        publish(at, { ...zero(at), shortPercent: 0, shortWindowSeconds: 18_000, shortResetAt: at + 18_000_000 });
+      }
+      await runCodexQuotaAutoRefresh(loadConfig(), now, deps);
+      expect(loadConfig().codexQuotaActivationHolds).toBeUndefined();
+
+      // Old scheduling state, including an expired hold, cannot re-enable either account.
+      for (const row of Object.values(cfg.codexQuotaAutoRefresh ?? {})) {
+        row.nextWeeklyResetAt = row.nextFiveHourResetAt = now;
+      }
+      cfg.codexQuotaActivationHolds = { "pool-a": { weekly: now, fiveHour: now } };
+      writeFileSync(path, JSON.stringify(cfg));
+      resetCodexQuotaAutoRefreshForTests();
+      await runCodexQuotaAutoRefresh(loadConfig(), now, { ...deps, getQuota: () => quota({
+        shortResetAt: now, weeklyResetAt: now, updatedAt: now,
+      }) });
+      expect(calls).toEqual({ warm: 0, refresh: 0 });
+      expect(requests).toBe(0);
+      expect(loadConfig().codexQuotaAutoRefresh).toEqual(cfg.codexQuotaAutoRefresh);
+    },
+  );
 
   test("sliding unused weekly quota starts once before the stale deadline without a new probe", async () => {
     const {cfg, now, week, first, retained, publish, zero, calls, deps} = idleFixture();
@@ -407,6 +447,48 @@ describe("Codex quota window auto refresh", () => {
     expect(calls.warm).toBe(1);
     await runCodexQuotaAutoRefresh(after, original + week, deps);
     expect(calls.warm).toBe(2);
+  });
+
+  test("a legacy config round trip preserves both holds already on disk at dispatch", async () => {
+    const { cfg, now, first, week, publish, zero, calls, deps } = idleFixture({ weekly: true, fiveHour: true });
+    const path = join(testHome, "config.json");
+    const start = now - 12 * 60_000;
+    const sliding = (at: number) => ({ ...zero(at), shortPercent: 0, shortWindowSeconds: 18_000, shortResetAt: at + 18_000_000 });
+    publish(start - 360_000, sliding(start - 360_000));
+    publish(start, sliding(start));
+    let atDispatch = "";
+    await runCodexQuotaAutoRefresh(cfg, start, { ...deps, warmAccount: async () => {
+      atDispatch = readFileSync(path, "utf8");
+      throw new Error("lost response");
+    } });
+
+    // Freeze the pre-holds reader's strict entry shape and top-level passthrough.
+    // An unknown field in one account's policy would silently disable the entire old map.
+    const reset = z.number().finite().nonnegative().optional();
+    const legacy = z.object({
+      codexQuotaAutoRefresh: z.record(z.string(), z.object({
+        fiveHour: z.boolean().optional(), weekly: z.boolean().optional(),
+        lastFiveHourResetAt: reset, lastWeeklyResetAt: reset,
+        nextFiveHourResetAt: reset, nextWeeklyResetAt: reset,
+      }).strict()).optional().catch(undefined),
+    }).passthrough().parse(JSON.parse(atDispatch));
+    const holds = { fiveHour: start + 18_000_000, weekly: start + week };
+    expect(legacy.codexQuotaAutoRefresh?.["pool-a"]).toEqual({
+      fiveHour: true, weekly: true, lastWeeklyResetAt: now - 4 * 86_400_000,
+      nextFiveHourResetAt: holds.fiveHour, nextWeeklyResetAt: holds.weekly,
+    });
+    writeFileSync(path, JSON.stringify({ ...legacy, codexPreserveSignedInAccount: true }));
+    resetCodexQuotaAutoRefreshForTests();
+    const upgraded = loadConfig();
+    expect(upgraded.codexPreserveSignedInAccount).toBe(true);
+    expect(upgraded.codexQuotaAutoRefresh).toEqual(legacy.codexQuotaAutoRefresh);
+    expect(upgraded.codexQuotaActivationHolds).toEqual({ "pool-a": holds });
+    publish(first, sliding(first));
+    publish(now, sliding(now));
+    await runCodexQuotaAutoRefresh(upgraded, now, deps);
+    expect(calls).toEqual({ warm: 0, refresh: 0 });
+    await runCodexQuotaAutoRefresh(upgraded, holds.fiveHour, deps);
+    expect(calls.warm).toBe(1);
   });
 
   test("a completed warmup with an uncommitted receipt cannot replay at the old deadline", async () => {
