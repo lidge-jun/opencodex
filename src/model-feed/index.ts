@@ -1,4 +1,4 @@
-import { CODEX_REASONING_LEVELS } from "../reasoning-levels";
+import { CODEX_REASONING_LEVELS, isNewReasoningLevel } from "../reasoning-levels";
 import { MODEL_CAPABILITY_VENDORS } from "./vendors";
 import type { Cost4 } from "../usage/expected-prices";
 import { COST4_RATE_KEYS, validCost4 } from "../usage/user-cost-validation";
@@ -202,11 +202,11 @@ function parseModelRow(value: unknown): { row?: ModelFeedModel; reason?: ModelFe
   }
   if (value.reasoningEfforts !== undefined) {
     if (!Array.isArray(value.reasoningEfforts) || !value.reasoningEfforts.every(item => typeof item === "string")) return { reason: "model-invalid-type" };
-    if (!value.reasoningEfforts.every(item => REASONING_EFFORTS.has(item)) || !isUniqueStrings(value.reasoningEfforts)) return { reason: "model-invalid-value" };
+    if (!value.reasoningEfforts.every(item => REASONING_EFFORTS.has(item) || isNewReasoningLevel(item)) || !isUniqueStrings(value.reasoningEfforts)) return { reason: "model-invalid-value" };
   }
   if (value.defaultReasoningEffort !== undefined && typeof value.defaultReasoningEffort !== "string") return { reason: "model-invalid-type" };
   if (value.defaultReasoningEffort !== undefined
-    && (!REASONING_EFFORTS.has(value.defaultReasoningEffort) || (Array.isArray(value.reasoningEfforts) && !value.reasoningEfforts.includes(value.defaultReasoningEffort)))) return { reason: "model-invalid-value" };
+    && (!(REASONING_EFFORTS.has(value.defaultReasoningEffort) || isNewReasoningLevel(value.defaultReasoningEffort)) || (Array.isArray(value.reasoningEfforts) && !value.reasoningEfforts.includes(value.defaultReasoningEffort)))) return { reason: "model-invalid-value" };
   let requestRules: ModelFeedRequestRules | undefined;
   if (value.requestRules !== undefined) {
     if (!plainObject(value.requestRules)) return { reason: "model-invalid-type" };

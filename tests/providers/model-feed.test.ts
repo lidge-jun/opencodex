@@ -44,6 +44,14 @@ function ignored(result: Extract<ModelFeedParseResult, { ok: true }>, reason: Mo
 }
 
 describe("model feed payload parser", () => {
+  test("accepts new well-formed reasoning levels and rejects switches and malformed names", () => {
+    const good = parsed({ ...base(), models: [model({ reasoningEfforts: ["low", "super-high_2"], defaultReasoningEffort: "super-high_2" })] });
+    expect(good.feed.models[0]?.defaultReasoningEffort).toBe("super-high_2");
+    for (const effort of ["enabled", "disabled", "on", "off", "true", "false", "auto", "default", "persistent", "Bad", "a".repeat(33)]) {
+      expect(parsed({ ...base(), models: [model({ reasoningEfforts: [effort] })] }).feed.models).toHaveLength(0);
+    }
+  });
+
   test("accepts both worked examples and keeps maxInputTokens above contextWindow", () => {
     const result = parsed({
       ...base(),
