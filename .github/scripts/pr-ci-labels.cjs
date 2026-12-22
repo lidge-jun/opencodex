@@ -91,6 +91,11 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
 
   // This job is a check of the pull request. When it fails, an older green 'ci' does not stand alone.
   const tooOld = id => new Error('GitHub does not start run ' + id + ' again (older than 30 days, or run too often), so the changed label has no effect yet. Push a commit to start a new run');
+  // Asked before every cancel, so that a run which cannot start again is not lost as well.
+  const stopToRestart = async target => {
+    if (now() - Date.parse(target.created_at) > RERUN_AGE_MS || target.run_attempt >= RERUN_ATTEMPTS) throw tooOld(target.id);
+    await stop(target.id);
+  };
   const rerun = async id => {
     try {
       await github.rest.actions.reRunWorkflow({ ...params, run_id: id });
@@ -121,9 +126,7 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
 
   const isLive = live => live.state === 'open' && live.head.sha === sha;
   if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
-  // Asked before the cancel, so that a run which cannot start again is not lost as well.
-  if (now() - Date.parse(run.created_at) > RERUN_AGE_MS || run.run_attempt >= RERUN_ATTEMPTS) throw tooOld(run.id);
-  await stop(run.id);
+  await stopToRestart(run);
 
   for (let attempt = 0; attempt < HEAD_TRIES; attempt++) {
     if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
@@ -145,7 +148,7 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
     if (run.conclusion !== 'cancelled' && !jobs.some(job => job.conclusion === 'cancelled')) {
       return done('head-moved', `Run ${run.id} of the newer head is not affected.`);
     }
-    await stop(run.id);
+    await stopToRestart(run);
   }
   throw new Error('the pull request head kept changing');
 }

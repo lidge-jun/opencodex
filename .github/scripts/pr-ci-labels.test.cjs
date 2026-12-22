@@ -161,6 +161,12 @@ test('a push right at the restart gets its own run back when the old one cancell
   // Still on its way down: one job is cancelled, and the run has not ended.
   const falling = { 2: [[{ name: 'gates', status: 'completed', conclusion: 'cancelled' }]] };
   assert.deepEqual(await outcome({ heads: [...heads], runs: newer(), jobs: falling }), ['restarted', [...old, ['cancel', 2], ['rerun', 2]]]);
+  // The run of the newer head is asked the same question first, and is not cancelled for nothing.
+  for (const over of [{ run_attempt: 50 }, { created_at: at(-31 * 24 * 60 * 60) }]) {
+    const it = world({ heads: [...heads], runs: newer(over), jobs: { 2: [[{ name: 'gates', status: 'completed', conclusion: 'cancelled' }]] } });
+    await assert.rejects(it.apply(), /run 2 again .*Push a commit to start a new run/);
+    assert.deepEqual(it.acted(), old);
+  }
   assert.deepEqual(await outcome({ heads: [...heads], runs: newer() }), ['head-moved', old]);
   assert.deepEqual(await outcome({ heads: [...heads], runs: [run(1)] }), ['head-moved', old]);
   const fork = [forkRun({ status: 'in_progress' }), forkRun({ id: 2, head_sha: NEWER, conclusion: 'action_required' })];
