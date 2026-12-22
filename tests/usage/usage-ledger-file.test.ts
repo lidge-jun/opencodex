@@ -27,12 +27,15 @@ const NAMES_LEDGER = /\busageLogPath\b|["'`]usage\.jsonl["'`]/;
 const READS_BY_DESCRIPTOR = /\b(openSync|readSync|fstatSync|createReadStream)\b/;
 const READS_ANY_WAY = /\b(openSync|readSync|fstatSync|createReadStream|readFileSync|readFile|openAsBlob)\b|\bBun\.file\(/;
 
+/** The reader itself, and the compressed parts it is made of. */
+const STORAGE = ["src/usage/ledger-file.ts", "src/usage/ledger-part.ts"];
+
 /**
  * Why a source file counts as a second ledger reader, or null. A text scan: it cannot see a general
  * helper elsewhere that is handed the ledger path by a file that does not read anything itself.
  */
 function directLedgerRead(path: string, source: string): string | null {
-  if (path === "src/usage/ledger-file.ts") return null;
+  if (STORAGE.includes(path)) return null;
   if (NAMES_LEDGER.test(source) && READS_ANY_WAY.test(source)) return "names the ledger and reads files itself";
   // These modules also receive the path as an argument.
   if (/^src\/(usage|routing\/history)\//.test(path) && READS_BY_DESCRIPTOR.test(source)) return "reads by descriptor";
