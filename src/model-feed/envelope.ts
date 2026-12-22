@@ -87,7 +87,7 @@ function trustedCommentRevision(comment: string): number | null {
 }
 
 function isKeyMismatch(error: unknown): boolean {
-  return error instanceof Error && error.message.includes("not the pinned updater key");
+  return error instanceof Error && "code" in error && error.code === "MINISIGN_KEY_MISMATCH";
 }
 
 /** Verify the envelope, its exact trusted comment and then parse the signed payload. */

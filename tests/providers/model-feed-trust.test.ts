@@ -3,7 +3,7 @@ import { createHash, generateKeyPairSync, sign } from "node:crypto";
 import { chmodSync, existsSync, lstatSync, mkdirSync, mkdtempSync, readFileSync, rmSync, symlinkSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { decodePublicKey } from "../../src/update/minisign.mjs";
+import { decodePublicKey, verifyMinisignBytes } from "../../src/update/minisign.mjs";
 import {
   MODEL_FEED_ENVELOPE_SCHEMA,
   MODEL_FEED_TRUSTED_COMMENT_FORMAT,
@@ -73,6 +73,18 @@ afterEach(() => {
 });
 
 describe("model feed envelope trust", () => {
+  test("minisign key mismatches carry a stable error code", () => {
+    const signed = signer();
+    const other = signer();
+    const wrapped = JSON.parse(new TextDecoder().decode(envelope(1, signed))) as { signature: string };
+    try {
+      verifyMinisignBytes(payload(1), wrapped.signature, other.key);
+      throw new Error("expected mismatch");
+    } catch (error) {
+      expect((error as { code?: string }).code).toBe("MINISIGN_KEY_MISMATCH");
+    }
+  });
+
   test("accepts a valid envelope", () => {
     const signed = signer();
     const result = verifyModelFeedEnvelope(envelope(42, signed), [signed.key]);
@@ -185,7 +197,7 @@ describe("model feed storage and synchronous reader", () => {
     const release = join(dir, "old-release");
     const childSource = `
       import { existsSync, writeFileSync } from "node:fs";
-      import { decodePublicKey } from ${JSON.stringify(new URL("../../src/update/minisign.mjs", import.meta.url).href)};
+      import { decodePublicKey, verifyMinisignBytes } from ${JSON.stringify(new URL("../../src/update/minisign.mjs", import.meta.url).href)};
       import { acceptModelFeedEnvelope, currentModelFeed } from ${JSON.stringify(new URL("../../src/model-feed/reader.ts", import.meta.url).href)};
       const key = decodePublicKey(process.env.TEST_KEY_TEXT);
       const dir = process.env.TEST_DIR;
@@ -247,7 +259,7 @@ describe("model feed storage and synchronous reader", () => {
       }, process.env.TEST_DIR);
     `;
     const writerSource = `
-      import { decodePublicKey } from ${JSON.stringify(new URL("../../src/update/minisign.mjs", import.meta.url).href)};
+      import { decodePublicKey, verifyMinisignBytes } from ${JSON.stringify(new URL("../../src/update/minisign.mjs", import.meta.url).href)};
       import { acceptModelFeedEnvelope } from ${JSON.stringify(new URL("../../src/model-feed/reader.ts", import.meta.url).href)};
       const key = decodePublicKey(process.env.TEST_KEY_TEXT);
       console.log(JSON.stringify(acceptModelFeedEnvelope(new Uint8Array(Buffer.from(process.env.TEST_ENVELOPE, "base64")), { configDir: process.env.TEST_DIR, trustedKeys: [key] })));

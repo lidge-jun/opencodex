@@ -242,7 +242,7 @@ export function modelFeedStatus(
   const hasFeed = state.feed !== null;
   const stale = hasFeed && (state.lastSuccessfulCheck === null || now - state.lastSuccessfulCheck >= MODEL_FEED_STALE_AFTER_MS);
   return {
-    state: hasFeed ? (stale ? "stale" : "current") : "none",
+    state: hasFeed ? (state.lastSuccessfulCheck === null && state.lastAttemptAt === null && state.lastError === null ? "unchecked" : stale ? "stale" : "current") : "none",
     revision: state.feed?.revision ?? null,
     issuedAt: state.feed?.issuedAt ?? null,
     lastSuccessfulCheck: state.lastSuccessfulCheck === null ? null : new Date(state.lastSuccessfulCheck).toISOString(),

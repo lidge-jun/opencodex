@@ -56,7 +56,7 @@ function verifyBox(bytes, signatureBox, key, legacy) {
   if (algorithm !== "ED") throw new Error(`Unsupported signature algorithm: ${JSON.stringify(algorithm)}`);
   const keyId = packet.subarray(2, 10).toString("hex");
   const expectedKeyId = key.keyId;
-  if (keyId !== expectedKeyId) throw new Error(`Signature was made by key ${keyId}, not the pinned updater key ${expectedKeyId}`);
+  if (keyId !== expectedKeyId) throw Object.assign(new Error(`Signature was made by key ${keyId}, not the pinned updater key ${expectedKeyId}`), { code: "MINISIGN_KEY_MISMATCH" });
   // Capture one public-key representation, then reconstruct a private verifier
   // so caller-controlled accessors cannot change the signer between checks.
   let publicKeyDer;

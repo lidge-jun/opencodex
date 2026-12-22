@@ -34,6 +34,14 @@ function response(status: number, body: Uint8Array | ReadableStream<Uint8Array>,
 }
 
 describe("model feed refresh", () => {
+  test("a verified stored feed is unchecked after restart until a refresh", async () => {
+    const signed = keyAndEnvelope(1);
+    const dir = mkdtempSync(join(tmpdir(), "ocx-model-feed-")); dirs.push(dir);
+    expect((await refreshModelFeed({ configDir: dir, trustedKeys: [signed.key], fetchImpl: async () => response(200, signed.envelope) })).status).toBe("updated");
+    resetModelFeedForTests();
+    expect(modelFeedStatus(undefined, dir, [signed.key]).state).toBe("unchecked");
+  });
+
   test("claims a new home before refresh and leaves a populated home unclaimed", async () => {
     const signed = keyAndEnvelope(1);
     for (const populated of [false, true]) {
