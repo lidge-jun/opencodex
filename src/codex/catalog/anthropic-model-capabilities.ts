@@ -25,7 +25,10 @@ export interface AnthropicModelCapabilities {
   inputModalities?: string[];
 }
 
-/** Undefined unless the row has Anthropic's shape, so no other provider's catalog changes. */
+/**
+ * Undefined unless the row has this nested shape. It is matched by shape because renamed Anthropic
+ * accounts and compatible gateways serve it too; the row then describes that provider's own model.
+ */
 export function anthropicModelCapabilities(item: Record<string, unknown>): AnthropicModelCapabilities | undefined {
   const capabilities = record(item.capabilities);
   const effort = record(capabilities?.effort);
