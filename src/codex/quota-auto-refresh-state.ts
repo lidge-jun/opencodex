@@ -14,6 +14,8 @@ export const completedByAccount = new Map<string, {
   rearmed?: CodexQuotaAutoRefreshWindows;
   /** The original reservation can differ from a successful response's reported reset. */
   claims?: Partial<Record<keyof CodexQuotaAutoRefreshWindows, { until: number; last?: number }>>;
+  /** The newest usage reading known when each window's request succeeded. It cannot show that window idle. */
+  readBefore?: CodexQuotaAutoRefreshWindows;
 }>();
 /** At most one still-current, confirmed refusal per account and window. */
 export const pendingRefusals = new Map<string, Partial<Record<keyof CodexQuotaAutoRefreshWindows, {

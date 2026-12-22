@@ -37,6 +37,8 @@ export interface UsageIndexMaintenanceOptions {
   startupDelayMs?: number;
   intervalMs?: number;
   maxLagBytes?: number;
+  /** Other upkeep of derived usage files, run after each inspection on the same timer. */
+  afterInspection?: () => Promise<void>;
 }
 
 export interface UsageIndexMaintenance {
@@ -119,6 +121,8 @@ export function startUsageIndexMaintenance(options: UsageIndexMaintenanceOptions
       })
       .finally(() => { if (running === run) running = null; });
     running = run;
+    // Kept out of `run`: a Child read waiting for the first inspection does not wait for this.
+    if (options.afterInspection) void run.then(() => stopped ? undefined : options.afterInspection!()).catch(warnOnce);
     return run;
   };
 

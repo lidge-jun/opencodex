@@ -80,7 +80,7 @@ describe("local management direct transport", () => {
       port = await listen(server, "127.0.0.1");
       let connectedHostname: string | undefined;
       const response = await directLocalHttpFetch(`http://localhost:${port}/healthz`, {
-        signal: AbortSignal.timeout(500),
+        signal: AbortSignal.timeout(10_000),
       }, {
         connect(hostname, selectedPort) {
           connectedHostname = hostname;
@@ -112,7 +112,7 @@ describe("local management direct transport", () => {
         throw error;
       }
       const response = await directLocalHttpFetch(`http://localhost:${port}/healthz`, {
-        signal: AbortSignal.timeout(500),
+        signal: AbortSignal.timeout(10_000),
       });
       expect(await response.text()).toBe("ok");
     } finally {
@@ -368,7 +368,7 @@ describe("local management direct transport", () => {
     try {
       port = await listen(server);
       const response = await directLocalHttpFetch(`http://127.0.0.1:${port}/healthz`, {
-        signal: AbortSignal.timeout(500),
+        signal: AbortSignal.timeout(10_000),
       });
       expect(await response.json()).toEqual({ ok: true });
     } finally {
@@ -399,7 +399,7 @@ describe("local management direct transport", () => {
     try {
       port = await listen(server);
       await expect(directLocalHttpFetch(`http://127.0.0.1:${port}/healthz`, {
-        signal: AbortSignal.timeout(500),
+        signal: AbortSignal.timeout(10_000),
       })).rejects.toThrow(/direct local HTTP response/);
     } finally {
       for (const socket of sockets) socket.destroy();

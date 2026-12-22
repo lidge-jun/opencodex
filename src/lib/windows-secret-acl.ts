@@ -36,9 +36,9 @@
  *     own caches so one shape never satisfies the other's lookup.
  */
 
-import { existsSync, realpathSync, statSync } from "node:fs";
-import { basename, dirname, isAbsolute, relative, resolve, sep } from "node:path";
+import { existsSync, statSync } from "node:fs";
 import { env, platform } from "node:process";
+import { aclStepsActive, captureRemovalIdentity, registerAclStep, retainAclChild, retainedWorkIsAtOrBelow, type RemovalIdentity } from "./windows-secret-acl-order";
 import {
   SUBPROCESS_KILL_GRACE_MS,
   waitForSubprocessExit,
@@ -46,6 +46,21 @@ import {
 } from "./bounded-subprocess";
 import { resolveTrustedWindowsIcaclsExe } from "./windows-elevation";
 import { verifyWindowsEntriesAcl, verifyWindowsEntriesAclAsync, verifyWindowsPrivateEntries, verifyWindowsPrivateEntriesAsync } from "./windows-owner-acl";
+import {
+  BROAD_SIDS,
+  existingWindowsAclIsPrivate,
+  existingWindowsAclIsPrivateAsync,
+  readWindowsAclStepResult,
+  readWindowsPermissions,
+  readWindowsPermissionsAsync,
+  requireWindowsAclStepResult,
+  setWindowsPermissionReaderForTests,
+  windowsAclListingIsPrivate,
+  windowsAclVerificationMayRepeat,
+  windowsPermissionReaderIsInjectedForTests,
+} from "./windows-secret-acl-verify";
+import type { WindowsPermissionRead } from "./windows-file-permissions";
+export type { WindowsPermissionReader } from "./windows-file-permissions";
 import {
   cachedCurrentWindowsIdentity,
   resolveCurrentWindowsPrincipal,
@@ -84,7 +99,6 @@ const timedOutPaths = new Map<string, { consumed: boolean; consumedAt: number }>
 export const TIMEOUT_MEMO_REARM_MS = 5 * 60_000;
 /** Compatibility slack before the outer belt releases a caller whose killed child has not reaped. */
 const ASYNC_ICACLS_BELT_MARGIN_MS = 250;
-interface RemovalIdentity { readonly lexical: string; readonly canonical: string | undefined }
 interface AsyncAclWork { readonly identity: RemovalIdentity; readonly reap: Promise<void> }
 const pendingAsyncIcaclsReaps = new Map<string, Set<AsyncAclWork>>();
 const activeAsyncAclWork = new Map<string, Set<AsyncAclWork>>();
@@ -290,6 +304,8 @@ export interface HardenOptions {
    * its re-arm window (`TIMEOUT_MEMO_REARM_MS`) has elapsed.
    */
   retryTimedOutOnce?: boolean;
+  /** "dev:ino" the caller has inspected. Another object at the path is refused before any command. */
+  expectedObject?: string;
 }
 
 /**
@@ -533,6 +549,7 @@ function awaitAsyncIcaclsRunner(args: string[], timeoutMs: number): Promise<Icac
     );
     // Capture and register ownership before the child can start or mutate its alias.
     const tracked = args[0] ? startTrackedAsyncAclWork(args[0], run) : undefined;
+    if (tracked && args[0]) retainAclChild(args[0], tracked.entry.reap);
     if (!tracked) run();
     // The belt has to outlast the runner it is guarding, or it is not a belt -- it is the
     // deadline. The runner may now legitimately outlive it while a killed child is reaped. The
@@ -573,8 +590,9 @@ function registerPendingAsyncIcaclsReap(
 }
 
 /** Register the captured identity before invoking a work/child factory. */
-function startTrackedAsyncAclWork<T>(targetPath: string, start: () => Promise<T>): { work: Promise<T>; entry: AsyncAclWork } {
-  const identity = captureRemovalIdentity(targetPath);
+function startTrackedAsyncAclWork<T>(
+  targetPath: string, start: () => Promise<T>, identity = captureRemovalIdentity(targetPath),
+): { work: Promise<T>; entry: AsyncAclWork } {
   let release!: () => void;
   const entry: AsyncAclWork = { identity, reap: new Promise<void>(done => { release = done; }) };
   registerPendingAsyncIcaclsReap(targetPath, entry, activeAsyncAclWork);
@@ -583,42 +601,6 @@ function startTrackedAsyncAclWork<T>(targetPath: string, start: () => Promise<T>
     void work.then(release, release);
     return { work, entry };
   } catch (error) { release(); throw error; }
-}
-
-function canonicalRemovalPath(path: string): string | undefined {
-  const missing: string[] = [];
-  let current = resolve(path);
-  while (true) {
-    try { return resolve(realpathSync.native(current), ...missing); }
-    catch (error) {
-      if (!["ENOENT", "ENOTDIR"].includes((error as NodeJS.ErrnoException).code ?? "")) return undefined;
-      const parent = dirname(current);
-      if (parent === current) return undefined;
-      missing.unshift(basename(current));
-      current = parent;
-    }
-  }
-}
-
-function captureRemovalIdentity(path: string): RemovalIdentity {
-  return { lexical: resolve(path), canonical: canonicalRemovalPath(path) };
-}
-
-function pathIsAtOrBelow(target: string, root: string): boolean {
-  const suffix = relative(root, target);
-  return suffix !== ".." && !suffix.startsWith(`..${sep}`) && !isAbsolute(suffix);
-}
-
-function retainedWorkIsAtOrBelow(entry: AsyncAclWork, root: RemovalIdentity, includeAncestors = false): boolean {
-  const target = entry.identity;
-  // Failure at capture stays conservative, even if the alias later becomes readable.
-  if (target.canonical === undefined || root.canonical === undefined) return true;
-  const current = canonicalRemovalPath(target.lexical);
-  if (current === undefined) return true;
-  const targets = [target.lexical, target.canonical, current];
-  return [root.lexical, root.canonical].some(rootPath =>
-    targets.some(targetPath => pathIsAtOrBelow(targetPath, rootPath)
-      || (includeAncestors && pathIsAtOrBelow(rootPath, targetPath))));
 }
 
 /** Admission can refuse without surrendering the registry's retained-child cleanup ownership. */
@@ -689,18 +671,24 @@ export async function flushWindowsSecretAclReapsBeforeRemoval(rootPath: string):
 
 let icaclsRunner: IcaclsRunner = defaultIcaclsRunner;
 let asyncIcaclsRunner: AsyncIcaclsRunner = defaultAsyncIcaclsRunner;
+let icaclsRunnerInjectedForTests = false;
+let asyncIcaclsRunnerInjectedForTests = false;
 let platformOverride: string | null = null;
 let nowFn: () => number = Date.now;
 
 /** Test seam: replace the icacls process runner. Pass null to restore the default. */
 export function setIcaclsRunnerForTests(runner: IcaclsRunner | null): void {
   icaclsRunner = runner ?? defaultIcaclsRunner;
+  icaclsRunnerInjectedForTests = runner !== null;
 }
 
 /** Test seam: replace the async icacls runner. Pass null to restore the default. */
 export function setAsyncIcaclsRunnerForTests(runner: AsyncIcaclsRunner | null): void {
   asyncIcaclsRunner = runner ?? defaultAsyncIcaclsRunner;
+  asyncIcaclsRunnerInjectedForTests = runner !== null;
 }
+
+export { setWindowsPermissionReaderForTests };
 
 /** Test seam: drive child belts and admission deadlines without sleeping. */
 export function setAsyncIcaclsBeltSchedulerForTests(
@@ -739,6 +727,7 @@ export function resetHardenedStateForTests(): void {
   hardenedStageDirectories.clear();
   hardenedStagePaths.clear();
   timedOutPaths.clear();
+  setWindowsPermissionReaderForTests(null);
 }
 
 /** Forget a successful harden only after this exact ephemeral path is gone. */
@@ -747,46 +736,21 @@ export function forgetHardenedSecretPath(targetPath: string): void {
 }
 
 /**
- * Re-attribute an existing file memo to the SAME object after the caller wrote
- * content to it through a descriptor whose identity it verified.
- *
- * This exists because `freshness` is `ctimeNs`, and on Windows libuv reports
- * `st_ctim` from the NTFS ChangeTime, which moves when file DATA is written. An
- * atomic writer therefore invalidated its own memo between the harden that
- * protects the empty temp and the harden before the rename, and paid a second
- * full `/grant:r` + `/inheritance:r` + `/remove:g` sequence to reapply the ACL
- * that was already on the file. Every secret write on Windows paid it twice.
- *
- * Only the freshness moves, and only for an unchanged object: a different object
- * retires the entry instead. A caller must have proven, immediately beforehand,
- * that `targetPath` resolves to the object its own descriptor refers to.
- *
- * The cost of this is worth stating exactly, because `PathObservation` documents
- * that freshness also moves when PERMISSIONS change, and this call cannot tell
- * the two apart. So a DACL change landing between the harden and this call is
- * absorbed instead of forcing a re-harden. That window is the caller's own
- * content write; every permission change after this call still moves ctime
- * again and still misses the memo, so the detection this memo provides is
- * relocated, not removed.
- *
- * What makes the absorbed window acceptable is who can be in it. Once the harden
- * has run, the DACL is an explicit owner-only ACE with inheritance removed, so
- * no other principal can open the file for `WRITE_DAC` at all. The one principal
- * who can still rewrite that DACL is one holding a handle opened BEFORE the
- * harden, and Windows keeps the access granted to an open handle: that principal
- * can equally rewrite the DACL after any later harden, and after the rename, on
- * the same object. A second mutation pass never bounded that capability — it
- * stripped an ACE the holder could immediately re-add — so declining to repeat
- * it removes no guarantee anyone had.
- *
- * Refusal is cheap and safe in either direction: an unmoved memo simply means the
- * caller's next harden runs in full.
- *
- * Returns whether the memo now describes what is at the path.
+ * Re-attribute an existing file memo to the same object after a verified content write.
+ * A permission change by this process can occur in that window, so the current ACL is
+ * read before the memo is carried forward. A failed read retires the memo.
  */
 export function reattributeHardenedSecretPath(targetPath: string): boolean {
   const remembered = hardenedPaths.get(targetPath);
   if (remembered === undefined) return false;
+  if (!permissionReadBackSkippedForInjectedRunner(false)
+    && !permissionReadBackSkippedForInjectedRunner(true)) {
+    const identity = cachedCurrentWindowsIdentity();
+    if (!identity || readWindowsAclStepResult(targetPath, false, identity.sid) !== "private") {
+      hardenedPaths.delete(targetPath);
+      return false;
+    }
+  }
   const current = observe(targetPath);
   // Unreadable, or a different object: this is exactly the case the memo must
   // not cover. Retire it so the next harden is a real one.
@@ -933,18 +897,6 @@ async function currentWindowsPrincipalAsync(deadline: number): Promise<string> {
 }
 
 /**
- * Run icacls to harden a single file system entry.
- * Order is intentional (issue #596): grant the owner ACE first so a later
- * `/inheritance:r` or `/remove:g` timeout cannot strand a protected zero-ACE DACL.
- *
- * We do NOT use a shell string; all arguments are passed as an array so no
- * shell injection is possible even for paths with unusual characters.
- *
- * Throws the raw child_process error on failure (caller sanitizes).
- */
-const BROAD_SIDS = ["*S-1-1-0", "*S-1-5-11", "*S-1-5-32-545"] as const;
-
-/**
  * Well-known SIDs an elevated process may run as (#4779).
  *
  * An over-the-shoulder UAC prompt answered with a DIFFERENT administrator's
@@ -969,38 +921,6 @@ function grantAce(user: string, directory: boolean): string {
 function elevatedStageReadAces(directory: boolean): string[] {
   const rights = directory ? "(OI)(CI)(RX)" : "(R)";
   return ELEVATED_STAGE_READ_SIDS.map(sid => `${sid}:${rights}`);
-}
-
-function existingAclIsCompliant(
-  targetPath: string,
-  directory: boolean,
-  stdout: string,
-  ownerName: string,
-): boolean {
-  const lines = stdout.replaceAll("\r", "").split("\n");
-  const first = lines.shift();
-  if (!first || first.slice(0, targetPath.length).toLowerCase() !== targetPath.toLowerCase()) {
-    return false;
-  }
-  const separator = first[targetPath.length];
-  if (separator !== undefined && !/\s/.test(separator)) return false;
-
-  const aceLines: string[] = [];
-  const firstAce = first.slice(targetPath.length).trim();
-  if (firstAce) aceLines.push(firstAce);
-  for (const line of lines) {
-    if (!line.trim()) break;
-    // Localized summary text is not indented like a continuation ACE.
-    if (!/^\s/.test(line)) break;
-    aceLines.push(line.trim());
-  }
-  if (aceLines.length !== 1) return false;
-
-  const match = /^([^:]+):((?:\([A-Z]+\))+)$/.exec(aceLines[0]!);
-  if (!match || match[1]!.trim().toLowerCase() !== ownerName.toLowerCase()) return false;
-  const rights = [...match[2]!.matchAll(/\(([A-Z]+)\)/g)].map(part => part[1]);
-  const expected = directory ? ["OI", "CI", "F"] : ["F"];
-  return rights.length === expected.length && rights.every((right, index) => right === expected[index]);
 }
 
 function shouldVerifyExistingAcl(): boolean {
@@ -1033,7 +953,7 @@ function existingAclAlreadyCompliant(targetPath: string, directory: boolean, dea
     const remaining = deadline - nowFn();
     if (remaining <= 0) return false;
     const result = icaclsRunner([targetPath], remaining);
-    return result.success && (existingAclIsCompliant(targetPath, directory, result.stdout, identity.name)
+    return result.success && (windowsAclListingIsPrivate(targetPath, directory, result.stdout, identity.name)
       || verifyWindowsPrivateEntries([{ path: targetPath, directory }], deadline - nowFn()));
   } catch {
     return false;
@@ -1065,14 +985,53 @@ async function existingAclAlreadyCompliantAsync(
     const remaining = deadline - nowFn();
     if (remaining <= 0) return false;
     const result = await awaitAsyncIcaclsRunner([targetPath], remaining);
-    return result.success && (existingAclIsCompliant(targetPath, directory, result.stdout, identity.name)
+    return result.success && (windowsAclListingIsPrivate(targetPath, directory, result.stdout, identity.name)
       || await verifyWindowsPrivateEntriesAsync([{ path: targetPath, directory }], deadline - nowFn()));
   } catch {
     return false;
   }
 }
 
-function runIcacls(targetPath: string, directory: boolean, deadline: number, extraReadAces: readonly string[]): void {
+/** The object a listing described is still there. Other files coming and going touch a folder's time. */
+function unchangedSince(targetPath: string, directory: boolean, before: PathObservation | null): boolean {
+  const after = observe(targetPath);
+  return before !== null && after !== null && (directory ? before.object === after.object : sameObservation(before, after));
+}
+
+/** Remember a file found private only if it is unchanged since before its permissions were read. */
+function rememberNativeExistingAcl(cache: Map<string, HardenedIdentity>, targetPath: string, before: PathObservation): boolean {
+  const after = observe(targetPath);
+  if (after === null || !sameObservation(before, after)) return false;
+  cache.set(targetPath, after); return true;
+}
+
+function assertExpectedObject(before: PathObservation | null, opts: HardenOptions): void {
+  if (opts.expectedObject !== undefined && before?.object !== opts.expectedObject) throw new Error(SUBSTITUTED_DIAGNOSTIC);
+}
+
+/** The current permissions of a private path, for the repair of a file that lost them. */
+export function readWindowsSecretPermissions(targetPath: string, userSid: string, timeoutMs: number): WindowsPermissionRead {
+  return readWindowsPermissions(targetPath, userSid, timeoutMs, (args, budget) => icaclsRunner(args, budget));
+}
+export function readWindowsSecretPermissionsAsync(targetPath: string, userSid: string, timeoutMs: number): Promise<WindowsPermissionRead> {
+  return readWindowsPermissionsAsync(targetPath, userSid, timeoutMs, awaitAsyncIcaclsRunner);
+}
+
+function permissionReadBackSkippedForInjectedRunner(asyncMode: boolean): boolean {
+  return !windowsPermissionReaderIsInjectedForTests() && (asyncMode ? asyncIcaclsRunnerInjectedForTests : icaclsRunnerInjectedForTests);
+}
+
+/**
+ * Run icacls to harden a single file system entry.
+ * Order is intentional (issue #596): grant the owner ACE first so a later
+ * `/inheritance:r` or `/remove:g` timeout cannot strand a protected zero-ACE DACL.
+ *
+ * We do NOT use a shell string; all arguments are passed as an array so no
+ * shell injection is possible even for paths with unusual characters.
+ *
+ * Throws the raw child_process error on failure (caller sanitizes).
+ */
+function runIcacls(targetPath: string, directory: boolean, deadline: number, extraReadAces: readonly string[]): string {
   const principal = currentWindowsPrincipal(deadline);
   const sequenceStartedAt = nowFn();
 
@@ -1113,7 +1072,7 @@ function runIcacls(targetPath: string, directory: boolean, deadline: number, ext
     // A failed compound command cannot prove inheritance was disabled. The split
     // path's harmless missing-SID exception therefore does not apply here.
     runOrThrow(combinedRestrictionStep, [targetPath, "/inheritance:r", "/remove:g", ...BROAD_SIDS]);
-    return;
+    return principal;
   }
 
   // Step 2: disable inheritance and remove inherited ACEs. The explicit owner ACE
@@ -1139,10 +1098,11 @@ function runIcacls(targetPath: string, directory: boolean, deadline: number, ext
       }
     }
   }
+  return principal;
 }
 
 /** Async counterpart of runIcacls — same step order and timeout/error classification (#612). */
-async function runIcaclsAsync(targetPath: string, directory: boolean, deadline: number, extraReadAces: readonly string[]): Promise<void> {
+async function runIcaclsAsync(targetPath: string, directory: boolean, deadline: number, extraReadAces: readonly string[]): Promise<string> {
   const principal = await currentWindowsPrincipalAsync(deadline);
   const sequenceStartedAt = nowFn();
 
@@ -1178,7 +1138,7 @@ async function runIcaclsAsync(targetPath: string, directory: boolean, deadline: 
   await runOrThrow("/grant:r", [targetPath, "/grant:r", grantAce(principal, directory), ...extraReadAces]);
   if (batchSecretRestrictions(extraReadAces)) {
     await runOrThrow(combinedRestrictionStep, [targetPath, "/inheritance:r", "/remove:g", ...BROAD_SIDS]);
-    return;
+    return principal;
   }
   await runOrThrow("/inheritance:r", [targetPath, "/inheritance:r"]);
 
@@ -1193,6 +1153,7 @@ async function runIcaclsAsync(targetPath: string, directory: boolean, deadline: 
       }
     }
   }
+  return principal;
 }
 
 /**
@@ -1215,6 +1176,8 @@ function sanitizeDiagnostics(error: unknown): string {
       return "ACL hardening failed (EICACLS) — icacls command error; filesystem may not support per-user NTFS ACLs";
     case "EACLIDENTITY":
       return "ACL hardening failed (EACLIDENTITY) — the effective Windows account SID could not be resolved";
+    case "EACLVERIFY":
+      return "ACL hardening failed (EACLVERIFY) — the resulting permissions could not be verified";
     default:
       return `ACL hardening failed${code ? ` (${code})` : ""} — filesystem may not support per-user NTFS ACLs`;
   }
@@ -1297,7 +1260,8 @@ function sanitizedAclError(diagnostics: string, cause: unknown): NodeJS.ErrnoExc
     code === "EICACLS" ||
     code === "EACCES" ||
     code === "EPERM" ||
-    code === "EACLIDENTITY"
+    code === "EACLIDENTITY" ||
+    code === "EACLVERIFY"
   ) {
     error.code = code;
   }
@@ -1420,7 +1384,9 @@ function hardenEntry(
   if (memoSatisfied(cache, targetPath)) return { ok: true };
   const deadline = nowFn() + resolveHardenDeadlineMs(opts.deadlineMs);
   // Secret compliance does not prove the extra read grants required by a staged payload.
-  if (extraReadAces.length === 0 && existingAclAlreadyCompliant(targetPath, directory, deadline, directory && opts.verifyExistingRuntimeDirectory === true)) return { ok: true };
+  const existing = observe(targetPath);
+  if (extraReadAces.length === 0 && existingAclAlreadyCompliant(targetPath, directory, deadline, directory && opts.verifyExistingRuntimeDirectory === true)
+    && unchangedSince(targetPath, directory, existing)) return { ok: true };
   const memoKey = timeoutMemoKey(targetPath, opts);
   const timeoutMemoError = timeoutMemoErrorIfBlocked(memoKey, opts);
   if (timeoutMemoError) {
@@ -1428,13 +1394,22 @@ function hardenEntry(
     return { ok: false, diagnostics: timeoutMemoError.message };
   }
 
+  // After the timeout memo: a remembered stall must not spend another full budget here.
+  if (extraReadAces.length === 0 && !permissionReadBackSkippedForInjectedRunner(false)
+    && existing !== null && existingWindowsAclIsPrivate(targetPath, directory, deadline - nowFn())
+    && rememberNativeExistingAcl(cache, targetPath, existing)) return { ok: true };
+
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt > 0 && deadline - nowFn() <= 0) break; // retry only while budget remains
     try {
       // Captured BEFORE the sequence: this is the file we are about to harden.
       const before = observe(targetPath);
-      runIcacls(targetPath, directory, deadline, extraReadAces);
+      assertExpectedObject(before, opts);
+      const principal = runIcacls(targetPath, directory, deadline, extraReadAces);
+      if (!permissionReadBackSkippedForInjectedRunner(false)) {
+        requireWindowsAclStepResult(readWindowsSecretPermissions(targetPath, principal, deadline - nowFn()), directory, principal, extraReadAces);
+      }
       if (!recordHarden(cache, targetPath, before)) {
         if (opts.required) throw new Error(SUBSTITUTED_DIAGNOSTIC);
         return { ok: false, diagnostics: SUBSTITUTED_DIAGNOSTIC };
@@ -1445,7 +1420,8 @@ function hardenEntry(
       // A substitution is not a transient icacls stall; do not spend the retry on it.
       if (err instanceof Error && err.message === SUBSTITUTED_DIAGNOSTIC) throw err;
       lastErr = err;
-      if (!isTimeoutError(err)) break; // real failures do not retry
+      if (isTimeoutError(err)) continue;
+      if (!windowsAclVerificationMayRepeat(err)) break; // other failures do not repeat
     }
   }
 
@@ -1459,6 +1435,7 @@ function hardenEntry(
     return { ok: false, diagnostics: annotated };
   }
   if (opts.required) throw sanitizedAclError(diagnostics, lastErr);
+  if ((lastErr as NodeJS.ErrnoException | undefined)?.code === "EACLVERIFY") console.warn(`[opencodex] ${diagnostics} — continuing without NTFS ACL harden`);
   return { ok: false, diagnostics };
 }
 
@@ -1475,9 +1452,31 @@ function hardenEntryAsync(
     if (directory) verifiedRuntimeDirectories.delete(targetPath);
     return Promise.resolve({ ok: true });
   }
-  if (effectivePlatform() !== "win32" || memoSatisfied(cache, targetPath)) return Promise.resolve({ ok: true });
-  return startTrackedAsyncAclWork(targetPath,
-    () => runHardenEntryAsync(targetPath, directory, opts, cache, extraReadAces)).work;
+  if (effectivePlatform() !== "win32") return Promise.resolve({ ok: true });
+  // Config reads take this path constantly. A remembered state needs no step while nothing runs.
+  if (!aclStepsActive() && memoSatisfied(cache, targetPath)) return Promise.resolve({ ok: true });
+  const deadline = nowFn() + resolveHardenDeadlineMs(opts.deadlineMs);
+  const identity = captureRemovalIdentity(targetPath);
+  const step = registerAclStep(targetPath, directory, identity);
+  return startTrackedAsyncAclWork(targetPath, async () => {
+    try {
+      if (!await step.wait(deadline, nowFn, asyncIcaclsBeltScheduler)) {
+        // Waiting did not stall icacls, so do not remember a subprocess timeout.
+        const diagnostics = "ACL hardening timed out (ETIMEDOUT) while waiting for earlier work";
+        const error = Object.assign(new Error(diagnostics), { code: "ETIMEDOUT" });
+        if (opts.required) throw sanitizedAclError(diagnostics, error);
+        console.warn(`[opencodex] ${diagnostics} — continuing without NTFS ACL harden`);
+        return { ok: false, diagnostics };
+      }
+      if (!existsSync(targetPath)) {
+        cache.delete(targetPath);
+        if (directory) verifiedRuntimeDirectories.delete(targetPath);
+        return { ok: true };
+      }
+      if (memoSatisfied(cache, targetPath)) return { ok: true };
+      return await runHardenEntryAsync(targetPath, directory, opts, cache, extraReadAces, deadline);
+    } finally { step.finish(); }
+  }, identity).work;
 }
 
 /** Async counterpart of hardenEntry — yields while waiting on icacls (#612). */
@@ -1487,9 +1486,11 @@ async function runHardenEntryAsync(
   opts: HardenOptions,
   cache: Map<string, HardenedIdentity>,
   extraReadAces: readonly string[],
+  deadline: number,
 ): Promise<HardenResult> {
-  const deadline = nowFn() + resolveHardenDeadlineMs(opts.deadlineMs);
-  if (extraReadAces.length === 0 && await existingAclAlreadyCompliantAsync(targetPath, directory, deadline, directory && opts.verifyExistingRuntimeDirectory === true)) return { ok: true };
+  const existing = observe(targetPath);
+  if (extraReadAces.length === 0 && await existingAclAlreadyCompliantAsync(targetPath, directory, deadline, directory && opts.verifyExistingRuntimeDirectory === true)
+    && unchangedSince(targetPath, directory, existing)) return { ok: true };
   const memoKey = timeoutMemoKey(targetPath, opts);
   const timeoutMemoError = timeoutMemoErrorIfBlocked(memoKey, opts);
   if (timeoutMemoError) {
@@ -1497,12 +1498,21 @@ async function runHardenEntryAsync(
     return { ok: false, diagnostics: timeoutMemoError.message };
   }
 
+  // After the timeout memo: a remembered stall must not spend another full budget here.
+  if (extraReadAces.length === 0 && !permissionReadBackSkippedForInjectedRunner(true)
+    && existing !== null && await existingWindowsAclIsPrivateAsync(targetPath, directory, deadline - nowFn())
+    && rememberNativeExistingAcl(cache, targetPath, existing)) return { ok: true };
+
   let lastErr: unknown;
   for (let attempt = 0; attempt < 2; attempt++) {
     if (attempt > 0 && deadline - nowFn() <= 0) break;
     try {
       const before = observe(targetPath);
-      await runIcaclsAsync(targetPath, directory, deadline, extraReadAces);
+      assertExpectedObject(before, opts);
+      const principal = await runIcaclsAsync(targetPath, directory, deadline, extraReadAces);
+      if (!permissionReadBackSkippedForInjectedRunner(true)) {
+        requireWindowsAclStepResult(await readWindowsSecretPermissionsAsync(targetPath, principal, deadline - nowFn()), directory, principal, extraReadAces);
+      }
       if (!recordHarden(cache, targetPath, before)) {
         if (opts.required) throw new Error(SUBSTITUTED_DIAGNOSTIC);
         return { ok: false, diagnostics: SUBSTITUTED_DIAGNOSTIC };
@@ -1512,7 +1522,8 @@ async function runHardenEntryAsync(
     } catch (err) {
       if (err instanceof Error && err.message === SUBSTITUTED_DIAGNOSTIC) throw err;
       lastErr = err;
-      if (!isTimeoutError(err)) break;
+      if (isTimeoutError(err)) continue;
+      if (!windowsAclVerificationMayRepeat(err)) break; // other failures do not repeat
     }
   }
 
@@ -1526,6 +1537,7 @@ async function runHardenEntryAsync(
     return { ok: false, diagnostics: annotated };
   }
   if (opts.required) throw sanitizedAclError(diagnostics, lastErr);
+  if ((lastErr as NodeJS.ErrnoException | undefined)?.code === "EACLVERIFY") console.warn(`[opencodex] ${diagnostics} — continuing without NTFS ACL harden`);
   return { ok: false, diagnostics };
 }
 

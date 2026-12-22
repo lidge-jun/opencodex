@@ -108,6 +108,7 @@ import {
   markClientConnectPending, clearClientConnectPending, pendingClientConnectMayOwnToken,
   assertNoClientDisconnectPending, assertClientConnectionUnchanged, sameClientConnectionOwner,
 } from "./state";
+import { catalogAdjustmentNotice, type CatalogAdjustment } from "./catalog-adjustment";
 import { assertClientCatalogCompatible, type CatalogCompatibilityDeps } from "./catalog-compatibility";
 import {
   assertClientSyncExpectation, assertDisconnectLinkExpectation, ClientSyncExpectationError, isClientSyncLockBusy, type ClientSyncExpectation,
@@ -760,12 +761,17 @@ async function connectClientUnlocked(
     // does not mean the selected local Codex runtime can consume what arrived: an older CLI
     // exits on an unknown reasoning level before making a single request, while connect
     // reports success. Refusing here leaves the previous catalog in place untouched, rather
-    // than writing one and restoring it afterwards.
-    restoreSelection = assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility);
+    // than writing one and restoring it afterwards. Reasoning levels it cannot use are removed from
+    // the bytes written here, and the user is told (#10018).
+    let adjustment: CatalogAdjustment | undefined;
+    restoreSelection = assertClientCatalogCompatible(catalog.body, deps.catalogCompatibility,
+      (body, change) => { catalog.body = body; adjustment = change; });
     writtenCatalogFingerprint = withClientLifecycleSync(() => withConfigMutationLockSync(() => {
       assertActiveConnectingState(persisted.fingerprint);
       mkdirSync(dirname(DEFAULT_CATALOG_PATH), { recursive: true });
+      const notice = catalogAdjustmentNotice(adjustment);
       atomicWriteFile(DEFAULT_CATALOG_PATH, catalog.body);
+      if (notice) console.warn(notice);
       return sha256(catalog.body);
     }), deps.lifecycleLockDeps);
 
@@ -983,6 +989,8 @@ async function connectClientUnlocked(
 export interface ConnectedSyncResult {
   routeIntent?: RouteIntentReceipt;
   catalogWritten: boolean;
+  /** Present when this Codex cannot use every reasoning level, so the written catalog differs from the Hub's. */
+  catalogAdjustment?: CatalogAdjustment;
   cacheSynced: boolean;
   injected: boolean;
   stale: boolean;
@@ -1076,7 +1084,9 @@ async function syncConnectedClientUnlocked(
   // Same gate as connect (#4207): a sync must never replace a catalog the local CLI can parse
   // with one it cannot. Refusing leaves the connection and the existing catalog exactly as
   // they were, which is the known-good state.
-  let restoreSelection = downloaded && assertClientCatalogCompatible(downloaded.body, deps.catalogCompatibility);
+  let adjustment: CatalogAdjustment | undefined;
+  let restoreSelection = downloaded && assertClientCatalogCompatible(downloaded.body, deps.catalogCompatibility,
+    (body, change) => { downloaded!.body = body; adjustment = change; });
   let prior: ReturnType<typeof catalogAfterState> | undefined;
   if (restoreSelection) {
     try { prior = catalogAfterState(); } catch { /* unverified prior catalog cannot authorize undo */ }
@@ -1094,7 +1104,9 @@ async function syncConnectedClientUnlocked(
       if (token.kind !== "present" || token.fingerprint !== initial.token.fingerprint) throw new Error("client_token_changed");
       if (!downloaded) validLocalCatalog();
       else {
+        const notice = catalogAdjustmentNotice(adjustment);
         atomicWriteFile(DEFAULT_CATALOG_PATH, downloaded.body);
+        if (notice) console.warn(notice);
         // Sync retains these bytes even if committing the connection later fails.
         restoreSelection = undefined;
       }
@@ -1197,6 +1209,7 @@ async function syncConnectedClientUnlocked(
   }, deps.lifecycleLockDeps);
   return {
     catalogWritten: downloaded !== undefined, cacheSynced, injected, stale: stale || routeReceipt?.catalogPending === true || routeIntent?.stale === true,
+    ...(adjustment ? { catalogAdjustment: adjustment } : {}),
     ...(homeSettings ? { homeSettings } : {}),
     ...(appliedRecord ? { appliedRecord } : {}),
     ...(applyRecordFailed ? { applyRecordFailed } : {}),

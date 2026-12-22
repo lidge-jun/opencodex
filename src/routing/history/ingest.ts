@@ -14,7 +14,9 @@ import {
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "../../usage/log";
-import { HISTORY_DDL, HISTORY_META_KEYS, HISTORY_SCHEMA_VERSION } from "./schema";
+import { usageLedgerLineHash } from "../../usage/ledger-lines";
+import { historyNameWriter } from "./names";
+import { HISTORY_INDEX_DDL, HISTORY_META_KEYS, HISTORY_SCHEMA_VERSION, HISTORY_TABLE_DDL } from "./schema";
 
 export const REQUEST_HISTORY_INSERT_BATCH = 500;
 export const REQUEST_HISTORY_READ_CHUNK_BYTES = 64 * 1024;
@@ -64,11 +66,14 @@ function metaNumber(dbHandle: Database, key: string): number {
   return Number.isFinite(parsed) ? parsed : 0;
 }
 
-export function resetAndCreateSchema(dbHandle: Database): void {
+/** `deferIndexes` leaves the filter indexes to the caller, who creates them after a bulk load. */
+export function resetAndCreateSchema(dbHandle: Database, options: { deferIndexes?: boolean } = {}): void {
   tailObservations.delete(dbHandle);
-  dbHandle.exec("DROP TABLE IF EXISTS requests");
-  dbHandle.exec("DROP TABLE IF EXISTS schema_meta");
-  dbHandle.exec(HISTORY_DDL);
+  for (const table of ["history_attempts", "history_rows", "history_names", "schema_meta"]) {
+    dbHandle.exec(`DROP TABLE IF EXISTS ${table}`);
+  }
+  dbHandle.exec(HISTORY_TABLE_DDL);
+  if (!options.deferIndexes) dbHandle.exec(HISTORY_INDEX_DDL);
   setMeta(dbHandle, HISTORY_META_KEYS.schemaVersion, HISTORY_SCHEMA_VERSION);
   setMeta(dbHandle, HISTORY_META_KEYS.indexedOffset, 0);
   setMeta(dbHandle, HISTORY_META_KEYS.indexedRows, 0);
@@ -86,53 +91,54 @@ export function recordSourceMeta(dbHandle: Database, revision: UsageLogRevision 
   setMeta(dbHandle, HISTORY_META_KEYS.sourceMtimeMs, revision?.mtimeMs ?? 0);
 }
 
-/** Extract the `requests` row columns from a canonical persisted entry. */
-function extractRow(entry: PersistedUsageEntry): Array<string | number | null> {
-  const attempts = entry.attempts;
-  return [
-    entry.requestId,
-    entry.timestamp,
-    entry.provider,
-    entry.model,
-    // Old canonical JSONL rows can predate bounded selector persistence. Encode
-    // the disposable projection on rebuild so exact filters match across versions.
-    typeof entry.requestedModel === "string" ? encodePersistedRequestedModel(entry.requestedModel) : null,
-    entry.status,
-    entry.surface ?? null,
-    entry.inboundProtocol ?? null,
-    entry.apiKeyId ?? null,
-    entry.conversationId ?? null,
-    entry.routeDecision?.routeKind ?? null,
-    entry.routeDecision?.profile?.id ?? null,
-    entry.routeDecision?.profile?.revision ?? null,
-    (attempts?.length ?? 0) > 1 ? 1 : 0,
-    entry.durationMs,
-    entry.firstOutputMs ?? null,
-    entry.usageStatus,
-    entry.usage ? JSON.stringify(entry.usage) : null,
-    entry.totalTokens ?? null,
-    entry.errorCode ?? null,
-    entry.terminalStatus ?? null,
-    entry.closeReason ?? null,
-    attempts?.length ?? 1,
-    entry.routeDecision ? JSON.stringify(entry.routeDecision) : null,
-    JSON.stringify(entry),
-  ];
+const isRecord = (value: unknown): value is Record<string, unknown> =>
+  !!value && typeof value === "object" && !Array.isArray(value);
+const numberOrNull = (value: unknown): number | null => typeof value === "number" ? value : null;
+
+/**
+ * Attempt facts health scoring needs, so it never opens the ledger at routing time.
+ *
+ * Only physical sends are evidence: an attempt answered locally or refused before it left the
+ * proxy says nothing about the target, and the row's terminal facts belong to its last send.
+ * Attempts are listed only when the row made more than one; otherwise the row is the sample.
+ */
+function attemptFacts(entry: PersistedUsageEntry): {
+  sentUpstream: boolean;
+  attempts: Array<{ ordinal: number; record: Record<string, unknown>; sent: boolean; finalSend: boolean }>;
+} {
+  if (!Array.isArray(entry.attempts)) {
+    return { sentUpstream: entry.failureCause !== "local-refusal", attempts: [] };
+  }
+  const records = (entry.attempts as unknown[]).filter(isRecord);
+  const wasSent = (record: Record<string, unknown>) => record.locallyAnswered !== true && record.sendCount !== 0;
+  const last = records.filter(wasSent).at(-1);
+  return {
+    sentUpstream: last !== undefined,
+    attempts: records.length > 1
+      ? records.map((record, ordinal) => ({ ordinal, record, sent: wasSent(record), finalSend: record === last }))
+      : [],
+  };
 }
 
 const ROW_INSERT = `
-INSERT OR IGNORE INTO requests (
-  request_id, timestamp, provider, model, requested_model, status, surface,
-  inbound_protocol, api_key_id, conversation_id, route_kind, profile_id,
-  profile_revision, fallback, duration_ms, first_output_ms, usage_status,
-  usage_json, total_tokens, error_code, terminal_status, close_reason,
-  attempt_count, decision_json, row_json
-) VALUES (
-  ?, ?, ?, ?, ?, ?, ?,
-  ?, ?, ?, ?, ?, ?,
-  ?, ?, ?, ?, ?, ?, ?,
-  ?, ?, ?, ?, ?
-)`;
+INSERT OR IGNORE INTO history_rows (
+  byte_offset, byte_length, line_hash, request_id, timestamp, provider_ref, model_ref, requested_model_ref,
+  status, surface_ref, inbound_protocol_ref, api_key_ref, conversation_ref, profile_ref,
+  profile_revision_ref, duration_ms, first_output_ms, usage_status_ref, terminal_status_ref,
+  close_reason_ref, attempt_count, sent_upstream
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+const ATTEMPT_INSERT = `
+INSERT OR IGNORE INTO history_attempts (
+  byte_offset, ordinal, provider_ref, model_ref, timestamp, status, duration_ms, sent, final_send
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+
+interface PendingRow {
+  entry: PersistedUsageEntry;
+  offset: number;
+  length: number;
+  hash: number;
+}
 
 function parsedEntryFromLine(line: string): PersistedUsageEntry | null {
   if (!line.trim()) return null;
@@ -162,6 +168,8 @@ export interface IngestOptions {
    * recorded and the next refresh picks up later appends as a tail.
    */
   endOffset?: number;
+  /** Called after each read with the absolute offset reached and the offset the ingest stops at. */
+  onProgress?: (position: number, end: number) => void;
 }
 
 export function ingestSourceTail(
@@ -171,23 +179,46 @@ export function ingestSourceTail(
   options: IngestOptions = {},
 ): number {
   let inserted = 0;
-  let pending: Array<Array<string | number | null>> = [];
+  let pending: PendingRow[] = [];
   const insert = dbHandle.prepare(ROW_INSERT);
+  const insertAttempt = dbHandle.prepare(ATTEMPT_INSERT);
+  const ref = historyNameWriter(dbHandle);
+  const insertRow = ({ entry, offset, length, hash }: PendingRow): void => {
+    const facts = attemptFacts(entry);
+    const profile = entry.routeDecision?.profile;
+    // `changes` counts real inserts only; a replayed or duplicate request id adds nothing.
+    const { changes } = insert.run(
+      offset, length, hash, entry.requestId, entry.timestamp, ref(entry.provider), ref(entry.model),
+      // Old canonical JSONL rows can predate bounded selector persistence. Encode
+      // the disposable projection on rebuild so exact filters match across versions.
+      typeof entry.requestedModel === "string" ? ref(encodePersistedRequestedModel(entry.requestedModel)) : null,
+      entry.status, ref(entry.surface), ref(entry.inboundProtocol), ref(entry.apiKeyId), ref(entry.conversationId),
+      ref(profile?.id), ref(profile?.revision), entry.durationMs, numberOrNull(entry.firstOutputMs),
+      ref(entry.usageStatus), ref(entry.terminalStatus), ref(entry.closeReason),
+      Array.isArray(entry.attempts) ? entry.attempts.length : 1, facts.sentUpstream ? 1 : 0,
+    );
+    if (changes === 0) return;
+    inserted += 1;
+    for (const { ordinal, record, sent, finalSend } of facts.attempts) {
+      const provider = ref(record.provider);
+      const model = ref(record.model);
+      if (provider === null || model === null) continue;
+      insertAttempt.run(offset, ordinal, provider, model, entry.timestamp,
+        numberOrNull(record.status), numberOrNull(record.durationMs), sent ? 1 : 0, finalSend ? 1 : 0);
+    }
+  };
   let fd: number | undefined;
   try {
     const commitBatch = () => {
-      dbHandle.transaction((rows: Array<Array<string | number | null>>) => {
-        for (const row of rows) {
-          // `changes` counts real inserts only; INSERT OR IGNORE replays add 0.
-          inserted += insert.run(...row).changes;
-        }
+      dbHandle.transaction((rows: PendingRow[]) => {
+        for (const row of rows) insertRow(row);
       })(pending);
       pending = [];
     };
-    const ingestLine = (line: Buffer) => {
+    const ingestLine = (line: Buffer, offset: number) => {
       const entry = parsedEntryFromLine(line.toString("utf-8"));
       if (!entry) return;
-      pending.push(extractRow(entry));
+      pending.push({ entry, offset, length: line.length, hash: usageLedgerLineHash(line) });
       if (pending.length >= REQUEST_HISTORY_INSERT_BATCH) commitBatch();
     };
 
@@ -227,7 +258,8 @@ export function ingestSourceTail(
           const line = fragments.length === 0
             ? segment
             : Buffer.concat([...fragments, segment], fragmentBytes + segment.length);
-          ingestLine(line);
+          // `nextOffset` still points at this line's first byte.
+          ingestLine(line, nextOffset);
         }
         fragments = [];
         fragmentBytes = 0;
@@ -246,6 +278,7 @@ export function ingestSourceTail(
         oversized = true;
       }
       position += bytesRead;
+      options.onProgress?.(position, size);
     }
     if (pending.length > 0) commitBatch();
     const indexedRows = metaNumber(dbHandle, HISTORY_META_KEYS.indexedRows);
@@ -263,5 +296,7 @@ export function ingestSourceTail(
     // Windows file locks: an unterminated prepared statement keeps the DB
     // file busy after close (verified on Bun 1.3.14). Finalize always.
     insert.finalize();
+    insertAttempt.finalize();
+    ref.finalize();
   }
 }

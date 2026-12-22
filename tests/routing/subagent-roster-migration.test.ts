@@ -317,4 +317,49 @@ describe("one-time default moves at startup", () => {
       warn.mockRestore();
     }
   });
+
+  // #10029: each step rebases on the file, which does not hold a move an earlier step failed to save.
+  test.each([
+    ["the provider repair", 1],
+    ["the provider repair and the roster", 2],
+  ] as const)("a later save keeps and stores %s when the earlier writes failed", (_name, failures) => {
+    saveConfig({
+      ...upgraded(), subagentModelsVersion: undefined, subagentModels: ["one"],
+      providers: { "openai-apikey": {
+        adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", defaultModel: "gpt-5.5", models: ["gpt-5.5", "gpt-6.2-sol"],
+      } },
+    });
+    const loaded = loadConfig();
+    // An edit made after loading must survive too.
+    saveConfig({ ...loaded, port: 34567 });
+    const original = configStore.mutatePersistedConfig;
+    let calls = 0;
+    const mutation = spyOn(configStore, "mutatePersistedConfig").mockImplementation((mutate, ...rest) => {
+      if (++calls <= failures) throw new Error("injected write failure");
+      return original(mutate, ...rest);
+    });
+    const warn = spyOn(console, "warn").mockImplementation(() => {});
+    try {
+      const live = migrateStartupHelperModels(migrateStartupSubagentModels(runModelRenameStartupMigration(loaded)));
+      expect(calls).toBe(3);
+      for (const config of [live, loadConfig()]) {
+        expect(config.providers["openai-apikey"]!.defaultModel).toBe("gpt-6.2-sol");
+        expect(config.providerDefaultModelsVersion).toBe(1);
+        expect(config.subagentModels).toEqual(["gpt-6.3-astra", "one"]);
+        expect(config.webSearchSidecar?.model).toBe("gpt-6-luna");
+        expect(config.port).toBe(34567);
+      }
+    } finally {
+      mutation.mockRestore();
+      warn.mockRestore();
+    }
+  });
+
+  test("a later save does not repeat a saved move over a newer choice in the file", () => {
+    saveConfig({ ...upgraded(), subagentModelsVersion: undefined, subagentModels: ["one"] });
+    const live = migrateStartupSubagentModels(runModelRenameStartupMigration(loadConfig()));
+    saveConfig({ ...loadConfig(), subagentModels: ["gpt-5.5"] });
+    expect(migrateStartupHelperModels(live).subagentModels).toEqual(["gpt-5.5"]);
+    expect(loadConfig().subagentModels).toEqual(["gpt-5.5"]);
+  });
 });
