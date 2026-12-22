@@ -889,7 +889,9 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     // answers 400 model_id_not_pinned, so routed ids keep their slash. GET /v1/models answers 401
     // with no key and with an invalid key, so the default discovery URL doubles as key validation.
     // The list also carries embedding, image, speech and video models; every row has
-    // uniblock.endpoint_families, so discovery keeps the rows that list chat_completions. GLM-5.3
+    // uniblock.endpoint_families, so discovery keeps the rows that list chat_completions. Embedding
+    // ids (cohere/embed-english-v3.0, deepinfra/bge-m3) serve POST /v1/embeddings once the user
+    // lists them in embeddingModels; Hopscotch answered that route through opencodex on 2026-12-22. GLM-5.3
     // accepts reasoning_effort low, high and max only. Claude 5.5 ids answer 400 when temperature is
     // sent, so the seeded one is marked no-temperature. Each seeded model answered a Chat Completions
     // request through this preset on 2026-12-21. The env reference derived from the id is
@@ -912,7 +914,7 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
       path: "models",
       filter: { allOf: [{ path: ["uniblock", "endpoint_families"], containsAny: ["chat_completions"] }] },
     },
-    note: "OpenAI-compatible LLM router with 500+ models at provider rate-card prices. Create an API key at platform.hopscotchlabs.ai/keys. Model ids are pinned as provider/model, for example z-ai/glm-5.3, the default. Live discovery lists the chat models your key can call; embedding, image, speech and video models are left out. Chat Completions only.",
+    note: "OpenAI-compatible LLM router with 500+ models at provider rate-card prices. Create an API key at platform.hopscotchlabs.ai/keys. Model ids are pinned as provider/model, for example z-ai/glm-5.3, the default. Live discovery lists the chat models your key can call; embedding, image, speech and video models are left out. To serve POST /v1/embeddings, list embedding ids such as cohere/embed-english-v3.0 in embeddingModels.",
   },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.

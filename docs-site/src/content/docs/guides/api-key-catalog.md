@@ -421,7 +421,12 @@ Completions at `https://api.hopscotchlabs.ai/v1`. Model ids are pinned as `provi
 id is rejected), so a routed model reads `hopscotch/z-ai/glm-5.3`; `z-ai/glm-5.3` is the default.
 Live discovery reads the key-gated `GET /v1/models`, which answers 401 without a valid key, so it
 also validates the key. Discovery keeps the rows whose `uniblock.endpoint_families` include
-`chat_completions`, so embedding, image, speech and video models stay out of the picker.
+`chat_completions`, so embedding, image, speech and video models stay out of the picker. To use
+Hopscotch embeddings through [`POST /v1/embeddings`](/reference/proxy-formats/), list the embedding
+ids in the provider's `embeddingModels`, for example
+`"embeddingModels": ["cohere/embed-english-v3.0", "deepinfra/bge-m3"]` (both 1024 dimensions), and
+request `hopscotch/cohere/embed-english-v3.0`. `cohere/embed-english-v3.0` takes up to 96 inputs per
+request.
 `z-ai/glm-5.3` takes `reasoning_effort` `low`, `high` or `max`, and `anthropic/claude-sonnet-5-5`
 is sent without `temperature`. See the [Hopscotch docs](https://docs.hopscotchlabs.ai/integrations/overview).
 

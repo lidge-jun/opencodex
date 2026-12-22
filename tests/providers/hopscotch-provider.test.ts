@@ -7,6 +7,7 @@ import { deriveInitProviders, deriveProviderPresets, providerConfigSeed } from "
 import { PROVIDER_REGISTRY } from "../../src/providers/registry";
 import { routeModel } from "../../src/router";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
+import { handleEmbeddingsRoute } from "../../src/server/embeddings";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 import { withStubbedProviderFetch } from "../helpers/catalog-provider-fetch";
 
@@ -106,5 +107,50 @@ describe("Hopscotch provider", () => {
       }) as typeof fetch;
       expect(await validateApiKey("hopscotch", KEY_LOGIN_PROVIDERS.hopscotch!, "test-key")).toBe(expected);
     }
+  });
+
+  test("serves embedding ids declared in embeddingModels at POST /v1/embeddings", async () => {
+    const sent: Array<{ url: string; authorization: string | null; body: Record<string, unknown> }> = [];
+    globalThis.fetch = (async (input, init) => {
+      sent.push({
+        url: String(input instanceof Request ? input.url : input),
+        authorization: new Headers(init?.headers).get("authorization"),
+        body: JSON.parse(String(init?.body)) as Record<string, unknown>,
+      });
+      return Response.json({
+        object: "list",
+        data: [{ object: "embedding", index: 0, embedding: [0.25, 0.5] }],
+        model: "cohere/embed-english-v3.0",
+        usage: { prompt_tokens: 2, total_tokens: 2 },
+      });
+    }) as typeof fetch;
+    const declared = config({ embeddingModels: ["cohere/embed-english-v3.0"] });
+    const embed = (model: string) => handleEmbeddingsRoute({
+      req: new Request("http://127.0.0.1/v1/embeddings", {
+        method: "POST",
+        headers: { "content-type": "application/json" },
+        body: JSON.stringify({ model, input: "hello" }),
+      }),
+      config: declared,
+      policy: declared,
+      requestServer: undefined,
+      drainingResponse: () => new Response("draining", { status: 503 }),
+      runAdmittedHttpTurn: async (_req, _policy, work) => work({} as never),
+      requestMetricsLogContext: {},
+    });
+
+    const ok = await embed("hopscotch/cohere/embed-english-v3.0");
+    expect(ok.status).toBe(200);
+    // Read the body so the shared embedding buffer reservation is released for later files.
+    expect(await ok.json()).toMatchObject({ data: [{ embedding: [0.25, 0.5] }] });
+    expect(sent).toHaveLength(1);
+    expect(sent[0]).toMatchObject({
+      url: "https://api.hopscotchlabs.ai/v1/embeddings",
+      authorization: "Bearer test-key",
+      body: { model: "cohere/embed-english-v3.0", input: "hello" },
+    });
+
+    expect((await embed("hopscotch/deepinfra/bge-m3")).status).toBe(404);
+    expect(sent).toHaveLength(1);
   });
 });
