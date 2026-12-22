@@ -18,6 +18,7 @@ import {
   resetModelFeedForTests,
   saveModelFeedEnvelopeForTests,
 } from "../../src/model-feed/reader";
+import { DESKTOP_UPDATER_PUBKEY } from "../../src/desktop-update/trust";
 import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 
 const modelFeedComment = (revision: number): string => MODEL_FEED_TRUSTED_COMMENT_FORMAT.replace("{revision}", String(revision));
@@ -72,14 +73,14 @@ afterEach(() => {
 });
 
 describe("model feed envelope trust", () => {
-  test("accepts a valid envelope and parses only after minisign verification", () => {
+  test("accepts a valid envelope", () => {
     const signed = signer();
     const result = verifyModelFeedEnvelope(envelope(42, signed), [signed.key]);
     expect(result.ok).toBe(true);
     if (result.ok) expect(result.feed.revision).toBe(42);
   });
 
-  test("rejects tampering, a wrong key, the updater key, and an invalid trusted comment", () => {
+  test("rejects a changed payload, a wrong or missing key, another signed comment, and an oversized file", () => {
     const signed = signer();
     const other = signer();
     const tampered = JSON.parse(new TextDecoder().decode(envelope(42, signed))) as Record<string, unknown>;
@@ -91,6 +92,35 @@ describe("model feed envelope trust", () => {
     expect(verifyModelFeedEnvelope(envelope(42, signed, modelFeedComment(41)), [signed.key])).toEqual({ ok: false, error: "trusted-comment-mismatch" });
     expect(verifyModelFeedEnvelope(envelope(42, signed), [signed.key], { maxEnvelopeBytes: 8 }).error).toBe("envelope-too-large");
     expect(MODEL_FEED_TRUSTED_KEYS).toEqual([]);
+  });
+
+  test("checks the signature before it reads the payload", () => {
+    const signed = signer();
+    const garbage = new TextEncoder().encode("not a feed");
+    // Correctly signed, the parser is what refuses it.
+    expect(verifyModelFeedEnvelope(envelope(42, signed, modelFeedComment(42), garbage), [signed.key])).toEqual({ ok: false, error: "invalid-json" });
+    // With a signature made for other bytes, the parser never gets that far.
+    const swapped = JSON.parse(new TextDecoder().decode(envelope(42, signed))) as Record<string, unknown>;
+    swapped.payload = Buffer.from(garbage).toString("base64");
+    expect(verifyModelFeedEnvelope(new TextEncoder().encode(JSON.stringify(swapped)), [signed.key])).toEqual({ ok: false, error: "signature-invalid" });
+  });
+
+  test("does not accept the app updater's key", () => {
+    const updater = decodePublicKey(Buffer.from(DESKTOP_UPDATER_PUBKEY, "base64").toString("utf8"));
+    const signed = signer();
+    const asUpdater = { ...signed, key: { ...signed.key, keyId: updater.keyId } };
+    expect(verifyModelFeedEnvelope(envelope(42, asUpdater), [signed.key])).toEqual({ ok: false, error: "untrusted-key" });
+    // Holds for the real list too, once it has a key.
+    expect(MODEL_FEED_TRUSTED_KEYS.some(key => key.keyId === updater.keyId || key.fingerprint === updater.fingerprint)).toBe(false);
+  });
+
+  test("rejects another schema version in the signed comment or in the payload", () => {
+    const signed = signer();
+    const nextComment = modelFeedComment(42).replace("ocx.model-feed/1", "ocx.model-feed/2");
+    expect(nextComment).toContain("ocx.model-feed/2");
+    expect(verifyModelFeedEnvelope(envelope(42, signed, nextComment), [signed.key])).toEqual({ ok: false, error: "trusted-comment-mismatch" });
+    const nextPayload = new TextEncoder().encode(new TextDecoder().decode(payload(42)).replace("ocx.model-feed/1", "ocx.model-feed/2"));
+    expect(verifyModelFeedEnvelope(envelope(42, signed, modelFeedComment(42), nextPayload), [signed.key])).toEqual({ ok: false, error: "schema-unsupported" });
   });
 });
 
