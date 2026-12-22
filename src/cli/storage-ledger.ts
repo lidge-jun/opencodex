@@ -16,7 +16,8 @@ export const STORAGE_LEDGER_USAGE = `Usage:
 
 print writes the whole request history to standard output, one JSON row per line.
 restore puts it back into one plain usage.jsonl. Stop the proxy first. It also stops if
-another OpenCodex command may be writing to the history; --ignore-running continues anyway.`;
+another OpenCodex command may be writing to the history; --ignore-running continues anyway.
+Another program that keeps usage.jsonl open for writing can lose rows. Stop it first.`;
 
 const megabytes = (bytes: number): string => bytes >= 1e9 ? `${(bytes / 1e9).toFixed(2)} GB` : `${(bytes / 1e6).toFixed(1)} MB`;
 

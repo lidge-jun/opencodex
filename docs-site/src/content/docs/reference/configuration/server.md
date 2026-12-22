@@ -650,6 +650,13 @@ ocx storage ledger restore   # back to one plain usage.jsonl
   history. Add `--ignore-running` if that command uses another folder.
 - **Two installs on one home**: compression waits while an install that cannot read the compressed
   files has served this home in the last 30 days. The status command names it.
+- **Other programs that write to `usage.jsonl`** can lose rows. OpenCodex itself opens the file for
+  each row and closes it again. A program that keeps `usage.jsonl` open for writing may still write
+  to the old file when OpenCodex deletes it, both when compressing and during the restore command.
+  Do not turn compression on while you use such a program. If it is already on, stop the program,
+  turn compression off with `ocx config set usageLedgerCompression false`, run `ocx stop` and then
+  `ocx storage ledger restore --yes`. Without the restore, OpenCodex still finishes a file that is
+  already waiting to be compressed.
 - **Backups** need both `usage.jsonl` and `usage-segments/`.
 - **Scripts** that read `usage.jsonl` directly see only the newest rows. Use
   `ocx storage ledger print`, or `zstd -dc` for a single file.
