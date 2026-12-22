@@ -4,14 +4,14 @@
  * Designed for harnesses whose built-in models talk outside OpenCodex's proxy (such as WorkBuddy
  * built-in DeepSeek/Kimi/Hy3). Importing this module starts no timer, socket, or proxy.
  *
- * Each tool invocation uses a bounded 45s wait (`waitMs: 45_000`) against `POST /api/advisor/consult`
+ * Each tool invocation shares a 45s default wait between setup and `POST /api/advisor/consult`
  * so hosts enforcing a ~60s MCP tool timeout receive a clean `in_progress` + `consultationId`
  * response and can resume waiting immediately without aborting slow reasoning advisors.
  */
 import { McpServer } from "@modelcontextprotocol/server";
 import { StdioServerTransport, serveStdio } from "@modelcontextprotocol/server/stdio";
 import { z } from "zod";
-import { RuntimeApiError, runtimeRequest, type RuntimeApiDeps } from "../cli/runtime-api";
+import type { RuntimeApiDeps } from "../cli/runtime-api";
 import { formatAdvisorAdvice, formatAdvisorUnavailable } from "./context";
 
 export const MCP_CONSULT_WAIT_MS = 45_000;
@@ -46,6 +46,7 @@ export const CONSULT_ADVISOR_TOOL_ANNOTATIONS = {
 export interface AdvisorMcpOptions extends RuntimeApiDeps {
   waitMs?: number;
   progressIntervalMs?: number;
+  prepareRuntime?: () => Promise<void>;
 }
 
 export interface ConsultAdvisorToolInput {
@@ -72,6 +73,21 @@ function errorMessageFromBody(body: unknown, fallback: string): string {
     return (rec.error as { message: string }).message;
   }
   return fallback;
+}
+
+// A caller can stop waiting even when a shared preflight or a probe has not settled.
+async function waitForSetup<T>(prepare: () => Promise<T>, signal: AbortSignal): Promise<T> {
+  signal.throwIfAborted();
+  const aborted = Promise.withResolvers<never>();
+  const onAbort = () => aborted.reject(signal.reason);
+  signal.addEventListener("abort", onAbort, { once: true });
+  try {
+    const result = await Promise.race([aborted.promise, prepare()]);
+    signal.throwIfAborted();
+    return result;
+  } finally {
+    signal.removeEventListener("abort", onAbort);
+  }
 }
 
 export async function callAdvisorConsultApi(
@@ -101,10 +117,33 @@ export async function callAdvisorConsultApi(
         ...(budgetId ? { budgetId } : {}),
         waitMs: effectiveWaitMs,
       };
+  // Discovery only needs the MCP contract. Load authenticated proxy discovery
+  // when a consultation is requested, including when polling an existing one.
+  const { RuntimeApiError, runtimeBaseUrl, runtimeRequest } = await import("../cli/runtime-api");
   const deadline = new AbortController();
-  const timer = setTimeout(() => deadline.abort(), Math.max(0, effectiveWaitMs) + MCP_TRANSPORT_MARGIN_MS);
+  const startedAt = performance.now();
+  const timeoutMs = Math.max(0, effectiveWaitMs) + MCP_TRANSPORT_MARGIN_MS;
+  const deadlineAt = Date.now() + timeoutMs;
+  const timer = setTimeout(() => deadline.abort(), timeoutMs);
   const requestSignal = signal ? AbortSignal.any([signal, deadline.signal]) : deadline.signal;
+  let runtimePrepared = false;
   try {
+    if (options.prepareRuntime) await waitForSetup(options.prepareRuntime, requestSignal);
+    const baseUrl = options.baseUrl || await waitForSetup(
+      () => runtimeBaseUrl(options, { deadlineAt, signal: requestSignal }),
+      requestSignal,
+    );
+    requestSignal.throwIfAborted();
+    if (options.prepareRuntime || !options.baseUrl) {
+      // Reserve transport time for the result or polling ID, including after a cold start.
+      const elapsedMs = performance.now() - startedAt;
+      if (elapsedMs >= timeoutMs) {
+        deadline.abort();
+        requestSignal.throwIfAborted();
+      }
+      payload.waitMs = Math.max(0, Math.floor(effectiveWaitMs - elapsedMs));
+    }
+    runtimePrepared = true;
     const res = await runtimeRequest<Record<string, unknown>>(
       "/api/advisor/consult",
       {
@@ -113,7 +152,7 @@ export async function callAdvisorConsultApi(
         body: JSON.stringify(payload),
         signal: requestSignal,
       },
-      options,
+      { ...options, baseUrl },
     );
     if (res.status === "in_progress" && typeof res.consultationId === "string") {
       const elapsed = typeof res.elapsedMs === "number" ? res.elapsedMs : 0;
@@ -143,20 +182,23 @@ export async function callAdvisorConsultApi(
         });
     return { content: [{ type: "text", text }] };
   } catch (error) {
+    const kind = runtimePrepared ? "manual" : "setup";
     if (deadline.signal.aborted && !signal?.aborted) {
-      return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable("manual", consultationId
-        ? "The local Advisor request timed out. Poll the same consultationId again."
-        : "The local Advisor request timed out; the consultation may still be running.") }] };
+      const timeout = `The local Advisor ${runtimePrepared ? "request" : "setup"} timed out`;
+      const detail = consultationId ? `${timeout}. Poll the same consultationId again.`
+        : runtimePrepared ? `${timeout}; the consultation may still be running.`
+        : `${timeout}. You can retry after setup completes.`;
+      return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable(kind, detail) }] };
     }
     if (error instanceof RuntimeApiError) {
       const detail = errorMessageFromBody(error.body, error.message);
       const formatted = error.body && typeof error.body === "object" && typeof (error.body as { content?: unknown }).content === "string"
         ? (error.body as { content: string }).content
-        : formatAdvisorUnavailable("manual", detail);
+        : formatAdvisorUnavailable(kind, detail);
       return { isError: true, content: [{ type: "text", text: formatted }] };
     }
     const msg = error instanceof Error ? error.message : String(error);
-    return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable("manual", msg) }] };
+    return { isError: true, content: [{ type: "text", text: formatAdvisorUnavailable(kind, msg) }] };
   } finally {
     clearTimeout(timer);
   }

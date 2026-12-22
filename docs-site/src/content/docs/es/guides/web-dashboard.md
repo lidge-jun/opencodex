@@ -178,12 +178,23 @@ La lista de sesiones agrupa los subagentes capturados bajo su sesión principal.
 
 Una solicitud puede enviar solo los mensajes más recientes. El inspector sigue un ID de respuesta o de mensaje registrado y puede deducir un vínculo a partir de un resultado de herramienta inequívoco. Marca el historial incierto o parcial. En [Responses](https://developers.openai.com/api/reference/resources/responses/methods/create), revisa la solicitud actual para ver las instrucciones y las herramientas. Los [hilos de Messages](https://platform.claude.com/docs/en/build-with-claude/message-threads) conservan el prompt de sistema inicial y las herramientas. La vista reconstruida es una estimación basada en lo que observó el proxy. La vista de JSON sin procesar, cuando está disponible, muestra la solicitud capturada antes de la reconstrucción, sujeta a la redacción y a los límites de tamaño. Un cambio en el prefijo por sí solo no demuestra que un proveedor haya fallado en su caché.
 
-El material capturado puede incluir mensajes privados y resultados de herramientas. La redacción solo cubre patrones conocidos. La persistencia en disco guarda archivos comprimidos y sin cifrar en `OPENCODEX_HOME/session-inspector/sessions`. Desactivar la captura detiene las nuevas grabaciones. Usa los controles de eliminar o borrar todo para quitar las capturas anteriores. Si la solicitud más reciente y su respuesta superan el límite de disco incluso comprimidas, se conservan solo en memoria.
+El material capturado puede incluir mensajes privados y resultados de herramientas. La redacción solo cubre patrones conocidos. La persistencia en disco guarda archivos comprimidos y sin cifrar en `OPENCODEX_HOME/session-inspector/sessions`. Desactivar la captura detiene las nuevas grabaciones. Si la solicitud más reciente y su respuesta superan el límite de disco incluso comprimidas, se conservan solo en memoria.
+
+Elimina una sesión para borrar su captura. **Borrar todo** también elimina las capturas guardadas que el panel no pudo cargar. Conserva la configuración y los archivos cuyos nombres no siguen el formato de las capturas, como `session.backup.json.gz`. Un archivo llamado `backup.json.gz` sí se considera una captura. Si no se puede eliminar un archivo, el panel continúa con los demás e informa del error. Las capturas en memoria se borran aunque no se pueda acceder a la carpeta. El aviso de error sigue visible al actualizar la vista. Cuando vuelvas a tener acceso al almacenamiento, vuelve a pulsar **Borrar todo**.
+Hazlo antes de reiniciar el proxy, ya que al arrancar puede volver a cargar los archivos que queden en el disco.
+
+En Linux, el borrado requiere acceso de lectura al directorio abierto a través de `/proc/self/fd`. Si no está disponible, restablece el acceso o usa un entorno compatible con la misma carpeta de datos antes de volver a intentarlo. El proxy no borra archivos mediante rutas sin verificar.
+
+En Windows ARM64, el proxy nativo vacía la memoria pero no puede eliminar las capturas guardadas. Detén el proxy antes de revisar `session-inspector/sessions` en la carpeta de datos de OpenCodex. La versión x64 para Windows puede borrar los archivos de captura normales. Cuando los atributos nativos están disponibles, el panel excluye los puntos de reanálisis de la carga, del cálculo de espacio y del borrado. ARM64 puede mostrar algunos como capturas normales. Antes de reiniciar ARM64, comprueba si quedan capturas en la carpeta aunque el borrado en x64 haya terminado correctamente. No modifiques los destinos de las redirecciones.
+
+En los proxies antiguos, **Borrar todo** solo elimina las sesiones cargadas y requiere al menos una sesión cargada.
 
 
 <a id="filtering-request-logs"></a>
 
 ### Filtrar registros de solicitudes
+
+En las solicitudes de Codex, la columna de razonamiento etiqueta el esfuerzo inicial `disabled` del cliente como **Persistente**. Pasa el cursor sobre la etiqueta para ver el valor registrado. Un cambio posterior aparece como un paso aparte, por ejemplo **Persistente → high**. Esto identifica el modo solicitado y no confirma cómo ejecutó la solicitud el proveedor. Un valor de salida `disabled` por sí solo también puede proceder de un mapeo del proveedor.
 
 En **Registros**, abre una solicitud de inicio de sesión de Codex y comprueba **Información básica → Solicitud de Daybreak Blue** y el modelo que respondió. La preferencia guardada en el chat no demuestra que el cliente haya solicitado Blue en este turno. La fila distingue si faltó la selección de Blue, se solicitó el programa estándar, no hubo una cuenta con permiso confirmado, el envío se detuvo o se perdió la selección antes del envío. Tras enviar Blue, la respuesta puede confirmarlo, indicar el programa estándar, omitir la confirmación o incluir valores contradictorios. Un estado HTTP 200 o un registro anterior sin este campo no permiten confirmar el uso de Blue.
 
@@ -337,6 +348,8 @@ La descripción general de los proveedores resume por separado el uso del modo P
 <a id="starring-is-yours-to-decide-not-an-agents"></a>
 
 ## Tú decides si dar una estrella
+
+En Linux sin escritorio ni bus de sesión, la comprobación de estrellas no inicia una sesión D-Bus nueva. Si `gh` necesita un llavero de escritorio para autenticarse, el botón puede aparecer sin sesión; utiliza un bus de sesión existente o abre el repositorio en el navegador.
 
 El botón de la barra lateral y la pregunta que `ocx start` muestra en una terminal interactiva usan **tu propia sesión de `gh`**. opencodex no guarda un token de GitHub para esta acción; solo registra tu respuesta.
 

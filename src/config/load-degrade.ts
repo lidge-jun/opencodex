@@ -469,6 +469,15 @@ function strictPolicyConfigError(
   return `${field}.${String(first.path[first.path.length - 1])} is invalid (${first.message})`;
 }
 
+// Remove both before either field's schema catch can turn a conflict into a valid opt-in.
+export function sanitizeBatchAccessForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
+  const raw = rawConfigRecord(parsed);
+  if (raw?.openaiBatch === undefined || raw.openaiBatchAccess === undefined) return;
+  delete raw.openaiBatch;
+  delete raw.openaiBatchAccess;
+  warn("config.json contains both openaiBatch and openaiBatchAccess. Batch is disabled.");
+}
+
 export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (message: string) => void = console.warn): void {
   if (!parsed || typeof parsed !== "object") return;
   const providers = (parsed as Record<string, unknown>).providers;
@@ -802,7 +811,7 @@ export function warnDegradedApiKeys(rawParsed: unknown, validated: OcxConfig): v
   }
 }
 
-export const CLAUDE_SUBAGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max"] as const;
+export const CLAUDE_SUBAGENT_EFFORTS = ["low", "medium", "high", "xhigh", "max", "persistent"] as const;
 
 export function isClaudeSubagentEffort(value: unknown): value is NonNullable<OcxClaudeCodeConfig["subagentEffort"]> {
   return typeof value === "string" && CLAUDE_SUBAGENT_EFFORTS.includes(value as typeof CLAUDE_SUBAGENT_EFFORTS[number]);

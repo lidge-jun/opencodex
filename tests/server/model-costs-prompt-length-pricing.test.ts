@@ -3,7 +3,7 @@ import { mkdtempSync, readFileSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { getConfigPath, loadConfig, saveConfig, saveConfigPreservingClaudeCode, armClaudeCodeBaseline,
-  providerModelCostsConfigError, validateConfigCandidate } from "../../src/config";
+  providerModelCostsConfigError, reconcileLiveConfigFromDisk, validateConfigCandidate } from "../../src/config";
 import { sanitizeModelCostsForDisplay } from "../../src/config/schema/leaf-validators";
 import { ConfigWritePublishedError } from "../../src/config/persist-unlocked";
 import { withModelCostRowReplacement } from "../../src/config/live-reconcile";
@@ -52,6 +52,43 @@ async function call(method: "GET" | "PUT", cost?: unknown, persist = saveConfigP
   if (!response) throw new Error("pricing route missing");
   return response;
 }
+
+test("a failed pricing save cannot later restore an obsolete Batch submission opt-in", () => {
+  config = loadConfig();
+  armClaudeCodeBaseline(config);
+  const initial = loadConfig();
+  saveConfig({ ...initial, openaiBatch: { enabled: true } });
+  expect(() => withModelCostRowReplacement(config, "removed", MODEL, BASE,
+    () => saveConfigPreservingClaudeCode(config))).toThrow("pricing provider was removed");
+
+  saveConfig({ ...initial, openaiBatchAccess: "read-only" });
+  config.logLevel = "debug";
+  saveConfigPreservingClaudeCode(config);
+  const saved = loadConfig();
+  expect(saved.openaiBatch).toBeUndefined();
+  expect(saved.openaiBatchAccess).toBe("read-only");
+});
+
+test("pricing saves follow the latest Batch policy after OAuth adopts an earlier policy", async () => {
+  config = loadConfig();
+  armClaudeCodeBaseline(config);
+  const beforeLogin = loadConfig();
+  saveConfig({ ...beforeLogin, openaiBatch: { enabled: true } });
+  reconcileLiveConfigFromDisk(config, beforeLogin);
+  expect(config.openaiBatch?.enabled).toBe(true);
+  saveConfig({ ...beforeLogin, openaiBatchAccess: "read-only" });
+
+  for (const input of [3, 4]) {
+    const cost = { ...BASE, input };
+    expect((await call("PUT", cost)).status).toBe(200);
+    const saved = loadConfig();
+    expect(saved.providers.acme!.modelCosts?.[MODEL]).toEqual(cost);
+    for (const current of [config, saved]) {
+      expect(current.openaiBatchAccess).toBe("read-only");
+      expect(current.openaiBatch).toBeUndefined();
+    }
+  }
+});
 
 test("policy API receipts survive reopening; legacy replacement and null reset the whole row", async () => {
   for (const promptLengthPricing of [{ mode: "automatic" }, { mode: "flat" }, POLICY]) {
