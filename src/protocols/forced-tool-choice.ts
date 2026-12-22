@@ -51,6 +51,10 @@ type Rec = Record<string, unknown>;
 const isRec = (value: unknown): value is Rec => !!value && typeof value === "object" && !Array.isArray(value);
 const isClientTool = (entry: unknown): entry is Rec => isRec(entry) && !HOSTED_TYPES.has(String(entry.type));
 
+/** The name a declared tool is called by. The parser also takes the Chat shape; a namespace is a group and has none. */
+const declaredToolName = (entry: Rec): unknown => entry.type === "namespace" ? undefined
+  : entry.type === "function" && isRec(entry.function) ? entry.function.name : entry.name;
+
 const namespaceMembers = (entry: unknown): unknown[] =>
   isRec(entry) && entry.type === "namespace" && Array.isArray(entry.tools) ? entry.tools : [];
 
@@ -74,7 +78,7 @@ function selectsClientTool(selector: unknown, declared: readonly unknown[]): boo
   if (typeof selector.namespace === "string" && !root) return true;
   // Without a namespace the name may also match a member of one, as in the request parser.
   const candidates = root ? declared : [...declared, ...declared.flatMap(namespaceMembers)];
-  if (candidates.some(entry => isClientTool(entry) && entry.name === selector.name)) return true;
+  if (candidates.some(entry => isClientTool(entry) && declaredToolName(entry) === selector.name)) return true;
   // A function selector may name a declared hosted tool ("web_search"), or Anthropic's hosted advisor,
   // whose declaration is carried outside the body and may have been withheld by the spend policy.
   return selector.name !== ADVISOR_SERVER_TOOL_NAME
