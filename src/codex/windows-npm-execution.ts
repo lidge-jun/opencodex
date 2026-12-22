@@ -33,6 +33,8 @@ export function windowsNpmExecutionArgs(npmCli: string, args: readonly string[])
     'import {win32} from "node:path";',
     `const root=${JSON.stringify(root)};`,
     `if(typeof nodeModule.registerHooks!=="function"){writeSync(1,"${NODE_UNSUPPORTED}"+process.version);process.exit(${NODE_UNSUPPORTED_EXIT});}`,
+    // npm must not end with a code that means an old Node here.
+    `process.on("exit",code=>{if(code===${NODE_UNSUPPORTED_EXIT}||code===${NODE_BAD_OPTION_EXIT})process.exitCode=1;});`,
     'nodeModule.registerHooks({resolve(specifier,context,nextResolve){',
     'const resolved=nextResolve(specifier,context);',
     'if(resolved.url.startsWith("node:"))return resolved;',

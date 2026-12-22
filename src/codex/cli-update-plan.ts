@@ -2,8 +2,8 @@ import { execFile, type ExecFileException } from "node:child_process";
 import { windowsOwnerAclTimedOut, withWindowsOwnerAclTimeouts } from "../lib/windows-owner-acl";
 import { createHash } from "node:crypto";
 import { mkdtempSync, rmSync, writeFileSync } from "node:fs";
-import { tmpdir } from "node:os";
-import { join, resolve } from "node:path";
+import { homedir, tmpdir } from "node:os";
+import { join, resolve, win32 } from "node:path";
 
 import { compareStrictSemver, parseStrictSemver } from "../lib/strict-semver";
 import { npmInvocation } from "../update/npm-invocation.mjs";
@@ -580,6 +580,15 @@ export async function resolveCodexCliUpdateTarget(
 }
 
 /** Resolve both exact archives, including the publisher's platform-package alias. */
+/** The folder of the user becomes ~, also where Windows does not keep it below C:\Users. */
+function shownNodePath(node: string, env: NodeJS.ProcessEnv | undefined): string {
+  for (const folder of [env?.USERPROFILE, homedir()]) {
+    const home = folder ? win32.normalize(folder).replace(/\\+$/, "") : "";
+    if (home.length > 3 && node.toLowerCase().startsWith(home.toLowerCase() + "\\")) return redactUserPath("~" + node.slice(home.length));
+  }
+  return redactUserPath(node);
+}
+
 export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdateChannel,
   spawn: CodexCliUpdateSpawn = spawnCodexCliUpdateMetadata, boundEnv?: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform, arch: string = process.arch,
@@ -597,7 +606,7 @@ export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdat
       const result = await spawn(invocation.bin, invocation.args, { encoding: "utf8", timeout: REGISTRY_TIMEOUT_MS,
         maxBuffer: 1024 * 1024, windowsHide: true, ...invocation.options });
       const unsupported = windowsToolchain && npmNodeUnsupported(result.status, result.stdout);
-      if (unsupported) node = Object.freeze({ version: unsupported.version, path: redactUserPath(windowsToolchain.node) });
+      if (unsupported) node = Object.freeze({ version: unsupported.version, path: shownNodePath(windowsToolchain.node, boundEnv) });
       if (result.status !== 0) throw new Error("registry query failed");
       return JSON.parse(result.stdout);
     };

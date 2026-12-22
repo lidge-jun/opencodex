@@ -36,6 +36,14 @@ test("a Node without the hook says so and never starts npm", () => {
   expect(npmNodeUnsupported(run.status, run.stdout)).toEqual({ version: spawnSync(node, ["-v"], { encoding: "utf8" }).stdout.trim() });
 });
 
+test("an npm that ends with the same codes by itself is not taken for an old Node", () => {
+  for (const code of [9, 78]) for (const end of ["process.exit(" + code + ")", "process.exitCode = " + code]) {
+    const run = spawnSync(node, windowsNpmExecutionArgs(fakeNpm(end), []), { encoding: "utf8" });
+    expect(run.status, run.stderr).toBe(1);
+    expect(npmNodeUnsupported(run.status, null)).toBeNull();
+  }
+});
+
 test("only that answer counts, not another failure of npm", () => {
   expect(npmNodeUnsupported(9, "")).toEqual({ version: null }); // Node before 18.18: bad option --import
   expect(npmNodeUnsupported(78, "ocx-node-unsupported v22.14.0")).toEqual({ version: "v22.14.0" });
@@ -56,12 +64,15 @@ test("the version check names an old Node, and a registry failure stays one", as
 });
 
 test("the path of that Node does not show the name of the user", async () => {
-  const target = await resolveCodexCliUpdateArtifactTarget("latest", () => ({ status: 78, stdout: "ocx-node-unsupported v22.14.0" }), undefined, "win32", "x64",
-    { node: String.raw`C:\Users\Jane\node\node.exe`, npmCli: fakeNpm() });
-  expect(target).toMatchObject({ node: { version: "v22.14.0" } });
-  const shown = JSON.stringify(target);
-  expect(shown).not.toContain("Jane");
-  expect(shown).toContain("node.exe");
+  const shown = async (path: string, home?: string) => {
+    const target = await resolveCodexCliUpdateArtifactTarget("latest", () => ({ status: 78, stdout: "ocx-node-unsupported v22.14.0" }), { USERPROFILE: home },
+      "win32", "x64", { node: path, npmCli: fakeNpm() });
+    return target.kind === "unresolved" && target.node?.path;
+  };
+  expect(await shown("C:\\Users\\Jane\\node\\node.exe")).toBe("C:\\Users\\[USER]\\node\\node.exe");
+  expect(await shown("d:\\profiles\\jane\\node\\node.exe", "D:\\Profiles\\Jane\\")).toBe("~\\node\\node.exe");
+  expect(await shown("D:\\Profiles\\Janet\\node.exe", "D:\\Profiles\\Jane")).toBe("D:\\Profiles\\Janet\\node.exe");
+  expect(await shown("C:\\Program Files\\nodejs\\node.exe", "C:\\")).toBe("C:\\Program Files\\nodejs\\node.exe");
 });
 
 for (const old of [true, false]) test(old ? "a plan with an old Node is refused as that, with the way to update by hand" : "a plan without a registry answer keeps its reason", async () => {
