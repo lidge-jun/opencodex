@@ -154,6 +154,62 @@ describe("windows-full.yml", () => {
   });
 });
 
+describe("windows-files.yml", () => {
+  const RUNNER = repoPath("scripts", "ci", "run-named-tests.sh");
+  const workflow = load("windows-files.yml");
+  const job = workflow.jobs["windows-files"]!;
+
+  test("runs by hand only, on a hosted runner, without extra permissions, and passes its input as data", () => {
+    expect(Object.keys(workflow.on)).toEqual(["workflow_dispatch"]);
+    expect(workflow.permissions).toEqual({ contents: "read" });
+    expect(job["runs-on"]).toBe("windows-latest");
+    expect(job.permissions).toBeUndefined();
+    const text = readFileSync(repoPath(".github", "workflows", "windows-files.yml"), "utf8");
+    expect(text).not.toContain("secrets.");
+    // An input inside a script would be run as code.
+    for (const step of job.steps) expect(step.run ?? "").not.toContain("$" + "{{");
+    expect(job.steps.at(-1)!.env?.NAMED_TEST_FILES).toBe("$" + "{{ inputs.files }}");
+    expect(workflow["run-name"]).not.toContain("ocx-ci-v1");
+    const { CI_JOBS } = require(repoPath(".github", "scripts", "release-evidence.cjs")) as { CI_JOBS: string[] };
+    expect(CI_JOBS).not.toContain(job.name);
+  });
+
+  test.skipIf(process.platform === "win32")("accepts only test files of this commit and reports each failed round", () => {
+    const directory = mkdtempSync(join(tmpdir(), "ocx-named-tests-"));
+    try {
+      mkdirSync(join(directory, "tests", "area"), { recursive: true });
+      for (const name of ["good", "bad"]) writeFileSync(join(directory, "tests", "area", name + ".test.ts"), "");
+      const fake = join(directory, "fake-bun.sh");
+      writeFileSync(fake, '#!/usr/bin/env bash\necho "$*" >> calls.txt\n[[ "$*" != *bad.test.ts ]]\n', { mode: 0o755 });
+      const run = (files: string, rounds = "1") => {
+        writeFileSync(join(directory, "calls.txt"), "");
+        const result = spawnSync("bash", [RUNNER], { cwd: directory, encoding: "utf8", env: {
+          PATH: process.env.PATH, BUN_TEST_BIN: fake, NAMED_TEST_FILES: files, NAMED_TEST_ROUNDS: rounds, GITHUB_STEP_SUMMARY: join(directory, "summary.md"),
+        } });
+        return { status: result.status, output: result.stdout, calls: readFileSync(join(directory, "calls.txt"), "utf8").split("\n").filter(Boolean) };
+      };
+      const good = run("tests/area/good.test.ts", "3");
+      expect(good.status).toBe(0);
+      expect(good.calls).toEqual(Array(3).fill("test --isolate --timeout 60000 ./tests/area/good.test.ts"));
+
+      // A failure does not stop the files after it.
+      const mixed = run("tests/area/bad.test.ts\n tests/area/good.test.ts");
+      expect(mixed.status).toBe(1);
+      expect(mixed.calls).toHaveLength(2);
+      expect(mixed.output).toContain("::error::tests/area/bad.test.ts, round 1: exit 1");
+
+      for (const refused of ["", "--help", "tests/*.test.ts", "/etc/a.test.ts", "tests/../a.test.ts", "tests/a.ts", "tests/area/good.test.ts;id", "$(id).test.ts"]) {
+        expect({ refused, status: run(refused).status, calls: run(refused).calls }).toEqual({ refused, status: 64, calls: [] });
+      }
+      expect(run("tests/area/good.test.ts", "10").status).toBe(64);
+      expect(run(Array(21).fill("tests/area/good.test.ts").join(" ")).status).toBe(64);
+      expect(run("tests/area/missing.test.ts").status).toBe(66);
+    } finally {
+      removeTreeWithRetry(directory);
+    }
+  }, SPAWN_BUDGET_MS);
+});
+
 test("gates reports what leaves the set in the fast and in the full lane", () => {
   const step = load("ci.yml").jobs.gates!.steps.find(candidate => candidate.run?.includes("windows-test-set.ts"));
   expect(step?.run).toBe("bun scripts/ci/windows-test-set.ts --left 'HEAD^1'");
