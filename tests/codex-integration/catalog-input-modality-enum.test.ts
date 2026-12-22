@@ -1,3 +1,4 @@
+import { clearModelCache, setCached } from "../../src/codex/model-cache";
 import { beforeEach, describe, expect, test } from "bun:test";
 import { ensureStrictCatalogFields } from "../../src/codex/catalog/parsing";
 import { catalogHintsFromModelsApiItem } from "../../src/codex/catalog/provider-fetch";
@@ -261,16 +262,33 @@ describe("custom-model API validates reasoning-effort ladders", () => {
     });
   }
 
-  test("POST refuses an effort outside the Codex ladder, naming the offending value", async () => {
+  test("POST refuses a word that is not a level, naming the offending value", async () => {
     persistCalls = 0;
     const res = await callCustomModels("POST", {
       provider: "deepseek",
       modelId: "deepseek-v5",
-      reasoningEfforts: ["low", "deep"],
+      reasoningEfforts: ["low", "future", "auto"],
     });
     expect(res?.status).toBe(400);
-    expect((await res!.json() as { error?: string }).error).toContain("deep");
+    expect((await res!.json() as { error?: string }).error).toContain("unsupported reasoning effort: auto ");
     expect(persistCalls).toBe(0);
+  });
+
+  test("a level nothing confirms is saved, and the answer says so", async () => {
+    const add = async (reasoningEfforts: string[]) => {
+      const res = await callCustomModels("POST", { provider: "deepseek", modelId: "deepseek-v5", reasoningEfforts });
+      expect(res?.status).toBe(201);
+      return await res!.json() as { reasoningEfforts: string[]; notices?: string[] };
+    };
+    expect((await add(["low", "high"])).notices).toBeUndefined();
+    const unchecked = await add(["low", "hgih"]);
+    expect(unchecked.reasoningEfforts).toEqual(["low", "hgih"]);
+    expect(unchecked.notices).toEqual([expect.stringContaining("'hgih' is not a level OpenCodex knows, and the provider's own list is not available")]);
+    setCached("deepseek", [{ provider: "deepseek", id: "deepseek-v5", reasoningEfforts: ["low", "future"] }]);
+    try {
+      expect((await add(["low", "future"])).notices).toBeUndefined();
+      expect((await add(["low", "hgih"])).notices).toEqual([expect.stringContaining("'hgih' is not a level OpenCodex or this provider lists")]);
+    } finally { clearModelCache("deepseek"); }
   });
 
   test("POST refuses a non-string member instead of filtering it away", async () => {
