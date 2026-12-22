@@ -1,0 +1,185 @@
+/** Disks that are full or have no second names, and other programs that write while late rows are moved. */
+import { describe, expect, test } from "bun:test";
+import { join } from "node:path";
+import { CUT_OFF, ERROR, hook, layouts, real, scenarios, Stopped, WINDOWS, World } from "../helpers/usage-ledger-faults";
+
+/** What happens around the one operation that removes bytes from usage.jsonl. */
+describe("a disk that fills up while late rows are moved", () => {
+  /** Runs until the move is cut off and calls `at` before each operation of the repair. Returns those operations. */
+  async function cutOff(world: World, at: (operation: string) => void): Promise<string[]> {
+    const scenario = scenarios["compressing it and deleting the plain file, with rows after the last rename"]!;
+    const repair: string[] = [];
+    let moving = false;
+    hook.almostFull = false;
+    await scenario.prepare(world);
+    let bursts = 1;
+    hook.after = () => {
+      if (bursts === 0 || !world.heldIsOutgoing()) return;
+      bursts = 0;
+      for (let count = 0; count < 3; count += 1) world.appendHeld();
+    };
+    hook.before = operation => {
+      const stack = new Error().stack!;
+      if (stack.includes("endCutOffRow")) {
+        repair.push(operation);
+        at(operation);
+      } else if (!moving && operation === "writeSync" && stack.includes("moveRows")) {
+        moving = true;
+        hook.room = "cut";
+      }
+      return false;
+    };
+    try { await expect(scenario.run(world)).rejects.toThrow(); } finally { hook.before = null; hook.after = null; hook.room = null; }
+    world.letGo();
+    return repair;
+  }
+  const outgoing = (world: World): string => {
+    const folder = layouts.usageSegmentsDir(world.ledger);
+    return real.readFileSync(join(folder, real.readdirSync(folder).find(name => name.endsWith(".retired"))!), "utf8");
+  };
+  const everyRowOnce = async (world: World): Promise<void> => {
+    await world.compact();
+    expect(world.seen().filter(line => world.written.includes(line)).toSorted()).toEqual(world.written.toSorted());
+  };
+
+  test("a row that another program appends before the file is shortened stays, whenever it comes", async () => {
+    const world = new World();
+    const steps = await cutOff(world, () => {});
+    expect(steps).toEqual(["fstatSync", "readSync", "writeSync", "readSync", "openSync", "fstatSync", "ftruncateSync"]);
+    // The row that was moved as a whole stays, because an index may know it. Only the started one is gone.
+    expect(real.readFileSync(world.ledger, "utf8")).toBe("\n" + world.written.at(-3) + "\n");
+    await everyRowOnce(world);
+    world.remove();
+    for (let step = 0; step < steps.length; step += 1) {
+      const other = new World();
+      try {
+        const foreign = JSON.stringify({ requestId: "foreign" + step, timestamp: 2 }) + "\n";
+        let seen = 0;
+        const done = await cutOff(other, () => { if (seen++ === step) real.appendFileSync(other.ledger, foreign); });
+        const text = real.readFileSync(other.ledger, "utf8");
+        // The gap between the last check and the shortening cannot be closed. All others are.
+        expect([step, text.endsWith(foreign)]).toEqual([step, steps[step] !== "ftruncateSync"]);
+        if (steps[step] !== "ftruncateSync") expect(done).not.toContain("ftruncateSync");
+        // It continues the cut-off row either way, so no reader could have shown it.
+        if (text.endsWith(foreign)) expect(text.split("\n").includes(foreign.trim())).toBe(false);
+        // The late rows are still in the old file, and the next run moves them once.
+        await everyRowOnce(other);
+      } finally { other.remove(); }
+    }
+  });
+
+  test.each(["fails", "is the last thing that happens"] as const)("if the shortening %s, the late rows are still in the old file and are moved once", async how => {
+    const world = new World();
+    try {
+      let ended = false;
+      const steps = await cutOff(world, operation => {
+        if (ended) throw new Stopped();
+        if (operation !== "ftruncateSync") return;
+        if (how === "fails") throw ERROR(operation);
+        const file = real.readFileSync(world.ledger);
+        real.truncateSync(world.ledger, file.lastIndexOf(0x0a) + 1);
+        ended = true;
+        throw new Stopped();
+      });
+      expect(steps.at(-1)).toBe("ftruncateSync");
+      expect(real.readFileSync(world.ledger, "utf8").endsWith("\n") || real.statSync(world.ledger).size === 0).toBe(how !== "fails");
+      for (const row of world.written.slice(-3)) expect(outgoing(world)).toContain(row);
+      await everyRowOnce(world);
+    } finally { world.remove(); }
+  });
+});
+
+/** The write that puts late rows behind whatever usage.jsonl ends with. */
+describe("late rows start on a line of their own", () => {
+  const scenario = scenarios["compressing it and deleting the plain file, with rows after the last rename"]!;
+  /** Runs to the end and calls `at` right before late rows are written, and `again` before the write after it. */
+  async function move(world: World, at: () => void, again = (): void => {}): Promise<void> {
+    await scenario.prepare(world);
+    let late = 0;
+    hook.after = () => {
+      if (late > 0 || !world.heldIsOutgoing()) return;
+      for (; late < 3; late += 1) world.appendHeld();
+    };
+    let writes = 0;
+    hook.before = operation => {
+      if (operation === "writeSync" && new Error().stack!.includes("moveRows")) [at, again][writes++]?.();
+      return false;
+    };
+    try { await scenario.run(world); } finally { hook.before = null; hook.after = null; hook.cutAt = null; }
+    world.letGo();
+    expect(writes).toBeGreaterThan(0);
+  }
+
+  test("also if another program is cut off right before they are written", async () => {
+    const world = new World();
+    try {
+      await move(world, () => real.appendFileSync(world.ledger, CUT_OFF));
+      expect(world.seen()).toEqual([...world.written.slice(0, -3), CUT_OFF, ...world.written.slice(-3)]);
+    } finally { world.remove(); }
+  });
+
+  test("also if the disk takes only a part of them at first, wherever that ends", async () => {
+    const refused: number[] = [];
+    let length = 0;
+    for (let cut = 1; cut === 1 || cut < length; cut += 1) {
+      const world = new World();
+      try {
+        await move(world, () => { hook.cutAt = cut; }).catch(error => {
+          if (!String(error).includes("only a part of a late row")) throw error;
+          refused.push(cut);
+        });
+        world.letGo();
+        length = world.written.slice(-3).join("\n").length + 2;
+        await world.compact();
+        world.append();
+        expect([cut, world.seen().filter(row => world.written.includes(row))]).toEqual([cut, world.written]);
+      } finally { world.remove(); }
+    }
+    // A write that did not even store the first row ends the run. The next one moves the rows.
+    expect(refused).toEqual(Array.from({ length: refused.length }, (_, index) => index + 1));
+    expect(refused.length).toBeLessThan(length / 2);
+  }, 60_000);
+
+  test("also if another program appends between two such writes", async () => {
+    const world = new World();
+    try {
+      const foreign = JSON.stringify({ requestId: "foreign", timestamp: 2 });
+      // Enough for the first of the three rows and a part of the second one.
+      await move(world, () => { hook.cutAt = 120; }, () => real.appendFileSync(world.ledger, foreign + "\n"));
+      expect(world.seen().filter(row => world.written.includes(row))).toEqual(world.written);
+    } finally { world.remove(); }
+  });
+});
+
+test("a disk that gives no file a second name stops a restore with an explanation and changes nothing", async () => {
+  for (const name of ["restoring parts and a current file", "restoring while no usage.jsonl exists"]) {
+    const world = new World();
+    try {
+      await scenarios[name]!.prepare(world);
+      world.letGo();
+      hook.before = operation => {
+        if (operation === "linkSync") throw Object.assign(new Error("not supported"), { code: "ENOTSUP" });
+        return false;
+      };
+      let failure: unknown;
+      try { await world.restore(); } catch (error) { failure = error; } finally { hook.before = null; }
+      // Windows only needs the second name when there is a file to replace.
+      if (WINDOWS && name.endsWith("no usage.jsonl exists")) expect(failure).toBeUndefined();
+      else expect(String(failure)).toContain("cannot give a file a second name");
+      expect(world.seen().sort()).toEqual([...world.written].sort());
+    } finally { world.remove(); }
+  }
+  // Compressing does not even start there, because there would be no way back.
+  const world = new World();
+  try {
+    world.append(60);
+    hook.before = operation => {
+      if (operation === "linkSync") throw Object.assign(new Error("not supported"), { code: "ENOTSUP" });
+      return false;
+    };
+    let failure: unknown;
+    try { await world.compact(); } catch (error) { failure = error; } finally { hook.before = null; }
+    expect(String(failure)).toContain("cannot give a file a second name");
+    expect(real.readFileSync(world.ledger, "utf8").trim().split("\n")).toEqual(world.written);
+  } finally { world.remove(); }
+});
