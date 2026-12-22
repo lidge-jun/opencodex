@@ -1,5 +1,6 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { codexAuthLoginState } from "../../src/codex/auth-api/login-state";
+import { handleMachineApi } from "../../src/client/machine-api";
 import { MAX_JSON_BODY_CONTAINERS } from "../../src/lib/json-container-count";
 import * as oauth from "../../src/oauth";
 import { MANAGEMENT_JSON_BODY_MAX_BYTES } from "../../src/server/management/body";
@@ -184,6 +185,16 @@ describe("management routes that read a body", () => {
     expect(response?.status).toBe(400);
     expect(sent).toBeLessThan(4 * chunk.length);
   });
+});
+
+test.each(["sync", "shim", "disconnect"])("the machine route %s refuses a body that is too large or not an object", async action => {
+  const url = new URL("http://127.0.0.1/api/machine/" + action);
+  const unused = async (): Promise<never> => { throw new Error("must not run"); };
+  const deps = { sync: unused, disconnect: unused, scheduleStandaloneRecycle: () => {} } as unknown as Parameters<typeof handleMachineApi>[3];
+  const status = async (body: string) =>
+    (await handleMachineApi(new Request(url, { method: "POST", body }), url, {} as Parameters<typeof handleMachineApi>[2], deps))?.status;
+  expect(await status(" ".repeat(MANAGEMENT_JSON_BODY_MAX_BYTES + 1))).toBe(413);
+  for (const body of ["null", "[]", "5"]) expect(await status(body)).toBe(400);
 });
 
 test("no handler reads its request with req.json() or another reader that has no limit", async () => {
