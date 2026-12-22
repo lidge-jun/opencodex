@@ -124,6 +124,27 @@ describe("encrypted agent task across policy candidates", () => {
     for (const entry of sent.slice(1)) expect(entry.wire.split(TASK)).toHaveLength(3);
   });
 
+  test("a login that expires after the recovery ends the request before the next candidate", async () => {
+    const expires = Math.floor(realNow() / 1000) + 60;
+    const headers = codexHeaders(ACCOUNT);
+    headers.set("authorization", `Bearer ${fakeChatGptJwt(ACCOUNT, { exp: expires })}`);
+    upstream(["one.invalid"]);
+    const answer = globalThis.fetch;
+    globalThis.fetch = (async (input: string | URL | Request, init?: RequestInit) => {
+      const response = await answer(input, init);
+      // The first candidate got the task and fails. By then the login has expired.
+      if (sent.at(-1)!.host === "one.invalid") Date.now = () => (expires + 1) * 1000;
+      return response;
+    }) as typeof fetch;
+    const response = await post(policy(["one/m", "two/m"]), "policy/daily", encryptedInput(), headers);
+    const body = await response.text();
+    expect(response.status).toBe(400);
+    expect(JSON.parse(body).error.code).toBe("unreadable_encrypted_agent_task");
+    expect(body).toContain("admission_denied");
+    expect(body).not.toContain(TASK);
+    expect(route()).toEqual([["chatgpt.com", "encrypted"], ["one.invalid", "readable"]]);
+  });
+
   test("a shadow-intercepted helper request moves on in the same way", async () => {
     upstream(["one.invalid"]);
     const headers = codexHeaders(ACCOUNT);
