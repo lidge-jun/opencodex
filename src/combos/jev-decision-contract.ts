@@ -9,6 +9,12 @@ export const JEV_DECISION_TIMEOUT_MIN_MS = 1_000;
 export const JEV_DECISION_TIMEOUT_MAX_MS = 120_000;
 /** Decision deadline when a combo sets no `decisionTimeoutMs`. */
 export const JEV_DECISION_TIMEOUT_DEFAULT_MS = 4_000;
+/** Operator-assigned relative resource-cost tiers a JEV target may declare. */
+export const JEV_COST_TIERS = ["low", "medium", "high"] as const;
+export type JevCostTier = (typeof JEV_COST_TIERS)[number];
+export function isJevCostTier(value: unknown): value is JevCostTier {
+  return typeof value === "string" && (JEV_COST_TIERS as readonly string[]).includes(value);
+}
 
 /** HTTPS decision services may use any path; local cleartext keeps the `/systemone` contract. */
 export function isSystemOneEndpoint(baseUrl: string): boolean {
