@@ -101,6 +101,17 @@ per-request limit further does not fix sustained capacity exhaustion.
 A body larger than its per-request limit still follows the existing HTTP **413** handling.
 A declared oversize keeps that path instead of becoming a busy refusal.
 
+## A limit on objects and arrays
+
+One JSON request body may contain at most **1,000,000 objects and arrays**. This limit is fixed and
+separate from `maxInboundBodyBytes`. The proxy counts them before it parses the body. A body above the
+limit is refused with HTTP **413**, and no provider is contacted. `/v1/chat/completions` answers **400**,
+as it does for every body it cannot read. A WebSocket client gets an error frame with status 413.
+
+Brackets inside strings do not count, so long text and images are not affected. The largest real
+session measured for this limit had about 11,000. If a request reaches it, send fewer or simpler tool
+definitions, or start a shorter conversation.
+
 ## What the budget measures
 
 The configured budget counts admission units: full allowances before parsing, then measured

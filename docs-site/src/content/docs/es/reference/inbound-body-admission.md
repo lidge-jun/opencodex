@@ -58,6 +58,12 @@ Un cuerpo que supere su límite por solicitud sigue recibiendo HTTP **413**. Si 
 
 <a id="what-the-budget-measures"></a>
 
+## Límite de objetos y arrays
+
+El cuerpo JSON de una solicitud puede contener como máximo **1.000.000 de objetos y arrays**. Este límite es fijo e independiente de `maxInboundBodyBytes`. El proxy los cuenta antes de analizar el cuerpo. Si se supera el límite, responde con HTTP **413** y no se contacta con ningún proveedor. `/v1/chat/completions` responde **400**, igual que con cualquier cuerpo que no puede leer. Un cliente WebSocket recibe un mensaje de error con estado 413.
+
+Los corchetes y llaves dentro de cadenas no cuentan, por lo que los textos largos y las imágenes no se ven afectados. La sesión real más grande medida para este límite tenía unos 11.000. Si una solicitud lo alcanza, envía menos definiciones de herramientas o más sencillas, o inicia una conversación más corta.
+
 ## Qué mide el presupuesto
 
 El presupuesto contabiliza unidades de admisión: capacidades completas antes del análisis y reservas medidas después. **No preasigna 2 GiB** ni la cantidad configurada y **no limita la memoria RSS ni el heap de objetos analizados**. La decodificación, las cadenas, los objetos, las copias y otros estados consumen memoria adicional; el uso real puede superar el presupuesto.

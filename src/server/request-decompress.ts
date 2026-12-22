@@ -1,5 +1,6 @@
 import { Buffer } from "node:buffer";
 import { gunzipSync, inflateRawSync, inflateSync, zstdDecompressSync } from "node:zlib";
+import { JsonContainerCounter, jsonContainerLimitMessage } from "../lib/json-container-count";
 import type { TranslatorBudget } from "../lib/translator-budget";
 import { updateInboundBodyReservation } from "./inbound-body-budget";
 import { serializedJsonByteLength } from "./json-serialized-bytes";
@@ -139,7 +140,7 @@ export class DecompressedBodyTooLargeError extends Error {
  * as evidence of an upstream context verdict.
  */
 export function describeInboundBodyRefusal(error: DecompressedBodyTooLargeError, limitSource?: "xai-edit"): string {
-  if (error instanceof CompressionRatioExceededError) return error.message;
+  if (error instanceof CompressionRatioExceededError || error instanceof TooManyJsonContainersError) return error.message;
   // A lower-bound measurement stopped counting at the cap; reporting it as exact would be a lie.
   const approximate = error.measurement === "declared_wire" || error.measurement === "decoded_exact"
     ? "" : "at least ";
@@ -169,6 +170,29 @@ export class CompressionRatioExceededError extends DecompressedBodyTooLargeError
       + `expands past ${decoded} MB, more than ${COMPRESSED_BODY_RATIO_LIMIT} times its size. This is a local guard against `
       + "compression bombs, not a provider refusal; send the body uncompressed or with less repeated content.";
   }
+}
+
+/**
+ * A client body with more objects and arrays than the proxy accepts. It is a body that is too large, so
+ * every route answers it in the format it already uses for one.
+ */
+export class TooManyJsonContainersError extends DecompressedBodyTooLargeError {
+  constructor(readonly containerLimit: number, bytes: number, limit: number) {
+    super(bytes, limit, "decoded_lower_bound");
+    this.name = "TooManyJsonContainersError";
+    this.message = jsonContainerLimitMessage(containerLimit);
+  }
+}
+
+/**
+ * Requests the proxy builds for itself from a body it already accepted. Translation can add objects, so
+ * counting these again could refuse an accepted request halfway and look like a failed target.
+ */
+const internalBodies = new WeakSet<Request>();
+
+export function markInternalRequestBody(req: Request): Request {
+  internalBodies.add(req);
+  return req;
 }
 
 function assertBodySizeWithinLimit(
@@ -211,6 +235,7 @@ async function readRequestBodyBytesBoxCapped(
   maxBytes: number,
   signal?: AbortSignal,
   largeJsonLength?: number,
+  containers?: JsonContainerCounter,
 ): Promise<{ bytes: Uint8Array | undefined }> {
   if (signal?.aborted) {
     cancelStreamWithoutWaiting(body, signal.reason);
@@ -227,6 +252,7 @@ async function readRequestBodyBytesBoxCapped(
   let reserve = largeJsonLength !== undefined && largeJsonLength <= 16 * 1024 * 1024
     && typeof ArrayBuffer.prototype.resize === "function" ? largeJsonLength : 0;
   let retainedBytes = 0;
+  let countedBytes = 0;
   let aborted = false;
   let abortReason: unknown;
   let cancellationStarted = false;
@@ -294,6 +320,13 @@ async function readRequestBodyBytesBoxCapped(
       }
       retained.set(value, retainedBytes);
       retainedBytes = required;
+      // A body has fewer containers than bytes, so counting starts only once it is longer than the limit.
+      if (containers && retainedBytes > containers.limit) {
+        if (containers.add(retained.subarray(countedBytes, retainedBytes))) {
+          throw new TooManyJsonContainersError(containers.limit, retainedBytes, maxBytes);
+        }
+        countedBytes = retainedBytes;
+      }
     }
   } catch (error) {
     const failure = aborted ? abortReason : error;
@@ -379,10 +412,13 @@ export async function readBoundedJsonRequestBody(
     ? budget.observeAcceptedRequestCopy(declaredLength)
     : undefined;
   let rawBox: { bytes: Uint8Array | undefined };
+  const containers = internalBodies.has(req) ? undefined : new JsonContainerCounter();
+  const identity = ["", "identity"].includes((encoding ?? "").trim().toLowerCase());
   try {
     const largeJsonLength = declaredLength !== null && Number.isSafeInteger(declaredLength)
       && declaredLength >= 2 * 1024 * 1024 ? declaredLength : undefined;
-    rawBox = await readRequestBodyBytesBoxCapped(req.body, maxBytes, options?.signal ?? req.signal, largeJsonLength);
+    rawBox = await readRequestBodyBytesBoxCapped(req.body, maxBytes, options?.signal ?? req.signal, largeJsonLength,
+      identity ? containers : undefined);
   } finally {
     releaseReservation?.();
   }
@@ -394,6 +430,9 @@ export async function readBoundedJsonRequestBody(
   try {
     let decoded: Uint8Array | undefined = decodeRequestBody(rawBox.bytes!, encoding, maxBytes);
     const decodedBytes = decoded.byteLength;
+    if (!identity && containers && decodedBytes > containers.limit && containers.add(decoded)) {
+      throw new TooManyJsonContainersError(containers.limit, decodedBytes, maxBytes);
+    }
     const rawDistinctFromDecoded = decoded !== rawBox.bytes;
     // Release the wire copy once decoding produced its own buffer; clearing the box drops it
     // from the async-resume frame too so it is collectable before TextDecoder.decode and JSON.parse.
