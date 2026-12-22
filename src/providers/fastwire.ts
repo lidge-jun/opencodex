@@ -381,10 +381,15 @@ export function createAdapterTierMetadata(
     };
   }
 
+  // A non-Fast family tier (native ultrafast) was requested effectively only when that tier is what
+  // was serialized. Any other wire is still a downgrade of the caller's request (#9985).
+  const sentCallerFamilyTier = callerFastFamilyIntent && !callerCanonicalFast && wireValue !== null
+    && (canonicalFastTierMarker(wireValue) === callerMarker
+      || context.fastWire?.canonicalToWire[callerMarker] === wireValue);
   const effectiveFastRequested = context.capability === true
     && context.fastWire !== null
     && (context.demandDecision === "force-fast"
-      || (context.demandDecision === "inherit" && callerFastFamilyIntent));
+      || (context.demandDecision === "inherit" && (callerCanonicalFast || sentCallerFamilyTier)));
   // Known-unsupported routes still need a downgrade when the caller/config expressed Fast intent,
   // but they are deliberately outside the effective-demand calculation above.
   const fastIntent = context.demandDecision === "force-fast"
@@ -430,6 +435,8 @@ export function createAdapterTierMetadata(
       const sanitized = boundedServiceTier(value);
       if (sanitized) outcome.responseServiceTier = sanitized;
       if (!responseCanConfirmFast) return;
+      // An echo of the family tier that was sent declines nothing, and it is not proof of Fast.
+      if (sentCallerFamilyTier && value === wireValue) return;
       if (canonicalFromWire(context.fastWire, value) === "priority") {
         outcome.canonical = "priority";
         delete outcome.fastDowngradeReason;
