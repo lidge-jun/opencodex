@@ -229,6 +229,15 @@ function arrivalState(
   return keys.has(slugEquivalenceKey(routedSlug(provider, row.id))) ? "enabled" : "not-selected";
 }
 
+const MODEL_ID_LIST_ERROR = "models must be an array of model ids";
+
+/** The model ids of a request that replaces a list. Only an empty array clears it, so anything without an id is refused. */
+function modelIdList(value: unknown): string[] | null {
+  if (!Array.isArray(value)) return null;
+  const ids = value.filter((entry): entry is string => typeof entry === "string");
+  return ids.length > 0 || value.length === 0 ? ids : null;
+}
+
 export async function handleModelRoutes(ctx: ManagementContext): Promise<Response | null> {
   const { req, url, config, deps, convergeCodexCatalog, syncClaudeAgentDefsBestEffort } = ctx;
   // A handler persists the exact config object passed in. Production defaults to
@@ -780,9 +789,8 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
   if (url.pathname === "/api/disabled-models" && req.method === "PUT") {
     let body: { models?: unknown };
     try { body = await readManagementJsonObject(req); } catch (error) { rethrowManagementBodyTooLarge(error); return jsonResponse({ error: "invalid JSON body" }, 400); }
-    // Only an empty list clears it: a missing or misspelled field must not.
-    if (!Array.isArray(body.models)) return jsonResponse({ error: "models must be an array" }, 400);
-    const disabled = body.models.filter((m): m is string => typeof m === "string");
+    const disabled = modelIdList(body.models);
+    if (!disabled) return jsonResponse({ error: MODEL_ID_LIST_ERROR }, 400);
     config.disabledModels = disabled;
     persistConfig(config);
     return jsonResponse({ ok: true, disabled, ...await convergeVisibleCatalogs() });
@@ -1436,11 +1444,12 @@ export async function handleModelRoutes(ctx: ManagementContext): Promise<Respons
     if (!provider || !hasOwnProvider(config.providers, provider)) {
       return jsonResponse({ error: "unknown provider" }, provider ? 404 : 400);
     }
-    if (!Array.isArray(body.models)) return jsonResponse({ error: "models must be an array" }, 400);
+    const ids = modelIdList(body.models);
+    if (!ids) return jsonResponse({ error: MODEL_ID_LIST_ERROR }, 400);
     if (initialModelSelectionPending(config.providers[provider])) {
       return jsonResponse({ error: "Initial model discovery is pending. Refresh the model list and retry.", code: "initial_model_selection_pending" }, 409);
     }
-    const models = [...new Set(body.models.filter((m): m is string => typeof m === "string"))];
+    const models = [...new Set(ids)];
     // Empty list clears the allowlist (provider reverts to exposing all models).
     if (models.length > 0) config.providers[provider].selectedModels = models;
     else delete config.providers[provider].selectedModels;

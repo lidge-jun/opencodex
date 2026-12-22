@@ -134,10 +134,13 @@ describe("management routes that read a body", () => {
       return { status: response?.status, disabled: config.disabledModels, selected: config.providers.mock!.selectedModels };
     };
     const kept = { status: 400, disabled: ["mock/a"], selected: ["a"] };
-    for (const fields of ["", ',"model":["b"]', ',"models":"b"', ',"models":null', ',"models":{"0":"b"}']) {
+    for (const fields of ["", ',"model":["b"]', ',"models":"b"', ',"models":null', ',"models":{"0":"b"}', ',"models":[{"id":"b"}]', ',"models":[1,null]']) {
       expect({ fields, ...await put('{"provider":"mock"' + fields + "}") }).toEqual({ fields, ...kept });
     }
     for (const body of ["{}", "[]"]) expect({ body, ...await put(body) }).toEqual({ body, ...kept });
+    const mixed = await put('{"provider":"mock","models":["b",1]}');
+    expect(mixed.status).toBe(200);
+    expect(route === "disabled-models" ? mixed.disabled : mixed.selected).toEqual(["b"]);
     const cleared = await put('{"provider":"mock","models":[]}');
     expect(cleared.status).toBe(200);
     expect(route === "disabled-models" ? cleared.disabled : cleared.selected ?? []).toEqual([]);
