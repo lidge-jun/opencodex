@@ -370,7 +370,7 @@ describe("GitHub Actions hardening", () => {
     const batchRunner = await readText("scripts/ci/run-bun-test-batches.sh");
     expect(batchRunner).toContain('readonly BATCH_SIZE="${BUN_TEST_BATCH_SIZE:-12}"');
     expect(batchRunner).toContain('readonly BATCH_TIMEOUT_SECONDS="${BUN_TEST_BATCH_TIMEOUT_SECONDS:-120}"');
-    expect(batchRunner).toContain('"$BUN_BIN" test --isolate ${PARALLEL_ARG:+"$PARALLEL_ARG"} --timeout 60000 "${files[@]}"');
+    expect(batchRunner).toContain('"$BUN_BIN" test --isolate ${PARALLEL_ARG:+"$PARALLEL_ARG"} --reporter=junit "--reporter-outfile=$report_path" --timeout 60000 "${files[@]}"');
     expect(batchRunner).not.toContain("for attempt in");
     expect(batchRunner).not.toContain("while true");
     expect(batchRunner).toContain("fail this shard on their first occurrence");

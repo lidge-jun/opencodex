@@ -98,8 +98,8 @@ describe.skipIf(process.platform === "win32")("the shared Bun crash classifier, 
   }, SPAWN_BUDGET_MS);
 });
 
-// Six files at batch size three: two batches, so a failure in the first also proves the shard
-// stops rather than continuing to collect batches it can no longer pass.
+// Six files at batch size three: two batches, so a failure in the first also shows whether the
+// second one still runs.
 const FIXTURE_FILES = ["alpha", "bravo", "charlie", "delta", "echo", "foxtrot"]
   .map(name => `${name}.test.ts`);
 const DEDICATED_FILE = "api-usage.test.ts";
@@ -145,12 +145,33 @@ const FAKE_NON_GNU_TIMEOUT = [
 // multi-file process can have, so the attribution sweep is guaranteed to come back clean.
 const FAKE_BUN = [
   "#!/bin/sh",
+  // The report parser is real code under test, so it runs on the real Bun.
+  'case "$1" in */batch-failures.ts) exec "$FIXTURE_REAL_BUN" "$@" ;; esac',
   'if [ "$1" = "-e" ]; then printf "%s\\n" "$FIXTURE_ISOLATED"; exit "${FIXTURE_MANIFEST_STATUS:-0}"; fi',
   "files=0",
   'for arg in "$@"; do',
   '  case "$arg" in *.test.ts) files=$((files + 1)) ;; esac',
   "done",
   "printf '%s|%s|%s\\n' \"$files\" \"${OCX_TEST_NO_QUEUE:-}\" \"$*\" >> \"$FIXTURE_CALLS\"",
+  // A JUnit report in Bun's shape whose first file failed. FIXTURE_REPORT spoils it on purpose.
+  "report() {",
+  '  out=""; first=""; suites=""; tests=0',
+  '  for arg in "$@"; do case "$arg" in --reporter-outfile=*) out="${arg#*=}" ;; esac; done',
+  '  [ "${FIXTURE_REPORT:-}" != none ] || { rm -f "$out"; return 0; }',
+  '  for arg in "$@"; do case "$arg" in *.test.ts)',
+  '    if [ -z "$first" ]; then first="$arg"; failed=1; body="<failure type=\\"AssertionError\\">x</failure>"; else failed=0; body=""; fi',
+  '    if [ "${FIXTURE_REPORT:-}" = partial ] && [ "$failed" = 0 ]; then continue; fi',
+  '    [ "${FIXTURE_REPORT:-}" != unknown ] || [ "$failed" = 1 ] || arg=tests/other.test.ts',
+  '    tests=$((tests + 1))',
+  '    suites="$suites<testsuite name=\\"$arg\\" file=\\"$arg\\" tests=\\"1\\" failures=\\"$failed\\"><testcase name=\\"t\\" file=\\"$arg\\">$body</testcase></testsuite>" ;;',
+  "  esac; done",
+  '  printf "<testsuites name=\\"bun test\\" tests=\\"%s\\" failures=\\"1\\">%s</testsuites>\\n" "$tests" "$suites" > "$out"',
+  "}",
+  // Counts how often this exact batch ran, so a mode can behave differently when it is repeated.
+  "attempt() {",
+  '  key="$FIXTURE_CALLS.$(printf "%s" "$*" | sed "s/--reporter-outfile=[^ ]*//" | cksum | cut -d " " -f 1)"',
+  '  echo x >> "$key"; wc -l < "$key" | tr -d " "',
+  "}",
   'if [ "${FIXTURE_MODE:-}" = "isolated-assert" ] && [ "$files" -eq 1 ]; then',
   '  case "$*" in *tests/bravo.test.ts) echo "(fail) isolated fixture"; exit 23 ;; esac',
   'fi',
@@ -165,7 +186,20 @@ const FAKE_BUN = [
   "    ;;",
   "  assert)",
   '    echo "(fail) fixture > expected true, received false"',
+  '    report "$@"',
   "    exit 1",
+  "    ;;",
+  // Fails the first time. The repeat passes, crashes, or hangs until the deadline.
+  "  flaky|repeat-crash|repeat-hang)",
+  '    if [ "$(attempt "$@")" = 1 ]; then',
+  '      sleep "${FIXTURE_FIRST_SECONDS:-0}"',
+  '      echo "(fail) fixture > expected true, received false"; report "$@"; exit 1',
+  "    fi",
+  '    case "$FIXTURE_MODE" in',
+  '      repeat-crash) echo "oh no: Bun has crashed."; exit 139 ;;',
+  "      repeat-hang) exec sleep 300 ;;",
+  "    esac",
+  "    exit 0",
   "    ;;",
   // A wedged batch whose child ignores TERM: the batch process itself dies at the deadline, the
   // child survives TERM and holds the output pipe until the group KILL removes it.
@@ -186,7 +220,7 @@ const FAKE_BUN = [
   "",
 ].join("\n");
 
-type RunnerResult = { status: number | null; output: string; calls: string[]; childPid?: number };
+type RunnerResult = { status: number | null; output: string; summary: string; calls: string[]; childPid?: number };
 
 type RunnerOptions = {
   isolated?: string[];
@@ -198,10 +232,14 @@ type RunnerOptions = {
   timeoutTool?: "gnu" | "non-gnu";
   batchTimeoutSeconds?: string;
   killGraceSeconds?: string;
+  report?: "none" | "partial" | "unknown";
+  shardLimitSeconds?: string;
+  firstSeconds?: string;
 };
 
 function runBatches(
-  mode: "green" | "crash" | "timeout" | "assert" | "isolated-assert" | "hang" | "hang-ignore-term",
+  mode: "green" | "crash" | "timeout" | "assert" | "isolated-assert" | "hang" | "hang-ignore-term"
+    | "flaky" | "repeat-crash" | "repeat-hang",
   fileScope: "general" | "all" = "general",
   options: RunnerOptions = {},
 ): RunnerResult {
@@ -228,6 +266,8 @@ function runBatches(
     const calls = join(directory, "calls.log");
     writeFileSync(calls, "");
     const childPidFile = join(directory, "child.pid");
+    const summary = join(directory, "summary.md");
+    writeFileSync(summary, "");
 
     const result = Bun.spawnSync(["bash", RUNNER, options.shard ?? "1/1"], {
       cwd: directory,
@@ -249,6 +289,11 @@ function runBatches(
         FIXTURE_ISOLATED: (options.isolated ?? [DEDICATED_FILE]).join("\n"),
         FIXTURE_MANIFEST_STATUS: String(options.manifestStatus ?? 0),
         FIXTURE_CHILD_PID: childPidFile,
+        FIXTURE_REAL_BUN: process.execPath,
+        FIXTURE_REPORT: options.report ?? "",
+        FIXTURE_FIRST_SECONDS: options.firstSeconds ?? "0",
+        GITHUB_STEP_SUMMARY: summary,
+        ...(options.shardLimitSeconds === undefined ? {} : { BUN_TEST_SHARD_LIMIT_SECONDS: options.shardLimitSeconds }),
       },
       stdout: "pipe",
       stderr: "pipe",
@@ -257,6 +302,7 @@ function runBatches(
     return {
       status: result.exitCode,
       output: `${decode(result.stdout)}${decode(result.stderr)}`,
+      summary: readFileSync(summary, "utf8"),
       calls: readFileSync(calls, "utf8").split("\n").filter(Boolean),
       ...(existsSync(childPidFile) ? { childPid: Number(readFileSync(childPidFile, "utf8").trim()) } : {}),
     };
@@ -278,6 +324,7 @@ function processGone(pid: number): boolean {
 
 const batchCalls = (result: RunnerResult): string[] =>
   result.calls.filter(call => !call.startsWith("1|"));
+const filesOf = (call: string): string[] => call.split("|")[2]!.split(" ").filter(arg => arg.endsWith(".test.ts"));
 const singletonCalls = (result: RunnerResult): string[] =>
   result.calls.filter(call => call.startsWith("1|"));
 const noQueueFlags = (result: RunnerResult): string[] =>
@@ -329,8 +376,9 @@ describe.skipIf(process.platform === "win32")("the hosted batch runner, executed
   test.each([["assert", 1], ["timeout", 124], ["crash", 139]] as const)("single-worker control keeps %s failures red", (mode, status) => {
     const run = runBatches(mode, "all", { shard: "1/1", parallel: "1" });
     expect(run.status, run.output).toBe(status);
-    // Sorted singleton api-usage splits alpha from the failing bravo/charlie/delta batch.
-    for (const file of ["echo.test.ts", "foxtrot.test.ts"]) expect(run.calls.some(call => call.includes(file))).toBe(false);
+    // Sorted singleton api-usage splits alpha from the failing bravo/charlie/delta batch. Only a
+    // crash or a timeout keeps the last batch from running.
+    for (const file of ["echo.test.ts", "foxtrot.test.ts"]) expect(run.calls.some(call => call.includes(file))).toBe(mode === "assert");
     if (mode === "assert") expect(run.output).not.toContain("Attribution:");
     else expect(run.output).toContain("every file passed alone");
   }, SPAWN_BUDGET_MS);
@@ -367,7 +415,7 @@ describe.skipIf(process.platform === "win32")("the hosted batch runner, executed
     });
     expect(run.status, run.output).toBe(0);
     const deadlines = run.output.split("\n").flatMap(line => {
-      const match = /^fixture deadline (\d+)s: .+\/bun test --isolate --timeout 60000 (.+)$/.exec(line);
+      const match = /^fixture deadline (\d+)s: .+\/bun test --isolate --reporter=junit --reporter-outfile=\S+ --timeout 60000 (.+)$/.exec(line);
       return match ? [[match[1], match[2]]] : [];
     });
     expect(deadlines, run.output).toEqual([
@@ -378,11 +426,12 @@ describe.skipIf(process.platform === "win32")("the hosted batch runner, executed
     ]);
   }, SPAWN_BUDGET_MS);
 
-  test("a failing isolated primary process stays red and stops later files", () => {
+  test("a failing isolated process with an unusual status stays red and is not repeated", () => {
     const run = runBatches("isolated-assert", "general", { isolated: ["bravo.test.ts"] });
     expect(run.status, run.output).toBe(23);
-    expect(run.calls).toHaveLength(2);
-    expect(run.calls[1]).toContain("tests/bravo.test.ts");
+    expect(run.calls.filter(call => call.includes("tests/bravo.test.ts"))).toHaveLength(1);
+    // Later files still run, so one failure no longer hides the rest of the shard.
+    expect(run.calls.some(call => call.includes("tests/foxtrot.test.ts"))).toBe(true);
     expect(run.output).not.toContain("Attribution:");
   }, SPAWN_BUDGET_MS);
 
@@ -425,14 +474,74 @@ describe.skipIf(process.platform === "win32")("the hosted batch runner, executed
     expect(run.output).not.toContain("continuing");
   }, SPAWN_BUDGET_MS);
 
-  test("an assertion failure fails immediately and is never swept", () => {
+  test("a batch that fails again stays red, after every batch ran once", () => {
     const run = runBatches("assert");
     expect(`status:${run.status}`, run.output).toBe("status:1");
-    expect(batchCalls(run)).toHaveLength(1);
-    // Bun already named the failing test; re-running the batch file by file would only add
-    // minutes to a shard that has already failed.
+    // Both batches fail in this mode. Each runs once, then each is repeated with the same files in
+    // the same order.
+    expect(batchCalls(run).map(filesOf)).toEqual([FIRST_BATCH, SECOND_BATCH, FIRST_BATCH, SECOND_BATCH]
+      .map(files => files.map(file => `tests/${file}`)));
+    expect(run.output).toContain("failed again when it was repeated");
+  }, SPAWN_BUDGET_MS);
+
+  test("a file that fails only beside its neighbours is never turned green by running alone", () => {
+    const run = runBatches("assert");
+    // The failing file passes alone in this fixture, and the shard is still red.
+    expect(singletonCalls(run).map(filesOf)).toEqual([["tests/alpha.test.ts"], ["tests/delta.test.ts"]]);
+    expect(run.summary).toContain("`tests/alpha.test.ts` fails only together with other files of batch 1");
+    expect(run.status).toBe(1);
+  }, SPAWN_BUDGET_MS);
+
+  test("a batch that passes when repeated is green and names the flaky file", () => {
+    const run = runBatches("flaky");
+    expect(`status:${run.status}`, run.output).toBe("status:0");
+    expect(batchCalls(run)).toHaveLength(4);
     expect(singletonCalls(run)).toEqual([]);
-    expect(run.output).toContain("not retrying assertion/test failures");
+    expect(run.output).toContain("::warning title=Flaky test::tests/alpha.test.ts failed once and passed");
+    expect(run.summary).toContain("2 of 2 batches failed");
+    expect(run.summary).toContain("- flaky: `tests/delta.test.ts` passed when batch 2 was repeated");
+  }, SPAWN_BUDGET_MS);
+
+  test("more than three failed batches are not repeated", () => {
+    const additionalFiles = ["golf", "hotel", "india", "juliet"].map(name => `${name}.test.ts`);
+    const run = runBatches("flaky", "general", { batchSize: "2", additionalFiles });
+    expect(`status:${run.status}`, run.output).toBe("status:1");
+    expect(batchCalls(run)).toHaveLength(5);
+    expect(run.output).toContain("more than 3 batches failed, so none is repeated");
+  }, SPAWN_BUDGET_MS);
+
+  test.each(["none", "partial", "unknown"] as const)("a failure with a %s report is not repeated", report => {
+    const run = runBatches("flaky", "general", { report });
+    expect(`status:${run.status}`, run.output).toBe("status:1");
+    expect(batchCalls(run)).toHaveLength(2);
+    expect(run.output).toContain("report does not account for every file");
+    expect(run.output).not.toContain("Flaky test");
+  }, SPAWN_BUDGET_MS);
+
+  test("a crash while a batch is repeated keeps the shard red", () => {
+    const run = runBatches("repeat-crash");
+    expect(`status:${run.status}`, run.output).toBe("status:139");
+    expect(run.output).toContain("every file passed alone");
+    expect(run.output).not.toContain("Flaky test");
+  }, SPAWN_BUDGET_MS);
+
+  test("a repeat gets only the time that is left, and running out of it is a timeout", () => {
+    const run = runBatches("repeat-hang", "general", { timeoutTool: "non-gnu", killGraceSeconds: "1", shardLimitSeconds: "8" });
+    expect(`status:${run.status}`, run.output).toBe("status:124");
+    expect(run.output).toMatch(/timed out after [1-8]s/);
+  }, SPAWN_BUDGET_MS);
+
+  test("a shard without time for a repeat stays red and says so", () => {
+    const run = runBatches("flaky", "general", { firstSeconds: "1", shardLimitSeconds: "2" });
+    expect(`status:${run.status}`, run.output).toBe("status:1");
+    expect(batchCalls(run)).toHaveLength(2);
+    expect(run.output).toContain("so there is no time to repeat it");
+  }, SPAWN_BUDGET_MS);
+
+  test("an invalid shard limit refuses before a primary process starts", () => {
+    const run = runBatches("green", "general", { shardLimitSeconds: "soon" });
+    expect(run.status).toBe(64);
+    expect(run.calls).toEqual([]);
   }, SPAWN_BUDGET_MS);
 
   // macOS ships no GNU timeout. The fallback must keep the same per-batch ceiling and the same

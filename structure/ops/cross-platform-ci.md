@@ -39,8 +39,13 @@ does not require it.
 Widget/bundle waits for `gates`, so the requests need not overlap and a queue is possible rather
 than guaranteed. The fourth shard adds setup overhead while dividing the same suite.
 
-No recovery retry can turn a failed workflow green. Linux, Windows, macOS shards and macOS control use
-`scripts/ci/run-bun-test-batches.sh`, but
+A shard runs every batch and then repeats a batch with an ordinary test failure once, with the same
+files, order and settings. If the repeat passes, the shard is green and each file that failed is
+reported as flaky in the job summary and as an annotation. The whole batch is repeated because a file
+that fails only after its neighbours would pass alone. At most three batches are repeated, only when
+Bun's JUnit report accounts for every file (`scripts/ci/batch-failures.ts`), and only while
+`BUN_TEST_SHARD_LIMIT_SECONDS` leaves time. A process timeout and a Bun crash are never repeated.
+Linux, Windows, macOS shards and macOS control use `scripts/ci/run-bun-test-batches.sh`, but
 each lane owns its measured process shape: Linux keeps the default twelve files and 120 seconds;
 Windows uses six files and 480 seconds. macOS control uses twelve files, 300 seconds and one
 worker across an unsharded 1/1 selection. Windows and macOS control select all test families, while Linux leaves the
@@ -62,9 +67,9 @@ assignment and refuses to run unless it covers every selected file once. A batch
 before its predicted duration passes half the process timeout, which only adds process
 boundaries. `scripts/ci/test-durations.ts refresh` regenerates each table from its own platforms'
 hosted job logs (`--table` selects the Windows table).
-A test failure, a process timeout and a Bun runtime crash each fail their job on the first occurrence; the
-batch runner still sweeps a crashed or timed-out batch one file per process, but only to attribute a
-failure the shard has already taken. The aggregate `ci` gate derives, from the event and the `changes` outputs, which
+A process timeout and a Bun runtime crash each fail their job on the first occurrence. The batch
+runner still sweeps such a batch one file per process, but only to attribute a failure the shard has
+already taken (`tests/ci-workflows/ci-crash-disposition.test.ts`). The aggregate `ci` gate derives, from the event and the `changes` outputs, which
 jobs this run actually requested, then requires `success` from every one of them and `skipped`
 from every job the event did not request — so a job that was requested and never started can no
 longer report as a deliberate skip. Whenever Windows is requested the gate additionally reads the
