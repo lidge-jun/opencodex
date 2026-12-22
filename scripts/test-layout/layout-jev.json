@@ -13,5 +13,6 @@
   "jev-quota-pacing.test.ts": "routing",
   "jev-quota-pacing-wire.test.ts": "responses",
   "jev-subscription-fallback.test.ts": "routing",
-  "jev-subscription-fallback-wire.test.ts": "responses"
+  "jev-subscription-fallback-wire.test.ts": "responses",
+  "jev-model-profile-routing.test.ts": "routing"
 }

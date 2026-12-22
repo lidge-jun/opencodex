@@ -312,6 +312,8 @@ export interface HandleResponsesOptions {
   callerDirectAuth?: CallerDirectAuth | null;
   /** Internal recursion guard; callers outside this module must not set it. */
   comboAttempt?: boolean;
+  /** Immutable Codex account binding the Combo selected for this bridged child. */
+  comboExpectedCodexAccount?: { namespace: string; accountId: string };
   /** Explicit speeds the selected Combo target permits for this concrete attempt. */
   comboSpeedTiers?: readonly OcxComboSpeedTier[];
   /** This child belongs to a JEV Combo with `jevQuotaPacing`: choose its speed automatically. */

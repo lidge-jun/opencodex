@@ -37,6 +37,7 @@ const USAGE = `Usage:
       [--decision-provider <provider|-> | --decision-model <route|->] [--decision-timeout <ms|->]
       [--decision-quota-signals <on|off|->] [--decision-quota-tiers <JSON|->]
       [--jev-subscription-fallback <on|off|->] [--jev-quota-pacing <on|off|->]
+      [--decision-trust-model-profiles <on|off|->]
       [--session-pin <duration|->] (e.g. 20m; keeps a session on JEV's target while active)
       [--session-pin-effort <pinned|per-turn>] (per-turn decides the pinned target's effort each turn)
       (jev only; the provider must be a configured jev-decision row)
@@ -54,7 +55,7 @@ const isComboStrategy = (value: string): value is typeof STRATEGIES[number] => (
 // Combo writes print fixed messages instead of server text. When --targets kept a stored JEV
 // strategy the user did not name, a refusal of the targets or a JEV setting says so (#7579).
 const KEPT_JEV_REJECTED = "combo_targets_rejected_by_kept_jev";
-const KEPT_JEV_FIELDS = new Set(["targets", "decisionProvider", "decisionModel", "decisionTimeoutMs", "decisionQuotaSignals", "decisionQuotaTiers", "jevSubscriptionFallback", "jevQuotaPacing", "sessionPin"]);
+const KEPT_JEV_FIELDS = new Set(["targets", "decisionProvider", "decisionModel", "decisionTimeoutMs", "decisionQuotaSignals", "decisionQuotaTiers", "decisionTrustModelProfiles", "jevSubscriptionFallback", "jevQuotaPacing", "sessionPin"]);
 const SET_ERRORS = {
   combo_revision_conflict: "The combo changed or the destination ID is already in use. Review the current combos with ocx combo list --json before retrying.",
   [KEPT_JEV_REJECTED]: "The selected target rejected the new targets or the kept jev settings. Without --strategy, --targets keeps the stored jev strategy with its decision method, quota policy and session pin, and the save checks the new targets together with them. Inspect the combo with ocx combo show <id> --json, then fix the targets or those settings, or pass --strategy to change the strategy.",
@@ -154,6 +155,8 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   if (subscriptionFallback !== undefined && !["on", "off", "-"].includes(subscriptionFallback)) throw new CliUsageError("--jev-subscription-fallback must be on, off or -", USAGE);
   const quotaPacing = takeOption(args, "--jev-quota-pacing");
   if (quotaPacing !== undefined && !["on", "off", "-"].includes(quotaPacing)) throw new CliUsageError("--jev-quota-pacing must be on, off or -", USAGE);
+  const trustModelProfiles = takeOption(args, "--decision-trust-model-profiles");
+  if (trustModelProfiles !== undefined && !["on", "off", "-"].includes(trustModelProfiles)) throw new CliUsageError("--decision-trust-model-profiles must be on, off or -", USAGE);
   let parsedQuotaTiers: ReturnType<typeof normalizeJevQuotaTiers> | null;
   try { parsedQuotaTiers = quotaTiers === undefined || quotaTiers === "-" ? null : normalizeJevQuotaTiers(JSON.parse(quotaTiers)); } catch { throw new CliUsageError("invalid --decision-quota-tiers JSON", USAGE); }
   if (quotaTiers !== undefined && quotaTiers !== "-" && !parsedQuotaTiers) throw new CliUsageError("quota tiers must be finite 0..100 and strictly ascending", USAGE);
@@ -194,6 +197,7 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
     if (quotaSignals !== undefined && quotaSignals !== "-" || quotaTiers !== undefined && quotaTiers !== "-") throw new CliUsageError("quota settings apply only to jev", USAGE);
     if (subscriptionFallback !== undefined && subscriptionFallback !== "-") throw new CliUsageError("--jev-subscription-fallback applies only to the jev strategy", USAGE);
     if (quotaPacing !== undefined && quotaPacing !== "-") throw new CliUsageError("--jev-quota-pacing applies only to the jev strategy", USAGE);
+    if (trustModelProfiles !== undefined && trustModelProfiles !== "-") throw new CliUsageError("--decision-trust-model-profiles applies only to the jev strategy", USAGE);
     if (sessionPinMs !== undefined) throw new CliUsageError("--session-pin applies only to the jev strategy", USAGE);
     if (sessionPinEffort !== undefined) throw new CliUsageError("--session-pin-effort applies only to the jev strategy", USAGE);
     if (decisionTimeoutMs != null) throw new CliUsageError("--decision-timeout applies only to the jev strategy", USAGE);
@@ -255,6 +259,7 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
   if (quotaTiers !== undefined) combo.decisionQuotaTiers = parsedQuotaTiers;
   if (subscriptionFallback !== undefined) combo.jevSubscriptionFallback = subscriptionFallback === "-" ? null : subscriptionFallback === "on";
   if (quotaPacing !== undefined) combo.jevQuotaPacing = quotaPacing === "-" ? null : quotaPacing === "on";
+  if (trustModelProfiles !== undefined) combo.decisionTrustModelProfiles = trustModelProfiles === "-" ? null : trustModelProfiles === "on";
   if (sessionPinRaw !== undefined || sessionPinEffort !== undefined) {
     // A new TTL keeps the stored effort mode, and an effort mode alone keeps the stored TTL.
     const previous = normalizeJevSessionPin(combo.sessionPin);
@@ -275,6 +280,7 @@ async function set(argv: string[], deps: RuntimeApiDeps): Promise<number> {
     delete combo.decisionQuotaTiers;
     delete combo.jevSubscriptionFallback;
     delete combo.jevQuotaPacing;
+    delete combo.decisionTrustModelProfiles;
     delete combo.sessionPin;
     delete combo.jevEffortMode;
   }

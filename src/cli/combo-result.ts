@@ -55,7 +55,7 @@ function publicCombo(value: unknown): Record<string, unknown> {
       continue;
     } else if (key === "nativeAlias" || key === "allowMeteredTargets" || key === "decisionQuotaSignals"
       || key === "jevSubscriptionFallback" || key === "jevQuotaPacing"
-      || key === "quotaOnlyFallback" || key === "preserveFallbackModel") {
+      || key === "decisionTrustModelProfiles" || key === "quotaOnlyFallback" || key === "preserveFallbackModel") {
       if (typeof child !== "boolean") invalid();
     } else invalid();
     result[key] = child;

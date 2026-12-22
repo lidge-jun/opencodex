@@ -1,3 +1,5 @@
+import { isCanonicalOpenAiAccountProvider } from "../providers/openai-forward-destination";
+import { resolveProviderSelectorName } from "../providers/provider-selector";
 import { normalizeJevQuotaTiers, type ResolvedJevQuotaTiers } from "./jev-quota-config";
 import {
   JEV_SESSION_PIN_TTL_MAX_MS,
@@ -7,15 +9,21 @@ import {
 } from "./jev-session-pin-config";
 import { isCodexReasoningEffort, isDeclaredReasoningEffort } from "../reasoning-effort";
 import { SUPPORTED_NATIVE_OPENAI_SLUGS } from "../codex/catalog/native-models";
+import { codexAccountNamespaceAccountId } from "../codex/account-namespace-match";
+import { isBareOpenAiFamilyModel } from "../codex/control-plane-models";
+import { OPENAI_CODEX_PROVIDER_ID } from "../providers/openai-tiers";
 import { isComboSpeedTiers } from "../types/combo-speed-tier";
 import type { OcxComboCapabilityPolicy, OcxComboConfig, OcxComboContextWindowPolicy, OcxComboCooldownWaitPolicy, OcxComboDefaultEffort, OcxComboDefaultEffortMode, OcxComboJevEffortMode, OcxComboOnUnservable, OcxComboReasoningEffortMode, OcxComboSpeedTier, OcxComboStrategy, OcxComboTarget, OcxProviderConfig } from "../types";
 import { normalizeComboContextWindowPolicy } from "./capability-policy";
 import { COMBO_NAMESPACE, isValidComboId, resolveComboId, targetKey } from "./identifiers";
 import {
   CANONICAL_JEV_DECISION_PROVIDER,
+  JEV_COST_TIERS,
   JEV_DECISION_TIMEOUT_MAX_MS,
   JEV_DECISION_TIMEOUT_MIN_MS,
+  isJevCostTier,
   isSystemOneEndpoint,
+  type JevCostTier,
 } from "./jev-decision-contract";
 
 export const COMBO_DEFAULT_WAIT_FOR_COOLDOWN_MS = 0;
@@ -23,10 +31,13 @@ export const COMBO_DEFAULT_COOLDOWN_REPROBE_INTERVAL_MS = 300_000;
 export const JEV_MAX_CANDIDATE_FIELD_CHARS = 512;
 export { isComboSpeedTiers } from "../types/combo-speed-tier";
 export {
+  JEV_COST_TIERS,
   JEV_DECISION_TIMEOUT_DEFAULT_MS,
   JEV_DECISION_TIMEOUT_MAX_MS,
   JEV_DECISION_TIMEOUT_MIN_MS,
+  isJevCostTier,
   isSystemOneEndpoint,
+  type JevCostTier,
 } from "./jev-decision-contract";
 export { COMBO_NAMESPACE, preservesPhysicalComboProvider, isNativeAliasCombo, targetKey, parseComboModelId, comboModelId, comboPublicModelId, comboDisabledModelId, comboDisabledModelSelectors, resolveComboId, isValidComboId } from "./identifiers";
 
@@ -56,6 +67,8 @@ export interface NormalizedComboTarget {
   speedTiers?: OcxComboSpeedTier[];
   /** Optional JEV decision description. */
   modelProfile?: string;
+  /** Optional JEV relative resource-cost tier. */
+  costTier?: JevCostTier;
 }
 
 export interface NormalizedComboConfig {
@@ -110,6 +123,7 @@ export interface NormalizedComboConfig {
   decisionQuotaTiers?: ResolvedJevQuotaTiers;
   jevSubscriptionFallback?: true;
   jevQuotaPacing?: true;
+  decisionTrustModelProfiles?: boolean;
   /** JEV only, opt-in: keep a session on the target JEV chose for it (#7525). */
   sessionPin?: JevSessionPinConfig;
   targets: NormalizedComboTarget[];
@@ -169,6 +183,8 @@ export interface ComboValidationOptions {
   requireUsableDecisionService?: boolean;
   /** Full combos map for alias uniqueness checks; omitted during early config load. */
   combos?: Record<string, OcxComboConfig>;
+  /** Configured Codex account selectors accepted as combo target providers. */
+  codexAccountNamespaces?: Record<string, string>;
   /** Ingress selector grammar, injected so combo validation never imports server routing. */
   normalizeDecisionModel?: (model: string) => string;
   /** Combo being renamed — its stored alias is excluded from uniqueness checks. */
@@ -382,11 +398,14 @@ export function comboConfigIssues(
   if (nativeAlias && (typeof body.displayName !== "string" || body.displayName.trim().length === 0)) {
     issues.push({ path: ["displayName"], message: "displayName is required for native aliases" });
   }
-  for (const field of ["decisionQuotaSignals", "decisionQuotaTiers", "jevSubscriptionFallback", "jevQuotaPacing"] as const) {
+  for (const field of ["decisionQuotaSignals", "decisionQuotaTiers", "decisionTrustModelProfiles", "jevSubscriptionFallback", "jevQuotaPacing"] as const) {
     if (body[field] === undefined || body[field] === null) continue;
     if (body.strategy !== "jev") issues.push({ path: [field], message: `${field} is only valid with strategy "jev"` });
-    if (field === "decisionQuotaTiers" ? !normalizeJevQuotaTiers(body[field]) : typeof body[field] !== "boolean")
-      issues.push({ path: [field], message: field === "decisionQuotaTiers" ? "decisionQuotaTiers must contain finite 0..100 strictly ascending thresholds" : `${field} must be a boolean` });
+    if (field === "decisionQuotaTiers") {
+      if (!normalizeJevQuotaTiers(body[field])) issues.push({ path: [field], message: "decisionQuotaTiers must contain finite 0..100 strictly ascending thresholds" });
+    } else if (typeof body[field] !== "boolean") {
+      issues.push({ path: [field], message: `${field} must be a boolean` });
+    }
   }
   if (body.sessionPin !== undefined && body.sessionPin !== null) {
     if (body.strategy !== "jev") {
@@ -482,28 +501,52 @@ export function comboConfigIssues(
     const target = rawTarget as Record<string, unknown>;
     const provider = typeof target.provider === "string" ? target.provider.trim() : "";
     const model = typeof target.model === "string" ? target.model.trim() : "";
+    const namespaceAccountId = codexAccountNamespaceAccountId(options.codexAccountNamespaces, provider);
+    let providerKey: string | undefined;
+    let selectorError: string | undefined;
+    if (provider && namespaceAccountId === undefined) {
+      try { providerKey = resolveProviderSelectorName(providers, provider); }
+      catch (error) { selectorError = error instanceof Error ? error.message : String(error); }
+    }
+    const providerRow = namespaceAccountId !== undefined
+      ? providers[OPENAI_CODEX_PROVIDER_ID]
+      : providerKey === undefined ? undefined : providers[providerKey];
 
     if (!provider) {
       issues.push({ path: ["targets", i, "provider"], message: `targets[${i}].provider is required` });
-    } else if (!Object.hasOwn(providers, provider)) {
+    } else if (namespaceAccountId !== undefined && !Object.hasOwn(providers, OPENAI_CODEX_PROVIDER_ID)) {
+      issues.push({
+        path: ["targets", i, "provider"],
+        message: `targets[${i}].provider "${provider}" is a Codex account namespace, but provider "${OPENAI_CODEX_PROVIDER_ID}" is not configured`,
+      });
+    } else if (namespaceAccountId !== undefined && (!providerRow || !isCanonicalOpenAiAccountProvider(providerRow))) {
+      issues.push({ path: ["targets", i, "provider"], message: `targets[${i}].provider "${provider}" requires the canonical OpenAI forward provider` });
+    } else if (selectorError) {
+      issues.push({ path: ["targets", i, "provider"], message: `targets[${i}].provider ${selectorError}` });
+    } else if (namespaceAccountId === undefined && providerKey === undefined) {
       issues.push({
         path: ["targets", i, "provider"],
         message: `targets[${i}].provider "${provider}" is not configured`,
       });
-    } else if (providers[provider]?.adapter === "jev-decision") {
+    } else if (providerRow?.adapter === "jev-decision") {
       issues.push({
         path: ["targets", i, "provider"],
         message: `targets[${i}].provider "${provider}" is a decision service and cannot be a model target`,
       });
     } else {
       configuredProviderCount += 1;
-      if (providers[provider]?.disabled !== true) enabledProviderCount += 1;
+      if (providerRow?.disabled !== true) enabledProviderCount += 1;
     }
 
     if (!model) {
       issues.push({ path: ["targets", i, "model"], message: `targets[${i}].model is required` });
+    } else if (namespaceAccountId !== undefined && !isBareOpenAiFamilyModel(model)) {
+      issues.push({
+        path: ["targets", i, "model"],
+        message: `targets[${i}].model must be a native OpenAI model id when targets[${i}].provider is a Codex account namespace`,
+      });
     }
-    if (provider && model && providers[provider]?.embeddingModels?.includes(model)) {
+    if (provider && model && providerRow?.embeddingModels?.includes(model)) {
       issues.push({
         path: ["targets", i, "model"],
         message: `targets[${i}].model is an embedding model and cannot be a combo target`,
@@ -572,13 +615,25 @@ export function comboConfigIssues(
         message: `targets[${i}].modelProfile must be a non-empty string of at most ${JEV_MAX_CANDIDATE_FIELD_CHARS} characters; only tab, line feed and carriage return are allowed among control characters`,
       });
     }
+    if (target.costTier !== undefined && target.costTier !== null && !isJevCostTier(target.costTier)) {
+      issues.push({
+        path: ["targets", i, "costTier"],
+        message: `targets[${i}].costTier must be one of: ${JEV_COST_TIERS.join(", ")}`,
+      });
+    }
 
     if (provider && model) {
       const key = targetKey({ provider, model });
-      if (seen.has(key)) {
+      // Two explicit account bindings for the same model are distinct targets; the same
+      // resolved account (including two aliases of it) is still a duplicate, while ordinary
+      // repeated provider/model targets keep their original duplicate rule.
+      const duplicateKey = namespaceAccountId !== undefined
+        ? `${OPENAI_CODEX_PROVIDER_ID}/${model}\u0000account:${namespaceAccountId}`
+        : key;
+      if (seen.has(duplicateKey)) {
         issues.push({ path: ["targets", i], message: `duplicate combo target "${key}"` });
       } else {
-        seen.add(key);
+        seen.add(duplicateKey);
       }
     }
   }
@@ -646,6 +701,7 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
     ...(raw.strategy === "jev" && normalizeJevQuotaTiers(raw.decisionQuotaTiers) ? { decisionQuotaTiers: normalizeJevQuotaTiers(raw.decisionQuotaTiers)! } : {}),
     ...(raw.strategy === "jev" && raw.jevSubscriptionFallback === true ? { jevSubscriptionFallback: true as const } : {}),
     ...(raw.strategy === "jev" && raw.jevQuotaPacing === true ? { jevQuotaPacing: true as const } : {}),
+    ...(raw.strategy === "jev" && raw.decisionTrustModelProfiles === true ? { decisionTrustModelProfiles: true } : {}),
     ...(raw.strategy === "jev" && normalizeJevSessionPin(raw.sessionPin) ? { sessionPin: normalizeJevSessionPin(raw.sessionPin)! } : {}),
     targets: raw.targets.map(target => ({
       provider: target.provider.trim(),
@@ -658,6 +714,7 @@ export function normalizeComboConfig(raw: OcxComboConfig): NormalizedComboConfig
       ...(typeof target.modelProfile === "string" && target.modelProfile.trim()
         ? { modelProfile: target.modelProfile.trim() }
         : {}),
+      ...(isJevCostTier(target.costTier) ? { costTier: target.costTier } : {}),
       lastResort: target.lastResort === true,
       metered: target.metered === true,
     })),
@@ -683,8 +740,16 @@ export function lexicalDecisionModelBase(model: string, cursorEffortRows: boolea
  * Whether removing `provider` would leave this stored combo invalid: a target uses it, or the
  * combo names it as its JEV decision service. The canonical `jev` id stays valid without a row.
  */
-export function comboDependsOnProvider(combo: OcxComboConfig, provider: string): boolean {
+export function comboDependsOnProvider(
+  combo: OcxComboConfig,
+  provider: string,
+  codexAccountNamespaces?: Record<string, string>,
+): boolean {
   if (combo.targets.some(target => target.provider === provider)) return true;
+  if (provider === OPENAI_CODEX_PROVIDER_ID
+    && combo.targets.some(target => codexAccountNamespaceAccountId(codexAccountNamespaces, target.provider) !== undefined)) {
+    return true;
+  }
   if (typeof combo.decisionModel === "string" && combo.decisionModel.trim().startsWith(`${provider}/`)) return true;
   const decisionProvider = typeof combo.decisionProvider === "string" ? combo.decisionProvider.trim() : "";
   return decisionProvider === provider && provider !== CANONICAL_JEV_DECISION_PROVIDER;
