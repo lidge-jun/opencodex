@@ -13,4 +13,4 @@ The local Batch command reuses `src/router.ts`'s `crossProviderRedirectTarget` e
 Copilot Auto negotiation and renegotiation enforce `deniedModels` on the concrete selected model before inference.
 
 `src/providers/default-aliases.ts` appends to collision buckets, preserving manual, then built-in, then template precedence, reserved names and deterministic collision skips.
-The OpenAI row projection in `src/server/index/serve-options.ts` reuses one alias view per provider within a listing. Views are request-local, so later discovery/config changes cannot reuse stale aliases. Tests: `tests/providers/provider-alias-template.test.ts` and `tests/server/prefer-model-alias-ids.test.ts`.
+The HTTP listener in `src/server/index/serve-options.ts` delegates model discovery to `src/server/index/serve-models-route.ts`. The OpenAI row projection there reuses one alias view per provider within a listing. Views are request-local, so later discovery/config changes cannot reuse stale aliases. Tests: `tests/providers/provider-alias-template.test.ts` and `tests/server/prefer-model-alias-ids.test.ts`.

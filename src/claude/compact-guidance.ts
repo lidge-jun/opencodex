@@ -9,10 +9,10 @@
  * `/compact <instructions>`. Nothing is truncated, and native Anthropic passthrough never sees it.
  *
  * Recognition is structural: the whole final user text must open with Claude Code's text-only
- * compact preamble, list the numbered summary sections, and close with its tool reminder. A
- * prompt that only quotes part of the template is left alone. A verbatim copy of the complete
- * template sent as the final user message cannot be told apart from a real compact and is
- * treated as one.
+ * compact preamble, list all nine numbered summary sections in order, and close with its tool
+ * reminder. A prompt that only quotes part of the template is left alone. A verbatim copy of the
+ * complete template sent as the final user message cannot be told apart from a real compact and
+ * is treated as one.
  */
 
 import type { OcxClaudeCodeConfig } from "../types";
@@ -22,7 +22,17 @@ const isRec = (value: unknown): value is Rec => value !== null && typeof value =
 
 const COMPACT_OPENING = "CRITICAL: Respond with TEXT ONLY. Do NOT call any tools.";
 const COMPACT_SECTIONS_INTRO = "Your summary should include the following sections:";
-const COMPACT_SECTION_HEADINGS = ["1. Primary Request and Intent:", "8. Current Work:", "9. Optional Next Step:"] as const;
+const COMPACT_SECTION_HEADINGS = [
+  "1. Primary Request and Intent:",
+  "2. Key Technical Concepts:",
+  "3. Files and Code Sections:",
+  "4. Errors and fixes:",
+  "5. Problem Solving:",
+  "6. All user messages:",
+  "7. Pending Tasks:",
+  "8. Current Work:",
+  "9. Optional Next Step:",
+] as const;
 const COMPACT_CLOSING = "REMINDER: Do NOT call any tools.";
 const USER_INSTRUCTIONS_LABEL = "\nAdditional Instructions:";
 
@@ -65,36 +75,17 @@ function withGuidance(text: string): string | undefined {
   return `${text.slice(0, at)}${CLAUDE_COMPACT_GUIDANCE}${eol}${eol}${text.slice(at)}`;
 }
 
-/**
- * A copy of a Messages body whose final user message is a Claude Code compact prompt, with the
- * length guidance added to that prompt; undefined when the body is not a compact request. The
- * prompt must be the message's string content or its last content block; the caller's body and
- * its message objects are never modified.
- */
-export function withClaudeCompactGuidance(body: Rec): Rec | undefined {
-  const messages = body.messages;
-  if (!Array.isArray(messages) || messages.length === 0) return undefined;
-  const last = messages[messages.length - 1];
+/** Only the text replacement. Both translators consume it at the final position in their own pass. */
+export function claudeCompactGuidanceText(
+  messages: readonly unknown[], cc: OcxClaudeCodeConfig | undefined,
+): string | undefined {
+  if (cc?.compactGuidance !== true) return undefined;
+  const last = messages.at(-1);
   if (!isRec(last) || last.role !== "user") return undefined;
-  let content: unknown;
-  if (typeof last.content === "string") {
-    content = withGuidance(last.content);
-  } else if (Array.isArray(last.content) && last.content.length > 0) {
-    const block = last.content[last.content.length - 1];
-    const text = isRec(block) && block.type === "text" && typeof block.text === "string" ? withGuidance(block.text) : undefined;
-    if (text !== undefined) content = [...last.content.slice(0, -1), { ...block, text }];
-  }
-  if (content === undefined) return undefined;
-  return { ...body, messages: [...messages.slice(0, -1), { ...last, content }] };
-}
-
-/**
- * The messages a translated route converts: the caller's own, or a copy with the compact guidance
- * when `claudeCode.compactGuidance` is literally true. Shared by the bridge and the direct decoder.
- */
-export function claudeTranslatedMessages(raw: Rec & { messages: unknown[] }, cc: OcxClaudeCodeConfig | undefined): unknown[] {
-  if (cc?.compactGuidance !== true) return raw.messages;
-  const guided = withClaudeCompactGuidance(raw)?.messages;
-  return Array.isArray(guided) ? guided : raw.messages;
+  if (typeof last.content === "string") return withGuidance(last.content);
+  if (!Array.isArray(last.content)) return undefined;
+  const block = last.content.at(-1);
+  return isRec(block) && block.type === "text" && typeof block.text === "string"
+    ? withGuidance(block.text) : undefined;
 }
 

@@ -1,7 +1,12 @@
 {
+  "reasoning-effort-diagnostic-boundary.test.ts": "providers",
   "abliteratedllm-provider.test.ts": "providers",
   "modapi-provider.test.ts": "providers",
   "nodecode-provider.test.ts": "providers",
+  "cometapi-provider.test.ts": "providers",
+  "nodehelix-provider.test.ts": "providers",
+  "atlara-provider.test.ts": "providers",
+  "notholy-provider.test.ts": "providers",
   "aimlapi-provider.test.ts": "providers",
   "aistupidlevel-provider.test.ts": "providers",
   "alibaba-region-backup.test.ts": "providers",
@@ -32,6 +37,9 @@
   "claude-cli-fixture-stdout-flush.test.ts": "providers",
   "claude-cli-hardening.test.ts": "providers",
   "claude-cli-sdk-parity.test.ts": "providers",
+  "claude-cli-sdk-structured-output.test.ts": "providers",
+  "claude-cli-structured-output.test.ts": "providers",
+  "claude-cli-structured-output-http.test.ts": "providers",
   "claude-cli-tool-capture.test.ts": "providers",
   "claude-cli-usage-admission.test.ts": "providers",
   "cline-pass-deepseek-v4-tool-replay.test.ts": "providers",
@@ -457,5 +465,6 @@
   "zed-openai-contract.test.ts": "providers",
   "zed-retained-budget.test.ts": "providers",
   "zhipu-bigmodel-provider.test.ts": "providers",
-  "zhipu-bigmodel-responses-quota.test.ts": "providers"
+  "zhipu-bigmodel-responses-quota.test.ts": "providers",
+  "subq-provider.test.ts": "providers"
 }

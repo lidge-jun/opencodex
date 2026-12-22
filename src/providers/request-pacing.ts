@@ -6,6 +6,7 @@ import { clearableDeadline } from "../lib/abort";
 import { BOUNDED_BODY_MAX_BYTES, BOUNDED_BODY_TIMEOUT_MS, readBoundedResponseBytes } from "../lib/bounded-body";
 import { redactSecretString } from "../lib/redact";
 import { errorDestinationText, providerErrorDestinationLabel } from "../lib/error-destination";
+import { generationAlreadyReconciled } from "../lib/generation-fence";
 
 export const REQUEST_PACING_MAX_QUEUE_DEPTH = 256;
 export const REQUEST_PACING_MAX_QUEUE_AGE_MS = 60_000;
@@ -796,7 +797,7 @@ export function setProviderRequestPacingRuntimeForTest(nextRuntime: RequestPacin
 }
 
 export function reconcileProviderRequestPacing(context: GenerationContext): number {
-  if (context.generation <= lastReconciledGeneration) return 0;
+  if (generationAlreadyReconciled(context.generation, lastReconciledGeneration)) return 0;
   let removed = 0;
   for (const [providerName, state] of pacers) {
     if (context.providerNames.has(providerName)) continue;

@@ -30,6 +30,7 @@ export declare function createOrchestratedChildSession(options: {
 }): {
   start(): { ok: true } | { ok: false; error: "sync-in-progress" | "update-in-flight"; staleMarker?: true };
   finishPreflight(): void;
+  refuse(error: string): void;
   enterMutation(): Promise<{ ok: true } | { ok: false; error: "sync-in-progress" | "update-in-flight" | "deadline-passed" | "plan-changed" }>;
   noteUntrackedInstaller(): void;
   confirmInstallerExit(): void;

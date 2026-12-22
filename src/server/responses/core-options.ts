@@ -27,7 +27,7 @@ import type { UpstreamHostAdmissionLease } from "../../codex/upstream-host-healt
 import type { AccountLease } from "../../oauth/kiro-account-load";
 import type { PolicyRequestScope } from "./policy-request-scope";
 import type { SpendAdmissionPolicy } from "../../lib/spend-reservation-ledger";
-import type { OcxParsedRequest } from "../../types";
+import type { OcxParsedRequest, OcxRequestOptions } from "../../types";
 import type { PolicyRequestEvidence } from "../../routing/evaluator";
 import type { ConnectionReplayScope } from "../../responses/state/connection-scope";
 
@@ -249,6 +249,12 @@ export interface HandleResponsesOptions {
    * it. Omitted means a genuine Responses inbound.
    */
   inboundWire?: InboundWire;
+  /**
+   * A Messages `output_config.format` json_schema the shared translator dropped as
+   * unrepresentable. Process-local; the Claude CLI adapter refuses it before spawn while other
+   * destinations retain the translator's existing drop behavior.
+   */
+  droppedMessagesJsonSchemaFormat?: OcxRequestOptions["textFormat"];
   /**
    * Set by a translating ingress (Chat / Anthropic) when the client sent an explicit empty
    * tool catalog. Those wires may defer tool delivery, so their translated body carries no

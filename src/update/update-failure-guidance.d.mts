@@ -7,9 +7,11 @@ export function manualUpdateFailureGuidance(command: {
 export function npmUpdateFailureGuidance(failure: {
   phase?: string;
   rolledBack?: boolean;
+  code?: string;
   pkgName: string;
   version?: string;
   tag?: string;
+  platform?: NodeJS.Platform;
 }): { previousVersionKept: boolean; lines: string[] };
 export const GUI_UPDATE_FAILURE_NEXT_STEP: string;
 type StopReason = import("../cli/stop-report").StopServiceReason;
