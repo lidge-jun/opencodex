@@ -411,7 +411,7 @@ function customModelCells(model: OcxCustomModel): string[] {
     model.displayName ?? "-",
     model.contextWindow ? `${Math.round(model.contextWindow / 1000)}k` : "-",
     model.inputModalities?.join(",") ?? "-",
-    model.reasoningEfforts?.join(",") ?? "-",
+    model.reasoningEfforts?.length === 0 ? "[]" : model.reasoningEfforts?.join(",") ?? "-",
     model.defaultReasoningEffort ?? "-",
   ];
 }

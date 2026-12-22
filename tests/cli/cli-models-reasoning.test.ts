@@ -158,18 +158,30 @@ describe("ocx models add persists reasoning metadata into config.json", () => {
     expect(entry.defaultReasoningEffort).toBeUndefined();
   });
 
-  test("list-custom renders the stored ladder columns", async () => {
+  test("list-custom distinguishes empty, inherited, and configured efforts", async () => {
+    const fixtures = [
+      { model: "efforts-empty", args: ["--reasoning-efforts="], cell: "[]" },
+      { model: "efforts-inherited", args: [], cell: "-" },
+      { model: "efforts-configured", args: ["--reasoning-efforts", "low,high"], cell: "low,high" },
+    ];
     const lines: string[] = [];
     const originalLog = console.log;
     console.log = (...args: unknown[]) => { lines.push(args.map(String).join(" ")); };
     try {
+      for (const { model, args } of fixtures) {
+        await handleModels(["add", "deepseek", model, ...args], { findLiveProxy: async () => null });
+      }
+      lines.length = 0;
       await handleModels(["list-custom"]);
     } finally {
       console.log = originalLog;
     }
-    const table = lines.join("\n");
-    expect(table).toContain("EFFORTS");
-    expect(table).toContain("low,high,max");
-    expect(table).toContain("-"); // m2 has no ladder -> dash cell
+    const header = lines.find(line => line.includes("DEFAULT EFFORT"))!;
+    const start = header.indexOf("EFFORTS");
+    const end = header.indexOf("DEFAULT EFFORT");
+    for (const { model, cell } of fixtures) {
+      const row = lines.find(line => line.includes(`  ${model}  `))!;
+      expect(row.slice(start, end).trim()).toBe(cell);
+    }
   });
 });
