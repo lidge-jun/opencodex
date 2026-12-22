@@ -1,8 +1,12 @@
 import { afterEach, beforeEach, describe, expect, jest, spyOn, test } from "bun:test";
-import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync } from "node:fs";
+import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
-import { clearAccountQuota, flushQuotaObservationsForTests, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
+import { clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
+import { codexQuotaHasFreshUsage } from "../../src/codex/quota-observation-freshness";
+import { flushConfigDirHardeningForTests } from "../../src/config/paths";
+import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const previousHome = process.env.OPENCODEX_HOME;
@@ -27,6 +31,9 @@ beforeEach(async () => {
   process.env.OPENCODEX_HOME = home;
   clearAccountQuota();
   await flushQuotaObservationsForTests();
+  // Real icacls children would run against fake timers here.
+  setIcaclsRunnerForTests(() => ({ success: true, exitCode: 0, timedOut: false, stdout: "" }));
+  setAsyncIcaclsRunnerForTests(async () => ({ success: true, exitCode: 0, timedOut: false, stdout: "" }));
   jest.useFakeTimers();
   elapsed = 0;
   const clock = spyOn(performance, "now").mockImplementation(() => elapsed);
@@ -39,12 +46,68 @@ afterEach(async () => {
   restoreClock();
   jest.clearAllTimers();
   jest.useRealTimers();
+  await flushConfigDirHardeningForTests();
+  setIcaclsRunnerForTests(null);
+  setAsyncIcaclsRunnerForTests(null);
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
   for (const path of homes) removeTreeWithRetry(path);
 });
 
 describe("Codex quota snapshot persistence", () => {
+  test("a persisted Main absence without in-process evidence fails closed", () => {
+    writeFileSync(join(home, FILE), JSON.stringify({ version: 1, quotas: {
+      __main__: { weeklyPercent: 30, shortWindowAbsent: true, updatedAt: Date.now() },
+    } }));
+    expect(getAccountQuota("__main__")?.shortWindowAbsent).toBe(true);
+    expect(hasCurrentMainShortWindowAbsence()).toBe(false);
+  });
+
+  test("a weekly-only WHAM observation retains absence through the existing disk format", async () => {
+    saveCodexAccountCredential("pool-a", {
+      accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
+      expiresAt: Date.now() + 3600_000,
+    });
+    const usage = { rate_limit: { allowed: true,
+      primary_window: { limit_window_seconds: 604800, used_percent: 30 }, secondary_window: null } };
+    const parsed = parseUsageQuota(usage);
+    setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed));
+    setAccountQuotaFromParsed("legacy", { weeklyPercent: 30 });
+    advance(250);
+    // Saving the credential starts the Windows config-directory ACL work, and the write waits for it.
+    await settleQuotaPersistenceForTests();
+    const path = join(home, FILE);
+    const saved = readFileSync(path);
+    clearAccountQuota();
+    writeFileSync(path, saved);
+    const restored = getAccountQuota("pool-a");
+    expect(restored).toMatchObject({ weeklyPercent: 30, shortWindowAbsent: true });
+    expect(restored && hasCurrentPoolShortWindowAbsence(restored, readCodexAccountRecord("pool-a"))).toBe(true);
+    expect(getAccountQuota("legacy")).toMatchObject({ weeklyPercent: 30 });
+    expect(getAccountQuota("legacy")).not.toHaveProperty("shortWindowAbsent");
+  });
+
+  test("an empty WHAM read removes absence without losing usage freshness", () => {
+    saveCodexAccountCredential("pool-a", {
+      accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
+      expiresAt: Date.now() + 3600_000,
+    });
+    const usage = { rate_limit: { allowed: true,
+      primary_window: { limit_window_seconds: 604800, used_percent: 30 }, secondary_window: null } };
+    const parsed = parseUsageQuota(usage)!;
+    setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed));
+    const before = getAccountQuota("pool-a")!;
+    expect(codexQuotaHasFreshUsage(before, "team", Date.now(), 300_000)).toBe(true);
+
+    setAccountQuotaFromParsed("pool-a", null, undefined, undefined, null, undefined, false, true, null, {
+      data: { rate_limit: { allowed: false } },
+    });
+
+    const retained = getAccountQuota("pool-a")!;
+    expect(retained).not.toHaveProperty("shortWindowAbsent");
+    expect(codexQuotaHasFreshUsage(retained, "team", Date.now(), 300_000)).toBe(true);
+  });
+
   test("a short burst keeps the 250 ms idle debounce and writes the latest quota", () => {
     setAccountQuotaFromParsed("pool-a", { weeklyPercent: 10 });
     advance(100);

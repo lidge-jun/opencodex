@@ -36,5 +36,6 @@
   "server-telemetry-routes.test.ts": "server",
   "cli-telemetry.test.ts": "cli",
   "docs-telemetry-dashboard.test.ts": "ci-workflows",
-  "inference-provider-log.test.ts": "usage"
+  "inference-provider-log.test.ts": "usage",
+  "usage-claude-5-6-pricing.test.ts": "usage"
 }

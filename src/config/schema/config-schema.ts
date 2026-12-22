@@ -3,6 +3,7 @@ import { dashboardTrustedProxySchema } from "../dashboard-trusted-proxy";
 import { MAIN_ACCOUNT_HARD_LOCK_MIN_PERCENT } from "../../codex/quota-types";
 import { validRemainingQuotaAccountIds } from "../../codex/account-use-remaining";
 import * as z from "zod/v4";
+import { isValidCodexAccountId } from "../../codex/account-id";
 import { autoSpeedSchema } from "./auto-speed";
 import { isToolLoadingModelSelectors } from "../../claude/inbound-tool-loading";
 import { accountPauseStateSchema } from "./account-auto-pause";
@@ -127,6 +128,23 @@ export function salvageUltraFastAccountIds(value: unknown): string[] | undefined
   const values = Array.isArray(value) ? value : typeof value === "string" ? [value] : [];
   return [...new Set(values.filter((item): item is string => typeof item === "string")
     .map(item => item.trim()).filter(Boolean))];
+}
+
+/** Recover each replay guard independently, including the other window on the same account. */
+function salvageQuotaActivationHolds(value: unknown) {
+  if (!value || typeof value !== "object" || Array.isArray(value)) return undefined;
+  const result: Record<string, { fiveHour?: number; weekly?: number }> = {};
+  for (const [id, raw] of Object.entries(value)) {
+    if (!isValidCodexAccountId(id) || !raw || typeof raw !== "object" || Array.isArray(raw)) continue;
+    const row: (typeof result)[string] = {};
+    for (const key of ["fiveHour", "weekly"] as const) {
+      if (!Object.hasOwn(raw, key)) continue;
+      const until = (raw as Record<string, unknown>)[key];
+      if (typeof until === "number" && Number.isSafeInteger(until) && until > 0) row[key] = until;
+    }
+    if (row.weekly || row.fiveHour) result[id] = row;
+  }
+  return Object.keys(result).length ? result : undefined;
 }
 
 export const configSchema = z.object({
@@ -341,6 +359,8 @@ export const configSchema = z.object({
   openaiProviderTierVersion: z.union([z.literal(1), z.literal(2)]).optional(),
   // Invalid hand edits must not discard an otherwise usable config.
   googleAntigravityStaticCatalogVersion: z.union([z.literal(1), z.literal(2)]).optional().catch(undefined),
+  providerDefaultModelsVersion: z.number().int().positive().optional().catch(undefined),
+  helperModelDefaultsVersion: z.number().int().positive().optional().catch(undefined),
   subagentModelsVersion: z.number().int().positive().optional().catch(undefined),
   subagentModels: z.array(z.string().min(1)).optional().catch(undefined),
   // A hand-edited advisory version must not cost the operator their providers; a bad
@@ -428,6 +448,8 @@ export const configSchema = z.object({
   // Silently ignoring it would be its own trap, so the write path rejects it and loadConfig warns.
   codexPool: codexPoolSchema.optional().catch(undefined),
   codexQuotaAutoRefresh: codexQuotaAutoRefreshSchema.optional().catch(undefined),
+  // Keep operational state separate from the strict map of user choices, including across rollback.
+  codexQuotaActivationHolds: z.unknown().optional().transform(salvageQuotaActivationHolds),
   codexAccountNamespaces: codexAccountNamespacesSchema.optional(),
   // Selection order is a preference, not a safety control like pause: a malformed
   // map degrades to "no ordering" rather than failing the parse, so a hand-edited

@@ -43,7 +43,7 @@ Fast serialization for the official Messages endpoint records destination eviden
 the same owner's recovery sends acquire pacing. It allows one billable summary
 with tools and reasoning disabled and one smaller resend. The summary's wire
 output cap is at most 1,024 tokens and at most the refused request's wire cap.
-First-party Opus 5.5 skips its adaptive-thinking default on the summary only.
+First-party Opus 5.5 and later skips its adaptive-thinking default on the summary only.
 Both legs share the original send, translation, and cancellation limits. Cancellation
 while retaining the refusal takes the client-cancellation path. Live search and media
 iterations feed the SSE stall watchdog while recovery is pending.

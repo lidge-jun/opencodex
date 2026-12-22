@@ -68,15 +68,17 @@ export function usesAdaptiveThinking(modelId: string): boolean {
 }
 
 /**
- * Sonnet 5.5 and later: `thinking.type` accepts only `adaptive` and `between_tools`. An explicit
+ * Sonnet 5.5 only: `thinking.type` accepts only `adaptive` and `between_tools`. An explicit
  * `disabled` 400s ("\"thinking.type.disabled\" is not supported for this model. Use
  * \"thinking.type.between_tools\" for the lowest thinking setting ..."), so `between_tools` is the
  * lowest setting the request can ask for. It is accepted at low..high effort and rejected at
- * xhigh/max (platform.claude.com Sonnet 5.5 migration guide, read 2026-09-29).
+ * xhigh/max (platform.claude.com Sonnet 5.5 migration guide, read 2026-09-29). Sonnet 5.6 rejects
+ * `between_tools` as well, so it belongs to `hasNoThinkingOffSwitch` (migration guide and live 400,
+ * 2026-12-22).
  */
 export function usesBetweenToolsFloor(modelId: string): boolean {
   const parsed = claudeFamilyVersion(modelId);
-  return parsed?.family === "sonnet" && atLeast(parsed, [5, 5]);
+  return parsed?.family === "sonnet" && parsed.major === 5 && parsed.minor === 5;
 }
 
 /**
@@ -90,7 +92,7 @@ export function usesBetweenToolsFloor(modelId: string): boolean {
  * need no disable at all. Seeded with the family where the defect reproduces
  * (#545); widen only with vendor evidence, since a wrong entry here turns a
  * silent truncation into a 400. Sonnet 5.5 dropped `disabled` again, so the
- * Sonnet range ends there and `usesBetweenToolsFloor` takes over. Haiku 5.5+ accepts disable
+ * Sonnet range ends there: `usesBetweenToolsFloor` covers 5.5 and `hasNoThinkingOffSwitch` 5.6+. Haiku 5.5+ accepts disable
  * at high effort or below; send no effort with it (Haiku 5.5 migration guide, 2026-10-08).
  */
 export function supportsExplicitThinkingDisable(modelId: string): boolean {
@@ -102,11 +104,12 @@ export function supportsExplicitThinkingDisable(modelId: string): boolean {
 /**
  * Forced `tool_choice` (`any` / `tool`) 400s on Opus 5.5, Fable 5.1 and Sonnet 5.5 and later
  * ("tool_choice: type \"tool\" and \"any\" are not supported for this model."). Opus 5, Fable 5
- * and Sonnet 5 still accept it (live, 2026-09-29).
+ * and Sonnet 5 still accept it (live, 2026-09-29). Opus 5.6 also 400s only when a forced choice is
+ * present (#10009), so Opus follows the same "5.5 and later" rule as the other families.
  */
 export function rejectsForcedToolChoice(modelId: string): boolean {
   const parsed = claudeFamilyVersion(modelId);
-  if (parsed?.family === "opus") return parsed.major === 5 && parsed.minor === 5;
+  if (parsed?.family === "opus") return atLeast(parsed, [5, 5]);
   if (parsed?.family === "fable") return atLeast(parsed, [5, 1]);
   return parsed?.family === "sonnet" && atLeast(parsed, [5, 5]);
 }
@@ -142,13 +145,35 @@ export function rejectsCombinedSampling(modelId: string): boolean {
 }
 
 /**
- * Families that reject both `thinking: disabled` and `thinking: between_tools` (live 2026-09-29):
- * Opus 5.5 and every Fable. They think by default, so the lowest a request can ask for is a low effort.
+ * Families that reject both `thinking: disabled` and `thinking: between_tools`: Opus 5.5 and every
+ * Fable (live 2026-09-29), Opus 5.6 and Sonnet 5.6 (live 2026-12-22). They think by default, so the
+ * lowest a request can ask for is a low effort.
  */
 function hasNoThinkingOffSwitch(modelId: string): boolean {
   const parsed = claudeFamilyVersion(modelId);
   if (parsed?.family === "fable") return true;
-  return parsed?.family === "opus" && parsed.major === 5 && parsed.minor === 5;
+  if (parsed?.family === "sonnet") return atLeast(parsed, [5, 6]);
+  return parsed?.family === "opus" && atLeast(parsed, [5, 5]);
+}
+
+/**
+ * Whether `reasoning: "none"` is sent as `output_config.effort: "low"` on a normal turn. The 5.6 error text
+ * names that as the way to minimize thinking; sending nothing would run at their medium default.
+ * Opus 5.5 and Fable keep the omitted effort they shipped with.
+ */
+export function mapsReasoningNoneToLowEffort(modelId: string): boolean {
+  const parsed = claudeFamilyVersion(modelId);
+  return (parsed?.family === "opus" || parsed?.family === "sonnet") && atLeast(parsed, [5, 6]);
+}
+
+/**
+ * Opus 5.5 and later get `thinking.display: "updates"` on first-party Anthropic by default (#7728). The
+ * progress-updates page lists Opus 5.6 beside 5.5 (read 2026-12-22). Sonnet 5.5+ accepts the value too
+ * but keeps summarized thinking.
+ */
+export function defaultsToProgressUpdates(modelId: string): boolean {
+  const parsed = claudeFamilyVersion(modelId);
+  return parsed?.family === "opus" && atLeast(parsed, [5, 5]);
 }
 
 export type SidecarThinkingFields =
@@ -157,8 +182,8 @@ export type SidecarThinkingFields =
 
 /**
  * The lowest-thinking fields a sidecar spreads into its Messages body for `modelId`. Sidecars
- * historically sent `thinking: disabled` for every model. Sonnet 5.5+ gets `between_tools` instead;
- * Opus 5.5 and Fable get no `thinking` and a low effort, which a live probe showed still answers inside
+ * historically sent `thinking: disabled` for every model. Sonnet 5.5 gets `between_tools` instead;
+ * Opus 5.5+, Sonnet 5.6+ and Fable get no `thinking` and a low effort, which a live probe showed still answers inside
  * a 1,024-token budget (end_turn with visible text).
  */
 export function sidecarThinkingOff(modelId: string): SidecarThinkingFields {

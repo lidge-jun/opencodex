@@ -1,5 +1,10 @@
 import { canConfigureResponsesReasoningReplay } from "./responses-reasoning-replay";
 
+// Only the known vLLM mismatch has these remedies. A model override alone is not a mismatch.
+export function vllmAdapterMismatch(name: string, adapter: unknown, catalogAdapter: string | undefined) {
+  return name === "vllm" && adapter === "openai-responses" && catalogAdapter === "openai-chat";
+}
+
 export interface ProviderPayloadForm {
   name: string;
   adapter: string;
