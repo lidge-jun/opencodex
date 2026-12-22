@@ -120,6 +120,16 @@ test.skipIf(process.platform === "win32")("the printed rename moves exactly the 
   expect(readFileSync(join(`${odd}.removed`, "config.json"), "utf8")).toBe("kept\n");
 });
 
+test.skipIf(process.platform === "win32")("the printed rename changes nothing when the new name is already taken", () => {
+  writeState("config.json");
+  const taken = `${home}.removed`;
+  mkdirSync(taken);
+  writeFileSync(join(taken, "mine.txt"), "kept\n");
+  spawnSync("/bin/sh", ["-c", setAsideCommand(home)!], { cwd: root });
+  expect(readdirSync(taken)).toEqual(["mine.txt"]);
+  expect(existsSync(join(home, "config.json"))).toBe(true);
+});
+
 test("no command is printed for a path a shell could read differently", () => {
   expect(setAsideCommand("C:\\Users\\me\\.opencodex", "win32")).toBe('ren "C:\\Users\\me\\.opencodex" ".opencodex.removed"');
   for (const path of ["C:\\Users\\%me%\\.opencodex", "C:\\Users\\J`x\\.opencodex", "C:\\Users\\정\\.opencodex", "C:\\a[1]\\.opencodex"]) {

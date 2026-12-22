@@ -20,7 +20,9 @@ export function setAsideCommand(configDir: string, platform: NodeJS.Platform = p
     return `ren "${configDir}" "${configDir.split(/[\\/]/).filter(Boolean).at(-1)}.removed"`;
   }
   const quote = (value: string): string => `'${value.replaceAll("'", "'\\''")}'`;
-  return `mv -n ${quote(configDir)} ${quote(`${configDir}.removed`)}`;
+  const target = quote(`${configDir}.removed`);
+  // mv puts a directory inside an existing one, so the rename only runs while the new name is free.
+  return `[ -e ${target} ] || mv -n ${quote(configDir)} ${target}`;
 }
 
 export function unownedConfigRefusal(configDir: string, metadata: "missing" | "invalid", platform: NodeJS.Platform = process.platform): string {
