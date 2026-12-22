@@ -312,6 +312,12 @@ const rawHeadroomLimits = new WeakMap<CatalogModel, Pick<CatalogModel, "contextW
 export function copyReasoningHintSource(source: CatalogModel, clone: CatalogModel): CatalogModel {
   const reasoningSource = reasoningHintSources.get(source);
   if (reasoningSource) reasoningHintSources.set(clone, reasoningSource);
+  // A clone that keeps the projected limits keeps their raw source too, so a later projection
+  // does not reserve output headroom twice. Replaced limits are new evidence.
+  const rawLimits = rawHeadroomLimits.get(source);
+  if (rawLimits && clone.contextWindow === source.contextWindow && clone.maxInputTokens === source.maxInputTokens) {
+    rawHeadroomLimits.set(clone, rawLimits);
+  }
   return clone;
 }
 

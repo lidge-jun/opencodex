@@ -11,7 +11,7 @@ import { mergeModelCapabilities } from "../../src/config/provider-validation";
 import { fetchProviderModels } from "../../src/codex/catalog/provider-models";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { captureProviderGather } from "../../src/codex/catalog/gather-capture";
-import { applyProviderConfigHints, catalogModelPolicy } from "../../src/codex/catalog/model-hints";
+import { applyProviderConfigHints, copyReasoningHintSource, catalogModelPolicy } from "../../src/codex/catalog/model-hints";
 import { applyCatalogModelMetadata } from "../../src/codex/catalog/effort";
 import { declaredModelCapabilities, mergeReasoningModelCapabilities } from "../../src/providers/reasoning-capabilities";
 import { enrichProviderFromRegistry } from "../../src/providers/derive";
@@ -1439,6 +1439,35 @@ describe("NanoGPT discovery headroom regression", () => {
         }
       }
     } finally { globalThis.fetch = originalFetch; }
+  });
+
+  test("an undated configured alias of a dated live model reserves the headroom once", async () => {
+    const name = "headroom-dated-alias";
+    const fetchModels = (async () => Response.json({ data: [
+      { id: "alias-test-20261201", context_window: 1_048_576, max_output_tokens: 256_000, reasoning_efforts: ["high"] },
+    ] })) as unknown as typeof fetch;
+    const originalFetch = globalThis.fetch;
+    globalThis.fetch = fetchModels;
+    const provider: OcxProviderConfig = {
+      adapter: "openai-chat", baseUrl: "https://nano-gpt.com/api/v1", apiKey: "test",
+      liveModels: true, models: ["alias-test"], fetch: fetchModels,
+    };
+    clearModelCache(name);
+    try {
+      for (const cache of ["cold", "warm"]) {
+        const rows = await fetchProviderModels(name, provider, 60_000);
+        expect({ cache, windows: Object.fromEntries(rows.map(row => [row.id, row.contextWindow])) })
+          .toEqual({ cache, windows: { "alias-test-20261201": 792_576, "alias-test": 792_576 } });
+      }
+    } finally { globalThis.fetch = originalFetch; clearModelCache(name); }
+  });
+
+  test("a clone with a replaced window reserves headroom from the new window", () => {
+    const provider: OcxProviderConfig = { adapter: "openai-chat", baseUrl: "https://nano-gpt.com/api/v1" };
+    const row = applyProviderConfigHints("headroom-clone", provider,
+      { id: "m", provider: "headroom-clone", contextWindow: 1_048_576, maxOutputTokens: 256_000, supportsReasoning: true });
+    const replaced = copyReasoningHintSource(row, { ...row, contextWindow: 2_097_152, maxInputTokens: undefined });
+    expect(applyProviderConfigHints("headroom-clone", provider, replaced).contextWindow).toBe(1_841_152);
   });
 
   test("a captured gather keeps its discovery headroom policy when the registry changes", () => {
