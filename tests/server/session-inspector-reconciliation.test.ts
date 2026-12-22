@@ -12,6 +12,8 @@ import {
   type CapturedTurn,
 } from "../../src/session-inspector";
 import * as removal from "../../src/session-inspector/snapshot-removal";
+import { expandedRetainedBytes } from "../../src/session-inspector/retained-size";
+import { savedFilesPastLimit } from "../../src/session-inspector/snapshot-reconcile";
 import { parseResponseJsonToBlocks } from "../../src/session-inspector/response-capture";
 
 const previousHome = process.env.OPENCODEX_HOME;
@@ -278,6 +280,83 @@ test.skipIf(!removal.supportsSnapshotRemoval())("a deferred legacy subagent spli
   expect(listCapturedSessions()).toHaveLength(0);
 });
 
+test("a legacy split sheds duplicate raw input before dropping a child at the turn limit", () => {
+  capture("earlier", "first", "content".repeat(1_000));
+  finish("first");
+  const original = saved("earlier");
+  original.session.turns[0]!.requestMetadata._headers = {
+    "x-codex-parent-thread-id": "earlier", "thread-id": "child",
+  };
+  writeFileSync(file("earlier"), gzipSync(JSON.stringify(original)));
+  resetSessionInspectorForTests();
+  const before = getCapturedSessionTurn("earlier", "first")!;
+  expect(before.rawBodyJson).toBeDefined();
+  const limit = expandedRetainedBytes(before);
+  resetSessionInspectorForTests();
+  Reflect.deleteProperty(original.session, "lineageResolved");
+  const data = gzipSync(JSON.stringify(original));
+  writeFileSync(file("earlier"), data);
+  setSessionInspectorMemoryLimitsForTests({ maxTurnBytes: limit });
+  const child = listCapturedSessions().find(s => s.isSubagent)!;
+  expect(child?.subagentThreadId).toBe("child");
+  const turn = getCapturedSessionTurn(child.id, "first")!;
+  expect(turn.blocks[0]?.text).toBe(before.blocks[0]?.text);
+  expect(turn.rawBodyJson).toBeUndefined();
+  expect(expandedRetainedBytes(turn)).toBeLessThanOrEqual(limit);
+  expect(readFileSync(file("earlier"))).toEqual(data);
+});
+
+test("a mixed legacy source resumes saving after both child moves settle", () => {
+  for (const id of ["parent", "first", "second"]) capture("earlier", id);
+  const original = saved("earlier");
+  Reflect.deleteProperty(original.session, "lineageResolved");
+  for (const t of original.session.turns.slice(1)) t.requestMetadata._headers = {
+    "x-codex-parent-thread-id": "earlier", "thread-id": t.id,
+  };
+  writeFileSync(file("earlier"), gzipSync(JSON.stringify(original)));
+  persist(false);
+  resetSessionInspectorForTests();
+  expect(listCapturedSessions().filter(s => s.isSubagent)).toHaveLength(2);
+  persist(true);
+  for (const id of ["first", "second"]) {
+    captureSessionTurn({
+      conversationId: "earlier", requestId: id + "-later", provider: "provider", model: "model",
+      headers: { "x-codex-parent-thread-id": "earlier", "thread-id": id },
+      body: { input: "later" }, payloadSource: "outbound",
+    });
+    if (id === "first") expect(saved("earlier").session.turns.map(t => t.id)).toContain("second");
+  }
+  expect(saved("earlier").session.turns.map(t => t.id)).toEqual(["parent"]);
+  capture("earlier", "follow-up");
+  resetSessionInspectorForTests();
+  expect(getCapturedSessionTurn("earlier", "follow-up")?.id).toBe("follow-up");
+});
+
+test("automatic trimming never selects a protected source, even above the limit", () => {
+  const names = ["a", "b", "c", "d"];
+  const protectedIds = new Set(names.slice(0, 3));
+  expect(savedFilesPastLimit(names, 2, protectedIds, id => id, () => 1)).toEqual(["d"]);
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("automatic trimming spares active and disk-only copies", () => {
+  capture("protected", "large", "record".repeat(3_000));
+  finish("large");
+  capture("running", "live");
+  const completed = populate(3);
+  utimesSync(file("protected"), 1_400_000_000, 1_400_000_000);
+  utimesSync(file("running"), 1_500_000_000, 1_500_000_000);
+  reduceCount();
+  setSessionInspectorMemoryLimitsForTests({ maxSessionBytes: 16_000 });
+  updateSessionInspectorSettings({ enabled: true });
+  setSessionInspectorMemoryLimitsForTests(null);
+  expect(getCapturedSessionDetail("protected")).toBeNull();
+  capture("fresh", "latest");
+  expect(existsSync(file("protected"))).toBe(true);
+  expect(existsSync(file("running"))).toBe(true);
+  expect(existsSync(file("fresh"))).toBe(true);
+  expect(completed.filter(existsSync)).toHaveLength(2);
+});
+
 test.skipIf(!removal.supportsSnapshotRemoval())("tied activity times do not let a new file exceed the disk count", () => {
   const clock = spyOn(Date, "now").mockReturnValue(1_780_000_000_000);
   try {
@@ -295,7 +374,7 @@ test.skipIf(!removal.supportsSnapshotRemoval())("tied activity times do not let 
   }
 });
 
-test.skipIf(!removal.supportsSnapshotRemoval())("a new file respects the count after a memory-only eviction", () => {
+test.skipIf(!removal.supportsSnapshotRemoval())("full protected slots keep a fresh capture in memory", () => {
   const paths = populate(6);
   reduceCount();
   setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: 64 });
@@ -304,8 +383,9 @@ test.skipIf(!removal.supportsSnapshotRemoval())("a new file respects the count a
   expect(listCapturedSessions()).toHaveLength(0);
   expect(paths.filter(existsSync)).toHaveLength(5);
   capture("fresh", "more");
-  expect(existsSync(file("fresh"))).toBe(true);
-  expect(paths.filter(existsSync)).toHaveLength(4);
+  expect(getCapturedSessionTurn("fresh", "more")?.id).toBe("more");
+  expect(existsSync(file("fresh"))).toBe(false);
+  expect(paths.filter(existsSync)).toHaveLength(5);
 });
 
 test("a second deferred move retires the intermediate copy despite unresolved first-source cleanup", () => {

@@ -15,11 +15,11 @@ export type Move = Origin & {
 };
 export type MovingTurn = CapturedTurn & { [movedFrom]?: Move[] };
 
-export function rememberLoadedMove(source: string, old: CapturedTurn, destination: MovingTurn, tag: string): boolean {
+export function rememberLoadedMove(source: string, old: CapturedTurn, destination: MovingTurn, tag: string, token?: symbol): boolean {
   // Only two matching loaded sessions qualify. A receipt alone never authorizes a disk edit.
   const moves = destination[movedFrom] ??= [];
   if (moves.length >= MAX_SNAPSHOT_SOURCES) return false;
-  moves.push({ source, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource, recovered: tag });
+  moves.push({ source, id: old.id, timestamp: old.timestamp, payloadSource: old.payloadSource, recovered: tag, token });
   return true;
 }
 
@@ -41,21 +41,30 @@ export function markRelocation(next: RelocatedTurn, previous: CapturedTurn, sour
   else if (origins.length) next.priorCaptures = origins;
 }
 
-/** Attach a receipt before publishing a legacy split, even if its first write is deferred. */
-export function splitLoadedTurn(source: string, old: MovingTurn): MovingTurn {
-  const next = { ...old };
-  markRelocation(next, old, source, false);
-  return next;
+/** Fit the receipt as part of the turn and remember any raw input only the source still has. */
+export function splitLoadedTurns(source: string, originals: MovingTurn[], fit: (t: CapturedTurn) => boolean) {
+  let adjusted = false;
+  const turns = originals.map(old => {
+    const next = { ...old };
+    markRelocation(next, old, source, false);
+    if (!fit(next) || lostRawInput(old, next)) adjusted = true;
+    return next;
+  });
+  return { turns, adjusted };
 }
 
-export function deferSplit(source: string, originals: CapturedTurn[], destination: MovingTurn[]): void {
+export function deferSplit(
+  source: string, originals: CapturedTurn[], destination: MovingTurn[], token: symbol,
+): number {
   const previous = new Map(originals.map(old => [old.id, old]));
+  let pending = 0;
   for (const turn of destination) {
     const old = previous.get(turn.id);
     if (!old || turn.timestamp !== old.timestamp || lostRawInput(old, turn)) continue;
     const tag = fingerprint(source, old);
-    if (history(turn).includes(tag)) rememberLoadedMove(source, old, turn, tag);
+    if (history(turn).includes(tag) && rememberLoadedMove(source, old, turn, tag, token)) pending++;
   }
+  return pending;
 }
 
 export function reconcileLoadedCopies<T extends { id: string; turns: CapturedTurn[] }>(
@@ -105,6 +114,7 @@ export function reconcileLoadedCopies<T extends { id: string; turns: CapturedTur
 export function savedFilesPastLimit(
   names: Iterable<string>, limit: number, protect: ReadonlySet<string>,
   stemOf: (name: string) => string | undefined, modified: (name: string) => number | undefined,
+  active: ReadonlySet<string> = new Set(),
 ): string[] {
   const files = new Map<string, { time: number; names: string[] }>();
   for (const name of names) {
@@ -117,9 +127,9 @@ export function savedFilesPastLimit(
     entry.names.push(name);
     files.set(stem, entry);
   }
-  return [...files].sort(([a, x], [b, y]) =>
-    Number(protect.has(b)) - Number(protect.has(a)) || y.time - x.time || a.localeCompare(b))
-    .slice(limit).flatMap(([, entry]) => entry.names);
+  return [...files].filter(([stem]) => !protect.has(stem)).sort(([a, x], [b, y]) =>
+    Number(active.has(a)) - Number(active.has(b)) || x.time - y.time || a.localeCompare(b))
+    .slice(0, Math.max(0, files.size - limit)).flatMap(([, entry]) => entry.names);
 }
 
 export function lostRawInput(previous: CapturedTurn, next: CapturedTurn): boolean {

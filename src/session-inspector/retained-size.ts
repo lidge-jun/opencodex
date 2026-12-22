@@ -1,3 +1,12 @@
+import type { CapturedTurn } from "./types";
+
+export function memoryVictims(session: { turns: CapturedTurn[] }, protectedIds?: ReadonlySet<string>): CapturedTurn[] {
+  return session.turns.filter(turn => !protectedIds?.has(turn.id)).sort((a, b) => {
+    if (a.inFlight !== b.inFlight) return a.inFlight ? 1 : -1;
+    return a.timestamp - b.timestamp;
+  });
+}
+
 export const MEMORY_LIMIT_DEFAULTS = {
   maxTurnBytes: 16 * 1024 * 1024,
   maxSessionBytes: 64 * 1024 * 1024,

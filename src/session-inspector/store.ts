@@ -35,9 +35,9 @@ import { REDACTED_SECRET, SENSITIVE_KEY_PATTERN, redactSecretString } from "../l
 import { computeCacheCutoff, placeTurnInTree } from "./analyzer";
 import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, supportsSnapshotRemoval } from "./snapshot-removal";
 import { parsePromptPayload } from "./parser";
-import { expandedRetainedBytes, MEMORY_LIMIT_DEFAULTS } from "./retained-size";
+import { expandedRetainedBytes, memoryVictims, MEMORY_LIMIT_DEFAULTS } from "./retained-size";
 import {
-  deferSplit, fingerprint, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom, savedFilesPastLimit, splitLoadedTurn, reconcileLoadedCopies,
+  deferSplit, fingerprint, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom, savedFilesPastLimit, splitLoadedTurns, reconcileLoadedCopies,
   rememberLoadedMove, retireSavedTurn, savedTurnsCovered, type Move, type MovingTurn,
 } from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
@@ -485,6 +485,7 @@ function repairTurnNumbersAndTree(turns: CapturedTurn[]): boolean {
 
 function splitMixedSubagentSessionsOnLoad(): void {
   const moves = new Map<string, Map<string, CapturedTurn[]>>();
+  const adjusted = new Set<string>();
   const emptySessionIds: string[] = [];
 
   for (const session of [...sessions.values()]) {
@@ -510,7 +511,8 @@ function splitMixedSubagentSessionsOnLoad(): void {
     for (const [subTid, originals] of subagentGroups) {
       const subId = subagentId(subTid, session.id);
       destinations.set(subId, originals);
-      const subTurns = originals.map(turn => splitLoadedTurn(session.id, turn));
+      const { turns: subTurns, adjusted: trimmed } = splitLoadedTurns(session.id, originals, fitCapturedTurn);
+      if (trimmed) adjusted.add(subId);
       let subSession = sessions.get(subId);
       if (!subSession) {
         protectSavedSnapshot(subId);
@@ -554,19 +556,26 @@ function splitMixedSubagentSessionsOnLoad(): void {
   for (const emptyId of emptySessionIds) sessions.delete(emptyId);
   resetMemoryAccountingCaches();
   const admission = planMemoryAdmission(new Map());
+  for (const id of adjusted) admission.memoryAdjusted.add(id);
   if (admission.admitted) applyMemoryPlan(admission);
   for (const [source, destinations] of moves) {
     let saved = admission.admitted;
+    const guard = { count: 0, token: Symbol() };
+    let independent = memoryDivergedDiskSessions.has(source) || admission.memoryAdjusted.has(source);
     for (const [id, originals] of destinations) {
       const target = sessions.get(id);
       const written = target && !admission.memoryAdjusted.has(id) && persistSession(target);
       const present = new Set(target?.turns.map(t => t.id));
-      if (!written || !originals.every(turn => present.has(turn.id))) {
-        saved = false;
-        if (target) deferSplit(source, originals, target.turns);
-      }
+      if (written && originals.every(turn => present.has(turn.id))) continue;
+      saved = false;
+      const count = target ? deferSplit(source, originals, target.turns, guard.token) : 0;
+      guard.count += count;
+      if (count !== originals.length) independent = true;
     }
     finishSnapshotMove(source, saved, admission.memoryAdjusted);
+    if (!independent && guard.count && memoryDivergedDiskSessions.has(source)) {
+      memoryDivergedDiskSessions.set(source, guard);
+    }
   }
   settleSavedCount();
 }
@@ -814,14 +823,14 @@ function trimSavedSessionCount(onCreation = false): Set<string> | undefined {
     if (!storage) return removed;
     if (onCreation && readdirSync(storage.dir).length <= cachedSettings.maxSessions) return removed;
     storage.clear((names, remove) => {
-      // A partial live view cannot replace its saved source. Prefer that file
-      // on automatic admission. Explicit settings always use the disk's order.
       const protect = new Set<string>();
-      if (onCreation) for (const id of memoryDivergedDiskSessions.keys()) {
-        if (sessions.has(id)) protect.add(safeSessionStem(id));
+      const active = new Set<string>();
+      if (onCreation) {
+        for (const id of memoryDivergedDiskSessions.keys()) protect.add(safeSessionStem(id));
+        for (const live of sessions.values()) if (live.turns.some(t => t.inFlight)) active.add(safeSessionStem(live.id));
       }
       const oldest = savedFilesPastLimit(names, cachedSettings.maxSessions, protect, snapshotStem,
-        name => regularSnapshot(join(storage.dir, name))?.mtimeMs);
+        name => regularSnapshot(join(storage.dir, name))?.mtimeMs, active);
       for (const name of oldest) {
         try {
           remove(name);
@@ -886,7 +895,8 @@ function editSavedTurns(id: string, budget: ReadBudget, move?: Move): boolean {
         ? saved.turns.filter(t => t.id !== move.id || fingerprint(id, t) !== move.recovered)
         : result ? result.turns : saved.turns;
       const turns = combined.slice(-cachedSettings.maxTurnsPerSession);
-      if (result && !result.complete && !savedTurnsCovered(turns, sessions.get(id)?.turns ?? [], id)) {
+      if (((result && !result.complete) || (move?.recovered && move.token))
+        && !savedTurnsCovered(turns, sessions.get(id)?.turns ?? [], id)) {
         reconciled = false;
       }
       if ((!result || !result.changed) && turns.length === saved.turns.length) continue;
@@ -1045,13 +1055,6 @@ function repairMemoryDraft(session: StoredSession): void {
   session.startedAt = session.turns[0]?.timestamp ?? session.startedAt;
   for (const turn of session.turns) retainedTurnBytes.delete(turn);
   retainedSessionBytes.delete(session);
-}
-
-function memoryVictims(session: StoredSession, protectedIds?: ReadonlySet<string>): CapturedTurn[] {
-  return session.turns.filter(turn => !protectedIds?.has(turn.id)).sort((a, b) => {
-    if (a.inFlight !== b.inFlight) return a.inFlight ? 1 : -1;
-    return a.timestamp - b.timestamp;
-  });
 }
 
 function planMemoryAdmission(
