@@ -10,11 +10,18 @@ replay limit, excluding the newline. A larger row counts toward live usage,
 raises a warning and queues a best-effort gap marker. A fresh file cannot
 fix oversized rows. Check the size of the source fields in that case.
 
+The last 16 MiB is reserved for rows with upstream sends or usage. A local
+refusal with neither, including a policy attempt with zero sends, cannot
+cross 112 MiB. These refusals still count in live totals. The writer tries
+to record a single gap marker below that threshold. When even the marker
+and newline no longer fit there, file size alone triggers the warning on
+reload. Markers never consume the reserve.
+
 ## Recovering append capacity
 
 Check `usagePersistenceWarning` on `/api/logs` or `/api/usage` and the host's
 diagnostics. A warning can also indicate other write or replay problems. On
-startup the host warns conservatively from 112 MiB because a large row may
+startup the host warns conservatively near 112 MiB because a large row may
 already have been refused.
 
 1. Stop incoming traffic and direct producers. Drain active turns and confirm
@@ -43,3 +50,10 @@ already have been refused.
    creates a fresh `usage.jsonl`. Confirm the new row persists and check the
    warning again. The APIs report only the new ledger's history. Retain the
    verified archive for earlier periods.
+
+## Before a downgrade
+
+Save the live summary and `usagePersistenceWarning` and reconcile against
+the archived ledger as above before rolling back. Older readers skip the
+gap marker and report a skipped-line warning. The marker represents missing
+history and contributes no usage. Keep it in the archive.

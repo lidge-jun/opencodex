@@ -29,6 +29,31 @@ pub(crate) const MAX_RELOAD_LINE_BYTES: usize = 4 * 1024 * 1024;
 /// A best-effort warning in the ledger, never a request or a usage estimate.
 pub(crate) const PERSISTENCE_GAP: &str = r#"{"usagePersistenceWarning":true}"#;
 
+/// Internal writer metadata only. A policy rejection can have attempts but no sends.
+#[derive(Clone, Copy, PartialEq, Eq, Debug)]
+pub(crate) enum UsageKind {
+    ZeroSend,
+    Accounting,
+    Gap,
+}
+
+impl UsageKind {
+    pub(crate) fn for_entry(entry: &RequestLogEntry) -> Self {
+        if entry.spend.as_ref().is_some_and(|s| s.sends > 0)
+            || entry.usage.is_some()
+            || entry.total_tokens.is_some()
+            || entry
+                .attempts
+                .iter()
+                .any(|a| a.send_count > 0 || a.usage.is_some() || a.total_tokens.is_some())
+        {
+            Self::Accounting
+        } else {
+            Self::ZeroSend
+        }
+    }
+}
+
 /// Count escaped bytes for the live ring even when the row cannot be persisted.
 /// Never build an unbounded JSON string from a large field or attempt list.
 #[derive(Default)]
@@ -72,13 +97,20 @@ pub(crate) enum GapState {
 impl GapState {
     pub(crate) fn append(
         &mut self,
-        sink: &mut impl FnMut(&str, &str) -> Result<(), String>,
-        request: Option<(&str, &str)>,
+        sink: &mut impl FnMut(&str, &str, UsageKind) -> Result<(), String>,
+        request: Option<(&str, &str, UsageKind)>,
     ) -> Result<(), String> {
-        if let Some((id, line)) = request {
-            if let Err(err) = sink(id, line) {
+        if let Some((id, line, kind)) = request {
+            if let Err(err) = sink(id, line, kind) {
                 if *self == Self::Clean {
                     *self = Self::Pending;
+                    // A refusal can hit the lower ceiling before the file is
+                    // full. Warn even if no later accounting row arrives.
+                    if kind == UsageKind::ZeroSend
+                        && sink("gap", PERSISTENCE_GAP, UsageKind::Gap).is_ok()
+                    {
+                        *self = Self::Persisted;
+                    }
                 }
                 return Err(err);
             }
@@ -93,10 +125,10 @@ impl GapState {
         // Each successful row can recover a missing marker once. Only an
         // explicit gap gets a delayed retry. Requests are never sent twice.
         *self = Self::Pending;
-        let mut result = sink("gap", PERSISTENCE_GAP);
+        let mut result = sink("gap", PERSISTENCE_GAP, UsageKind::Gap);
         if result.is_err() && request.is_none() {
             std::thread::sleep(std::time::Duration::from_millis(25));
-            result = sink("gap", PERSISTENCE_GAP);
+            result = sink("gap", PERSISTENCE_GAP, UsageKind::Gap);
         }
         if result.is_ok() {
             *self = Self::Persisted;
@@ -223,8 +255,7 @@ impl LogStore {
         // Hosts now retain ownership through the drain. Check for a busy file
         // as well, e.g. when upgrading from a writer without that guarantee.
         file.try_lock_shared()?;
-        // A refused row leaves no record on disk. Warn conservatively when
-        // the remaining space cannot fit every admissible row plus its LF.
+        // A refused row may leave no marker when its region is full.
         store.persistence_warning = crate::state::usage_near_limit(file.metadata()?.len());
         store.read_history(BufReader::new(file), now_ms, limit)
     }

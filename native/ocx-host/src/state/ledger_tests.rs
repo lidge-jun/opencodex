@@ -146,21 +146,110 @@ fn retiring_a_writer_keeps_ownership_until_the_last_admitted_write() {
 }
 
 #[test]
+fn zero_send_refusals_leave_space_for_sends_and_usage() {
+    let ledger = TestLedger::new();
+    let mut refused = super::tests::row("cooldown");
+    refused.status = 429;
+    refused.usage_status = "unreported".into();
+    refused.usage = None;
+    refused.total_tokens = None;
+    let mut policy = refused.clone();
+    policy.attempts.push(AttemptLog {
+        ordinal: 1,
+        provider: "p".into(),
+        model: "m".into(),
+        adapter: "a".into(),
+        status: 403,
+        duration_ms: 0,
+        send_count: 0,
+        usage_status: "unreported".into(),
+        usage: None,
+        total_tokens: None,
+        stream_aborted: false,
+        error_code: None,
+        settled: false,
+    });
+    policy.spend = Some(compute_spend(&policy.attempts));
+    assert_eq!(UsageKind::for_entry(&policy), UsageKind::ZeroSend);
+    let mut sent = policy.clone();
+    sent.request_id = "sent".into();
+    sent.attempts[0].send_count = 1;
+    assert_eq!(UsageKind::for_entry(&sent), UsageKind::Accounting);
+    sent.spend = Some(compute_spend(&sent.attempts));
+    let usage = super::tests::row("measured");
+    let bytes = |row: &RequestLogEntry| serde_json::to_string(row).unwrap().len() as u64 + 1;
+    let soft = bytes(&refused) + PERSISTENCE_GAP.len() as u64 + 1;
+    let hard = soft + bytes(&sent) + bytes(&usage);
+    let mut state = HostState::new(HostConfig::default(), ledger.0.clone(), "test".into(), 0);
+    Arc::get_mut(&mut state).unwrap().usage_writer = Arc::new(UsageLogWriter::spawn_with_limits(
+        ledger.0.clone(),
+        soft,
+        hard,
+    ));
+    state.acquire_home_lock().unwrap();
+    state.record_request(refused.clone());
+    state.record_request(refused);
+    state.record_request(policy);
+    assert!(state.usage_writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(fs::metadata(ledger.path()).unwrap().len(), soft);
+    assert_eq!(state.usage_write_failures(), 2);
+    assert!(state.usage_persistence_warning());
+    let data = fs::read_to_string(ledger.path()).unwrap();
+    assert_eq!(
+        data.lines().filter(|&line| line == PERSISTENCE_GAP).count(),
+        1
+    );
+
+    state.record_request(sent);
+    state.record_request(usage.clone());
+    state.record_request(usage); // No room left even for an accounting row.
+    assert!(state.usage_writer.flush_bounded(Duration::from_secs(5)));
+    assert_eq!(state.usage_write_failures(), 3);
+    let live = state.summarize_usage();
+    assert_eq!((live.requests, live.sends, live.total_tokens), (6, 1, 6));
+    state.release_home_lock();
+    assert_eq!(fs::metadata(ledger.path()).unwrap().len(), hard);
+    let (saved, skipped) = LogStore::load_jsonl(&ledger.path(), unix_now_ms()).unwrap();
+    assert_eq!(skipped, 0);
+    assert!(saved.persistence_warning);
+    assert_eq!(saved.summary.requests, 3);
+    assert_eq!(saved.summary.sends, 1);
+    assert_eq!(saved.summary.total_tokens, 3);
+}
+
+#[test]
+fn a_full_zero_send_region_warns_without_spending_the_reserve_on_markers() {
+    let ledger = TestLedger::new();
+    let path = ledger.path();
+    let open = || crate::usage_store::open_usage_log(&path).unwrap();
+    let soft = 128;
+    let hard = 256;
+    fs::write(&path, "{}\n".repeat(42)).unwrap();
+    assert!(needs_size_warning(126, soft));
+    append_usage_line(&mut open(), PERSISTENCE_GAP, UsageKind::Gap, soft, hard).unwrap();
+    assert!(append_usage_line(&mut open(), "{}", UsageKind::ZeroSend, soft, hard).is_err());
+    assert_eq!(fs::metadata(&path).unwrap().len(), 126);
+    append_usage_line(&mut open(), "{}", UsageKind::Accounting, soft, hard).unwrap();
+    assert_eq!(fs::metadata(&path).unwrap().len(), 129);
+}
+
+#[test]
 fn append_budget_counts_the_newline_and_preserves_prior_rows() {
     let ledger = TestLedger::new();
     let path = ledger.path();
     let open = || crate::usage_store::open_usage_log(&path).unwrap();
-    append_usage_line(&mut open(), "{}", 6).unwrap();
-    append_usage_line(&mut open(), "{}", 6).unwrap();
-    assert!(append_usage_line(&mut open(), "{}", 6).is_err());
+    let append = |limit| append_usage_line(&mut open(), "{}", UsageKind::Accounting, limit, limit);
+    append(6).unwrap();
+    append(6).unwrap();
+    assert!(append(6).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n{}\n");
     // Simulate a short write, followed by a complete row missing its newline.
     open().write_all(b"{").unwrap();
-    assert!(append_usage_line(&mut open(), "{}", 10).is_err());
+    assert!(append(10).is_err());
     assert_eq!(fs::read_to_string(&path).unwrap(), "{}\n{}\n{\n");
-    append_usage_line(&mut open(), "{}", 11).unwrap();
+    append(11).unwrap();
     open().write_all(b"{}").unwrap();
-    append_usage_line(&mut open(), "{}", 17).unwrap();
+    append(17).unwrap();
     assert_eq!(
         fs::read_to_string(&path).unwrap(),
         "{}\n{}\n{\n{}\n{}\n{}\n"

@@ -15,7 +15,8 @@ use crate::config::HostConfig;
 use crate::diagnostics;
 use crate::peer_scope::ProxyDeclaration;
 use crate::usage_store::{
-    GapState, LogStore, MAX_RELOAD_LINE_BYTES, UsageRange, encode_usage_entry,
+    GapState, LogStore, MAX_RELOAD_LINE_BYTES, PERSISTENCE_GAP, UsageKind, UsageRange,
+    encode_usage_entry,
 };
 pub use crate::usage_store::{now_iso8601_utc, unix_now_ms};
 
@@ -32,9 +33,16 @@ const USAGE_WRITER_QUEUE_CAP: usize = 4096;
 pub(crate) const MAX_RETAINED_LOG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_PENDING_LOG_BYTES: usize = 16 * 1024 * 1024;
 const MAX_USAGE_FILE_BYTES: u64 = 128 * 1024 * 1024;
+const ZERO_SEND_LIMIT: u64 = MAX_USAGE_FILE_BYTES - 16 * 1024 * 1024;
+
+// The file length itself must signal a gap whenever a warning marker plus LF
+// no longer fits below the reserve. Markers never consume accounting space.
+fn needs_size_warning(length: u64, zero_send_limit: u64) -> bool {
+    zero_send_limit.saturating_sub(length) <= PERSISTENCE_GAP.len() as u64
+}
 
 pub(crate) fn usage_near_limit(length: u64) -> bool {
-    MAX_USAGE_FILE_BYTES.saturating_sub(length) <= MAX_PENDING_LOG_BYTES as u64
+    needs_size_warning(length, ZERO_SEND_LIMIT)
 }
 /// Held exclusively by the host serving a home directory.
 pub const HOME_LOCK_FILE: &str = "ocx-host.lock";
@@ -134,7 +142,7 @@ pub struct UsageSummary {
 // Drop the last reference only after the sink returns, even when the host's
 // bounded shutdown flush timed out. No file handle is duplicated per row.
 enum UsageLine {
-    Request(String, String),
+    Request(String, String, UsageKind),
     Gap,
 }
 
@@ -196,24 +204,46 @@ fn acquire_usage_lock(
 
 /// Keep the lock across framing, the size check and append. An older writer may
 /// ignore advisory locks, so never truncate to a previously observed file length.
-fn append_usage_line(file: &mut fs::File, line: &str, limit: u64) -> std::io::Result<()> {
+fn append_usage_line(
+    file: &mut fs::File,
+    line: &str,
+    kind: UsageKind,
+    zero_send_limit: u64,
+    limit: u64,
+) -> std::io::Result<()> {
     // The worker opens a fresh handle per write. Closing it releases this lock on all paths.
     acquire_usage_lock(|| file.try_lock())?;
-    if file.metadata()?.len() >= limit {
-        return Err(std::io::Error::other("usage log byte limit reached"));
+    let length = file.metadata()?.len();
+    let limit = match kind {
+        UsageKind::Accounting => limit,
+        // Replay already warns from the file length. Coalesce this gap
+        // without letting repeated restarts consume the reserve.
+        UsageKind::Gap if needs_size_warning(length, zero_send_limit) => return Ok(()),
+        UsageKind::Gap | UsageKind::ZeroSend => zero_send_limit.min(limit),
+    };
+    let full = || match kind {
+        UsageKind::ZeroSend => std::io::Error::other("usage log zero-send byte limit reached"),
+        _ => std::io::Error::other("usage log byte limit reached"),
+    };
+    if length >= limit {
+        return Err(full());
     }
     crate::usage_store::terminate_unterminated_tail(file)?;
     let available = limit.saturating_sub(file.metadata()?.len());
     if line.len() as u64 >= available {
-        return Err(std::io::Error::other("usage log byte limit reached"));
+        return Err(full());
     }
     writeln!(file, "{line}")
 }
 
 impl UsageLogWriter {
     fn spawn(home_dir: PathBuf) -> Self {
+        Self::spawn_with_limits(home_dir, ZERO_SEND_LIMIT, MAX_USAGE_FILE_BYTES)
+    }
+
+    fn spawn_with_limits(home_dir: PathBuf, zero_send_limit: u64, limit: u64) -> Self {
         let mut dir_created = false;
-        Self::spawn_with_sink(move |request_id, line| {
+        Self::spawn_with_typed_sink(move |request_id, line, kind| {
             if !dir_created {
                 fs::create_dir_all(&home_dir).map_err(|err| {
                     format!("failed to create usage.jsonl dir for request_id={request_id}: {err}")
@@ -224,7 +254,7 @@ impl UsageLogWriter {
             let mut file = crate::usage_store::open_usage_log(&path).map_err(|err| {
                 format!("failed to open usage.jsonl for request_id={request_id}: {err}")
             })?;
-            append_usage_line(&mut file, line, MAX_USAGE_FILE_BYTES).map_err(|err| {
+            append_usage_line(&mut file, line, kind, zero_send_limit, limit).map_err(|err| {
                 format!("failed to write usage.jsonl for request_id={request_id}: {err}")
             })
         })
@@ -233,6 +263,13 @@ impl UsageLogWriter {
     pub fn spawn_with_sink<F>(mut sink: F) -> Self
     where
         F: FnMut(&str, &str) -> Result<(), String> + Send + 'static,
+    {
+        Self::spawn_with_typed_sink(move |id, line, _| sink(id, line))
+    }
+
+    fn spawn_with_typed_sink<F>(mut sink: F) -> Self
+    where
+        F: FnMut(&str, &str, UsageKind) -> Result<(), String> + Send + 'static,
     {
         let shared = Arc::new(UsageWriterShared {
             queue: Mutex::new(UsageWriterQueue::default()),
@@ -263,9 +300,9 @@ impl UsageLogWriter {
                         }
                     };
                     let (bytes, request) = match &item.0 {
-                        UsageLine::Request(id, line) => (
+                        UsageLine::Request(id, line, kind) => (
                             id.capacity() + line.capacity(),
-                            Some((id.as_str(), line.as_str())),
+                            Some((id.as_str(), line.as_str(), *kind)),
                         ),
                         UsageLine::Gap => (0, None),
                     };
@@ -310,7 +347,8 @@ impl UsageLogWriter {
     }
 
     pub fn enqueue_line(&self, request_id: String, line: String) {
-        self.enqueue(UsageLine::Request(request_id, line));
+        // Opaque lines belong to custom sinks. HostState classifies its typed entries.
+        self.enqueue(UsageLine::Request(request_id, line, UsageKind::Accounting));
     }
 
     fn enqueue(&self, item: UsageLine) {
@@ -319,7 +357,7 @@ impl UsageLogWriter {
             let active = !q.shutdown && !q.retired && !q.worker_exited;
             if active
                 && q.lines.len() < USAGE_WRITER_QUEUE_CAP
-                && let UsageLine::Request(id, line) = &item
+                && let UsageLine::Request(id, line, _) = &item
                 && line.len() <= MAX_RELOAD_LINE_BYTES
                 && id.capacity().saturating_add(line.capacity())
                     <= MAX_PENDING_LOG_BYTES.saturating_sub(q.pending_bytes)
@@ -344,7 +382,7 @@ impl UsageLogWriter {
         // The failure is counted first; the diagnostic is queued after the lock is released.
         self.shared.write_failures.fetch_add(1, Ordering::Relaxed);
         diagnostics::emit(match item {
-            UsageLine::Request(id, _) => {
+            UsageLine::Request(id, _, _) => {
                 format!("usage.jsonl writer dropped entry for request_id={id}")
             }
             UsageLine::Gap => {
@@ -715,7 +753,9 @@ impl HostState {
         }
         store.has_local_records = true;
         let item = match line {
-            Some(line) => UsageLine::Request(entry.request_id.clone(), line),
+            Some(line) => {
+                UsageLine::Request(entry.request_id.clone(), line, UsageKind::for_entry(&entry))
+            }
             None => UsageLine::Gap,
         };
         store.record(entry, unix_now_ms(), bytes, MAX_RETAINED_LOG_BYTES);
@@ -839,9 +879,10 @@ mod tests {
 
     #[test]
     fn disk_warning_covers_a_refused_row_before_the_file_is_full() {
-        let boundary = MAX_USAGE_FILE_BYTES - MAX_PENDING_LOG_BYTES as u64;
+        let boundary = ZERO_SEND_LIMIT - PERSISTENCE_GAP.len() as u64;
         assert!(!usage_near_limit(boundary - 1));
         assert!(usage_near_limit(boundary));
+        assert!(usage_near_limit(ZERO_SEND_LIMIT));
         assert!(usage_near_limit(MAX_USAGE_FILE_BYTES));
     }
 
