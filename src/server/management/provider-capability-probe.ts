@@ -139,6 +139,10 @@ function writeBack(
   }
   if (applied.reasoningEfforts) {
     next.modelReasoningEfforts = { ...(next.modelReasoningEfforts ?? {}), [model]: [...applied.reasoningEfforts] };
+    if (next.userReasoningEffortModels?.includes(model)) {
+      next.userReasoningEffortModels = next.userReasoningEffortModels.filter(id => id !== model);
+      if (!next.userReasoningEffortModels.length) delete next.userReasoningEffortModels;
+    }
     // Same rule as PUT /api/model-settings: a stored default the new ladder cannot select is cleared.
     const storedDefault = next.modelDefaultReasoningEfforts?.[model];
     if (typeof storedDefault === "string" && !applied.reasoningEfforts.includes(storedDefault)) {

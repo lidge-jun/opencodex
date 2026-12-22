@@ -38,6 +38,7 @@ export const PROVIDER_MODEL_RENAME_ROLES = {
   preserveResponsesMessageMetadata: "none",
   projectResponsesLiteHostedSearchHistory: "none",
   modelReasoningEffortsAuthoritative: "none",
+  userReasoningEffortModels: "list",
   dropResponsesReasoningItems: "none",
   decodesNativeCompactionBlobs: "none",
   supportsNativeCompactionTrigger: "none",

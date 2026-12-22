@@ -32,6 +32,13 @@ describe("modelCapabilityProbes validation", () => {
     expect(parsed.providers.p).toEqual({ adapter: "openai-chat" } as any);
     expect(warnings).toHaveLength(1);
   });
+  test("load degradation drops a malformed reasoning choice mark with a warning", () => {
+    const parsed = { providers: { p: { adapter: "openai-chat", userReasoningEffortModels: [3], modelReasoningEfforts: { m: ["low"] } } } };
+    const warnings: string[] = [];
+    sanitizeCapabilityDeclarationsForLoad(parsed, message => warnings.push(message));
+    expect(parsed.providers.p).toEqual({ adapter: "openai-chat", modelReasoningEfforts: { m: ["low"] } });
+    expect(warnings).toHaveLength(1);
+  });
   test("load repair of malformed input modalities drops only the repaired model's modality flag", () => {
     const parsed = { providers: { p: { adapter: "openai-chat",
       modelCapabilities: { m: { inputModalities: ["text", "hologram"] }, n: { inputModalities: ["text", "image"] } },
@@ -154,6 +161,18 @@ describe("modelCapabilityProbes management round trip", () => {
     (elsewhere.providers.caps as any).baseUrl = "https://other.example.test/v1";
     expect((await request(live, "PUT", "/api/providers", { baseline: moved, next: elsewhere })).status).toBe(200);
     expect(loadConfig().providers.caps!.modelCapabilityProbes).toBeUndefined();
+  });
+
+  test("batch editor marks a changed reasoning ladder and includes its mark in the editor export", async () => {
+    const live = fixture();
+    saveConfig(live);
+    const baseline = providerEditorConfigDTO(loadConfig());
+    const next = structuredClone(baseline);
+    next.providers.caps!.modelReasoningEfforts = { m: ["low"] };
+    expect((await request(live, "PUT", "/api/providers", { baseline, next })).status).toBe(200);
+    const saved = loadConfig();
+    expect(saved.providers.caps!.userReasoningEffortModels).toEqual(["m"]);
+    expect(providerEditorConfigDTO(saved).providers.caps!.userReasoningEffortModels).toEqual(["m"]);
   });
 
   test("model-settings edit of a probed ladder makes it manual and stays sparse", async () => {

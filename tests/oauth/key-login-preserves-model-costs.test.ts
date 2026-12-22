@@ -4,6 +4,16 @@ import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
 import type { OcxProviderConfig } from "../../src/types";
 
 describe("key login preserves a custom destination and disabled state", () => {
+  test("key rotation keeps a marked reasoning choice at the same destination", () => {
+    const fresh = providerConfigFromKeyLoginProvider(KEY_LOGIN_PROVIDERS.deepseek!, "new-key");
+    const old: OcxProviderConfig = { adapter: fresh.adapter, baseUrl: fresh.baseUrl, apiKey: "old-key",
+      modelReasoningEfforts: { "deepseek-v4-pro": ["high", "xhigh", "max"] },
+      userReasoningEffortModels: ["deepseek-v4-pro"] };
+    const next = keyLoginRowForCommit("deepseek", fresh, old);
+    expect(next.apiKey).toBe("new-key");
+    expect(next.modelReasoningEfforts?.["deepseek-v4-pro"]).toEqual(["high", "xhigh", "max"]);
+    expect(next.userReasoningEffortModels).toEqual(["deepseek-v4-pro"]);
+  });
   test("allows a key rotation on the built-in destination", () => {
     expect(keyLoginDestinationConflict("subq", {
       adapter: "openai-responses",

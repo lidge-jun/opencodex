@@ -142,6 +142,37 @@ test.skipIf(SKIP_LISTENER)("preset reconciliation cannot undo an in-memory Grok 
   }
 });
 
+test.skipIf(SKIP_LISTENER)("a failed reasoning repair write keeps the proxy running with repaired values", async () => {
+  const model = "deepseek-v4-pro";
+  saveConfig({ port: 0, hostname: "127.0.0.1", defaultProvider: "deepseek", providers: { deepseek: {
+    adapter: "openai-chat", baseUrl: "https://api.deepseek.com", apiKey: "fixture",
+    modelReasoningEfforts: { [model]: ["high", "xhigh", "max"] },
+    modelReasoningEffortMap: { [model]: { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
+  } } });
+  const original = configStore.mutatePersistedConfig;
+  let rejected = false;
+  const mutation = spyOn(configStore, "mutatePersistedConfig").mockImplementation((mutate, ...rest) => original(fresh => {
+    const result = mutate(fresh);
+    if (!rejected && fresh.providers.deepseek?.modelReasoningEfforts?.[model]?.includes("low")) {
+      rejected = true;
+      throw new Error("injected write failure");
+    }
+    return result;
+  }, ...rest));
+  const live = spyOn(stateStores, "setLiveStateStoreConfig");
+  const warn = spyOn(console, "warn").mockImplementation(() => {});
+  let server: ReturnType<typeof startServer> | undefined;
+  try {
+    server = startServer(0);
+    expect(rejected).toBe(true);
+    expect(live.mock.calls[0]![0].providers.deepseek!.modelReasoningEfforts![model]).toEqual(["low", "high", "max"]);
+    expect((await fetch(new URL("/healthz", server.url))).status).toBe(200);
+  } finally {
+    mutation.mockRestore(); live.mockRestore(); warn.mockRestore();
+    await server?.stop(true);
+  }
+});
+
 let testDir = "";
 let previousHome: string | undefined;
 let isolatedCodexHome: IsolatedCodexHome | null = null;

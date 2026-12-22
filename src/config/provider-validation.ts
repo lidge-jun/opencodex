@@ -208,6 +208,15 @@ export function nonBlankStringArrayConfigError(value: unknown, field: string): s
   return null;
 }
 
+export function userReasoningEffortModelsConfigError(value: unknown): string | null {
+  if (value === undefined) return null;
+  if (!Array.isArray(value) || value.length > MODEL_DISCOVERY_MAX_MODELS
+    || value.some(id => !isValidModelDiscoveryModelId(id) || ["__proto__", "prototype", "constructor"].includes(id))) {
+    return "userReasoningEffortModels must be an array of valid model ids";
+  }
+  return null;
+}
+
 /** Normalize only after validation so whitespace-only entries cannot silently disappear. */
 export function normalizeNonBlankStringArray(value: readonly string[]): string[] {
   return [...new Set(value.map(entry => entry.trim()))];

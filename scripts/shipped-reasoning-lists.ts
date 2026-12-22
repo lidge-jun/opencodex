@@ -9,31 +9,44 @@
  */
 import { readFileSync, writeFileSync } from "node:fs";
 import { PROVIDER_REGISTRY } from "../src/providers/registry";
-import { providerConfigSeed } from "../src/providers/derive";
+import { deriveKeyLoginMap, providerConfigSeed } from "../src/providers/derive";
 
 const FILE = new URL("../src/providers/data/shipped-reasoning-lists.json", import.meta.url);
 const SETS_FILE = new URL("../src/providers/data/shipped-reasoning-sets.json", import.meta.url);
 type Shipped = Record<string, Record<string, string[]>>;
-export type ReasoningSet = [string, Record<string, string> | null, string | null];
+// Optional fourth element records that the same release's key-login save could omit its map.
+export type ReasoningSet = [string | null, Record<string, string> | null, string | null, true?];
 export type ShippedSets = Record<string, Record<string, ReasoningSet[]>>;
 
 /** Canonicalize unordered ladders and mappings without separating release combinations. */
-export function reasoningSet(efforts: readonly string[], map?: Record<string, string>, defaultEffort?: string): ReasoningSet {
-  return [[...new Set(efforts)].toSorted().join(","), map ? Object.fromEntries(Object.entries(map).toSorted(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : null, defaultEffort ?? null];
+export function reasoningSet(efforts: readonly string[] | undefined, map?: Record<string, string>, defaultEffort?: string): ReasoningSet {
+  if (efforts?.some(level => level.includes(","))) throw new Error("A reasoning level contains a comma; update the shipped-set encoding.");
+  return [efforts === undefined ? null : [...new Set(efforts)].toSorted().join(","), map ? Object.fromEntries(Object.entries(map).toSorted(([a], [b]) => a < b ? -1 : a > b ? 1 : 0)) : null, defaultEffort ?? null];
 }
 
 /** Add current seed combinations, preserving all earlier combinations. */
-export function addCurrentSets(shipped: ShippedSets): string[] {
+export function addCurrentSets(shipped: ShippedSets, registry: typeof PROVIDER_REGISTRY = PROVIDER_REGISTRY): string[] {
   const added: string[] = [];
-  for (const entry of PROVIDER_REGISTRY) {
+  const logins = deriveKeyLoginMap();
+  for (const entry of registry) {
     const seed = providerConfigSeed(entry);
-    const lists = { ...seed.modelReasoningEfforts, ...(seed.reasoningEfforts ? { "*": seed.reasoningEfforts } : {}) };
-    for (const [model, efforts] of Object.entries(lists)) {
-      if (efforts.length === 0) continue;
+    const models = new Set([...Object.keys(seed.modelReasoningEfforts ?? {}), ...Object.keys(seed.modelReasoningEffortMap ?? {}), ...Object.keys(seed.modelDefaultReasoningEfforts ?? {})]);
+    if (seed.reasoningEfforts !== undefined || seed.reasoningEffortMap !== undefined) models.add("*");
+    for (const model of models) {
+      const efforts = model === "*" ? seed.reasoningEfforts : seed.modelReasoningEfforts?.[model];
       const item = reasoningSet(efforts, model === "*" ? seed.reasoningEffortMap : seed.modelReasoningEffortMap?.[model], model === "*" ? undefined : seed.modelDefaultReasoningEfforts?.[model]);
+      const login = logins[entry.id];
+      const loginList = model === "*" ? login?.reasoningEfforts : login?.modelReasoningEfforts?.[model];
+      const loginMap = model === "*" ? login?.reasoningEffortMap : login?.modelReasoningEffortMap?.[model];
+      const loginCanOmitMap = item[1] !== null && loginList !== undefined
+        && reasoningSet(loginList)[0] === item[0] && loginMap === undefined;
       const known = ((shipped[entry.id] ??= {})[model] ??= []);
-      if (known.some(value => JSON.stringify(reasoningSet(value[0].split(","), value[1] ?? undefined, value[2] ?? undefined)) === JSON.stringify(item))) continue;
-      known.push(item);
+      const existing = known.find(value => JSON.stringify(reasoningSet(value[0] === null ? undefined : value[0] === "" ? [] : value[0].split(","), value[1] ?? undefined, value[2] ?? undefined)) === JSON.stringify(item));
+      if (existing) {
+        if (loginCanOmitMap && existing[3] !== true) { existing[3] = true; added.push(`${entry.id}/${model}`); }
+        continue;
+      }
+      known.push(loginCanOmitMap ? [item[0], item[1], item[2], true] : item);
       added.push(`${entry.id}/${model}`);
     }
   }

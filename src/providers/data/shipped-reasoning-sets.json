@@ -14,10 +14,10 @@
     "qwen3.6-flash": [["high,low,max,medium,xhigh",null,null]],
     "qwen3.7-max": [["high,low,max,medium,xhigh",null,null]],
     "qwen3.7-plus": [["high,low,max,medium,xhigh",null,null]],
-    "qwen3.8-flash": [["low,medium,xhigh",{},"xhigh"],["low,medium,xhigh",null,"xhigh"]],
-    "qwen3.8-max": [["high,low,max,medium,xhigh",null,null],["low,medium,xhigh",{},"xhigh"],["low,medium,xhigh",null,"xhigh"]],
+    "qwen3.8-flash": [["low,medium,xhigh",{},"xhigh",true],["low,medium,xhigh",null,"xhigh"]],
+    "qwen3.8-max": [["high,low,max,medium,xhigh",null,null],["low,medium,xhigh",{},"xhigh",true],["low,medium,xhigh",null,"xhigh"]],
     "qwen3.8-max-preview": [["high,low,max,medium,xhigh",null,null]],
-    "qwen4-max": [["high,low,xhigh",{},"high"]]
+    "qwen4-max": [["high,low,xhigh",{},"high",true]]
   },
   "alibaba-token-plan-intl": {
     "deepseek-v4-flash": [["high,max,xhigh",{"high":"high","low":"high","max":"max","medium":"high","xhigh":"max"},null],["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","xhigh":"high"},null]],
@@ -33,8 +33,8 @@
     "qwen3.6-plus": [["high,low,max,medium,xhigh",null,null]],
     "qwen3.7-max": [["high,low,max,medium,xhigh",null,null]],
     "qwen3.7-plus": [["high,low,max,medium,xhigh",null,null]],
-    "qwen3.8-flash": [["low,medium,xhigh",{},"xhigh"],["low,medium,xhigh",null,"xhigh"]],
-    "qwen3.8-max": [["high,low,xhigh",null,"xhigh"],["low,medium,xhigh",{},"xhigh"],["low,medium,xhigh",null,"xhigh"]],
+    "qwen3.8-flash": [["low,medium,xhigh",{},"xhigh",true],["low,medium,xhigh",null,"xhigh"]],
+    "qwen3.8-max": [["high,low,xhigh",null,"xhigh"],["low,medium,xhigh",{},"xhigh",true],["low,medium,xhigh",null,"xhigh"]],
     "qwen3.8-max-preview": [["high,low,xhigh",null,"xhigh"]]
   },
   "anthropic": {
@@ -92,6 +92,7 @@
     "*": [["high,low,max,medium,xhigh",null,null]]
   },
   "baseten": {
+    "*": [["",null,null]],
     "deepseek-ai/DeepSeek-V4-Pro": [["high,low,max,medium,xhigh",{"minimal":"minimal","none":"none"},"medium"]],
     "moonshotai/Kimi-K3": [["high,low,max",{"none":"none"},"max"]],
     "openai/gpt-oss-120b": [["high,low,max,medium,xhigh",{"minimal":"minimal","none":"none"},"medium"]],
@@ -103,6 +104,9 @@
   },
   "cheapaimodel": {
     "deepseek-v4-1-flash": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"high"},null]]
+  },
+  "chutes": {
+    "*": [["",null,null]]
   },
   "claude-cli": {
     "*": [["high,low,max,medium,xhigh",null,null]],
@@ -145,6 +149,7 @@
     "hy3": [["high,low",null,"high"]]
   },
   "command-code": {
+    "*": [["",null,null]],
     "MiniMaxAI/MiniMax-M3": [["high,low,max,medium,xhigh",null,null]],
     "Qwen/Qwen3.6-35B-A22B": [["high,low,medium,xhigh",null,null]],
     "Qwen/Qwen3.7-32B": [["high,low,medium,xhigh",null,null]],
@@ -200,6 +205,7 @@
     "zai-org/glm-5.3": [["high,low,max",null,null]]
   },
   "commandcode": {
+    "*": [["",null,null]],
     "MiniMaxAI/MiniMax-M3": [["high,low,max,medium,xhigh",null,null]],
     "Qwen/Qwen3.6-35B-A22B": [["high,low,medium,xhigh",null,null]],
     "Qwen/Qwen3.7-32B": [["high,low,medium,xhigh",null,null]],
@@ -253,11 +259,22 @@
     "zai-org/GLM-5.3": [["high,low,max,medium,xhigh",null,null],["high,low,max",null,null]]
   },
   "crusoe": {
-    "openai/gpt-oss-120b": [["high,low,medium",{},null],["high,low,medium",null,null]]
+    "*": [["",null,null]],
+    "openai/gpt-oss-120b": [["high,low,medium",{},null,true],["high,low,medium",null,null]]
   },
   "cursor": {
+    "auto": [["",null,null]],
+    "auto-balance": [["",null,null]],
+    "auto-cost": [["",null,null]],
+    "auto-intelligence": [["",null,null]],
+    "claude-4-sonnet": [["",null,null]],
+    "claude-4-sonnet-1m": [["",null,null]],
+    "claude-4-sonnet-thinking": [["",null,null]],
+    "claude-4.5-haiku": [["",null,null]],
     "claude-4.5-opus": [["high",null,null],["high,low,medium",null,null]],
     "claude-4.5-opus-thinking": [["high",null,null]],
+    "claude-4.5-sonnet": [["",null,null]],
+    "claude-4.5-sonnet-thinking": [["",null,null]],
     "claude-4.6-opus": [["high,max",null,null],["high,low,medium",null,null]],
     "claude-4.6-opus-thinking": [["high,max",null,null]],
     "claude-4.6-sonnet": [["medium",null,null],["high,low,medium",null,null]],
@@ -269,7 +286,7 @@
     "claude-fable-5.1": [["high,low,max,medium,xhigh",null,null]],
     "claude-haiku-5-5": [["high,low,max,medium,xhigh",null,null]],
     "claude-opus-4-7": [["high,low,max,medium,xhigh",null,null],["high,low,medium",null,null]],
-    "claude-opus-4-7-fast": [["high,low,max,medium,xhigh",null,null]],
+    "claude-opus-4-7-fast": [["",null,null],["high,low,max,medium,xhigh",null,null]],
     "claude-opus-4-7-thinking": [["high,low,max,medium,xhigh",null,null]],
     "claude-opus-4-7-thinking-fast": [["high,low,max,medium,xhigh",null,null]],
     "claude-opus-4-8": [["high,low,max,medium,xhigh",null,null],["high,low,medium",null,null]],
@@ -282,10 +299,21 @@
     "claude-opus-5-fast": [["high,low,medium",null,null]],
     "claude-opus-5-thinking": [["high,low,max,medium,xhigh",null,null]],
     "claude-opus-5-thinking-fast": [["high,low,max,medium,xhigh",null,null]],
-    "claude-sonnet-5": [["high,low,max,medium,xhigh",null,null]],
+    "claude-sonnet-5": [["high,low,max,medium,xhigh",null,null],["",null,null]],
     "claude-sonnet-5-5": [["high,low,max,medium,xhigh",null,null]],
     "claude-sonnet-5-6": [["high,low,max,medium,xhigh",null,null]],
     "claude-sonnet-5-thinking": [["high,low,max,medium,xhigh",null,null]],
+    "composer-1": [["",null,null]],
+    "composer-1.5": [["",null,null]],
+    "composer-2": [["",null,null]],
+    "composer-2.5": [["",null,null]],
+    "composer-2.5-fast": [["",null,null]],
+    "gemini-2.5-flash": [["",null,null]],
+    "gemini-3-flash": [["",null,null]],
+    "gemini-3-pro": [["",null,null]],
+    "gemini-3-pro-image-preview": [["",null,null]],
+    "gemini-3.1-pro": [["",null,null]],
+    "gemini-3.5-flash": [["",null,null]],
     "gemini-3.6-flash": [["high,low,medium,minimal",null,null]],
     "gemini-3.7-flash": [["high,low,medium",null,null]],
     "gemini-3.8-flash": [["high,low,medium",null,null]],
@@ -293,9 +321,13 @@
     "gemini-4-carbon": [["high,low,medium",null,null]],
     "gemini-4-hydrogen": [["high,low,medium,xhigh",null,"high"]],
     "gemini-4-neon": [["high,low,medium,xhigh",null,null]],
-    "glm-5.2": [["high,max",null,null]],
+    "glm-5.2": [["high,max",null,null],["",null,null]],
     "glm-5.3": [["high,low,max",null,null]],
+    "gpt-5-codex": [["",null,null]],
+    "gpt-5-fast": [["",null,null]],
+    "gpt-5-mini": [["",null,null]],
     "gpt-5.1": [["high,low",null,null],["high,low,medium",null,null]],
+    "gpt-5.1-codex": [["",null,null]],
     "gpt-5.1-codex-max": [["high,low,medium,xhigh",null,null],["high,low,medium",null,null]],
     "gpt-5.1-codex-mini": [["high,low",null,null],["high,low,medium",null,null]],
     "gpt-5.2": [["high,low,xhigh",null,null],["high,low,medium",null,null]],
@@ -312,10 +344,14 @@
     "grok-4.20": [["high,low,medium",null,null]],
     "grok-4.3": [["high,low,medium",null,null]],
     "grok-4.5": [["high,low,medium",null,null],["high,medium,xhigh",null,null]],
-    "grok-4.5-fast": [["high,low,medium",null,null],["high,medium,xhigh",null,null]],
+    "grok-4.5-fast": [["high,low,medium",null,null],["",null,null],["high,medium,xhigh",null,null]],
     "grok-4.6": [["high,low,medium,xhigh",null,null],["high,low,medium",null,null]],
     "grok-4.6-fast": [["high,low,medium",null,null],["high,low,medium,xhigh",null,null]],
     "grok-4.7": [["high,low,medium,xhigh",null,null]],
+    "grok-build-0.1": [["",null,null]],
+    "grok-code-fast-1": [["",null,null]],
+    "kimi-k2.5": [["",null,null]],
+    "kimi-k2.7-code": [["",null,null]],
     "kimi-k3": [["high,low,max",null,"max"]],
     "kimi-k3-1m": [["high,low,max",null,null]],
     "muse-spark-1.3": [["high,low,medium,minimal,xhigh",null,null]]
@@ -331,9 +367,15 @@
     "swe-2": [["high,max,medium",null,null]],
     "swe-2-1": [["high,low,max,medium,xhigh",null,null]]
   },
+  "digitalocean": {
+    "*": [["",null,null]]
+  },
   "dsh-account": {
     "deepseek-flash": [["high,low,max,off",null,null]],
     "deepseek-v4-pro": [["high,low,max,off",null,null]]
+  },
+  "featherless": {
+    "*": [["",null,null]]
   },
   "google": {
     "gemini-3.1-pro-preview": [["high,low,medium",null,null]],
@@ -376,7 +418,12 @@
     "k3.1-pro": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]],
     "k3.1-pro-highspeed": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]],
     "k3[1m]": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"],["max",null,null]],
-    "kimi-for-coding": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]]
+    "kimi-for-coding": [["",null,null],["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]],
+    "kimi-k2-0905-preview": [["",null,null]],
+    "kimi-k2.5": [["",null,null]],
+    "kimi-k2.6": [["",null,null]],
+    "kimi-k2.7-code": [["",null,null]],
+    "kimi-k2.7-code-highspeed": [["",null,null]]
   },
   "kimi-code": {
     "k3": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"],["max",null,null]],
@@ -384,7 +431,12 @@
     "k3.1-pro": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]],
     "k3.1-pro-highspeed": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]],
     "k3[1m]": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"],["max",null,null]],
-    "kimi-for-coding": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]]
+    "kimi-for-coding": [["",null,null],["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]],
+    "kimi-k2-0905-preview": [["",null,null]],
+    "kimi-k2.5": [["",null,null]],
+    "kimi-k2.6": [["",null,null]],
+    "kimi-k2.7-code": [["",null,null]],
+    "kimi-k2.7-code-highspeed": [["",null,null]]
   },
   "kimi-responses": {
     "k3": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]],
@@ -470,6 +522,11 @@
     "zai-glm-5-4": [["high,low,max",null,null]]
   },
   "moonshot": {
+    "kimi-k2-0905-preview": [["",null,null]],
+    "kimi-k2.5": [["",null,null]],
+    "kimi-k2.6": [["",null,null]],
+    "kimi-k2.7-code": [["",null,null]],
+    "kimi-k2.7-code-highspeed": [["",null,null]],
     "kimi-k3": [["max",null,null]],
     "kimi-k3.1-pro": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"__omit__","xhigh":"max"},"max"]],
     "kimi-k3.1-pro-highspeed": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"__omit__","xhigh":"max"},"max"]]
@@ -478,22 +535,34 @@
     "morph-dsv41flash-1017": [["high,low,max,none,xhigh",{"medium":"high","none":"none"},null]],
     "morph-kimik31": [["high,low,max,medium,none,xhigh",{"none":"none"},null]]
   },
+  "nebius": {
+    "*": [["",null,null]]
+  },
   "neuralwatt": {
     "deepseek-v4.1-flash": [["high,low,max,none,xhigh",null,"high"]],
     "deepseek-v4.1-flash-flex": [["high,low,max,none,xhigh",null,"high"]],
     "deepseek-v4.1-flash-speed": [["high,low,max,none,xhigh",null,"high"]],
     "gemma-4-31b": [["max,none",null,"none"]],
     "glm-5.2": [["high,low,medium,xhigh",{"high":"high","low":"high","max":"max","medium":"high","minimal":"none","none":"none","xhigh":"max"},null],["high,low,max,medium,xhigh",null,null]],
+    "glm-5.2-fast": [["",null,null]],
     "glm-5.2-short": [["high,low,max,medium,xhigh",null,null]],
+    "glm-5.2-short-fast": [["",null,null]],
     "glm-5.3": [["high,low,max",null,null],["high,low,max",null,"max"]],
+    "glm-5.3-fast": [["",null,null]],
     "glm-5.3-flash": [["high,low,max",null,null],["high,low,max",null,"max"]],
     "glm-5.3-flash-flex": [["high,low,max",null,"max"]],
     "glm-5.3-flex": [["high,low,max",null,"max"]],
     "glm-5.3-short": [["high,low,max",null,null]],
+    "glm-5.3-short-fast": [["",null,null]],
+    "kimi-k2.5-fast": [["",null,null]],
+    "kimi-k2.6": [["",null,null]],
+    "kimi-k2.6-fast": [["",null,null]],
+    "kimi-k2.7-code": [["",null,null]],
     "kimi-k3.1-pro": [["high,low,max,medium,none",null,"max"]],
     "kimi-k3.1-pro-flex": [["high,low,max,medium,none",null,"max"]],
     "mimo-v2.6-pro": [["high,none",null,"high"]],
     "mimo-v2.6-pro-flex": [["high,none",null,"high"]],
+    "moonshotai/Kimi-K2.5": [["",null,null]],
     "nw-flash": [["high,low,max,none,xhigh",null,"high"]],
     "nw-flash-flex": [["high,low,max,none,xhigh",null,"high"]],
     "nw-large": [["high,low,max,medium,none",null,"max"]],
@@ -503,7 +572,9 @@
     "qwen-3.8-27b": [["low,medium,none,xhigh",null,"xhigh"]],
     "qwen-3.8-27b-flex": [["low,medium,none,xhigh",null,"xhigh"]],
     "qwen3.5-397b": [["high,low,medium",null,null],["high,low,max,medium,xhigh",null,null]],
+    "qwen3.5-397b-fast": [["",null,null]],
     "qwen3.6-35b": [["high,low,medium",null,null],["high,low,max,medium,xhigh",null,null]],
+    "qwen3.6-35b-fast": [["",null,null],["",null,"none"]],
     "qwen3.6-35b-flex": [["high,none",null,"high"]]
   },
   "nodecode": {
@@ -512,7 +583,28 @@
   "notholy": {
     "*": [["high,low,max",null,null]]
   },
+  "novita": {
+    "*": [["",null,null]]
+  },
+  "nscale": {
+    "*": [["",null,null]]
+  },
+  "nvidia": {
+    "moonshotai/kimi-k2-instruct": [["",null,null]],
+    "moonshotai/kimi-k2-instruct-0905": [["",null,null]],
+    "moonshotai/kimi-k2-thinking": [["",null,null]],
+    "moonshotai/kimi-k2.5": [["",null,null]],
+    "moonshotai/kimi-k2.6": [["",null,null]]
+  },
+  "ollama": {
+    "*": [[null,{"xhigh":"max"},null]]
+  },
+  "ollama-cloud": {
+    "*": [[null,{"xhigh":"max"},null]]
+  },
   "openai-apikey": {
+    "daybreak-blue-latest": [["",null,null]],
+    "daybreak-red-latest": [["",null,null]],
     "gpt-5.6": [["high,low,max,medium,xhigh",null,null]],
     "gpt-5.6-luna": [["high,low,max,medium,xhigh",null,null]],
     "gpt-5.6-luna-pro": [["high,low,max,medium,xhigh",null,null]],
@@ -545,6 +637,8 @@
     "gpt-5.6-luna": [["high,low,max,medium,xhigh",null,null]],
     "grok-4.6": [["high,low,medium,xhigh",null,"high"]],
     "grok-4.7": [["high,low,medium,xhigh",null,"high"]],
+    "kimi-k2.7-code": [["",null,null]],
+    "kimi-k2.7-code-highspeed": [["",null,null]],
     "kimi-k3": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","none":"none","xhigh":"max"},"max"]],
     "mimo-v2-omni": [["high,low,max,medium,xhigh",{"high":"enabled","low":"disabled","max":"enabled","medium":"enabled","minimal":"disabled","none":"disabled","xhigh":"enabled"},null],["high,low",{"high":"enabled","low":"disabled","max":"enabled","medium":"enabled","minimal":"disabled","none":"disabled","xhigh":"enabled"},null]],
     "mimo-v2-pro": [["high,low,max,medium,xhigh",{"high":"enabled","low":"disabled","max":"enabled","medium":"enabled","minimal":"disabled","none":"disabled","xhigh":"enabled"},null],["high,low",{"high":"enabled","low":"disabled","max":"enabled","medium":"enabled","minimal":"disabled","none":"disabled","xhigh":"enabled"},null]],
@@ -564,6 +658,9 @@
     "deepseek-v4-pro": [["high,max",{"high":"high","low":"high","max":"max","medium":"high","xhigh":"max"},null],["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","xhigh":"high"},null]],
     "deepseek-v4.1-flash": [["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","xhigh":"high"},null]]
   },
+  "opendesign-go": {
+    "*": [["",null,null]]
+  },
   "orcarouter": {
     "deepseek/deepseek-v4-pro": [["high,max,xhigh",{"high":"high","low":"high","max":"max","medium":"high","xhigh":"max"},null],["high,max",{"high":"high","low":"high","max":"max","medium":"high","xhigh":"max"},null],["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","xhigh":"high"},null]],
     "openai/gpt-5.5": [["high,low,medium,xhigh",null,null]]
@@ -577,6 +674,12 @@
   },
   "qoder-cn": {
     "*": [["high,low,max,medium,xhigh",null,null]]
+  },
+  "sambanova": {
+    "*": [["",null,null]]
+  },
+  "scaleway": {
+    "*": [["",null,null]]
   },
   "step-cli": {
     "*": [["high,low,medium",null,null]]
@@ -607,6 +710,9 @@
   "volcengine-coding-plan": {
     "deepseek-v4-flash": [["high,max,xhigh",{"high":"high","low":"high","max":"max","medium":"high","xhigh":"max"},null],["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","xhigh":"high"},null]],
     "deepseek-v4-pro": [["high,max,xhigh",{"high":"high","low":"high","max":"max","medium":"high","xhigh":"max"},null],["high,max",{"high":"high","low":"high","max":"max","medium":"high","xhigh":"max"},null],["high,low,max",{"high":"high","low":"low","max":"max","medium":"high","xhigh":"high"},null]]
+  },
+  "vultr": {
+    "*": [["",null,null]]
   },
   "xai": {
     "grok-4.20-multi-agent-0309": [["high,low,medium,xhigh",null,null]],
@@ -646,6 +752,7 @@
     "glm-5.4[1m]": [["high,low,max",null,"max"]]
   },
   "zhipu-bigmodel-responses": {
+    "glm-5-turbo": [["",null,"max"]],
     "glm-5.3": [["high,low,max",null,"max"]],
     "glm-5.3-flash": [["high,low,max",null,"max"]],
     "glm-5.4": [["high,low,max",null,"max"]]

@@ -66,6 +66,7 @@ test("shipped reasoning sets track the complete current combination with unorder
   expect(addCurrentSets(known)).toEqual([]);
   const item = reasoningSet(["high", "low"], { high: "b", low: "a" }, "high");
   expect(item).toEqual(reasoningSet(["low", "high"], { low: "a", high: "b" }, "high"));
+  expect(() => reasoningSet(["high,low"])).toThrow();
   const seed = PROVIDER_REGISTRY.find(entry => entry.id === "kimi")!;
   const model = "k3";
   const current = reasoningSet(seed.modelReasoningEfforts![model]!, seed.modelReasoningEffortMap![model], seed.modelDefaultReasoningEfforts![model]);
@@ -78,6 +79,18 @@ test("shipped reasoning sets track the complete current combination with unorder
     changed.kimi![model]!.push(replacement as typeof current);
     expect(addCurrentSets(changed)).toContain(`kimi/${model}`);
   }
+  const missingLoginPath = structuredClone(shippedReasoningSets) as ShippedSets;
+  const optionalMap = missingLoginPath["alibaba-token-plan"]!["qwen3.8-max"]!.find(value => value[3] === true)!;
+  delete optionalMap[3];
+  expect(addCurrentSets(missingLoginPath)).toContain("alibaba-token-plan/qwen3.8-max");
+  const missingEmptyList = structuredClone(shippedReasoningSets) as ShippedSets;
+  delete missingEmptyList.cursor!.auto;
+  expect(addCurrentSets(missingEmptyList)).toContain("cursor/auto");
+  const base = PROVIDER_REGISTRY.find(entry => entry.id === "deepseek")!;
+  const orphan = { ...base, modelReasoningEfforts: {}, modelReasoningEffortMap: { "map-only": { low: "high" } }, modelDefaultReasoningEfforts: { "default-only": "low" } };
+  const missingOrphans: ShippedSets = {};
+  expect(addCurrentSets(missingOrphans, [orphan])).toContain("deepseek/map-only");
+  expect(missingOrphans.deepseek!["default-only"]).toEqual([[null, null, "low"]]);
 });
 
 afterEach(async () => {
@@ -415,6 +428,7 @@ describe("a new level in the live list of a model that already has a list", () =
     };
     expect(entry.modelReasoningEfforts!["Qwen/Qwen3.8-Flash"]).not.toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old } })).toEqual([...old, NEW]);
+    expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, userReasoningEffortModels: ["Qwen/Qwen3.8-Flash"] })).toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": old }, modelReasoningEffortsAuthoritative: true })).toEqual(old);
     expect(await levelsOf({ modelReasoningEfforts: { "Qwen/Qwen3.8-Flash": ["low"] } })).toEqual(["low"]);
   });

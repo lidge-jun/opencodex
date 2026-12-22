@@ -62,6 +62,22 @@ function send(url: URL, path: string, method: "PATCH" | "POST", body: unknown): 
 }
 
 describe("provider saves keep the reasoning-replay model lists", () => {
+  test("a same-destination form save retains a marked model's reasoning ladder", async () => {
+    await withServer({ relay: { adapter: "openai-chat", baseUrl: "https://relay.example/v1", modelReasoningEfforts: { model: ["low", "high"] }, userReasoningEffortModels: ["model"] } }, async url => {
+      const response = await send(url, "/api/providers", "POST", { name: "relay", provider: { adapter: "openai-chat", baseUrl: "https://relay.example/v1" } });
+      expect(response.status).toBe(200);
+      expect(loadConfig().providers.relay).toMatchObject({ modelReasoningEfforts: { model: ["low", "high"] }, userReasoningEffortModels: ["model"] });
+    });
+  });
+  test("a provider POST with a reasoning list marks it as a user choice", async () => {
+    await withServer({}, async url => {
+      const response = await send(url, "/api/providers", "POST", { name: "relay", provider: {
+        adapter: "openai-chat", baseUrl: "https://relay.example/v1", modelReasoningEfforts: { model: ["low", "high"] },
+      } });
+      expect(response.status).toBe(200);
+      expect(loadConfig().providers.relay?.userReasoningEffortModels).toEqual(["model"]);
+    });
+  });
   test("PATCH writes, validates and clears both lists", async () => {
     await withServer({ relay: { adapter: "openai-chat", baseUrl: "https://relay.example/v1" } }, async url => {
       const set = await send(url, "/api/providers?name=relay", "PATCH", {

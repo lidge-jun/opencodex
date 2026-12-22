@@ -24,6 +24,7 @@ import {
   autoReviewModelTargetConfigError,
   modelCapabilitiesConfigError,
   modelCapabilityProbesConfigError,
+  userReasoningEffortModelsConfigError,
   providerInputModalitiesConfigError,
   sanitizeModelCapabilitiesForLoad,
   modelDisplayNamesConfigError,
@@ -493,6 +494,10 @@ export function sanitizeCapabilityDeclarationsForLoad(parsed: unknown, warn: (me
     if (modelCapabilityProbesConfigError(provider.modelCapabilityProbes) !== null) {
       warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed modelCapabilityProbes; dropping probe provenance`);
       delete provider.modelCapabilityProbes;
+    }
+    if (userReasoningEffortModelsConfigError(provider.userReasoningEffortModels) !== null) {
+      warn(`config.json provider ${JSON.stringify(redactSecretString(name))} has malformed userReasoningEffortModels; dropping it`);
+      delete provider.userReasoningEffortModels;
     }
     if (provider.modelCapabilities === undefined) continue;
     if (modelCapabilitiesConfigError(provider.modelCapabilities) !== null) {
