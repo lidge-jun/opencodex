@@ -431,6 +431,21 @@ describe("ocx doctor in a process that can open everything", () => {
     }
   });
 
+  test("a file that can only be read is not proven, also when its read-only attribute explains the refusal", () => {
+    const path = join(root, "auth.json"); writeFileSync(path, "made-up"); chmodSync(path, 0o444);
+    let looks = 0;
+    setWindowsPermissionReaderForTests(() => looks++ === 0
+      ? { ownerSid: USER, protected: true, list: "present", entries: [SYSTEM_ENTRY, SESSION_ENTRY] } : "unknown");
+    setIcaclsRunnerForTests(() => ({ ...OK, success: false, exitCode: 5 }));
+    setWindowsElevationProbeForTests(() => false);
+    const report = checkPrivateFiles(root, join(root, "codex"), (_path, mode) => {
+      if (mode === "r+") throw Object.assign(new Error("refused"), { code: "EPERM" });
+    })!;
+    expect(report.failed).toBe(true);
+    expect(report.lines[0]).toContain("and was not repaired.");
+    chmodSync(path, 0o600);
+  });
+
   test("an Administrators entry counts only for an account that always has those rights", () => {
     // Not protected, so it is no damage that a repair would fix.
     const list = { entries: [ADMIN_ENTRY], protected: false };
