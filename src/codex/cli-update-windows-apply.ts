@@ -297,8 +297,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
       return finish("applied", "verified_target");
     }
     if (after.packageVersion === first.packageVersion && after.installContentDigest === first.installContentDigest
-      && sameWindowsInstall(original, observed)) return finish("not_applied",
-        npmNodeUnsupported(installed.exitCode, null) ? "node_unsupported" : "original_install_unchanged");
+      && sameWindowsInstall(original, observed)) return finish("not_applied", "original_install_unchanged");
     return finish("ambiguous", "installation_readback_unverified");
   } catch (error) {
     if (error instanceof ChildNeverStarted) explain(installerStarted ? "version" : "installer", "recovery_record_failed");

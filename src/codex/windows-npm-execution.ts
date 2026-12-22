@@ -1,22 +1,26 @@
 import { win32 } from "node:path";
 import { realpathSync } from "node:fs";
 
-/** Exit code of the module below when this Node has no registerHooks. */
+/** Exit code and output of the module below when this Node has no registerHooks. */
 const NODE_UNSUPPORTED_EXIT = 78;
-/** Node's own exit code for an option it does not know. Before 18.18 that is --import. */
-const NODE_BAD_OPTION_EXIT = 9;
 const NODE_UNSUPPORTED = "ocx-node-unsupported ";
+export interface UnsupportedNode { readonly version: string | null }
 
 /**
  * Whether an npm call that was started with the arguments below ended because its Node is too old. npm did
- * not run then. The version is what that Node said about itself, or null if it could not even do that.
- * Pass null as the output where it was not kept, as for the installer: then the exit code alone decides.
+ * not run then. An exit code alone says nothing, because npm can end with any.
  */
-export function npmNodeUnsupported(exitCode: number | null, stdout: string | null): { readonly version: string | null } | null {
-  if (exitCode === NODE_BAD_OPTION_EXIT && !stdout) return { version: null };
-  if (stdout === null) return exitCode === NODE_UNSUPPORTED_EXIT ? { version: null } : null;
-  const version = exitCode === NODE_UNSUPPORTED_EXIT && stdout.startsWith(NODE_UNSUPPORTED) ? stdout.slice(NODE_UNSUPPORTED.length).trim() : null;
-  return version === null ? null : { version: /^v\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version) ? version : null };
+export function npmNodeUnsupported(exitCode: number | null, stdout: string): UnsupportedNode | null {
+  if (exitCode !== NODE_UNSUPPORTED_EXIT || !stdout.startsWith(NODE_UNSUPPORTED)) return null;
+  const version = stdout.slice(NODE_UNSUPPORTED.length).trim();
+  return { version: /^v\d{1,4}\.\d{1,4}\.\d{1,4}$/.test(version) ? version : null };
+}
+
+/** Node before 18.18 does not know --import and ends with 9 before the module runs. What it says to --version proves it. */
+export const mayLackImportOption = (exitCode: number | null, stdout: string): boolean => exitCode === 9 && !stdout;
+export function nodeWithoutImportOption(version: string): UnsupportedNode | null {
+  const [text, major, minor] = /^v(\d{1,4})\.(\d{1,4})\.\d{1,4}$/.exec(version.trim()) ?? [];
+  return text && (Number(major) < 18 || (Number(major) === 18 && Number(minor) < 18)) ? { version: text } : null;
 }
 
 /** Synchronous Node hooks cover both CommonJS and ESM, including the entrypoint.
@@ -33,8 +37,6 @@ export function windowsNpmExecutionArgs(npmCli: string, args: readonly string[])
     'import {win32} from "node:path";',
     `const root=${JSON.stringify(root)};`,
     `if(typeof nodeModule.registerHooks!=="function"){writeSync(1,"${NODE_UNSUPPORTED}"+process.version);process.exit(${NODE_UNSUPPORTED_EXIT});}`,
-    // npm must not end with a code that means an old Node here.
-    `process.on("exit",code=>{if(code===${NODE_UNSUPPORTED_EXIT}||code===${NODE_BAD_OPTION_EXIT})process.exitCode=1;});`,
     'nodeModule.registerHooks({resolve(specifier,context,nextResolve){',
     'const resolved=nextResolve(specifier,context);',
     'if(resolved.url.startsWith("node:"))return resolved;',

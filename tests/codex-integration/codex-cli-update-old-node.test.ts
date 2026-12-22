@@ -4,7 +4,7 @@ import { mkdirSync, mkdtempSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { createCodexCliUpdatePlan, resolveCodexCliUpdateArtifactTarget, spawnCodexCliUpdateMetadata, type CodexCliUpdateSpawn } from "../../src/codex/cli-update-plan";
-import { startWindowsCliChild, type WindowsCliChildPolicy } from "../../src/codex/windows-cli-child";
+import { startWindowsCliChild } from "../../src/codex/windows-cli-child";
 import { npmNodeUnsupported, windowsNpmExecutionArgs } from "../../src/codex/windows-npm-execution";
 import { createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS } from "../helpers/codex-cli-windows-apply-fixture";
 import { createWindowsWholeUpdates } from "../helpers/codex-cli-windows-whole-update";
@@ -36,23 +36,21 @@ test("a Node without the hook says so and never starts npm", () => {
   expect(npmNodeUnsupported(run.status, run.stdout)).toEqual({ version: spawnSync(node, ["-v"], { encoding: "utf8" }).stdout.trim() });
 });
 
-test("an npm that ends with the same codes by itself is not taken for an old Node", () => {
-  for (const code of [9, 78]) for (const end of ["process.exit(" + code + ")", "process.exitCode = " + code]) {
-    const run = spawnSync(node, windowsNpmExecutionArgs(fakeNpm(end), []), { encoding: "utf8" });
-    expect(run.status, run.stderr).toBe(1);
-    expect(npmNodeUnsupported(run.status, null)).toBeNull();
+test("only that answer counts, not another failure of npm", () => {
+  expect(npmNodeUnsupported(78, "ocx-node-unsupported v22.14.0")).toEqual({ version: "v22.14.0" });
+  expect(npmNodeUnsupported(78, "ocx-node-unsupported <b>")).toEqual({ version: null });
+  for (const [status, stdout] of [[0, ""], [1, ""], [9, ""], [null, ""], [78, ""], [78, "{}"], [1, "ocx-node-unsupported v22.14.0"]] as const) {
+    expect(npmNodeUnsupported(status, stdout)).toBeNull();
   }
 });
 
-test("only that answer counts, not another failure of npm", () => {
-  expect(npmNodeUnsupported(9, "")).toEqual({ version: null }); // Node before 18.18: bad option --import
-  expect(npmNodeUnsupported(78, "ocx-node-unsupported v22.14.0")).toEqual({ version: "v22.14.0" });
-  expect(npmNodeUnsupported(78, "ocx-node-unsupported <b>")).toEqual({ version: null });
-  for (const [status, stdout] of [[0, ""], [1, ""], [null, ""], [78, ""], [9, "{}"], [1, "ocx-node-unsupported v22.14.0"]] as const) {
-    expect(npmNodeUnsupported(status, stdout)).toBeNull();
+test("exit code 9 means an old Node only when that Node says so", async () => {
+  for (const [answer, version] of [["v18.17.1\n", "v18.17.1"], ["v16.20.2", "v16.20.2"], ["v18.18.0", null], ["v22.24.0", null], ["", null]] as const) {
+    const calls: (readonly string[])[] = [];
+    const target = await resolveWith((_bin, args) => { calls.push(args); return args[0] === "--version" ? { status: 0, stdout: answer } : { status: 9, stdout: "" }; });
+    expect(calls).toHaveLength(2);
+    expect(target.kind === "unresolved" && target.node?.version).toBe(version ?? undefined);
   }
-  // The output of the installer is not kept.
-  expect([78, 9, 0, 1, null].map(status => npmNodeUnsupported(status, null))).toEqual([{ version: null }, { version: null }, null, null, null]);
 });
 
 test("the version check names an old Node, and a registry failure stays one", async () => {
@@ -65,7 +63,7 @@ test("the version check names an old Node, and a registry failure stays one", as
 
 test("the path of that Node does not show the name of the user", async () => {
   const shown = async (path: string, home?: string) => {
-    const target = await resolveCodexCliUpdateArtifactTarget("latest", () => ({ status: 78, stdout: "ocx-node-unsupported v22.14.0" }), { USERPROFILE: home },
+    const target = await resolveCodexCliUpdateArtifactTarget("latest", () => ({ status: 78, stdout: "ocx-node-unsupported v22.14.0" }), { HOME: home },
       "win32", "x64", { node: path, npmCli: fakeNpm() });
     return target.kind === "unresolved" && target.node?.path;
   };
@@ -85,14 +83,12 @@ for (const old of [true, false]) test(old ? "a plan with an old Node is refused 
   expect(plan.node).toEqual(old ? at : undefined);
 });
 
-native("an old Node at the download or the install is named, and nothing is left behind", async () => {
+native("an old Node at the download is named, and nothing is left behind", async () => {
   const f = await fixture();
-  for (const [step, outcome] of [["pack", "refused"], ["installer", "not_applied"]] as const) {
-    const { result, steps } = await update(f, { ...f.deps, fetchArtifact: step === "pack" ? undefined : f.deps.fetchArtifact,
-      startWindowsChild: invocation => startWindowsCliChild(invocation.policy === step ? { ...invocation, args: asOldNode(invocation.args) } : invocation) });
-    expect(result, JSON.stringify(result)).toMatchObject({ outcome, reason: "node_unsupported", installedVersion: "1.0.0", leaseRetained: false, cleanupErrors: [] });
-    expect(steps).toEqual([step] satisfies WindowsCliChildPolicy[]);
-    expect({ locked: locked(f), installed: installed(f) }).toEqual({ locked: false, installed: "1.0.0" });
-  }
+  const { result, steps } = await update(f, { ...f.deps, fetchArtifact: undefined,
+    startWindowsChild: invocation => startWindowsCliChild({ ...invocation, args: asOldNode(invocation.args) }) });
+  expect(result, JSON.stringify(result)).toMatchObject({ outcome: "refused", reason: "node_unsupported", installedVersion: "1.0.0", leaseRetained: false, cleanupErrors: [] });
+  expect(steps).toEqual(["pack"]);
+  expect({ locked: locked(f), installed: installed(f) }).toEqual({ locked: false, installed: "1.0.0" });
   expect((await update(f, f.deps)).result).toMatchObject({ outcome: "applied", installedVersion: "1.1.0" });
-}, 3 * WINDOWS_APPLY_BUDGET_MS);
+}, 2 * WINDOWS_APPLY_BUDGET_MS);

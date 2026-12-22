@@ -13,7 +13,7 @@ export { CODEX_CLI_REGISTRY } from "./cli-update-artifacts";
 import { windowsCodexCliPlanEvidence, windowsCodexCliToolchainDigest, withWindowsCodexCliPlanToolchain } from "./cli-windows-plan-provenance";
 import { windowsCliApplyPrefixSupported } from "./cli-update-job-store-windows";
 import { windowsInstallNamespaceSupported } from "./cli-update-windows-observation";
-import { npmNodeUnsupported, windowsNpmExecutionArgs } from "./windows-npm-execution";
+import { mayLackImportOption, nodeWithoutImportOption, npmNodeUnsupported, windowsNpmExecutionArgs } from "./windows-npm-execution";
 import { redactUserPath } from "../lib/redact";
 import {
   inspectCodexCliInstall,
@@ -579,16 +579,16 @@ export async function resolveCodexCliUpdateTarget(
   }
 }
 
-/** Resolve both exact archives, including the publisher's platform-package alias. */
 /** The folder of the user becomes ~, also where Windows does not keep it below C:\Users. */
 function shownNodePath(node: string, env: NodeJS.ProcessEnv | undefined): string {
-  for (const folder of [env?.USERPROFILE, homedir()]) {
+  for (const folder of [env?.HOME, homedir()]) {
     const home = folder ? win32.normalize(folder).replace(/\\+$/, "") : "";
     if (home.length > 3 && node.toLowerCase().startsWith(home.toLowerCase() + "\\")) return redactUserPath("~" + node.slice(home.length));
   }
   return redactUserPath(node);
 }
 
+/** Resolve both exact archives, including the publisher's platform-package alias. */
 export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdateChannel,
   spawn: CodexCliUpdateSpawn = spawnCodexCliUpdateMetadata, boundEnv?: NodeJS.ProcessEnv,
   platform: NodeJS.Platform = process.platform, arch: string = process.arch,
@@ -605,8 +605,12 @@ export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdat
       if (!invocation) throw new Error("npm unavailable");
       const result = await spawn(invocation.bin, invocation.args, { encoding: "utf8", timeout: REGISTRY_TIMEOUT_MS,
         maxBuffer: 1024 * 1024, windowsHide: true, ...invocation.options });
-      const unsupported = windowsToolchain && npmNodeUnsupported(result.status, result.stdout);
-      if (unsupported) node = Object.freeze({ version: unsupported.version, path: shownNodePath(windowsToolchain.node, boundEnv) });
+      if (windowsToolchain) {
+        let unsupported = npmNodeUnsupported(result.status, result.stdout);
+        if (mayLackImportOption(result.status, result.stdout)) unsupported = nodeWithoutImportOption((await spawn(windowsToolchain.node, ["--version"],
+          { encoding: "utf8", timeout: REGISTRY_TIMEOUT_MS, windowsHide: true, ...invocation.options })).stdout);
+        if (unsupported) node = Object.freeze({ version: unsupported.version, path: shownNodePath(windowsToolchain.node, boundEnv) });
+      }
       if (result.status !== 0) throw new Error("registry query failed");
       return JSON.parse(result.stdout);
     };
