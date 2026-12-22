@@ -3,6 +3,7 @@ import { DEVIN_MODEL_CONTEXT_WINDOWS, DEVIN_STATIC_MODELS } from "../../src/adap
 import { kiroNativeEffortField, kiroReasoningMode } from "../../src/adapters/kiro/reasoning";
 import { providerConfigSeed } from "../../src/providers/derive";
 import { getProviderRegistryEntry, PROVIDER_REGISTRY } from "../../src/providers/registry";
+import { currentGenDefaultViolations } from "../helpers/current-gen-defaults";
 import { resolveWireProtocolOverride } from "../../src/server/adapter-resolve";
 import { handleResponses } from "../../src/server/responses/core";
 import type { OcxConfig } from "../../src/types";
@@ -98,10 +99,11 @@ describe("GPT-6.1 Terra provider rows", () => {
     expect(entry.modelInputModalities?.[TERRA]).toEqual(["text", "image"]);
   });
 
-  test("Terra is never a provider default and Cursor has no Terra 6.1 seed", () => {
-    for (const entry of PROVIDER_REGISTRY) {
-      expect(entry.defaultModel ?? "").not.toMatch(/gpt-6[.-]1-terra/);
-    }
+  test("a GPT-6.1 Terra default is listed and verified for its preset, and Cursor has no Terra 6.1 seed", () => {
+    // Owner decision 2026-12-22 (tests/helpers/current-gen-defaults.ts).
+    expect(currentGenDefaultViolations(PROVIDER_REGISTRY, /gpt-6[.-]1-terra/)).toEqual([]);
+    expect(currentGenDefaultViolations([{ id: "preemptive", defaultModel: TERRA, models: [TERRA] }], /gpt-6[.-]1-terra/))
+      .toContain(`preemptive: default ${TERRA} is not a verified current-generation default`);
     expect(getProviderRegistryEntry("cursor")!.models).not.toContain(TERRA);
     expect(getProviderRegistryEntry("openai-apikey")!.defaultModel).toBe("gpt-5.5");
     expect(getProviderRegistryEntry("github-copilot")!.defaultModel).toBe("gpt-5.3-codex");
