@@ -3,8 +3,10 @@ import { existsSync, mkdirSync, mkdtempSync, readFileSync, rmdirSync, writeFileS
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { readCodexAccountRecord, saveCodexAccountCredential } from "../../src/codex/account-store";
-import { clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed } from "../../src/codex/quota";
+import { clearAccountQuota, flushQuotaObservationsForTests, getAccountQuota, hasCurrentMainShortWindowAbsence, hasCurrentPoolShortWindowAbsence, parseUsageQuota, poolWhamPolicyObservation, setAccountQuotaFromParsed, settleQuotaPersistenceForTests } from "../../src/codex/quota";
 import { codexQuotaHasFreshUsage } from "../../src/codex/quota-observation-freshness";
+import { flushConfigDirHardeningForTests } from "../../src/config/paths";
+import { setAsyncIcaclsRunnerForTests, setIcaclsRunnerForTests } from "../../src/lib/windows-secret-acl";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 
 const previousHome = process.env.OPENCODEX_HOME;
@@ -29,6 +31,9 @@ beforeEach(async () => {
   process.env.OPENCODEX_HOME = home;
   clearAccountQuota();
   await flushQuotaObservationsForTests();
+  // Real icacls children would run against fake timers here.
+  setIcaclsRunnerForTests(() => ({ success: true, exitCode: 0, timedOut: false, stdout: "" }));
+  setAsyncIcaclsRunnerForTests(async () => ({ success: true, exitCode: 0, timedOut: false, stdout: "" }));
   jest.useFakeTimers();
   elapsed = 0;
   const clock = spyOn(performance, "now").mockImplementation(() => elapsed);
@@ -41,6 +46,9 @@ afterEach(async () => {
   restoreClock();
   jest.clearAllTimers();
   jest.useRealTimers();
+  await flushConfigDirHardeningForTests();
+  setIcaclsRunnerForTests(null);
+  setAsyncIcaclsRunnerForTests(null);
   if (previousHome === undefined) delete process.env.OPENCODEX_HOME;
   else process.env.OPENCODEX_HOME = previousHome;
   for (const path of homes) removeTreeWithRetry(path);
@@ -55,7 +63,7 @@ describe("Codex quota snapshot persistence", () => {
     expect(hasCurrentMainShortWindowAbsence()).toBe(false);
   });
 
-  test("a weekly-only WHAM observation retains absence through the existing disk format", () => {
+  test("a weekly-only WHAM observation retains absence through the existing disk format", async () => {
     saveCodexAccountCredential("pool-a", {
       accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
       expiresAt: Date.now() + 3600_000,
@@ -66,6 +74,8 @@ describe("Codex quota snapshot persistence", () => {
     setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed));
     setAccountQuotaFromParsed("legacy", { weeklyPercent: 30 });
     advance(250);
+    // Saving the credential starts the Windows config-directory ACL work, and the write waits for it.
+    await settleQuotaPersistenceForTests();
     const path = join(home, FILE);
     const saved = readFileSync(path);
     clearAccountQuota();
