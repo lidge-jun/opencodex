@@ -8,15 +8,15 @@ const HEAD = 'a'.repeat(40);
 const NEWER = 'b'.repeat(40);
 const LABELED = '2026-12-22T10:00:00Z';
 const at = seconds => new Date(Date.parse(LABELED) + seconds * 1000).toISOString();
-const pull = { number: 7, updated_at: LABELED, base: { repo: { id: 1 } }, head: { sha: HEAD, ref: 'feature', label: 'o:feature', repo: { id: 1 } } };
+const pull = { number: 7, updated_at: LABELED, base: { ref: 'dev', repo: { id: 1 } }, head: { sha: HEAD, ref: 'feature', label: 'o:feature', repo: { id: 1 } } };
 const forkPull = { ...pull, head: { ...pull.head, repo: { id: 2 } } };
 const run = (id, over = {}) => ({ id, status: 'in_progress', conclusion: null, head_sha: HEAD, head_branch: 'feature', head_repository: { id: 1 }, display_title: 'ocx pr=7', created_at: at(-600), run_attempt: 1, ...over });
 const forkRun = over => run(1, { status: 'completed', head_repository: { id: 2 }, ...over });
 const changes = (status, labelsAt) => [{ name: 'gates', status: 'queued' }, { name: CHANGES_JOB, status, steps: labelsAt === undefined ? [] : [{ name: LABELS_STEP, started_at: labelsAt }] }];
 
-/** `heads` and `states` answer one call each, and `jobs` too for each run. The last answer repeats.
+/** `heads`, `states` and `bases` answer one call each, and `jobs` too for each run. The last answer repeats.
  * `since` changed after the list, and `attempts` answers one call each. */
-function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], since = {}, attempts = [], cancelError, rerunError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
+function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], bases = ['dev'], since = {}, attempts = [], cancelError, rerunError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
   const calls = [];
   const next = list => list.length > 1 ? list.shift() : list[0];
   const live = new Map(runs.map(item => [item.id, { ...item, ...since }]));
@@ -63,7 +63,7 @@ function world({ runs = [run(1)], jobs = {}, heads = [HEAD], states = ['open'], 
           finish(run_id);
         },
         rest: { actions, issues: { listEvents: 'events' }, pulls: {
-          get: async () => ({ data: { state: next(states), head: { sha: next(heads) } } }),
+          get: async () => ({ data: { state: next(states), head: { sha: next(heads) }, base: { ref: next(bases) } } }),
           list: async options => { assert.equal(options.head, 'o:feature'); assert.equal(options.state, 'open'); return { data: open.map(number => ({ number })) }; },
         } },
       },
@@ -142,6 +142,15 @@ test('a run from before a new target branch is not started again', async () => {
     assert.deepEqual(await outcome({ events: [{ event, created_at: at(-601) }] }), RESTARTED);
   }
   assert.deepEqual(await outcome({ events: [{ event: 'base_ref_force_pushed', created_at: at(-300) }] }), RESTARTED);
+});
+
+test('a target branch that changes while the job waits stops the restart', async () => {
+  const cases = [[['old'], []], [['dev', 'old'], [['cancel', 1]]], [['dev', 'dev', 'old'], [['cancel', 1], ['rerun', 1], ['cancel', 1]]]];
+  for (const [bases, acted] of cases) {
+    const it = world({ bases: [...bases] });
+    await assert.rejects(it.apply(), /target branch changed after run 1 .* Push a commit/);
+    assert.deepEqual(it.acted(), acted);
+  }
 });
 
 test('an attempt that somebody else started in between is not cancelled', async () => {

@@ -118,17 +118,21 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
 
   // Started again, a run tests the merge it was created for. After a new target branch that says nothing.
   const retargeted = events.filter(event => RETARGETED.has(event.event)).map(event => Date.parse(event.created_at));
-  if (retargeted.some(time => !(time < Date.parse(run.created_at)))) {
-    throw new Error('the target branch changed after run ' + run.id + ' was created, and that run would test the old one again. Push a commit to start a new run');
-  }
+  const oldTarget = () => new Error('the target branch changed after run ' + run.id + ' was created, and that run would test the old one again. Push a commit to start a new run');
+  if (retargeted.some(time => !(time < Date.parse(run.created_at)))) throw oldTarget();
 
   const { run_attempt: seen } = await getRun(run.id);
   const read = await labelsRead(run.id, changed);
   if (read === 'after') return done('current', `Run ${run.id} reads the labels after this change.`);
   if (read === 'unapproved') return done('unapproved', `Run ${run.id} needs a maintainer's approval. It reads the labels when it starts.`, 'warning');
 
-  const isLive = live => live.state === 'open' && live.head.sha === sha;
-  const moved = live => done('head-moved', live.state === 'open' ? 'The pull request has a newer head, ' + live.head.sha + '.' : 'The pull request is closed.');
+  // The target branch can also change while this job waits.
+  const isLive = live => live.state === 'open' && live.head.sha === sha && live.base.ref === pull.base.ref;
+  const moved = live => {
+    if (live.state !== 'open') return done('head-moved', 'The pull request is closed.');
+    if (live.head.sha !== sha) return done('head-moved', 'The pull request has a newer head, ' + live.head.sha + '.');
+    throw oldTarget();
+  };
   const before = await livePull();
   if (!isLive(before)) return moved(before);
   // Asked right before the cancel, to keep the time short in which somebody can start it again by hand. A
@@ -146,11 +150,12 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
   const live = await livePull();
   if (isLive(live)) return done('restarted', 'Run ' + run.id + ' starts again with the changed label.', 'notice');
 
-  // A push came in between. Both runs share a concurrency group, so the old one may have cancelled the
-  // new one. That can show up late, so this does not guess: it stops the old run and says what to look at.
+  // A push or a new target branch came in between. After a push both runs share a concurrency group, so the
+  // old one may have cancelled the new one. That can show up late, so this does not guess: it stops the old
+  // run and says what to look at.
   // A cancelled run is never a green 'ci'.
   await stop(run.id);
-  if (live.state !== 'open') return moved(live);
+  if (live.state !== 'open' || live.head.sha === sha) return moved(live);
   throw new Error('a push came in while run ' + run.id + ' was starting again. That run is stopped now. If the CI run of ' + live.head.sha + ' was cancelled, run it again by hand');
 }
 
