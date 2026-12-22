@@ -1,16 +1,34 @@
 import { afterEach, expect } from "bun:test";
-import { join } from "node:path";
+import { dlopen, ptr } from "bun:ffi";
+import { writeFileSync } from "node:fs";
+import { join, win32 } from "node:path";
 import { checkCodexUpdateLeftovers } from "../../src/cli/doctor-codex-update";
 import { CodexCliSelectionMutationBusyError } from "../../src/codex/cli-update-selection-gate";
 import { createCodexCliUpdateRecovery } from "../../src/codex/cli-update-recovery";
 import type { WindowsCliChildPolicy } from "../../src/codex/windows-cli-child";
-import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
+import { resolveTrustedWindowsPowerShellExe, resolveTrustedWindowsSystemDirectory } from "../../src/lib/windows-elevation";
 import * as acl from "../../src/lib/windows-owner-acl";
 import { artifacts, createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS } from "../helpers/codex-cli-windows-apply-fixture";
 import { codexSettingsAllowed, createWindowsWholeUpdates, saveCodexSetting } from "../helpers/codex-cli-windows-whole-update";
 
 const { fixture, approved } = createWindowsApplyFixtures();
 const { update, locked, leftInLock, installed } = createWindowsWholeUpdates(approved);
+type Deps = Awaited<ReturnType<typeof fixture>>["deps"];
+/** The same installation with another version to update to. */
+function to(version: string, deps: Deps): Deps {
+  const next = artifacts(version);
+  return { ...deps, resolveTarget: () => ({ kind: "resolved" as const, version, integrity: next.set.main.integrity, artifacts: next.set }),
+    fetchArtifact: async artifact => artifact.installName === "@openai/codex" ? next.main : next.backing };
+}
+/** Opens a file so that Windows refuses to delete it. Returns the way to close it. */
+function holdOpen(path: string): () => void {
+  writeFileSync(path, "");
+  const kernel = dlopen(win32.join(resolveTrustedWindowsSystemDirectory(), "kernel32.dll"), {
+    CreateFileW: { args: ["ptr", "u32", "u32", "ptr", "u32", "u32", "ptr"], returns: "u64" }, CloseHandle: { args: ["u64"], returns: "i32" } });
+  const name = Buffer.from(path + "\0", "utf16le"), handle = kernel.symbols.CreateFileW(ptr(name), 0x80000000, 1, null, 3, 0, null);
+  expect(handle).not.toBe(0xffffffffffffffffn);
+  return () => { kernel.symbols.CloseHandle(handle); kernel.close(); };
+}
 /** What a permission check answers when PowerShell did not finish in time. */
 const TOO_LATE = { success: false, timedOut: true, stdout: "" };
 afterEach(() => { acl.setWindowsOwnerAclRunnerForTests(null); acl.setWindowsOwnerAclAsyncRunnerForTests(null); });
@@ -30,10 +48,9 @@ for (const [step, outcome, version] of [["installer", "refused", "1.0.0"], ["ver
     // No open record either, so a setting can be saved and the next update runs.
     expect(checkCodexUpdateLeftovers(f.deps.inspectionDeps.configDir, [join(f.prefix, "codex.cmd")])).toBeNull();
     expect(await saveCodexSetting(f.root, 3)).toContain("max_depth = 3");
-    if (step === "installer") {
-      expect((await update(f, f.deps)).result).toMatchObject({ outcome: "applied", installedVersion: "1.1.0" });
-      expect(await saveCodexSetting(f.root, 4)).toContain("max_depth = 4");
-    }
+    const next = step === "installer" ? { deps: f.deps, version: "1.1.0" } : { deps: to("1.2.0", f.deps), version: "1.2.0" };
+    expect((await update(f, next.deps)).result).toMatchObject({ outcome: "applied", installedVersion: next.version });
+    expect(await saveCodexSetting(f.root, 4)).toContain("max_depth = 4");
   }, 2 * WINDOWS_APPLY_BUDGET_MS);
 }
 
@@ -57,6 +74,22 @@ for (const failures of [2, 3]) {
   }, WINDOWS_APPLY_BUDGET_MS);
 }
 
+native("a removal that Windows stops half way is finished by the next one, in the same folder", async () => {
+  const f = await fixture(); let checks = 0, close = () => {};
+  const { result } = await update(f, f.deps, (_child, step) => {
+    if (step === "version") acl.setWindowsOwnerAclAsyncRunnerForTests(async (entries, timeout) => {
+      if (entries.length === 1 && entries[0]!.path.endsWith("\stage")) {
+        if (++checks === 1) close = holdOpen(join(entries[0]!.path, "held")); else close();
+      }
+      return acl.windowsOwnerAclDefaultRunnerForTests(entries, timeout);
+    });
+  });
+  acl.setWindowsOwnerAclAsyncRunnerForTests(null);
+  expect(checks).toBe(2);
+  expect(result, JSON.stringify(result)).toMatchObject({ outcome: "applied", installedVersion: "1.1.0", cleanupErrors: [] });
+  expect(locked(f)).toBe(false);
+}, WINDOWS_APPLY_BUDGET_MS);
+
 native("the steps of ocx doctor unblock settings and the next update", async () => {
   const f = await fixture(), config = f.deps.inspectionDeps.configDir, command = join(f.prefix, "codex.cmd");
   const { result } = await update(f, f.deps, (_child, step) => {
@@ -78,8 +111,5 @@ native("the steps of ocx doctor unblock settings and the next update", async () 
   expect(checkCodexUpdateLeftovers(config, [command])).toBeNull();
   expect({ locked: locked(f), settings: codexSettingsAllowed() }).toEqual({ locked: false, settings: true });
   expect(await saveCodexSetting(f.root, 3)).toContain("max_depth = 3");
-  const next = artifacts("1.2.0");
-  expect((await update(f, { ...f.deps,
-    resolveTarget: () => ({ kind: "resolved" as const, version: "1.2.0", integrity: next.set.main.integrity, artifacts: next.set }),
-    fetchArtifact: async artifact => artifact.installName === "@openai/codex" ? next.main : next.backing })).result).toMatchObject({ outcome: "applied", installedVersion: "1.2.0" });
+  expect((await update(f, to("1.2.0", f.deps))).result).toMatchObject({ outcome: "applied", installedVersion: "1.2.0" });
 }, 2 * WINDOWS_APPLY_BUDGET_MS);

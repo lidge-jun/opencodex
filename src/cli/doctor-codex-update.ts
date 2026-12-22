@@ -10,6 +10,10 @@ export interface CodexUpdateLeftovers {
   /** True when something of an unfinished update can refuse the next update or a settings change. */
   readonly failed: boolean;
 }
+interface StoredRecord {
+  readonly parentPid: number; readonly phase?: string; readonly pgid?: number | null;
+  readonly windows?: { readonly jobName: string | null; readonly creationTime: string | null } | null;
+}
 interface OpenRecord { readonly parentPid: number; readonly child: "none" | "gone" | "unknown" }
 interface Probes {
   readonly platform: NodeJS.Platform;
@@ -31,24 +35,45 @@ const defaults: Probes = {
 
 const isFolder = (path: string): boolean => { try { return lstatSync(path).isDirectory(); } catch { return false; } };
 
-/** Reads only. An unreadable or unknown record counts as open, as it does when an update or a setting asks. */
+/** Reads only. What an update or a setting would not accept as finished counts as open, also a write that was interrupted. */
 function openRecords(folder: string, probes: Probes): { records: OpenRecord[]; unreadable: boolean } {
   let names: string[];
   try { names = readdirSync(folder); }
   catch (error) { return { records: [], unreadable: (error as NodeJS.ErrnoException).code !== "ENOENT" }; }
-  const records: OpenRecord[] = [];
+  const records: OpenRecord[] = [], active = new Set<string>();
+  const closed = new Set(names.filter(name => name.endsWith(".terminal")).map(name => name.slice(0, -9)));
   let unreadable = names.length > 4 * MAX_RECORDS;
-  for (const name of names.filter(name => name.endsWith(".json")).slice(0, MAX_RECORDS)) {
-    if (names.includes(name.slice(0, -5) + ".terminal")) continue;
+  names = names.slice(0, 4 * MAX_RECORDS);
+  const read = (name: string): StoredRecord => {
+    const path = join(folder, name), stat = lstatSync(path);
+    if (!stat.isFile() || stat.size > 1024) throw new Error("record");
+    const record = JSON.parse(readFileSync(path, "utf8"));
+    if (!Number.isSafeInteger(record?.parentPid) || record.parentPid <= 0) throw new Error("record");
+    return record;
+  };
+  const add = (record: StoredRecord) => {
+    const pid = record.pgid ?? 0;
+    // Only Windows names a child before it is created. Elsewhere a child may run although the record does not say so.
+    records.push({ parentPid: record.parentPid, child: record.phase === "armed" && record.windows?.jobName === null ? "none"
+      : Number.isSafeInteger(pid) && pid > 0 && probes.childGone(pid, record.windows?.creationTime ?? null, record.windows?.jobName ?? null) ? "gone" : "unknown" });
+  };
+  for (const name of names.filter(name => name.endsWith(".json"))) {
+    const token = name.slice(0, -5);
+    if (closed.has(token)) continue;
     try {
-      const path = join(folder, name), stat = lstatSync(path);
-      if (!stat.isFile() || stat.size > 1024) throw new Error("record");
-      const record = JSON.parse(readFileSync(path, "utf8"));
-      if (record?.phase === "terminal") continue;
-      if (!Number.isSafeInteger(record?.parentPid) || record.parentPid <= 0) throw new Error("record");
-      const pid = record.pgid;
-      records.push({ parentPid: record.parentPid, child: record.phase === "armed" && !record.windows?.jobName ? "none"
-        : Number.isSafeInteger(pid) && pid > 0 && probes.childGone(pid, record.windows?.creationTime ?? null, record.windows?.jobName ?? null) ? "gone" : "unknown" });
+      const record = read(name);
+      if (record.phase === "terminal") closed.add(token); else { active.add(token); add(record); }
+    } catch { unreadable = true; }
+  }
+  for (const name of names.filter(name => !name.endsWith(".json") && !name.endsWith(".terminal"))) {
+    const token = name.slice(0, 36), suffix = name.slice(36);
+    if (closed.has(token) || (suffix === ".proof" && active.has(token))) continue;
+    try {
+      if (suffix !== ".pending" && suffix !== ".terminal.pending") throw new Error("record");
+      const record = read(name);
+      // The finished state was written, only not published, and its writer has ended: that is accepted as finished.
+      if (record.phase === "terminal" && !probes.processAlive(record.parentPid)) continue;
+      add(record);
     } catch { unreadable = true; }
   }
   return { records, unreadable };

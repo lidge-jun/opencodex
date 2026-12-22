@@ -1,9 +1,10 @@
 import { afterEach, describe, expect, test } from "bun:test";
 import { spawnSync } from "node:child_process";
-import { existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
+import { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, rmSync, writeFileSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { checkCodexUpdateLeftovers } from "../../src/cli/doctor-codex-update";
+import { codexCliUpdateRecoveryBlocksAdmission } from "../../src/codex/cli-update-recovery";
 import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
 
 const TOKEN = "11111111-2222-4333-8444-555555555555", JOB = "Global\\ocx-cli-" + TOKEN;
@@ -61,6 +62,7 @@ describe("ocx doctor after an unfinished Codex update", () => {
     ["the child is not proven gone", { phase: "child", pgid: 77, windows: { jobName: JOB, creationTime: "1" } }, {}, true],
     ["a child may have been started", { phase: "armed", windows: { jobName: JOB, creationTime: null } }, { gone: true }, true],
     ["the record cannot be read", "{", {}, true],
+    ["armed outside Windows, where a child is not named before it starts", { phase: "armed" }, {}, true],
     ["the record names no parent", { phase: "child", parentPid: 0 }, { gone: true }, true],
   ] as const)("an open record, %s", (_name, body, answers, restart) => {
     const s = setup(); s.record(body);
@@ -69,6 +71,41 @@ describe("ocx doctor after an unfinished Codex update", () => {
     expect(text.includes(RESTART)).toBe(restart);
     expect(text.includes("may still be running")).toBe(restart);
     expect(text.includes("No process of that update is running.")).toBe(!restart);
+  });
+
+  test.each([
+    ["only the first write was started", { ".pending": { phase: "armed", windows: { jobName: null, creationTime: null } } }, {}],
+    ["the write of the child was not finished", { ".json": { phase: "armed", windows: { jobName: JOB, creationTime: null } }, ".pending": "{" }, {}],
+    ["a proof without its record", { ".proof": { phase: "armed" } }, {}],
+    ["the proof was not finished", { ".json": { phase: "armed", windows: { jobName: JOB, creationTime: null } }, ".proof.pending": "" }, {}],
+    ["the end was written by a program that still runs", { ".terminal.pending": { phase: "terminal" } }, { alive: true }],
+    ["a file it does not know", { ".bak": "" }, {}],
+  ] as const)("an interrupted write is an open record: %s", (_name, files, answers) => {
+    const s = setup();
+    for (const [suffix, body] of Object.entries(files)) s.record(body, suffix);
+    const report = checkCodexUpdateLeftovers(s.config, [s.command], probes(answers));
+    expect(report?.lines[0]).toBe("  !!  A Codex update has an open record, so Codex settings and updates can be refused: " + s.records);
+  });
+
+  test("what an update accepts as finished is not reported", () => {
+    const s = setup();
+    s.record({ phase: "armed" }); s.record({ phase: "terminal" }, ".terminal"); s.record("{", ".pending"); s.record("", ".proof.pending"); s.record({}, ".proof");
+    expect(checkCodexUpdateLeftovers(s.config, [s.command], probes())).toBeNull();
+    const t = setup();
+    t.record({ phase: "terminal" }, ".terminal.pending");
+    expect(checkCodexUpdateLeftovers(t.config, [t.command], probes())).toBeNull();
+  });
+
+  test.skipIf(process.platform === "win32")("it reports every file that makes a setting be refused", () => {
+    // The real check of a setting, on real files. Nothing of this process may count as the ended starter, so its number is used where one runs.
+    for (const [suffix, phase] of [[".json", "armed"], [".pending", "armed"], [".pending", "terminal"], [".terminal.pending", "terminal"], [".proof", "armed"], [".bak", "armed"], [".json", "terminal"], [".terminal", "terminal"]] as const) {
+      for (const parentPid of [process.pid, 2 ** 22 + 1]) {
+        const s = setup(); chmodSync(s.config, 0o700); mkdirSync(s.records, { mode: 0o700 });
+        writeFileSync(join(s.records, TOKEN + suffix), JSON.stringify({ version: 1, token: TOKEN, parentPid, phase, pgid: null }), { mode: 0o600 });
+        const refused = codexCliUpdateRecoveryBlocksAdmission(s.config), reported = checkCodexUpdateLeftovers(s.config, [s.command]) !== null;
+        expect({ suffix, phase, running: parentPid === process.pid, reported }).toEqual({ suffix, phase, running: parentPid === process.pid, reported: refused });
+      }
+    }
   });
 
   test("a running starter is named, and lock and record are both listed", () => {
