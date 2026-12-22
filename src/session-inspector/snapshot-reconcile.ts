@@ -1,11 +1,46 @@
 import { createHash } from "node:crypto";
+import { readdirSync } from "node:fs";
 import { join } from "node:path";
-import { regularSnapshot } from "./snapshot-removal";
+import { InvalidSnapshotDirectory, regularSnapshot, snapshotDirectory } from "./snapshot-removal";
 import type { CapturedTurn } from "./types";
 
 const SAFE_ID_RE = /^[a-zA-Z0-9_-]{1,80}$/;
 export function safeSessionStem(id: string): string {
   return SAFE_ID_RE.test(id) ? id : createHash("sha256").update(id).digest("hex").slice(0, 32);
+}
+
+export function snapshotBytes(path: string): number | undefined {
+  try {
+    return regularSnapshot(path)?.size;
+  } catch {
+    return undefined;
+  }
+}
+
+export function snapshotStorage(root: string, limit: number) {
+  let storageBytes = 0;
+  const slots = new Set<string>();
+  let incomplete = false;
+  try {
+    const dir = snapshotDirectory(root)?.dir;
+    if (dir) for (const file of readdirSync(dir)) {
+      const stem = snapshotStem(file);
+      if (!stem) continue;
+      try {
+        const metadata = regularSnapshot(join(dir, file));
+        if (!metadata) continue;
+        slots.add(stem);
+        storageBytes += metadata.size;
+      } catch { incomplete = true; }
+    }
+  } catch (error) {
+    // Redirected directories are excluded by policy. A failed enumeration is unknown.
+    if (error instanceof InvalidSnapshotDirectory) return { storageBytes: 0, hasStoredSnapshots: false };
+    incomplete = true;
+  }
+  if (incomplete) return { storageBytes, storageMeasurementIncomplete: true, ...(slots.size ? { hasStoredSnapshots: true } : {}) };
+  return { storageBytes, hasStoredSnapshots: slots.size > 0, savedSessionCount: slots.size,
+    savedSessionLimitExceeded: slots.size > limit };
 }
 
 /** Loading, disk budgets and Clear must agree on which filenames the store owns. */
@@ -161,6 +196,89 @@ export function settleMoves(
     if (!pending.length) delete turn[movedFrom];
   }
   return true;
+}
+
+/** Keep only previously verified move identities when memory evicts the destination.
+ * A receipt read from a file on its own never grants authority to edit a different file. */
+export class EvictedMoveReceipts {
+  private readonly pending = new Map<string, Set<Move> | null>();
+  private count = 0;
+  private overflow = false;
+
+  hold(id: string, turn: MovingTurn): void {
+    if (!turn[movedFrom]) return;
+    const stem = safeSessionStem(id);
+    turn[movedFrom] = turn[movedFrom].filter(move => {
+      if (!move.exact || !move.saved) return true;
+      const entries = this.pending.get(stem);
+      if (entries === null) return false;
+      if (!entries && this.pending.size >= 1024) {
+        this.overflow = true;
+        return false;
+      }
+      if (this.count >= 1024 || move.source.length + move.id.length > 1024) {
+        // Refuse a later ambiguous deletion rather than losing an obligation silently.
+        this.count -= entries?.size ?? 0;
+        this.pending.set(stem, null);
+        return false;
+      }
+      const kept = entries ?? new Set<Move>();
+      if (!kept.has(move)) this.count++;
+      kept.add(move);
+      this.pending.set(stem, kept);
+      return false;
+    });
+  }
+
+  // Forget a claim only after a successful explicit shrink of both encodings.
+  trackTrim(id: string) {
+    const stem = safeSessionStem(id);
+    const moves = this.pending.get(stem);
+    if (!moves) return;
+    const removed = new Set<string>();
+    const retained = new Set<string>();
+    return {
+      observe(before: CapturedTurn[], after: CapturedTurn[]) {
+        for (const turn of before) for (const tag of history(turn)) removed.add(tag);
+        for (const turn of after) for (const tag of history(turn)) retained.add(tag);
+      },
+      commit: () => {
+        for (const move of moves) {
+          if (removed.has(move.tag) && !retained.has(move.tag)) {
+            moves.delete(move);
+            this.count--;
+          }
+        }
+        if (!moves.size) this.pending.delete(stem);
+      },
+    };
+  }
+
+  settle(id: string, read: () => MovingSession | null, retire: (move: Move, turn: CapturedTurn) => boolean): boolean {
+    const stem = safeSessionStem(id);
+    const moves = this.pending.get(stem);
+    if (moves === undefined && !this.overflow) return true;
+    if (moves === null) return false;
+    try {
+      const destination = read();
+      if (!destination || destination.id !== id) return false;
+      if (!moves) return !destination.turns.some(t => history(t).length > 0);
+      const turns = new Map(destination.turns.map(t => [t.id, t]));
+      for (const move of moves) {
+        const next = turns.get(move.id);
+        if (!next || next.timestamp !== move.timestamp || !history(next).includes(move.tag) || !retire(move, next)) return false;
+        moves.delete(move);
+        this.count--;
+      }
+      this.pending.delete(stem);
+      return true;
+    } catch { return false; }
+  }
+
+  forget(stem: string): void {
+    this.count -= this.pending.get(stem)?.size ?? 0;
+    this.pending.delete(stem);
+  }
 }
 
 export function reconcileLoadedCopies<T extends { id: string; turns: CapturedTurn[] }>(
@@ -369,7 +487,7 @@ function fitGuardedTurns(
 ): CapturedTurn[] | null {
   const { turns, survivors } = merged;
   if (turns.length <= limit) return turns;
-  const records = new Map(turns.map(t => [t.id, t]));
+  const records = new Map(turns.slice(0, survivors).map(t => [t.id, t]));
   const evict = new Set<CapturedTurn>();
   for (const current of live) {
     const saved = records.get(current.id);

@@ -283,6 +283,10 @@ export interface SessionInspectorSettingsState {
   storageBytes: number;
   /** Includes unloaded and empty files. Older proxies only report storageBytes. */
   hasStoredSnapshots?: boolean;
+  /** A saved session may have no live counterpart. The two encodings share one slot. */
+  savedSessionCount?: number;
+  savedSessionLimitExceeded?: boolean;
+  storageMeasurementIncomplete?: boolean;
 }
 
 export const DEFAULT_SESSION_INSPECTOR_SETTINGS: SessionInspectorSettings = {

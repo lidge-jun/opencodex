@@ -7,11 +7,13 @@ import {
   attachSessionTurnResponse, captureSessionTurn, finalizeSessionTurn, getCapturedSessionTurn,
   deleteCapturedSession, getCapturedSessionDetail,
   clearCapturedSessions, listCapturedSessions,
-  getSessionInspectorMemoryUsageForTests, resetSessionInspectorForTests,
+  getSessionInspectorMemoryUsageForTests, getSessionInspectorSettingsState, resetSessionInspectorForTests,
   setSessionInspectorLoadLimitsForTests, setSessionInspectorMemoryLimitsForTests, updateSessionInspectorSettings,
   type CapturedTurn,
 } from "../../src/session-inspector";
 import * as removal from "../../src/session-inspector/snapshot-removal";
+import { handleSessionInspectorRoutes } from "../../src/server/management/session-inspector-routes";
+import type { ManagementContext } from "../../src/server/management/context";
 import { expandedRetainedBytes } from "../../src/session-inspector/retained-size";
 import { savedFilesPastLimit } from "../../src/session-inspector/snapshot-reconcile";
 import { parseResponseJsonToBlocks } from "../../src/session-inspector/response-capture";
@@ -109,6 +111,65 @@ test("an unsupported scoped backend still enforces the cap on loaded sessions", 
   } finally {
     probe.mockRestore();
   }
+});
+
+function deleteRequest(id: string) {
+  const url = new URL("http://127.0.0.1:10101/api/session-inspector/sessions/" + id);
+  return handleSessionInspectorRoutes({
+    url, req: new Request(url, { method: "DELETE" }), config: { port: 10101, providers: {} },
+  } as ManagementContext);
+}
+
+test("storage measurement keeps the remaining files when one metadata read fails", () => {
+  const paths = populate(3);
+  const original = removal.regularSnapshot;
+  const probe = spyOn(removal, "regularSnapshot").mockImplementation(path => {
+    if (path === paths[1]) throw new Error("temporarily unavailable");
+    return original(path);
+  });
+  try {
+    const state = getSessionInspectorSettingsState();
+    expect(state.hasStoredSnapshots).toBe(true);
+    expect(state.storageBytes).toBe(readFileSync(paths[0]!).length + readFileSync(paths[2]!).length);
+    expect(state.storageMeasurementIncomplete).toBe(true);
+    expect(state.savedSessionCount).toBeUndefined();
+  } finally { probe.mockRestore(); }
+});
+
+test.skipIf(!removal.supportsSnapshotRemoval())("deletion distinguishes an unverified file from an absent ID", async () => {
+  capture("saved", "first");
+  finish("first");
+  const bytes = readFileSync(file("saved"));
+  setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: 64 });
+  updateSessionInspectorSettings({ enabled: true });
+  setSessionInspectorMemoryLimitsForTests(null);
+  expect(getCapturedSessionDetail("saved")).toBeNull();
+  setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1 });
+  const conflict = await deleteRequest("saved");
+  expect(conflict?.status).toBe(409);
+  expect(await conflict?.json()).toEqual({ error: "session_delete_incomplete" });
+  expect(readFileSync(file("saved"))).toEqual(bytes);
+  setSessionInspectorLoadLimitsForTests(null);
+  expect((await deleteRequest("saved"))?.status).toBe(200);
+  expect((await deleteRequest("saved"))?.status).toBe(404);
+});
+
+test("reports saved slots and refused disk-only deletion without a scoped removal backend", async () => {
+  const files = populate(6);
+  setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: 64 });
+  updateSessionInspectorSettings({ enabled: true });
+  setSessionInspectorMemoryLimitsForTests(null);
+  const removalSupport = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+  try {
+    const state = reduceCount();
+    expect(state.sessionCount).toBe(0);
+    expect(state.savedSessionCount).toBe(6);
+    expect(state.savedSessionLimitExceeded).toBe(true);
+    const reply = await deleteRequest("session-0");
+    expect(reply?.status).toBe(501);
+    expect(await reply?.json()).toEqual({ error: "session_delete_unsupported" });
+    expect(files.filter(existsSync)).toEqual(files);
+  } finally { removalSupport.mockRestore(); }
 });
 
 test.skipIf(!removal.supportsSnapshotRemoval())("finishing an active turn cannot undo the disk count reduction", () => {
@@ -764,7 +825,7 @@ test("a second deferred move retires the intermediate copy despite unresolved fi
   expect(getCapturedSessionTurn("C", "moving")?.blocks[0]?.text).toBe("final");
 });
 
-test("a full window of abandoned moves rotates only when unrelated work needs space", () => {
+test.each([false, true])("a full window of abandoned moves rotates when needed (first save on completion %s)", late => {
   updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
   const ids = Array.from({ length: 10 }, (_, i) => "old-" + i);
   for (const id of ids) capture("A", id, "fallback", true);
@@ -774,8 +835,9 @@ test("a full window of abandoned moves rotates only when unrelated work needs sp
   for (const id of ids) capture("B", "next-" + id);
   expect(getCapturedSessionTurn("B", ids[9]!)).toBeNull();
   expect(readFileSync(file("A"))).toEqual(before);
-  persist(true);
+  if (!late) persist(true);
   capture("A", "later");
+  if (late) persist(true);
   finish("later");
   const turns = saved("A").session.turns;
   expect(turns.map(t => t.id)).toEqual([...ids.slice(1), "later"]);
@@ -892,6 +954,73 @@ test("a return cannot overwrite a sibling completed only in the saved source", (
   capture("A", "later");
   expect(saved("A").session.turns[0]?.status).toBe(200);
 });
+
+for (const limit of ["count", "turns"]) {
+  test.skipIf(!removal.supportsSnapshotRemoval())(`explicit ${limit} trimming does not transfer a retired receipt to a reused ID`, () => {
+    capture("A", "moving", "fallback", true);
+    const envelope = saved("A");
+    Reflect.deleteProperty(envelope.session.turns[0]!, "rawBodyJson");
+    const original = gzipSync(JSON.stringify(envelope));
+    capture("B", "moving", "body".repeat(6_000));
+    finish("moving");
+    if (limit === "turns") {
+      for (let i = 0; i < 10; i++) capture("B", "later-" + i);
+    } else {
+      populate(5);
+      utimesSync(file("B"), 1_400_000_000, 1_400_000_000);
+    }
+    writeFileSync(file("A"), original);
+    resetSessionInspectorForTests();
+    expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+    expect(getCapturedSessionTurn("B", "moving")?.status).toBe(200);
+    setSessionInspectorMemoryLimitsForTests({ maxTurnBytes: 12_000 });
+    updateSessionInspectorSettings({ enabled: true });
+    setSessionInspectorMemoryLimitsForTests(null);
+    if (limit === "turns") {
+      updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
+      expect(saved("B").session.turns.map(t => t.id)).not.toContain("moving");
+    } else {
+      reduceCount();
+      expect(existsSync(file("B"))).toBe(false);
+      updateSessionInspectorSettings({ maxSessions: 10 });
+      capture("B", "independent");
+    }
+    expect(deleteCapturedSession("B")).toBe(true);
+    expect(existsSync(file("B"))).toBe(false);
+    expect(readFileSync(file("A"))).toEqual(original);
+  });
+}
+
+for (const keepSibling of [false, true]) {
+  test.skipIf(!removal.supportsSnapshotRemoval())(`recovered deletion survives memory eviction (live sibling ${keepSibling})`, () => {
+    capture("A", "moving", "fallback", true);
+    const original = readFileSync(file("A"));
+    capture("B", "moving", "body".repeat(6_000));
+    finish("moving");
+    if (keepSibling) {
+      capture("B", "other");
+      finish("other");
+    }
+    writeFileSync(file("A"), original);
+    resetSessionInspectorForTests();
+    expect(getCapturedSessionTurn("A", "moving")).toBeNull();
+    expect(getCapturedSessionTurn("B", "moving")?.status).toBe(200);
+    setSessionInspectorMemoryLimitsForTests({ maxTurnBytes: 12_000 });
+    updateSessionInspectorSettings({ enabled: true });
+    setSessionInspectorMemoryLimitsForTests(null);
+    expect(getCapturedSessionTurn("B", "moving")).toBeNull();
+    expect(!!getCapturedSessionDetail("B")).toBe(keepSibling);
+    expect(existsSync(file("B"))).toBe(true);
+    setSessionInspectorLoadLimitsForTests({ maxDecompressedBytes: 1 });
+    expect(deleteCapturedSession("B")).toBe(false);
+    expect(existsSync(file("B"))).toBe(true);
+    setSessionInspectorLoadLimitsForTests(null);
+    expect(deleteCapturedSession("B")).toBe(true);
+    expect(existsSync(file("A"))).toBe(false);
+    resetSessionInspectorForTests();
+    expect(listCapturedSessions()).toEqual([]);
+  });
+}
 
 test.skipIf(!removal.supportsSnapshotRemoval())("deleting a recovered destination retries an unreadable sole source", () => {
   capture("A", "moving", "fallback", true);
