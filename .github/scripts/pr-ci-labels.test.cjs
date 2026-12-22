@@ -5,139 +5,155 @@ const test = require('node:test');
 const { applyCiLabels, CHANGES_JOB, LABELS_STEP } = require('./pr-ci-labels.cjs');
 
 const HEAD = 'a'.repeat(40);
+const NEWER = 'b'.repeat(40);
 const LABELED = '2026-12-22T10:00:00Z';
 const at = seconds => new Date(Date.parse(LABELED) + seconds * 1000).toISOString();
 const pull = { number: 7, updated_at: LABELED, base: { repo: { id: 1 } }, head: { sha: HEAD, ref: 'feature', repo: { id: 1 } } };
 const forkPull = { ...pull, head: { ...pull.head, repo: { id: 2 } } };
+const run = (id, over = {}) => ({ id, status: 'in_progress', conclusion: null, head_sha: HEAD, head_branch: 'feature', head_repository: { id: 1 }, display_title: 'ocx pr=7', ...over });
 const forkRun = over => run(1, { status: 'completed', head_repository: { id: 2 }, ...over });
-const run = (id, over = {}) => ({ id, status: 'in_progress', head_branch: 'feature', head_repository: { id: 1 }, ...over });
 const changes = (status, labelsAt) => [{ name: 'gates', status: 'queued' }, { name: CHANGES_JOB, status, steps: labelsAt === undefined ? [] : [{ name: LABELS_STEP, started_at: labelsAt }] }];
 
-/** `jobs` and `heads` answer one call each, and the last answer repeats. */
-function world({ runs = [run(1)], jobs = [changes('completed', at(-60))], heads = [HEAD], state = 'open', stopsAfter = 1, cancelError, forceStops = false, events = [], on = pull } = {}) {
+/** `heads` answers one call each, and `jobs` too for each run. The last answer repeats. */
+function world({ runs = [run(1)], jobs = {}, heads = [HEAD], state = 'open', cancelError, ignoresCancel = false, events = [], on = pull, elapsed = 60 } = {}) {
   const calls = [];
   const next = list => list.length > 1 ? list.shift() : list[0];
   const live = new Map(runs.map(item => [item.id, { ...item }]));
-  let polls = 0;
+  let clock = Date.parse(LABELED) + elapsed * 1000;
+  const finish = id => Object.assign(live.get(id), { status: 'completed', conclusion: 'cancelled' });
   const actions = {
-    listWorkflowRuns: async options => { calls.push(['list', options.workflow_id, options.head_sha]); return { data: { workflow_runs: runs } }; },
+    listWorkflowRuns: async options => {
+      calls.push(['list', options.workflow_id, options.head_sha]);
+      return { data: { workflow_runs: runs.filter(item => item.head_sha === options.head_sha) } };
+    },
     listJobsForWorkflowRun: 'jobs',
     getWorkflowRun: async ({ run_id }) => {
       const item = live.get(run_id);
-      if (item.cancelled && ++polls >= stopsAfter && !forceStops) item.status = 'completed';
+      if (item.cancelled && !ignoresCancel) finish(run_id);
       return { data: { ...item } };
     },
     cancelWorkflowRun: async ({ run_id }) => {
       calls.push(['cancel', run_id]);
       live.get(run_id).cancelled = true;
-      if (cancelError) { live.get(run_id).status = 'completed'; throw Object.assign(new Error('refused'), { status: cancelError }); }
+      if (cancelError) { finish(run_id); throw Object.assign(new Error('refused'), { status: cancelError }); }
     },
-    reRunWorkflow: async ({ run_id }) => { calls.push(['rerun', run_id]); },
+    reRunWorkflow: async ({ run_id }) => {
+      calls.push(['rerun', run_id]);
+      Object.assign(live.get(run_id), { status: 'queued', conclusion: null, cancelled: false });
+    },
   };
   return {
-    calls,
     acted: () => calls.filter(([name]) => name !== 'list'),
+    calls,
     apply: () => applyCiLabels({
-      owner: 'o', repo: 'r', pull: on, sleep: async () => {},
+      owner: 'o', repo: 'r', pull: on, now: () => clock, sleep: async ms => { clock += ms; },
       core: { info() {}, notice() {}, warning() {} },
       github: {
         paginate: async (route, options) => {
           if (route === 'events') return events;
           assert.equal(route, 'jobs');
           assert.equal(options.filter, 'latest');
-          return next(jobs);
+          return next(jobs[options.run_id] ?? [changes('completed', at(-60))]);
         },
         request: async (route, { run_id }) => {
           assert.equal(route, 'POST /repos/{owner}/{repo}/actions/runs/{run_id}/force-cancel');
           calls.push(['force', run_id]);
-          live.get(run_id).status = 'completed';
+          finish(run_id);
         },
         rest: { actions, issues: { listEvents: 'events' }, pulls: { get: async () => ({ data: { state, head: { sha: next(heads) } } }) } },
       },
     }),
   };
 }
+const outcome = async options => { const it = world(options); return [await it.apply(), it.acted()]; };
+const RESTARTED = ['restarted', [['cancel', 1], ['rerun', 1]]];
 
 test('labels set together with the pull request do not touch its run', async () => {
-  for (const jobs of [[changes('queued')], [[]], [changes('in_progress'), changes('in_progress', at(8))], [changes('completed', at(3))]]) {
-    const it = world({ jobs });
-    assert.equal(await it.apply(), 'current');
-    assert.deepEqual(it.acted(), []);
+  for (const jobs of [[changes('queued')], [changes('in_progress'), changes('in_progress', at(8))], [changes('completed', at(3))], [[], changes('queued')]]) {
+    assert.deepEqual(await outcome({ jobs: { 1: jobs } }), ['current', []]);
   }
 });
 
 test('a run that read the labels before the change is cancelled and run again', async () => {
-  const it = world();
-  assert.equal(await it.apply(), 'restarted');
-  assert.deepEqual(it.acted(), [['cancel', 1], ['rerun', 1]]);
+  assert.deepEqual(await outcome(), RESTARTED);
   // Too close to tell counts as before.
-  assert.equal(await world({ jobs: [changes('completed', at(2))] }).apply(), 'restarted');
+  assert.deepEqual(await outcome({ jobs: { 1: [changes('completed', at(2))] } }), RESTARTED);
+});
+
+test('an answer that may be outdated does not count as a waiting job', async () => {
+  // Right after the label the API still shows the job as queued, although it has read the old labels.
+  const jobs = [changes('queued'), changes('queued'), changes('in_progress', at(-1))];
+  assert.deepEqual(await outcome({ jobs: { 1: jobs }, elapsed: 2 }), RESTARTED);
+  // A missing job proves nothing, however late it is.
+  await assert.rejects(world({ jobs: { 1: [[]] }, elapsed: 600 }).apply(), /did not reach/);
 });
 
 test('a finished run, green or cancelled before it read any label, runs again without a cancel', async () => {
   for (const jobs of [[changes('completed', at(-600))], [changes('completed')], [[]]]) {
-    const it = world({ runs: [run(1, { status: 'completed' })], jobs });
-    assert.equal(await it.apply(), 'restarted');
-    assert.deepEqual(it.acted(), [['rerun', 1]]);
+    assert.deepEqual(await outcome({ runs: [run(1, { status: 'completed' })], jobs: { 1: jobs } }), ['restarted', [['rerun', 1]]]);
   }
 });
 
 test('a label never starts a fork run that nobody has approved', async () => {
-  for (const [state, jobs] of [
-    [forkRun({ conclusion: 'action_required' }), []],
-    [forkRun({ conclusion: 'cancelled' }), []],
-  ]) {
-    const it = world({ on: forkPull, runs: [state], jobs: [jobs] });
-    assert.equal(await it.apply(), 'unapproved');
-    assert.deepEqual(it.acted(), []);
+  for (const conclusion of ['action_required', 'cancelled']) {
+    assert.deepEqual(await outcome({ on: forkPull, runs: [forkRun({ conclusion })], jobs: { 1: [[]] } }), ['unapproved', []]);
   }
   // A fork run that has jobs was approved for this commit.
   for (const jobs of [changes('completed', at(-60)), changes('completed')]) {
-    assert.equal(await world({ on: forkPull, runs: [forkRun({ conclusion: 'cancelled' })], jobs: [jobs] }).apply(), 'restarted');
+    assert.deepEqual(await outcome({ on: forkPull, runs: [forkRun({ conclusion: 'cancelled' })], jobs: { 1: [jobs] } }), ['restarted', [['rerun', 1]]]);
   }
 });
 
 test('the newest change of a CI label counts, and other labels do not', async () => {
   const label = (event, name, seconds) => ({ event, label: { name }, created_at: at(seconds) });
-  const jobs = [changes('completed', at(30))];
-  assert.equal(await world({ jobs, events: [label('labeled', 'ci:full', 0), label('labeled', 'bug', 60)] }).apply(), 'current');
-  assert.equal(await world({ jobs, events: [label('labeled', 'ci:full', 0), label('unlabeled', 'ci:full', 60)] }).apply(), 'restarted');
+  const jobs = { 1: [changes('completed', at(30))] };
+  assert.deepEqual(await outcome({ jobs, events: [label('labeled', 'ci:full', 0), label('labeled', 'bug', 60)] }), ['current', []]);
+  assert.deepEqual(await outcome({ jobs, events: [label('labeled', 'ci:full', 0), label('unlabeled', 'ci:full', 60)] }), RESTARTED);
 });
 
-test('only the newest run of this branch and repository counts', async () => {
-  const it = world({ runs: [run(3), run(9, { head_branch: 'other' }), run(8, { head_repository: { id: 2 } }), run(5)] });
+test('only the newest run of this pull request counts', async () => {
+  const it = world({ runs: [run(3), run(9, { head_branch: 'other' }), run(8, { head_repository: { id: 2 } }), run(7, { display_title: 'ocx pr=70' }), run(5)] });
   assert.equal(await it.apply(), 'restarted');
   assert.deepEqual(it.calls[0], ['list', 'ci.yml', HEAD]);
   assert.deepEqual(it.acted(), [['cancel', 5], ['rerun', 5]]);
+  // A run from before the number was part of the name.
+  assert.deepEqual(await outcome({ runs: [run(1, { display_title: 'ocx' })] }), RESTARTED);
 });
 
 test('a newer head or a closed pull request is left alone, also when it changes during the cancel', async () => {
-  const newer = world({ heads: ['b'.repeat(40)] });
-  assert.equal(await newer.apply(), 'head-moved');
-  assert.deepEqual(newer.acted(), []);
-  assert.equal(await world({ state: 'closed' }).apply(), 'head-moved');
-  const during = world({ heads: [HEAD, 'b'.repeat(40)] });
-  assert.equal(await during.apply(), 'head-moved');
-  assert.deepEqual(during.acted(), [['cancel', 1]]);
+  assert.deepEqual(await outcome({ heads: [NEWER] }), ['head-moved', []]);
+  assert.deepEqual(await outcome({ state: 'closed' }), ['head-moved', []]);
+  assert.deepEqual(await outcome({ heads: [HEAD, NEWER] }), ['head-moved', [['cancel', 1]]]);
+});
+
+test('a push right at the restart gets its own run back when the old one cancelled it', async () => {
+  const heads = [HEAD, HEAD, NEWER];
+  const old = [['cancel', 1], ['rerun', 1], ['cancel', 1]];
+  const newer = over => [run(1), run(2, { head_sha: NEWER, ...over })];
+  assert.deepEqual(await outcome({ heads: [...heads], runs: newer({ status: 'completed', conclusion: 'cancelled' }) }), ['restarted', [...old, ['rerun', 2]]]);
+  // Still on its way down: one job is cancelled, and the run has not ended.
+  const falling = { 2: [[{ name: 'gates', status: 'completed', conclusion: 'cancelled' }]] };
+  assert.deepEqual(await outcome({ heads: [...heads], runs: newer(), jobs: falling }), ['restarted', [...old, ['cancel', 2], ['rerun', 2]]]);
+  assert.deepEqual(await outcome({ heads: [...heads], runs: newer() }), ['head-moved', old]);
+  assert.deepEqual(await outcome({ heads: [...heads], runs: [run(1)] }), ['head-moved', old]);
+  const fork = [forkRun({ status: 'in_progress' }), forkRun({ id: 2, head_sha: NEWER, conclusion: 'action_required' })];
+  assert.deepEqual(await outcome({ on: forkPull, heads: [...heads], runs: fork, jobs: { 2: [[]] } }), ['unapproved', old]);
 });
 
 test('a run that does not stop is forced to, and a run that has just finished is no error', async () => {
-  const slow = world({ forceStops: true });
-  assert.equal(await slow.apply(), 'restarted');
-  assert.deepEqual(slow.acted(), [['cancel', 1], ['force', 1], ['rerun', 1]]);
-  assert.equal(await world({ cancelError: 409 }).apply(), 'restarted');
+  assert.deepEqual(await outcome({ ignoresCancel: true }), ['restarted', [['cancel', 1], ['force', 1], ['rerun', 1]]]);
+  assert.deepEqual(await outcome({ cancelError: 409 }), RESTARTED);
   await assert.rejects(world({ cancelError: 403 }).apply(), /refused/);
 });
 
 test('no run is not an error, and a labels step that never starts is one', async () => {
-  const none = world({ runs: [] });
-  assert.equal(await none.apply(), 'no-run');
-  assert.deepEqual(none.acted(), []);
-  await assert.rejects(world({ jobs: [changes('in_progress')] }).apply(), /did not reach/);
+  assert.deepEqual(await outcome({ runs: [] }), ['no-run', []]);
+  await assert.rejects(world({ jobs: { 1: [changes('in_progress')] } }).apply(), /did not reach/);
 });
 
-test('the job and step names exist in ci.yml', () => {
+test('the names this script looks for exist in ci.yml', () => {
   const ci = readFileSync(join(__dirname, '..', 'workflows', 'ci.yml'), 'utf8');
   assert.match(ci, new RegExp(`\\n  ${CHANGES_JOB}:\\n    name: ${CHANGES_JOB}\\n`));
   assert.equal(ci.split(`- name: ${LABELS_STEP}\n`).length, 2);
+  assert.match(ci, /^run-name: .*\$\{\{ github\.event_name == 'pull_request' && format\(' pr=\{0\}', github\.event\.pull_request\.number\) \|\| '' \}\}$/m);
 });

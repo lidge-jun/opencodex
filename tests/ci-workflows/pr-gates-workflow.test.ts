@@ -125,7 +125,7 @@ describe("PR gate callees (#7654)", () => {
     const label = read("pr-labeler.yml").jobs!.label!;
     expect(label.concurrency).toEqual({ group: "pr-labeler-${{ github.event.pull_request.number }}", "cancel-in-progress": true });
     const ciLabels = read("pr-ci-labels.yml").jobs!["apply-ci-labels"]!;
-    expect(ciLabels.concurrency).toEqual({ group: "pr-ci-labels-${{ github.event.pull_request.number }}", "cancel-in-progress": true });
+    expect(ciLabels.concurrency).toEqual({ group: "pr-ci-labels-${{ github.event.pull_request.number }}", "cancel-in-progress": false });
     const hygiene = read("pr-hygiene.yml").jobs!.hygiene!;
     expect(hygiene.concurrency).toEqual({ group: "pr-gate-comment-${{ github.event.pull_request.number }}", "cancel-in-progress": false });
     const gate = read("enforce-pr-target.yml").jobs!["enforce-target"]!;

@@ -7,7 +7,7 @@
 #  PRs that change this policy will be closed. See AGENTS.md "CI policy".
 # ============================================================================
 name: Cross-platform CI
-run-name: ocx-ci-v1 lane=${{ github.event.inputs.lane || 'all' }} sha=${{ github.sha }}
+run-name: ocx-ci-v1 lane=${{ github.event.inputs.lane || 'all' }} sha=${{ github.sha }}${{ github.event_name == 'pull_request' && format(' pr={0}', github.event.pull_request.number) || '' }}
 
 on:
   # Always create the aggregate `ci` check for pull requests. Expensive jobs

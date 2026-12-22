@@ -13,16 +13,68 @@ const LABELS_STEP = 'Read the opt-in labels';
 const CI_LABELS = new Set(['ci:full', 'ci:windows', 'ci:macos']);
 // Step times come from the runner and the label time from GitHub, both in whole seconds.
 const CLOCK_MARGIN_MS = 3000;
+// An answer that shows a waiting job counts only this long after the label, because the API can lag.
+const API_LAG_MS = 30000;
 const POLL_MS = 5000;
 // `changes` has a five minute limit.
-const LABELS_STEP_TRIES = 66;
+const LABELS_STEP_TRIES = 72;
 const CANCEL_TRIES = 48;
 const FORCE_CANCEL_AFTER = 6;
+const HEAD_TRIES = 3;
 
-async function applyCiLabels({ github, core, owner, repo, pull, sleep = ms => new Promise(done => setTimeout(done, ms)) }) {
-  const headSha = pull.head.sha;
+async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, sleep = ms => new Promise(done => setTimeout(done, ms)) }) {
   const params = { owner, repo };
   const fork = pull.head.repo?.id !== pull.base.repo.id;
+  const done = (result, message, level = 'info') => { core[level](message); return result; };
+
+  const livePull = async () => (await github.rest.pulls.get({ ...params, pull_number: pull.number })).data;
+  const getRun = async id => (await github.rest.actions.getWorkflowRun({ ...params, run_id: id })).data;
+  const getJobs = id => github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...params, run_id: id, filter: 'latest', per_page: 100 });
+
+  // ci.yml ends the name of a pull request run with its number, because two pull requests can share a
+  // branch and a commit. Runs from before that have no number.
+  const findRun = async sha => {
+    const { data } = await github.rest.actions.listWorkflowRuns({ ...params, workflow_id: WORKFLOW, event: 'pull_request', head_sha: sha, per_page: 100 });
+    return data.workflow_runs
+      .filter(run => run.head_branch === pull.head.ref && run.head_repository?.id === pull.head.repo?.id)
+      .filter(run => (/ pr=(\d+)$/.exec(run.display_title ?? '')?.[1] ?? String(pull.number)) === String(pull.number))
+      .sort((a, b) => b.id - a.id)[0];
+  };
+
+  // A fork run waits for a maintainer's approval and has no job before it. The approval keeps
+  // unreviewed code from running, so a label must never start such a run.
+  const unapproved = (run, jobs) => run.conclusion === 'action_required' || (fork && run.status === 'completed' && jobs.length === 0);
+
+  // 'before': the labels were read before this change. 'after': the run has the change or will read it.
+  const labelsRead = async (id, changed) => {
+    for (let attempt = 0; attempt < LABELS_STEP_TRIES; attempt++) {
+      const observed = now();
+      const jobs = await getJobs(id);
+      const job = jobs.find(candidate => candidate.name === CHANGES_JOB);
+      const started = Date.parse(job?.steps?.find(step => step.name === LABELS_STEP)?.started_at ?? '');
+      if (Number.isFinite(started)) return started >= changed + CLOCK_MARGIN_MS ? 'after' : 'before';
+      const run = await getRun(id);
+      if (unapproved(run, jobs)) return 'unapproved';
+      if (run.status === 'completed' || job?.status === 'completed') return 'before';
+      if (job && job.status !== 'in_progress' && observed >= changed + API_LAG_MS) return 'after';
+      await sleep(POLL_MS);
+    }
+    throw new Error('the changes job did not reach its labels step');
+  };
+
+  const stop = async id => {
+    for (let attempt = 0; (await getRun(id)).status !== 'completed'; attempt++) {
+      if (attempt === CANCEL_TRIES) throw new Error(`run ${id} did not stop`);
+      try {
+        if (attempt === 0) await github.rest.actions.cancelWorkflowRun({ ...params, run_id: id });
+        // The aggregate job runs even when its run is cancelled, and it can wait long for a runner.
+        if (attempt === FORCE_CANCEL_AFTER) await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/force-cancel', { ...params, run_id: id });
+      } catch (error) {
+        if (error.status !== 409) throw error; // 409: it has just finished.
+      }
+      await sleep(POLL_MS);
+    }
+  };
 
   // The newest change of any of the three labels, so that one job answers for all of them.
   const events = await github.paginate(github.rest.issues.listEvents, { ...params, issue_number: pull.number, per_page: 100 });
@@ -31,86 +83,46 @@ async function applyCiLabels({ github, core, owner, repo, pull, sleep = ms => ne
     .map(event => Date.parse(event.created_at)));
   if (!Number.isFinite(changed)) throw new Error('the label change has no valid time');
 
-  const headMoved = async () => {
-    const { data } = await github.rest.pulls.get({ ...params, pull_number: pull.number });
-    return data.state !== 'open' || data.head.sha !== headSha;
-  };
-  const getRun = async id => (await github.rest.actions.getWorkflowRun({ ...params, run_id: id })).data;
-
-  // Two pull requests can share a commit, so the branch and its repository must match as well.
-  const findRun = async () => {
-    const { data } = await github.rest.actions.listWorkflowRuns({
-      ...params, workflow_id: WORKFLOW, event: 'pull_request', head_sha: headSha, per_page: 100,
-    });
-    return data.workflow_runs
-      .filter(run => run.head_branch === pull.head.ref && run.head_repository?.id === pull.head.repo?.id)
-      .sort((a, b) => b.id - a.id)[0];
-  };
-
-  // 'before': the labels were read before this change. 'after': the run has the change or will read it.
-  // 'unapproved': a maintainer has not let this run start. The approval is what keeps unreviewed code
-  // of a fork from running, so a label must never start such a run.
-  const labelsRead = async id => {
-    for (let attempt = 0; attempt < LABELS_STEP_TRIES; attempt++) {
-      const jobs = await github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...params, run_id: id, filter: 'latest', per_page: 100 });
-      const job = jobs.find(candidate => candidate.name === CHANGES_JOB);
-      const started = Date.parse(job?.steps?.find(step => step.name === LABELS_STEP)?.started_at ?? '');
-      if (Number.isFinite(started)) return started >= changed + CLOCK_MARGIN_MS ? 'after' : 'before';
-      if (job?.status !== 'in_progress') {
-        const state = await getRun(id);
-        if (state.conclusion === 'action_required') return 'unapproved';
-        if (state.status !== 'completed') return job?.status === 'completed' ? 'before' : 'after';
-        // The run ended before it read any label. A fork run gets its jobs only after the approval.
-        return fork && jobs.length === 0 ? 'unapproved' : 'before';
-      }
-      await sleep(POLL_MS);
-    }
-    throw new Error('the changes job did not reach its labels step');
-  };
-
-  let run = await findRun();
+  let sha = pull.head.sha;
+  let run = await findRun(sha);
   for (let attempt = 0; !run && attempt < 6; attempt++) {
     await sleep(POLL_MS);
-    run = await findRun();
+    run = await findRun(sha);
   }
-  if (!run) {
-    // For example a pull request with conflicts. The next run reads the labels itself.
-    core.warning(`No ${WORKFLOW} run for ${headSha}. The next run will read the labels.`);
-    return 'no-run';
-  }
-  const read = await labelsRead(run.id);
-  if (read === 'after') {
-    core.info(`Run ${run.id} reads the labels after this change.`);
-    return 'current';
-  }
-  if (read === 'unapproved') {
-    core.warning(`Run ${run.id} needs a maintainer's approval. It reads the labels when it starts.`);
-    return 'unapproved';
-  }
-  if (await headMoved()) {
-    core.info('The pull request has a newer head or is closed.');
-    return 'head-moved';
-  }
+  // For example a pull request with conflicts. The next run reads the labels itself.
+  if (!run) return done('no-run', `No ${WORKFLOW} run for ${sha}. The next run will read the labels.`, 'warning');
 
-  for (let attempt = 0; (run = await getRun(run.id)).status !== 'completed'; attempt++) {
-    if (attempt === CANCEL_TRIES) throw new Error(`run ${run.id} did not stop`);
-    try {
-      if (attempt === 0) await github.rest.actions.cancelWorkflowRun({ ...params, run_id: run.id });
-      // The aggregate job runs even when its run is cancelled, and it can wait long for a runner.
-      if (attempt === FORCE_CANCEL_AFTER) await github.request('POST /repos/{owner}/{repo}/actions/runs/{run_id}/force-cancel', { ...params, run_id: run.id });
-    } catch (error) {
-      if (error.status !== 409) throw error; // 409: it has just finished.
-    }
+  const read = await labelsRead(run.id, changed);
+  if (read === 'after') return done('current', `Run ${run.id} reads the labels after this change.`);
+  if (read === 'unapproved') return done('unapproved', `Run ${run.id} needs a maintainer's approval. It reads the labels when it starts.`, 'warning');
+
+  const isLive = live => live.state === 'open' && live.head.sha === sha;
+  if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
+  await stop(run.id);
+
+  for (let attempt = 0; attempt < HEAD_TRIES; attempt++) {
+    if (!isLive(await livePull())) return done('head-moved', 'The pull request has a newer head or is closed.');
+    await github.rest.actions.reRunWorkflow({ ...params, run_id: run.id });
     await sleep(POLL_MS);
+    const live = await livePull();
+    if (isLive(live)) return done('restarted', `Run ${run.id} starts again with the changed label.`, 'notice');
+
+    // A push came in between. Both runs share a concurrency group, so the old one may have cancelled
+    // the new one. Stop the old one, and start the new one again only if it was cancelled.
+    await stop(run.id);
+    if (live.state !== 'open') return done('head-moved', 'The pull request is closed.');
+    sha = live.head.sha;
+    run = await findRun(sha);
+    if (!run) return done('head-moved', `No ${WORKFLOW} run for ${sha} yet. It will read the labels.`);
+    const jobs = await getJobs(run.id);
+    run = await getRun(run.id);
+    if (unapproved(run, jobs)) return done('unapproved', `Run ${run.id} needs a maintainer's approval.`, 'warning');
+    if (run.conclusion !== 'cancelled' && !jobs.some(job => job.conclusion === 'cancelled')) {
+      return done('head-moved', `Run ${run.id} of the newer head is not affected.`);
+    }
+    await stop(run.id);
   }
-  // A run of an older head would cancel the run of the newer one, because they share a group.
-  if (await headMoved()) {
-    core.info('The pull request has a newer head or is closed.');
-    return 'head-moved';
-  }
-  await github.rest.actions.reRunWorkflow({ ...params, run_id: run.id });
-  core.notice(`Run ${run.id} starts again with the changed label.`);
-  return 'restarted';
+  throw new Error('the pull request head kept changing');
 }
 
 module.exports = { applyCiLabels, WORKFLOW, CHANGES_JOB, LABELS_STEP };
