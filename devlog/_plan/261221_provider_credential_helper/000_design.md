@@ -61,7 +61,7 @@ Two things bit me here:
 
 In memory only. We refresh when there's under a minute left (under 20% for short TTLs). If a refresh is already running, other requests wait for it. If it fails they all get that error and we don't try again for 10 seconds.
 
-The token is only sent when the provider's base URL matches `origin`, which has to be https unless it's loopback.
+The token is only sent when the provider's base URL matches `origin`, which has to be https unless it's loopback. A plugin can still move the request somewhere else after that, same as with an API key. Plugins already see every header, so checking again there would only break local sidecars.
 
 My first try was to put the token on the provider like OAuth does. That fails, because `providerApiKeySelectionIsCurrent` looks the key up again before sending and doesn't find it. What worked was letting `routedProviderConfig` fall back to the cached token when there's no key. With that, chat completions, Responses and Messages all picked up a new token without a restart. I put the tokens in memory by hand for this, so a real helper hasn't been through it yet.
 
@@ -86,6 +86,8 @@ We never log what the helper printed, even when it fails. The error has the prov
 `Credential helper for provider "example" exited with code 1. Run it in a terminal to sign in, then retry.`
 
 `outbound-credential-registry.ts` covers tokens we've sent, as long as the sender records them. Images, model discovery and the provider test will have to do that too. A token we've fetched but not sent yet has to be added in `configured-credentials.ts`.
+
+A gateway might echo the token back in an error, so image errors have to go through `guardBareCopy` before the client gets them.
 
 `ocx config export` will still show the command, so the docs should say not to put secrets in it.
 
