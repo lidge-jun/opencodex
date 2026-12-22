@@ -19,7 +19,8 @@ import { handleAgentSettingsRoutes } from "../../src/server/management/agent-set
 import type { ManagementContext } from "../../src/server/management/context";
 import { readFileSync } from "node:fs";
 import { MANAGEMENT_JSON_BODY_MAX_BYTES, managementBodyTooLargeResponse } from "../../src/server/management/body";
-import { saveConfig } from "../../src/config";
+import { getConfigPath, loadConfig, saveConfig } from "../../src/config";
+import { runModelRenameStartupMigration } from "../../src/providers/model-rename-startup";
 import { startServer } from "../../src/server";
 import { catalogConvergenceFactory } from "../helpers/catalog-convergence";
 import { remoteConfig } from "../helpers/management-auth-fixture";
@@ -389,6 +390,36 @@ describe("per-model settings API", () => {
     expect((await mixed.json() as { reasoningEfforts: string[] }).reasoningEfforts).toEqual(["none", "minimal"]);
     await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: [] });
     expect(h.config.providers[PROVIDER]!.modelReasoningEfforts).toEqual({ [MODEL]: [] });
+  });
+
+  test("an explicit ladder write records ownership even when unchanged, and restore removes it", async () => {
+    const h = harness();
+    h.config.providers[PROVIDER]!.modelReasoningEfforts = { [MODEL]: ["low", "medium", "high"] };
+    const saved = await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["low", "medium", "high"] });
+    expect(saved.status).toBe(200);
+    expect(h.config.providers[PROVIDER]).toHaveProperty("userReasoningEffortModels", [MODEL]);
+    const cleared = await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: null });
+    expect(cleared.status).toBe(200);
+    expect(h.config.providers[PROVIDER]).not.toHaveProperty("userReasoningEffortModels");
+  });
+
+  test("a dashboard choice equal to an old shipped list survives two starts", async () => {
+    const model = "deepseek-v4-pro";
+    const old = ["high", "xhigh", "max"];
+    const config = { port: 10100, defaultProvider: "deepseek", providers: { deepseek: {
+      adapter: "openai-chat", baseUrl: "https://api.deepseek.com", apiKey: "fixture", models: [model],
+      modelReasoningEfforts: { [model]: old },
+      modelReasoningEffortMap: { [model]: { low: "high", medium: "high", high: "high", xhigh: "max", max: "max" } },
+    } } } as OcxConfig;
+    const h = harness(config, undefined, saveConfig);
+    expect((await h.call({ provider: "deepseek", modelId: model, reasoningEfforts: old })).status).toBe(200);
+    expect(loadConfig().providers.deepseek!.userReasoningEffortModels).toEqual([model]);
+    runModelRenameStartupMigration(loadConfig());
+    expect(loadConfig().providers.deepseek!.modelReasoningEfforts![model]).toEqual(old);
+    const first = readFileSync(getConfigPath(), "utf8");
+    runModelRenameStartupMigration(loadConfig());
+    expect(readFileSync(getConfigPath(), "utf8")).toBe(first);
+    expect(loadConfig().providers.deepseek!.modelReasoningEfforts![model]).toEqual(old);
   });
 
   test("ingress validation rejects what the catalog could not represent", async () => {

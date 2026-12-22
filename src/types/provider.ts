@@ -553,6 +553,8 @@ export interface OcxProviderConfig {
    * than silently retried without the effort, since the operator asked for it.
    */
   modelReasoningEffortsAuthoritative?: boolean;
+  /** Exact model IDs whose saved reasoning ladders were chosen by the user. */
+  userReasoningEffortModels?: string[];
   /**
    * Drop replayed Responses `reasoning` items from input history before forwarding.
    * Some OpenAI-compatible Responses upstreams accept tool-call replay but reject
