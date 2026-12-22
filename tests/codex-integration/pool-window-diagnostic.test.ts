@@ -185,6 +185,18 @@ describe("read-only pool-window diagnostic planner (#7206)", () => {
     expect(result.hypothetical.suggestedAdjacentGapMinutes).toBeNull();
   });
 
+  test("a proven absence retires earlier short readings, an unmeasured window does not", () => {
+    const reset = NOW + 2 * H;
+    const before = [sample(NOW - 25 * M, [short(20, reset), weekly(10)]), sample(NOW - 15 * M, [short(20, reset), weekly(10)])];
+    const weeklyOnly = sample(NOW - 10 * M, [weekly(11)]);
+    const row = (samples: PoolWindowDiagnosticSample[]) => diagnosePoolWindows({ now: NOW, accounts: [account("a", samples)] }).rows[0];
+    expect(row([...before, weeklyOnly])).toMatchObject({ status: "comparable" });
+    const absent: PoolWindowDiagnosticSample = { ...weeklyOnly, shortWindowAbsent: true };
+    expect(row([...before, absent])).toMatchObject({ status: "missing", reason: "no_short_window" });
+    const zero = [sample(NOW - 25 * M, [short(0, reset), weekly(10)]), absent, sample(NOW - 2 * M, [short(0, reset), weekly(11)])];
+    expect(row(zero)).toMatchObject({ status: "window_unknown", reason: "zero_usage_unconfirmed" });
+  });
+
   test("a short-span zero-usage pair does not confirm a stable reset", () => {
     const shortSpan = account("pool-a", [
       sample(NOW - 2 * M, [short(0, NOW + 2 * H), weekly(5)], 1),
