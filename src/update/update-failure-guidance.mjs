@@ -201,5 +201,3 @@ export function dashboardStopFailureMessage(reason, proxyDown = null, proxyResto
   const verified = `Update stopped before package replacement. ${recovery.message} ${recovery.action}. Once the stop is verified, run 'ocx update'.`;
   return down ? `${verified} ${down}` : verified;
 }
-
-
