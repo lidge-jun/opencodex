@@ -190,8 +190,9 @@ test("standalone compilation preserves workers, dispatches Advisor stdio, and le
     const movedCwd = join(root, "new-cwd");
     mkdirSync(movedCwd);
     const consultInput = input + toolCall(2);
-    // The child resolves it against its own cwd, which is spelled without links such as macOS /var.
-    const relativeHomeEvents = preflightWith(join(realpathSync.native(root), "selected-home"));
+    // The child resolves it against its own cwd. That cwd has no links such as macOS /var but keeps
+    // Windows 8.3 names, which realpathSync.native would expand.
+    const relativeHomeEvents = preflightWith(join(realpathSync(root), "selected-home"));
     expect(runWithInput(advisorArgs, {
       ...env, OPENCODEX_HOME: "selected-home", OCX_FIXTURE_CONSULT_CWD: movedCwd,
     }, consultInput)).toEqual({
