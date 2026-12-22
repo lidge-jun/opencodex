@@ -708,6 +708,12 @@ const STAGE_PREFIX = ".ocx-staging-";
  */
 export const STALE_STAGE_MIN_AGE_MS = 30 * 60 * 1000;
 const RETRYABLE_REMOVE_CODES = new Set(["EPERM", "EBUSY", "EACCES", "ENOTEMPTY"]);
+const RENAME_BACKOFF_MS = [50, 100, 200, 400, 800, 1600];
+const RETRY_SLEEP_BUFFER = new Int32Array(new SharedArrayBuffer(4));
+
+function sleepSyncMs(ms) {
+  Atomics.wait(RETRY_SLEEP_BUFFER, 0, 0, Math.max(0, ms));
+}
 
 /** Create a fresh staging directory that did not exist before, and mark it as ours. */
 function createOwnedStage(scopeDir, pkgName, deps = {}) {
@@ -752,7 +758,7 @@ function readOwnedStageMarker(dir, pkgName) {
   }
 }
 
-function removeWithRetry(rm, target, attempts = 3) {
+function removeWithRetry(rm, target, attempts = 3, sleep = sleepSyncMs) {
   for (let attempt = 0; ; attempt += 1) {
     try {
       ownedArtifactRm(target, { recursive: true, force: true }, rm);
@@ -760,8 +766,7 @@ function removeWithRetry(rm, target, attempts = 3) {
     } catch (error) {
       const code = typeof error?.code === "string" ? error.code : "EUNKNOWN";
       if (!RETRYABLE_REMOVE_CODES.has(code) || attempt >= attempts - 1) return code;
-      const until = Date.now() + 100 * (attempt + 1);
-      while (Date.now() < until) { /* brief synchronous backoff, as renameWithRetry */ }
+      sleep(100 * (attempt + 1));
     }
   }
 }
@@ -862,7 +867,7 @@ function findLargestFile(root, depth = 3) {
 }
 
 /** Bounded Windows-class rename retry: EPERM/EBUSY/EACCES from AV/indexers clears in ms. */
-function renameWithRetry(rename, from, to, authorize = () => true, attempts = 5) {
+function renameWithRetry(rename, from, to, authorize = () => true, sleep = sleepSyncMs) {
   for (let attempt = 0; ; attempt += 1) {
     try {
       guardedRenameSync(authorize, from, to, rename);
@@ -870,10 +875,8 @@ function renameWithRetry(rename, from, to, authorize = () => true, attempts = 5)
     } catch (error) {
       const code = error?.code;
       const retryable = code === "EPERM" || code === "EBUSY" || code === "EACCES";
-      if (!retryable || attempt >= attempts - 1) throw error;
-      // Synchronous bounded backoff (launcher context has no async loop here).
-      const until = Date.now() + 100 * (attempt + 1);
-      while (Date.now() < until) { /* spin briefly; total worst case ~1.5s */ }
+      if (!retryable || attempt >= RENAME_BACKOFF_MS.length) throw error;
+      sleep(RENAME_BACKOFF_MS[attempt]);
     }
   }
 }
@@ -885,6 +888,7 @@ function recoveryMarkerPath(scopeDir) {
 /** Startup probe: restore a backup when the live tree is broken (D4 power-loss rows). */
 export function bootRestoreProbe(packageDir, deps = {}) {
   const rename = deps.rename;
+  const sleep = deps.sleep ?? sleepSyncMs;
   const scopeDir = dirname(packageDir);
   let backups = [];
   try {
@@ -929,6 +933,7 @@ function* npmUpdateTransaction({
   deps = {},
 }) {
   const rename = deps.rename;
+  const sleep = deps.sleep ?? sleepSyncMs;
   const scopeDir = dirname(packageDir);
   // Leftovers from earlier attempts are only reported; fresh unique stages step around them. This never fails.
   try { sweepUpdateLeftovers({ packageDir, pkgName, log, deps }); } catch { /* report-only */ }
@@ -947,7 +952,8 @@ function* npmUpdateTransaction({
   try {
     stageRoot = createOwnedStage(scopeDir, pkgName, deps);
   } catch (error) {
-    return { ok: false, phase: "stage", error: "could not create staging directory: " + (error?.message ?? String(error)) };
+    const code = typeof error?.code === "string" ? error.code : undefined;
+    return { ok: false, phase: "stage", ...(code ? { code } : {}), error: "could not create staging directory: " + (error?.message ?? String(error)) };
   }
   const stagedCandidatesIn = root => [
     join(root, "lib", "node_modules", ...pkgName.split("/")),
@@ -1015,18 +1021,18 @@ function* npmUpdateTransaction({
     return { ok: false, phase: "swap-backup", error: "could not create backup directory: " + (error?.message ?? String(error)) };
   }
   try {
-    renameWithRetry(rename, packageDir, backupPackage, () => mayReplacePackage() === true);
+    renameWithRetry(rename, packageDir, backupPackage, () => mayReplacePackage() === true, sleep);
   } catch (error) {
     discardStage();
     try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
     return { ok: false, phase: error?.code === "EUPDATEAUTHORITY" ? "authorize" : "swap-backup", error: "could not move live tree aside: " + (error?.message ?? String(error)) };
   }
   try {
-    renameWithRetry(rename, stagedPackage, packageDir);
+    renameWithRetry(rename, stagedPackage, packageDir, undefined, sleep);
   } catch (error) {
     // Rollback: reverse the first rename. Double fault leaves the recovery marker.
     try {
-      renameWithRetry(rename, backupPackage, packageDir);
+      renameWithRetry(rename, backupPackage, packageDir, undefined, sleep);
       discardStage();
       try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
       return { ok: false, phase: "swap-live", rolledBack: true, error: "could not place staged tree: " + (error?.message ?? String(error)) };
@@ -1048,8 +1054,8 @@ function* npmUpdateTransaction({
       // Move the rejected tree into our own stage instead of deleting it in place: a file held
       // open there must not turn a clean rollback into a double fault. The stage's marker keeps
       // it sweepable by the next update.
-      renameWithRetry(rename, packageDir, join(stageRoot, "rejected"));
-      renameWithRetry(rename, backupPackage, packageDir);
+      renameWithRetry(rename, packageDir, join(stageRoot, "rejected"), undefined, sleep);
+      renameWithRetry(rename, backupPackage, packageDir, undefined, sleep);
       discardStage();
       try { ownedArtifactRm(backupRoot, { recursive: true, force: true }); } catch { /* best effort */ }
       return { ok: false, phase: "post-verify", rolledBack: true, error: "live tree failed post-swap verification: " + liveCheck.failures.join("; ") };

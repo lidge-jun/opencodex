@@ -944,8 +944,11 @@ the preference shape.
 
 `POST /api/providers/probe-capabilities` sends a few tiny live requests to one model on one
 configured provider. It reuses the explicit completion diagnostic (`openai-chat` and
-`openai-responses` wires only, 32-token output cap, 20-second deadline per request, no retries),
-changing only the request body. A plain prompt is sent first as a baseline; one probe adds a 1x1 PNG image beside the prompt, and one probe
+`openai-responses` wires only; an effective `anthropic` wire answers `unsupported_adapter`, while
+models served through `openai-chat` or `openai-responses` relays can pass this gate and earlier
+disabled/OAuth/forward-auth checks may refuse first; 32-token output cap, 20-second deadline per
+request, no retries), changing only the request body. A plain prompt is sent first as a baseline;
+one probe adds a 1x1 PNG image beside the prompt, and one probe
 per reasoning effort adds `reasoning_effort` (Chat) or `reasoning.effort` (Responses).
 
 Request body:

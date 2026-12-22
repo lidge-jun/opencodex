@@ -632,7 +632,9 @@ test("the route inventory retains every convergence path after separating subage
     ["model-routes.ts", 17],
     // The durable revision conflict converges the catalog for adopted combos.
     ["combo-routes.ts", 3],
-    ["agent-settings-routes.ts", 1],
+    // The /api/v2 convergence moved with the Codex feature routes (#9656).
+    ["agent-settings-routes.ts", 0],
+    ["agent-feature-routes.ts", 1],
     ["subagent-model-routes.ts", 1],
   ].map(([file, expected]) => {
     const source = readFileSync(repoPath("src", "server", "management", file as string), "utf8");
@@ -652,7 +654,8 @@ test("the route inventory retains every convergence path after separating subage
     "provider-routes.ts": 8,
     "model-routes.ts": 17,
     "combo-routes.ts": 3,
-    "agent-settings-routes.ts": 1,
+    "agent-settings-routes.ts": 0,
+    "agent-feature-routes.ts": 1,
     "subagent-model-routes.ts": 1,
   });
 });

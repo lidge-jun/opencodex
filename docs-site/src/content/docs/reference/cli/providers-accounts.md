@@ -229,8 +229,11 @@ This test may incur provider charges. An interactive terminal asks for confirmat
 sends no request and exits 1. The command uses the running proxy's management API.
 
 The completion test sends the fixed prompt `Reply exactly OK.`, requests a 32-token output cap, stops after 20 seconds or 64 KiB, and never retries or fails over.
-It supports key-auth or local OpenAI Chat and Responses providers, including
-per-model wire overrides. Disabled, OAuth, forwarded-auth and unsupported adapter
+It supports key-auth providers on the OpenAI Chat, Responses and Anthropic wires, and
+local or key-optional rows on the OpenAI wires, including per-model wire overrides.
+Anthropic probes require a non-empty key and post to `/v1/messages` with the default
+`anthropic-version: 2023-06-01`; a configured `anthropic-version` header replaces it. They
+send the key as `x-api-key` or as a `Bearer` token according to `apiKeyTransport`. Disabled, OAuth, forwarded-auth and unsupported adapter
 or transport configurations return an applicability reason without sending a completion.
 TLS profiles, HTTP version pins, enabled request pacing and custom executors with
 a provider proxy override are currently unsupported.

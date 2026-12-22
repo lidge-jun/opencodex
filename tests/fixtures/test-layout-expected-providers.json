@@ -3,6 +3,10 @@
   "abliteratedllm-provider.test.ts": "providers",
   "modapi-provider.test.ts": "providers",
   "nodecode-provider.test.ts": "providers",
+  "cometapi-provider.test.ts": "providers",
+  "nodehelix-provider.test.ts": "providers",
+  "atlara-provider.test.ts": "providers",
+  "notholy-provider.test.ts": "providers",
   "aimlapi-provider.test.ts": "providers",
   "aistupidlevel-provider.test.ts": "providers",
   "alibaba-region-backup.test.ts": "providers",
@@ -462,5 +466,6 @@
   "zed-openai-contract.test.ts": "providers",
   "zed-retained-budget.test.ts": "providers",
   "zhipu-bigmodel-provider.test.ts": "providers",
-  "zhipu-bigmodel-responses-quota.test.ts": "providers"
+  "zhipu-bigmodel-responses-quota.test.ts": "providers",
+  "subq-provider.test.ts": "providers"
 }

@@ -141,3 +141,5 @@ Continuar a la [Inicio rápido](/es/getting-started/quickstart/) para configurar
 Un registro Desktop habilitado en macOS/Linux detiene el launcher del paquete si falta o no arranca el ejecutable seleccionado, sin fallback silencioso. Repara o desactiva el comando de terminal en Desktop; `OCX_NO_DESKTOP_HANDOFF=1` solo omite el handoff una vez.
 
 En Windows, el proxy activo mantiene `node_modules\bun\bin` abierto y `npm install -g` manual puede fallar con `EBUSY`. `ocx update` lo detiene y reinicia su servicio. Para reinstalar manualmente, usa `ocx stop`, instala y reinicia con `ocx service restart` si es servicio o `ocx start` si no tiene supervisor. Doctor muestra esa secuencia si el Bun del paquete no se descomprimió.
+
+Para los permisos de actualización en Windows, la reparación sin supervisión y las advertencias de PATH, consulta [solución de problemas de actualización](/es/troubleshooting/update-failed/).
