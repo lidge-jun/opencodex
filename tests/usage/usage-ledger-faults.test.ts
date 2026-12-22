@@ -143,30 +143,38 @@ class World {
   }
 }
 
-interface Scenario { prepare(world: World): Promise<void>; run(world: World): Promise<unknown> }
+/** Windows does not replace a file that a program has open, so there the program ends right before that. */
+const WINDOWS = process.platform === "win32";
+interface Scenario { restores: boolean; prepare(world: World): Promise<void>; run(world: World): Promise<unknown> }
 
 const scenarios: Record<string, Scenario> = {
   "compressing a plain ledger": {
+    restores: false,
     async prepare(world) { world.append(60); world.hold(); },
     run: world => world.compact(Date.now),
   },
   "compressing it and deleting the plain file": {
+    restores: false,
     async prepare(world) { world.append(60); world.hold(); },
     run: world => world.compact(),
   },
   "deleting a plain file that got late rows": {
+    restores: false,
     async prepare(world) { world.append(60); world.hold(); await world.compact(Date.now); world.appendHeld(); world.append(2); },
     run: world => world.compact(),
   },
   "restoring parts and a current file": {
+    restores: true,
     async prepare(world) { world.append(60); await world.compact(); world.append(5); world.hold(); },
     run: world => world.restore(),
   },
   "restoring while no usage.jsonl exists": {
+    restores: true,
     async prepare(world) { world.append(60); world.hold(); await world.compact(Date.now); },
     run: world => world.restore(),
   },
   "restoring parts, a renamed file with late rows and a current file": {
+    restores: true,
     async prepare(world) {
       world.append(60); await world.compact(); world.append(60); world.hold(); await world.compact(Date.now); world.appendHeld(); world.append(3);
     },
@@ -175,7 +183,7 @@ const scenarios: Record<string, Scenario> = {
 };
 
 /** Runs a scenario once and returns what is wrong afterwards. */
-async function attempt({ prepare, run }: Scenario, position: number, mode: Mode, writes: boolean): Promise<{ operations: string[]; problems: string[] }> {
+async function attempt({ prepare, run, restores }: Scenario, position: number, mode: Mode, writes: boolean): Promise<{ operations: string[]; problems: string[] }> {
   const world = new World();
   const operations: string[] = [];
   const problems: string[] = [];
@@ -186,6 +194,7 @@ async function attempt({ prepare, run }: Scenario, position: number, mode: Mode,
     before = (operation, target) => {
       if (dead) throw new Stopped();
       const index = operations.push(operation + " " + basename(target)) - 1;
+      if (WINDOWS && restores && operation === "linkSync") world.letGo();
       const near = writes && Math.abs(index - position) <= 1;
       if (near) world.append();
       // See the limit at the top of this file.
@@ -258,7 +267,7 @@ describe.each(Object.keys(scenarios))("%s", name => {
 /** The manifest says whether a restore has switched files. Without it, readers must refuse or be right. */
 describe.each(Object.keys(scenarios).filter(name => name.startsWith("restoring")))("%s, cut off at every operation", name => {
   test.each(["deleted", "damaged"] as const)("with a %s manifest no row is read twice and no older row is missing", async state => {
-    const { prepare, run } = scenarios[name]!;
+    const { prepare, run, restores } = scenarios[name]!;
     const problems: string[] = [];
     let refused = 0;
     let position = 0;
@@ -272,6 +281,7 @@ describe.each(Object.keys(scenarios).filter(name => name.startsWith("restoring")
         reached = false;
         before = operation => {
           if (dead) throw new Stopped();
+          if (WINDOWS && restores && operation === "linkSync") world.letGo();
           if (Math.abs(index - position) <= 1 && operation !== "unlinkSync") { world.append(); world.appendHeld(); }
           if (index++ < position) return false;
           reached = dead = true;
