@@ -518,6 +518,25 @@ for (const kind of ["gzip", "legacy", "paired", "incomplete", "unreadable", "ove
   });
 }
 
+test.skipIf(!removal.supportsSnapshotRemoval())("checking a partial move source leaves the victim read budget intact", () => {
+  const files = populate(4);
+  capture("A", "first", "fallback one", true);
+  capture("A", "second", "fallback two", true);
+  reduceCount();
+  const sourceBytes = gunzipSync(readFileSync(file("A"))).byteLength;
+  const victimBytes = gunzipSync(readFileSync(files[0]!)).byteLength;
+  persist(false);
+  capture("B", "first", "wire one");
+  capture("C", "second", "wire two");
+  expect(getCapturedSessionDetail("A")).toBeNull();
+  persist(true);
+  setSessionInspectorLoadLimitsForTests({ maxTotalDecompressedBytes: Math.max(sourceBytes, victimBytes) });
+  finish("first");
+  expect(existsSync(file("B"))).toBe(true);
+  expect(saved("A").session.turns.map(t => t.id)).toEqual(["second"]);
+  expect(files.filter(existsSync)).toEqual(files.slice(1));
+});
+
 test.skipIf(!removal.supportsSnapshotRemoval())("slot admission and cleanup apply the read budget in the same order", () => {
   reduceCount();
   const completed = populate(4);
@@ -538,17 +557,19 @@ test.skipIf(!removal.supportsSnapshotRemoval())("slot admission and cleanup appl
 for (const evict of [false, true]) {
   test.skipIf(!removal.supportsSnapshotRemoval())(`an interrupted capture remains protected after hydration (evict live ${evict})`, () => {
     reduceCount();
-    capture("interrupted", "missing");
+    capture("interrupted", "missing", "record".repeat(3_000));
     const before = readFileSync(file("interrupted"));
     utimesSync(file("interrupted"), 1_400_000_000, 1_400_000_000);
     const completed = populate(4);
     resetSessionInspectorForTests();
     expect(getCapturedSessionTurn("interrupted", "missing")?.inFlight).toBe(false);
     if (evict) {
-      setSessionInspectorMemoryLimitsForTests({ maxTotalBytes: getSessionInspectorMemoryUsageForTests().totalBytes - 1 });
+      setSessionInspectorMemoryLimitsForTests({ maxSessionBytes: 16_000 });
       updateSessionInspectorSettings({ enabled: true });
       setSessionInspectorMemoryLimitsForTests(null);
     }
+    expect(getCapturedSessionTurn("interrupted", "missing") === null).toBe(evict);
+    expect(listCapturedSessions()).toHaveLength(evict ? 4 : 5);
     capture("fresh", "more");
     expect(readFileSync(file("interrupted"))).toEqual(before);
     expect(completed.filter(existsSync)).toHaveLength(3);
@@ -668,6 +689,32 @@ test("a second deferred move retires the intermediate copy despite unresolved fi
   expect(getCapturedSessionTurn("B", "later")?.id).toBe("later");
   expect(getCapturedSessionTurn("C", "moving")?.blocks[0]?.text).toBe("final");
 });
+
+for (const order of [["first", "second"], ["second", "first"]] as const) {
+  test(`retiring ${order[0]} at the turn limit preserves the other unsaved move`, () => {
+    updateSessionInspectorSettings({ maxTurnsPerSession: 10 });
+    capture("A", "first", "fallback one", true);
+    capture("A", "second", "fallback two", true);
+    const old = saved("A").session.turns.find(t => t.id === order[1])!;
+    persist(false);
+    capture("B", "first");
+    capture("C", "second");
+    persist(true);
+    const live = Array.from({ length: 10 }, (_, i) => "new-" + i);
+    for (const id of live) capture("A", id);
+    finish(order[0]);
+    const interim = saved("A").session.turns;
+    expect(interim).toHaveLength(10);
+    expect(interim.find(t => t.id === order[1])?.rawBodyJson).toBe(old.rawBodyJson);
+    expect(interim.map(t => t.id)).not.toContain(order[0]);
+    expect(existsSync(file(order[1] === "first" ? "B" : "C"))).toBe(false);
+    finish(order[1]);
+    expect(saved("A").session.turns.map(t => t.id)).toEqual(live);
+    resetSessionInspectorForTests();
+    expect(getCapturedSessionTurn("B", "first")?.status).toBe(200);
+    expect(getCapturedSessionTurn("C", "second")?.status).toBe(200);
+  });
+}
 
 test("two deferred moves preserve sibling completion and release source persistence after both saves", () => {
   capture("A", "sibling");

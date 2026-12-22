@@ -36,9 +36,9 @@ import { regularSnapshot, snapshotDirectory, SnapshotRemovalUnsupported, support
 import { parsePromptPayload } from "./parser";
 import { expandedRetainedBytes, memoryVictims, MEMORY_LIMIT_DEFAULTS } from "./retained-size";
 import {
-  automaticCountPolicy, deferSplit, fingerprint, fitGuardedTurns, hasSnapshotSlot, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom,
-  newestSessionFiles, reconcileLoadedCopies, rememberLoadedMove, retireSavedTurn, safeSessionStem, savedFilesPastLimit,
-  savedRecord, savedTurnsCovered, snapshotStem, splitCovered, splitLoadedTurns, type Move, type MovingTurn,
+  automaticCountPolicy, deferSplit, hasSnapshotSlot, lostRawInput, markRelocation, MAX_SNAPSHOT_SOURCES, movedFrom,
+  newestSessionFiles, planSavedEdit, reconcileLoadedCopies, rememberLoadedMove, safeSessionStem, savedFilesPastLimit,
+  savedRecord, savedTurnsCovered, snapshotStem, splitCovered, splitLoadedTurns, type Move, type MovingTurn, type SavedEdit,
 } from "./snapshot-reconcile";
 import { anonymousSessionId, inspectorIdentity, linkedSession, resolveAgent, subagentId, uniqueParent, type InspectorIdentity } from "./lineage";
 import { linkEvidence, repairSessionThreadContinuations, resolveTurnContext } from "./thread-reconstruct";
@@ -858,7 +858,6 @@ function releaseMove(move: Move, complete: boolean): void {
   else memoryDivergedDiskSessions.set(move.source, null);
 }
 
-type SavedEdit = "merge" | { move: Move; destination: CapturedTurn };
 function editSavedTurns(id: string, budget: ReadBudget, edit?: SavedEdit): boolean {
   const move = typeof edit === "object" ? edit.move : undefined;
   const live = sessions.get(id)?.turns ?? [];
@@ -869,22 +868,11 @@ function editSavedTurns(id: string, budget: ReadBudget, edit?: SavedEdit): boole
       if (!existsSync(path)) continue;
       const saved = deserializeSession(readSavedPayload(path, id, budget), false);
       if (!saved || saved.id !== id) return false;
-      if (typeof edit === "object" && saved.turns.some(t => t.id === edit.move.id && t.timestamp === edit.move.timestamp
-        && lostRawInput(t, edit.destination))) return false;
-      // A guarded source can save unrelated work without abandoning the disk-only original.
-      const result = (edit === "merge" || (move && !move.recovered)) && retireSavedTurn(saved.turns, live, id, move);
-      const combined = move?.recovered
-        ? saved.turns.filter(t => t.id !== move.id || fingerprint(id, t) !== move.recovered)
-        : result ? result.turns : saved.turns;
-      const limitTurns = cachedSettings.maxTurnsPerSession;
-      const turns = edit === "merge" ? fitGuardedTurns(combined, live, limitTurns)
-        : move?.recovered ? combined : combined.slice(-limitTurns);
-      if (!turns) return false;
-      if (((result && !result.complete) || (move?.recovered && move.token))
-        && !savedTurnsCovered(turns, live, id)) {
-        reconciled = false;
-      }
-      if ((!result || !result.changed) && turns.length === saved.turns.length) continue;
+      const plan = planSavedEdit(id, saved.turns, live, cachedSettings.maxTurnsPerSession, edit);
+      if (!plan) return false;
+      if (!plan.complete) reconciled = false;
+      if (!plan.changed) continue;
+      const { turns } = plan;
       if (!turns.length) {
         if (!deleteSavedSession(id, path)) return false;
         continue;
@@ -961,9 +949,11 @@ function persistSession(session: StoredSession, source?: string): boolean {
       if (compressed.byteLength <= maxBytes) {
         if (fresh && supportsSnapshotRemoval()) {
           const dir = sessionsDir();
-          const budget = { remaining: loadLimits.maxTotalDecompressedBytes };
+          const probes = { remaining: loadLimits.maxTotalDecompressedBytes };
+          const victims = { remaining: loadLimits.maxTotalDecompressedBytes };
           if (!hasSnapshotSlot(dir, readdirSync(dir), cachedSettings.maxSessions, session, source, sessions,
-            memoryDivergedDiskSessions, newSnapshots, name => readSnapshot(join(dir, name), budget), deserializeSession)) return false;
+            memoryDivergedDiskSessions, newSnapshots, name => readSnapshot(join(dir, name), victims),
+            name => deserializeSession(readSnapshot(join(dir, name), probes)))) return false;
         }
         atomicWriteGzipJson(gzPath, compressed);
         if (fresh) newSnapshots.add(safeSessionStem(session.id));

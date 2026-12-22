@@ -168,7 +168,7 @@ export function savedRecord(payload: unknown): { id: string; turns: CapturedTurn
 export function hasSnapshotSlot(
   dir: string, names: string[], limit: number, destination: MovingSession, source: string | undefined,
   live: ReadonlyMap<string, MovingSession>, divergent: ReadonlyMap<string, unknown>, admitted: ReadonlySet<string>,
-  read: (name: string) => unknown, hydrate: (payload: unknown) => MovingSession | null,
+  read: (name: string) => unknown, probe: (name: string) => MovingSession | null,
 ): boolean {
   if (names.length < limit) return true;
   const files = groupSlots(names, snapshotStem, name => regularSnapshot(join(dir, name))?.mtimeMs);
@@ -184,10 +184,12 @@ export function hasSnapshotSlot(
     policy.protect.add(stem);
     if (live.has(id) || divergent.get(id) === null) continue;
     const group = files.get(stem);
-    if (group && group.names.every(name => {
-      const record = hydrate(read(name));
-      return record?.id === id && record.turns.length > 0 && splitCovered(id, record.turns, destination.turns);
-    })) return true;
+    try {
+      if (group && group.names.every(name => {
+        const record = probe(name);
+        return record?.id === id && record.turns.length > 0 && splitCovered(id, record.turns, destination.turns);
+      })) return true;
+    } catch { /* An unreadable source cannot supply a slot. Other victims may still qualify. */ }
   }
   // Match cleanup's read order, including files which exhaust the budget.
   return selectSlots(files, limit - 1, policy.protect, policy.active, policy.eligible).length === files.size - limit + 1;
@@ -310,7 +312,7 @@ export function savedTurnsCovered(saved: CapturedTurn[], live: CapturedTurn[], s
 
 /** Keep disk-only originals when an abandoned move outlives its live owner.
  * Rotate only completed siblings, following their order in the live window. */
-export function fitGuardedTurns(turns: CapturedTurn[], live: CapturedTurn[], limit: number): CapturedTurn[] | null {
+function fitGuardedTurns(turns: CapturedTurn[], live: CapturedTurn[], limit: number): CapturedTurn[] | null {
   if (turns.length <= limit) return turns;
   const records = new Map(turns.map(t => [t.id, t]));
   const evict = new Set<string>();
@@ -324,7 +326,7 @@ export function fitGuardedTurns(turns: CapturedTurn[], live: CapturedTurn[], lim
 }
 
 /** Reconcile against the actual file on every attempt, including a partial prior cleanup. */
-export function retireSavedTurn(saved: CapturedTurn[], live: CapturedTurn[], source: string, move?: Origin) {
+function mergeSavedTurns(saved: CapturedTurn[], live: CapturedTurn[], source: string, move?: Origin) {
   const available = new Map(live.map(turn => [turn.id, turn]));
   const turns: CapturedTurn[] = [];
   let complete = true;
@@ -345,10 +347,55 @@ export function retireSavedTurn(saved: CapturedTurn[], live: CapturedTurn[], sou
       if (!Bun.deepEquals(previous, current)) changed = true;
     }
   }
+  const survivors = turns.length;
   for (const current of available.values()) {
     if (move && (current.id === move.id || current.timestamp < move.timestamp)) continue;
     turns.push({ ...current });
     changed = true;
   }
-  return { turns, complete, changed };
+  return { turns, survivors, complete, changed };
+}
+
+export type SavedEdit = "merge" | { move: Move; destination: CapturedTurn };
+
+/** Only an explicit limit reduction may expire records solely by disk order. */
+export function planSavedEdit(
+  source: string, saved: CapturedTurn[], live: CapturedTurn[], limit: number, edit?: SavedEdit,
+) {
+  if (!edit) {
+    // Apply an explicit shrink to both windows before the live store rotates.
+    // A pending original has already left that window and is not a live victim.
+    const expired = new Map(live.slice(0, -limit).map(t => [t.id, t]));
+    const turns = saved.filter(t => {
+      const other = expired.get(t.id);
+      return !other || !sameRecord(t, other);
+    }).slice(-limit);
+    return { turns, changed: turns.length !== saved.length, complete: true };
+  }
+  const move = edit === "merge" ? undefined : edit.move;
+  if (edit !== "merge") {
+    const matches = (t: CapturedTurn) => sameRecord(t, edit.move)
+      && (!edit.move.recovered || fingerprint(source, t) === edit.move.recovered);
+    if (saved.some(t => matches(t) && lostRawInput(t, edit.destination))) return null;
+    if (edit.move.recovered) {
+      const turns = saved.filter(t => !matches(t));
+      return {
+        turns, changed: turns.length !== saved.length,
+        complete: !edit.move.token || savedTurnsCovered(turns, live, source),
+      };
+    }
+  }
+  const result = mergeSavedTurns(saved, live, source, move);
+  let turns = fitGuardedTurns(result.turns, live, limit);
+  if (!turns && move && result.survivors <= limit) {
+    // The saved survivors are the prefix. When every sibling is active, defer
+    // only unsaved additions. The next save can bring them in as space opens.
+    turns = result.turns.slice(0, limit);
+  }
+  if (!turns) return null;
+  return {
+    turns,
+    changed: result.changed || turns.length !== saved.length,
+    complete: result.complete || savedTurnsCovered(turns, live, source),
+  };
 }
