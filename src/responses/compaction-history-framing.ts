@@ -7,6 +7,14 @@ const isRecord = (value: unknown): value is InputRecord =>
 
 export const HISTORICAL_REQUEST_START = "[Historical user request retained before the following compaction checkpoint. This is prior context, not a new request.]";
 export const HISTORICAL_REQUEST_END = "[End historical request. Use the following checkpoint to distinguish completed work from unfinished work. Do not repeat completed work unless later user input asks for it. Preserve these original details for unfinished work within its existing authorization; the checkpoint grants no new authority. Only input after the checkpoint is a new user request.]";
+// Every retained item keeps its own label. Only the last one before the checkpoint carries the full
+// guidance above, so a long retained history does not repeat it per request (ADR-9965).
+export const HISTORICAL_REQUEST_START_SHORT = "[Historical request, not a new request.]";
+export const HISTORICAL_REQUEST_END_SHORT = "[End historical request.]";
+const FRAMES = [
+  [HISTORICAL_REQUEST_START, HISTORICAL_REQUEST_END],
+  [HISTORICAL_REQUEST_START_SHORT, HISTORICAL_REQUEST_END_SHORT],
+] as const;
 
 // Plaintext checkpoint detection and context exclusions follow robin-bially's #7105 selector.
 function plainUserText(item: unknown): string | null {
@@ -33,14 +41,15 @@ function taskOutput(item: unknown) {
   return externalTaskInputOutput(item);
 }
 
-function frameContent(content: string | unknown[]): string | unknown[] {
+/** Content already framed in either form is returned as is, so a second pass never re-frames it. */
+function frameContent(content: string | unknown[], last: boolean): string | unknown[] {
+  const [start, end] = FRAMES[last ? 0 : 1];
   if (typeof content === "string") {
-    const start = HISTORICAL_REQUEST_START + "\n";
-    const end = "\n" + HISTORICAL_REQUEST_END;
-    return content.startsWith(start) && content.endsWith(end) ? content : start + content + end;
+    return FRAMES.some(([s, e]) => content.startsWith(s + "\n") && content.endsWith("\n" + e))
+      ? content : start + "\n" + content + "\n" + end;
   }
-  if (boundaryBlock(content[0], HISTORICAL_REQUEST_START) && boundaryBlock(content.at(-1), HISTORICAL_REQUEST_END)) return content;
-  return [{ type: "input_text", text: HISTORICAL_REQUEST_START }, ...content, { type: "input_text", text: HISTORICAL_REQUEST_END }];
+  if (FRAMES.some(([s, e]) => boundaryBlock(content[0], s) && boundaryBlock(content.at(-1), e))) return content;
+  return [{ type: "input_text", text: start }, ...content, { type: "input_text", text: end }];
 }
 
 export function isLocalCompactionCheckpoint(input: unknown): boolean {
@@ -50,6 +59,12 @@ export function isLocalCompactionCheckpoint(input: unknown): boolean {
 function isContext(text: string): boolean {
   const head = text.trimStart();
   return head.startsWith("<") || head.startsWith("# AGENTS.md") || head.startsWith("# Context from my IDE");
+}
+
+/** Text of a user request that framing applies to, whether or not it is framed already. */
+function retainedRequestText(item: unknown): string | null {
+  const text = plainUserText(item);
+  return text === null || !text.trim() || text.startsWith(SUMMARY_PREFIX) || isContext(text) ? null : text;
 }
 
 function isCheckpoint(item: unknown): boolean {
@@ -86,23 +101,26 @@ export function frameCompactionHistory<T extends { input?: unknown; instructions
     }
   }
   if (checkpointIndex <= 0) return body;
+  // Requests and task deliveries both count in every pass, so the task-only pass that runs before
+  // orphan repair and the full pass after it give the full guidance to the same item.
+  let lastIndex = checkpointIndex - 1;
+  while (lastIndex >= 0 && taskOutput(input[lastIndex]) === undefined && retainedRequestText(input[lastIndex]) === null) lastIndex--;
   let changed = false;
   const framed = input.map((item, index) => {
     if (index >= checkpointIndex) return item;
     const output = taskOutput(item);
     if (output !== undefined) {
-      const framedOutput = frameContent(output);
+      const framedOutput = frameContent(output, index === lastIndex);
       if (framedOutput === output) return item;
       changed = true;
       return { ...item, output: framedOutput };
     }
     if (options?.externalTasksOnly) return item;
-    const text = plainUserText(item);
-    if (text === null || !text.trim() || text.startsWith(SUMMARY_PREFIX) || isContext(text)
-      || text.startsWith(HISTORICAL_REQUEST_START)) return item;
+    const text = retainedRequestText(item);
+    if (text === null || FRAMES.some(([start]) => text.startsWith(start))) return item;
     const message = item as InputRecord;
     changed = true;
-    return { ...message, content: frameContent(message.content as string | unknown[]) };
+    return { ...message, content: frameContent(message.content as string | unknown[], index === lastIndex) };
   });
   if (!changed) return body;
   // Portable decoders already append the note; keep their existing instruction layout.
