@@ -7,7 +7,7 @@ export const CODEX_CLI_JOB_REASONS: ReadonlySet<string> = new Set(["invalid_plan
   "installer_state_unknown", "version_process_state_unknown", "child_cleanup_unverified", "version_readback_unverified", "verified_target",
   "original_install_unchanged", "installation_readback_unverified", "installer_or_readback_error",
   "preparation_failed", "job_result_unknown", "not_managed", "installed_version_unverified",
-  "install_content_unverified", "target_unresolved", "already_current", "target_not_newer", "permission_check_timeout"]);
+  "install_content_unverified", "target_unresolved", "already_current", "target_not_newer", "permission_check_timeout", "node_unsupported"]);
 export const CODEX_CLI_JOB_CLEANUP_ERRORS: ReadonlySet<string> = new Set(["lease_release_unverified", "lease_release_exception", "staging_cleanup_failed", "child_cleanup_failed"]);
 
 export class CodexCliJobStoreBusyError extends Error {

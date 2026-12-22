@@ -212,3 +212,14 @@ test("a permission check that took too long invites another try only when nothin
     root = undefined;
   }
 });
+
+test("an old Node.js is named with the way to update by hand, and no update is offered", async () => {
+  const path = "C:\\Program Files\\nodejs\\node.exe";
+  serve(() => Response.json(plan({ applicable: false, refusal: "node_unsupported", planId: null, targetVersion: null,
+    command: ["npm", "install", "-g", "@openai/codex@latest"], node: { version: "v22.14.0", path } })));
+  const host = await mount();
+  await click(button(host, "Check for update"));
+  for (const text of ["v22.14.0", path, "npm install -g @openai/codex@latest", "too old for this update"]) expect(host.textContent).toContain(text);
+  expect(host.textContent).not.toContain("npm registry.");
+  expect(button(host, "Update Codex CLI")).toBeUndefined();
+});

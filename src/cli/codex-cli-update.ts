@@ -104,7 +104,11 @@ function planSummary(plan: CodexCliUpdatePlan): string[] {
     `session: ${plan.session.state}${plan.session.matches === null ? "" : ` (${plan.session.matches})`}`,
   ];
   if (plan.planId) lines.push(`plan: ${plan.planId}`);
-  if (plan.command) lines.push(`command: ${plan.command.join(" ")} (indicative — apply verifies both packed archives and installs their local files)`);
+  if (plan.node) lines.push(
+    `node: ${plan.node.version ?? "version unknown"} at ${plan.node.path}`,
+    "help: this Node.js is too old for the update. Update it to 22.15, 23.5 or newer, or run the command below yourself.",
+    `command: ${plan.command?.join(" ")}`);
+  else if (plan.command) lines.push(`command: ${plan.command.join(" ")} (indicative — apply verifies both packed archives and installs their local files)`);
   return lines;
 }
 

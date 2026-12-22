@@ -914,7 +914,9 @@ escritura verificados; otros prefijos observados conservan `windows_apply_disabl
 activas o desconocidas siguen causando rechazo antes. Los diseños de Windows no admitidos devuelven
 `windows_inspection_deferred` antes de consultar el registro o los procesos. Si Windows tarda demasiado en
 comprobar los permisos, el plan y la aplicación informan `permission_check_timeout`: inténtalo de nuevo cuando el
-equipo esté menos ocupado. Un rechazo termina con 0:
+equipo esté menos ocupado. En Windows, el Node.js que usa npm debe ser 22.15, 23.5 o posterior. Con uno más
+antiguo, el plan y la aplicación informan `node_unsupported`, y el plan indica cuál es ese Node.js y el comando npm
+para actualizar Codex por tu cuenta. El resto de OpenCodex funciona con versiones anteriores. Un rechazo termina con 0:
 inspecciona `applicable` y `refusal`. Los argumentos de instalación mostrados son orientativos.
 Este comando no instala nada, no cambia el estado de la aplicación ni envía señales a las sesiones.
 Un identificador de plan por sí solo no autoriza instalar: aplicar exige una confirmación explícita adicional.

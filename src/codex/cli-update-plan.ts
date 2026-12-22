@@ -13,7 +13,8 @@ export { CODEX_CLI_REGISTRY } from "./cli-update-artifacts";
 import { windowsCodexCliPlanEvidence, windowsCodexCliToolchainDigest, withWindowsCodexCliPlanToolchain } from "./cli-windows-plan-provenance";
 import { windowsCliApplyPrefixSupported } from "./cli-update-job-store-windows";
 import { windowsInstallNamespaceSupported } from "./cli-update-windows-observation";
-import { windowsNpmExecutionArgs } from "./windows-npm-execution";
+import { npmNodeUnsupported, windowsNpmExecutionArgs } from "./windows-npm-execution";
+import { redactUserPath } from "../lib/redact";
 import {
   inspectCodexCliInstall,
   type CodexCliInstallKind,
@@ -61,6 +62,7 @@ export type CodexCliUpdateRefusal =
   | "installed_version_unverified"
   | "install_content_unverified"
   | "target_unresolved"
+  | "node_unsupported"
   | "already_current"
   | "target_not_newer"
   | "blocked_active_session"
@@ -81,7 +83,15 @@ export interface CodexCliUpdateSession {
 
 export type CodexCliUpdateTarget =
   | Readonly<{ kind: "resolved"; version: string; integrity: string; artifacts?: CodexCliArtifactSet }>
-  | Readonly<{ kind: "unresolved"; reason: string }>;
+  | Readonly<{ kind: "unresolved"; reason: string; node?: CodexCliUpdateNode }>;
+
+/** The Node.js beside the managed npm, when it is too old to start npm the way an update needs it. */
+export interface CodexCliUpdateNode {
+  /** As that Node reported it, for example v22.14.0. */
+  readonly version: string | null;
+  /** Where it is, without the name of the user. A computer can have several. */
+  readonly path: string;
+}
 
 export interface CodexCliUpdatePlan {
   readonly schemaVersion: typeof CODEX_CLI_UPDATE_SCHEMA_VERSION;
@@ -109,6 +119,8 @@ export interface CodexCliUpdatePlan {
   readonly installContentDigest: string | null;
   /** Indicative install argv for the operator to read; the apply phase this plan precedes verifies a packed tarball against the bound sha512 rather than trusting a moving spec. */
   readonly command: readonly string[] | null;
+  /** Only with the refusal node_unsupported. The command then is the way to update by hand. */
+  readonly node?: CodexCliUpdateNode;
 }
 
 export interface CodexCliUpdatePlanDeps {
@@ -573,6 +585,7 @@ export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdat
   platform: NodeJS.Platform = process.platform, arch: string = process.arch,
   windowsToolchain?: { readonly node: string; readonly npmCli: string }): Promise<CodexCliUpdateTarget> {
   let isolation: NpmConfigIsolation | undefined;
+  let node: CodexCliUpdateNode | undefined;
   try {
     isolation = createNpmConfigIsolation(undefined, boundEnv);
     const query = async (spec: string) => {
@@ -583,6 +596,8 @@ export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdat
       if (!invocation) throw new Error("npm unavailable");
       const result = await spawn(invocation.bin, invocation.args, { encoding: "utf8", timeout: REGISTRY_TIMEOUT_MS,
         maxBuffer: 1024 * 1024, windowsHide: true, ...invocation.options });
+      const unsupported = windowsToolchain && npmNodeUnsupported(result.status, result.stdout);
+      if (unsupported) node = Object.freeze({ version: unsupported.version, path: redactUserPath(windowsToolchain.node) });
       if (result.status !== 0) throw new Error("registry query failed");
       return JSON.parse(result.stdout);
     };
@@ -594,7 +609,7 @@ export async function resolveCodexCliUpdateArtifactTarget(channel: CodexCliUpdat
     return Object.freeze({ kind: "resolved", version: artifacts.main.version,
       integrity: artifacts.main.integrity, artifacts });
   } catch {
-    return Object.freeze({ kind: "unresolved", reason: "main/platform artifact metadata unverified" });
+    return Object.freeze({ kind: "unresolved", reason: "main/platform artifact metadata unverified", ...(node ? { node } : {}) });
   } finally {
     // Best-effort like the version resolver: a lasting lock leaves owned metadata residue.
     if (isolation) await removeNpmConfigIsolation(isolation.dir);
@@ -607,6 +622,7 @@ function refusedPlan(
   channel: CodexCliUpdateChannel,
   target: CodexCliUpdateTarget | null,
   session: CodexCliUpdateSession,
+  node?: CodexCliUpdateNode,
 ): CodexCliUpdatePlan {
   return Object.freeze({
     schemaVersion: CODEX_CLI_UPDATE_SCHEMA_VERSION,
@@ -624,7 +640,8 @@ function refusedPlan(
     targetIntegrity: target?.kind === "resolved" ? target.integrity : null,
     session,
     installContentDigest: report.installContentDigest,
-    command: null,
+    command: node ? codexCliUpdateCommand(channel) : null,
+    ...(node ? { node } : {}),
   });
 }
 
@@ -694,6 +711,7 @@ async function createPlan(deps: CodexCliUpdatePlanDeps): Promise<CodexCliUpdateP
       ?? Object.freeze({ kind: "unresolved" as const, reason: "Windows toolchain identity changed" })
     : await resolveTarget(channel);
   if (target.kind !== "resolved") {
+    if ("node" in target && target.node) return refusedPlan("node_unsupported", report, channel, target, NOT_EVALUATED, target.node);
     return refusedPlan(orTimeout("target_unresolved"), report, channel, target, NOT_EVALUATED);
   }
   // Raw equality is not the gate: a resolved target must advance the installed

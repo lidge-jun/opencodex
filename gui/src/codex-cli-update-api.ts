@@ -20,6 +20,8 @@ export interface CodexCliUpdatePlanView {
   location: string | null;
   session: { state: CodexCliSessionState; matches: number | null };
   command: readonly string[] | null;
+  /** The Node.js that is too old to run the update. Only with the refusal node_unsupported. */
+  node: { version: string | null; path: string } | null;
 }
 
 export interface CodexCliUpdateJobView {
@@ -58,13 +60,14 @@ export function readPlan(value: unknown): CodexCliUpdatePlanView | null {
   const session = row.session as Record<string, unknown> | undefined;
   if (typeof row.applicable !== "boolean" || typeof row.managed !== "boolean"
     || !PROVENANCE.has(row.provenance as string) || !session || !SESSION.has(session.state as string)) return null;
+  const node = row.node as Record<string, unknown> | undefined;
   const command = Array.isArray(row.command) && row.command.every(part => typeof part === "string") ? row.command as string[] : null;
   return {
     applicable: row.applicable, refusal: str(row.refusal), planId: str(row.planId),
     provenance: row.provenance as CodexCliProvenance, managed: row.managed,
     installedVersion: str(row.installedVersion), targetVersion: str(row.targetVersion), location: str(row.location),
     session: { state: session.state as CodexCliSessionState, matches: typeof session.matches === "number" ? session.matches : null },
-    command,
+    command, node: node && typeof node.path === "string" ? { version: str(node.version), path: node.path } : null,
   };
 }
 

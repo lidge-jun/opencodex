@@ -1,7 +1,7 @@
 import { afterEach, spyOn } from "bun:test";
 import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
-import { applyCodexCliUpdate } from "../../src/codex/cli-update-apply";
+import { applyCodexCliUpdate, type CodexCliApplyDeps } from "../../src/codex/cli-update-apply";
 import { allocateCodexCliUpdateGateOwner, beginCodexCliSelectionParentWrite, codexCliUpdateSelectionGate, createCodexCliUpdateFence,
   resetCodexCliSelectionGatesForTests, withCodexCliSelectionParentWriteAsync, type CodexCliUpdateCommitWindow } from "../../src/codex/cli-update-selection-gate";
 import { createCodexCliWorkerCommitWindow } from "../../src/codex/cli-update-worker";
@@ -36,19 +36,19 @@ export function createWindowsWholeUpdates(approved: Fixtures["approved"]) {
     resetCodexCliSelectionGatesForTests();
     if (home === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = home;
   });
-  async function update(f: Fixture, deps: Fixture["deps"], change: (child: WindowsCliChild, step: WindowsCliChildPolicy) => void = () => {},
+  async function update(f: Fixture, deps: Omit<Fixture["deps"], "fetchArtifact"> & Pick<CodexCliApplyDeps, "fetchArtifact" | "startWindowsChild">, change: (child: WindowsCliChild, step: WindowsCliChildPolicy) => void = () => {},
     wrap: (window: CodexCliUpdateCommitWindow) => CodexCliUpdateCommitWindow = window => window) {
     const config = f.deps.inspectionDeps.configDir;
     if (!existsSync(config)) { mkdirSync(config); await hardenSecretDirAsync(config, { required: true }); }
     process.env.OPENCODEX_HOME = config; resetCodexCliSelectionGatesForTests();
-    const id = await approved({ ...f, deps });
+    const id = await approved({ ...f, deps: { ...deps, fetchArtifact: f.deps.fetchArtifact } });
     const gate = codexCliUpdateSelectionGate(), fence = createCodexCliUpdateFence(), steps: WindowsCliChildPolicy[] = [];
     const window = createCodexCliWorkerCommitWindow({ gate, fence, requestId: crypto.randomUUID(), owner: allocateCodexCliUpdateGateOwner(gate) });
     const lines: string[] = [], warn = spyOn(console, "warn").mockImplementation((...args) => { lines.push(args.join(" ")); });
     const started = performance.now();
     try {
       const result = await applyCodexCliUpdate(id, { ...deps, commitWindow: wrap(window),
-        startWindowsChild(invocation) { steps.push(invocation.policy); const child = startWindowsCliChild(invocation); change(child, invocation.policy); return child; } });
+        startWindowsChild(invocation) { steps.push(invocation.policy); const child = (deps.startWindowsChild ?? startWindowsCliChild)(invocation); change(child, invocation.policy); return child; } });
       console.log("whole update: " + Math.round(performance.now() - started) + " ms, " + result.outcome);
       return { result, steps, log: lines.filter(line => line.includes("Codex CLI update")) };
     } finally { warn.mockRestore(); }

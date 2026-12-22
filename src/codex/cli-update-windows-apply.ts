@@ -15,7 +15,7 @@ import { observeWindowsInstall, sameWindowsInstall, sameWindowsPreservedEntries,
 import { scanCodexSessionProcesses } from "./app-server-processes";
 import { startWindowsCliChild, cleanupUnstartedWindowsChild, type WindowsCliChild,
   type WindowsCliChildInvocation, type WindowsCliChildResult } from "./windows-cli-child";
-import { windowsNpmExecutionArgs } from "./windows-npm-execution";
+import { npmNodeUnsupported, windowsNpmExecutionArgs } from "./windows-npm-execution";
 
 type Authority = Awaited<ReturnType<typeof openWindowsCliApplyAuthority>>;
 type Toolchain = NonNullable<Awaited<ReturnType<typeof holdWindowsCodexCliPlanToolchain>>>;
@@ -211,6 +211,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
           "--pack-destination", owner.staging, "--fetch-retries=0", "--fetch-timeout=120000"], "pack");
         if (!packed.terminal) return finish("ambiguous", "installer_state_unknown");
         if (cleanupPending) return finish("ambiguous", "child_cleanup_unverified");
+        if (npmNodeUnsupported(packed.exitCode, packed.stdout)) return finish("refused", "node_unsupported");
         if (packed.failed || packed.overflow || packed.exitCode !== 0) throw new Error("pack_failed");
         const names = JSON.parse(packed.stdout);
         if (!Array.isArray(names) || names.length !== 1 || !/^[A-Za-z0-9][A-Za-z0-9._-]*\.tgz$/.test(names[0]?.filename)) throw new Error("pack_unverified");
@@ -233,7 +234,7 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
       args: windowsNpmExecutionArgs(evidence.npmCli, npmArgs(args, isolation)), cwd: isolation.dir, env, policy: "installer" };
     const window = deps.commitWindow;
     let nativeChild: WindowsCliChild | undefined;
-    let injectedInstall: Promise<{ terminal: boolean; exitCode: number | null }> | undefined;
+    let injectedInstall: Promise<{ terminal: boolean; exitCode: number | null; stdout?: string }> | undefined;
     if (window) {
       installationWindowHeld = window.tryEnter() || await window.waitEnter();
       if (!installationWindowHeld) return finish("refused", cancelled() ? "cancelled" : "installation_busy");
@@ -296,7 +297,8 @@ async function applyUpdate(planId: string, deps: CodexCliApplyDeps): Promise<Cod
       return finish("applied", "verified_target");
     }
     if (after.packageVersion === first.packageVersion && after.installContentDigest === first.installContentDigest
-      && sameWindowsInstall(original, observed)) return finish("not_applied", "original_install_unchanged");
+      && sameWindowsInstall(original, observed)) return finish("not_applied",
+        installed.stdout !== undefined && npmNodeUnsupported(installed.exitCode, installed.stdout) ? "node_unsupported" : "original_install_unchanged");
     return finish("ambiguous", "installation_readback_unverified");
   } catch (error) {
     if (error instanceof ChildNeverStarted) explain(installerStarted ? "version" : "installer", "recovery_record_failed");
