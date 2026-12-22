@@ -774,6 +774,19 @@ test("eviction by last use: the least recently used entry goes, not the first in
   assert.equal(store.entries.has(oldestKey), true, "the most recently used entry must survive");
 });
 
+test("Claude 5.6 models are in scope and keep a change point instead of rewriting the effort", () => {
+  for (const model of ["claude-opus-5-6", "claude-sonnet-5-6"]) {
+    const store = createStore();
+    const sc = { ...scope, model };
+    const d0 = decide(store, { ...base, scope: sc, effort: "low", parent: [], suffix: [user("fix")] }, ON);
+    const out = [asst("done")];
+    commit(store, d0.pendingToken, { messageStop: true, cacheRead: 0, P: 100, outputItems: out, generation: "g1" });
+    const d = decide(store, { ...base, scope: sc, effort: "high", parent: [user("fix"), ...out], suffix: [user("next")] }, ON);
+    assert.equal(d.kind, "matched", model);
+    assert.equal(d.insert.effort, "high", model);
+  }
+});
+
 test("Mythos: a model ID that merely contains mythos is treated as Mythos (fails closed)", () => {
   // Real wire IDs seen in opencodex at d11f06711c: "claude-mythos-preview" (benchmarks data) and the
   // family pattern (?:claude-)?mythos(?:-|$) (tests/clients/desktop-3p.test.ts L485).

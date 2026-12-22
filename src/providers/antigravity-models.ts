@@ -582,6 +582,14 @@ function discoveredAntigravityMapping(
   return mapping;
 }
 
+/** Reuse destination- and generation-bound discovery evidence for offline catalog projection. */
+export function discoveredAntigravityFamilyRows(provider: string, baseUrl: string | undefined) {
+  const mapping = discoveredAntigravityMapping(baseUrl);
+  if (!mapping || mapping.generation?.provider !== provider) return [];
+  return Array.from(mapping.effortModels, ([id, antigravityEffortWireModelIds]) =>
+    ({ provider, id, antigravityEffortWireModelIds }));
+}
+
 function discoveredAntigravityWireModelId(
   modelId: string,
   baseUrl: string | undefined,

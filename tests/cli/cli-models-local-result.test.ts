@@ -38,6 +38,19 @@ describe("local custom model JSON and opportunistic synchronization", () => {
     expect(JSON.parse(text())).toMatchObject({ action: "removed", needsSync: true, model: { id: added.model.id } });
     expect(config().customModels ?? []).toEqual([]);
   });
+  test("an inline empty reasoning effort list is saved as an explicit empty ladder", async () => {
+    const exit = spyOn(process, "exit").mockImplementation(() => {
+      throw new Error(errors.mock.calls.flat().join("\n"));
+    });
+    try {
+      await handleModels(["add", "fixture", "raw/model", "--reasoning-efforts=", "--json"], stopped);
+      expect(process.exitCode ?? 0).toBe(0);
+      expect(JSON.parse(text()).model.reasoningEfforts).toEqual([]);
+      expect(config().customModels[0].reasoningEfforts).toEqual([]);
+    } finally {
+      exit.mockRestore();
+    }
+  });
   test.each([
     { backend: result("applied", true), code: 0, needsSync: false },
     { backend: result("applied", true, false), code: 1, needsSync: true },

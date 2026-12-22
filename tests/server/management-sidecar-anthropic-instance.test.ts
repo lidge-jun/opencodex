@@ -273,8 +273,8 @@ test("untouched settings reads and unrelated saves retain instance absence and n
   const get = await (await request(config, "/api/sidecar-settings")).json() as {
     webSearch: Record<string, unknown>; vision: Record<string, unknown>;
   };
-  expect(get.webSearch.model).toBe("gpt-5.6-luna");
-  expect(get.vision.model).toBe("gpt-5.6-luna");
+  expect(get.webSearch.model).toBe("gpt-6-luna");
+  expect(get.vision.model).toBe("gpt-6-luna");
   expect(Object.hasOwn(get.webSearch, "anthropicInstance")).toBe(false);
   expect(Object.hasOwn(get.vision, "anthropicInstance")).toBe(false);
   expect((await request(config, "/api/sidecar-settings", { webSearch: { streamRoutedModelOutput: true } })).status).toBe(200);

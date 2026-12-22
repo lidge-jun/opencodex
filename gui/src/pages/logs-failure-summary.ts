@@ -150,6 +150,7 @@ const FAILURE_DETAIL_KEYS = {
   header_timeout: "logs.failureDetail.headerTimeout",
   connect_timeout: "logs.failureDetail.connectTimeout",
   connect_failed: "logs.failureDetail.connectFailed",
+  connection_reset: "logs.failureDetail.connectionReset",
   client_closed: "logs.failureDetail.clientClosed",
   body_stall: "logs.failureDetail.bodyStall",
   body_overflow: "logs.failureDetail.bodyOverflow",

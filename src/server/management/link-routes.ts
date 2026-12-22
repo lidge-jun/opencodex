@@ -33,7 +33,7 @@ import { cleanupRecorded, journalInUse, journalOpenFailure, journalPathFor, jour
 import { findOperation, isOperationId, readOperationsJournal, revokeSuspendingLink } from "../../link/operations-journal";
 
 const LINK_ID = /^lnk_[0-9a-f]{16}$/;
-const isLinkPath = (path: string): boolean => path === "/api/link" || path.startsWith("/api/link/");
+export const isLinkPath = (path: string): boolean => path === "/api/link" || path.startsWith("/api/link/");
 
 const states = new WeakMap<object, LinkRouteState>();
 // One process runs at most one join: a join ends by restarting this process as a client.
