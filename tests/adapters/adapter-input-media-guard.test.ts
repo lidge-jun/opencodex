@@ -166,7 +166,7 @@ describe("final translated-adapter boundary", () => {
     // A clip in a format with no inline carrier must not lock the conversation either.
     const opus = await createRegisteredAdapter(provider)
       .buildRequest(replay([{ type: "input_audio", audio_url: "data:audio/opus;base64,YWJj" }]), incoming);
-    expect(String(opus.body)).toContain("[audio");
+    expect(String(opus.body)).toContain('"[audio]"');
     expect(String(opus.body)).not.toContain("YWJj");
 
     // A result without its tool call takes the orphan path, which must not serialize the bytes.
