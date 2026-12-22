@@ -5,6 +5,8 @@ import { loadConfig, saveConfig } from "../../src/config";
 import { setPersistedConfigMutationBeforeCommitForTests } from "../../src/config/persisted-mutation";
 import { clearModelCache } from "../../src/codex/model-cache";
 import { readCodexCatalogPath } from "../../src/codex/catalog/parsing";
+import { captureCatalogAdmissionSnapshot, createCatalogConvergeRequest } from "../../src/codex/catalog-admission";
+import { convergeCodexCatalog } from "../../src/codex/convergence";
 import { refreshCodexModelCatalog } from "../../src/codex/refresh";
 import { syncModelsToCodex } from "../../src/codex/sync";
 import { syncCodexOnStartIfEnabled } from "../../src/codex/desired-state";
@@ -126,6 +128,39 @@ function catalogSlugs(): string[] {
   };
   return (catalog.models ?? []).flatMap(entry => typeof entry.slug === "string" ? [entry.slug] : []);
 }
+
+test("management convergence saves selection replacements with their policy history", () => lifecycle.run(async () => {
+  startUpstream();
+  seedCodexCatalog();
+  const initial = persistedConfig({ global: "on" });
+  initial.providers[provider]!.newModelPolicy = "admit";
+  initial.providers[provider]!.selectedModels = ["model-a"];
+  saveConfig(initial);
+  const refresh = async (config: OcxConfig) => {
+    clearModelCache(provider);
+    const result = await convergeCodexCatalog(captureCatalogAdmissionSnapshot(config),
+      createCatalogConvergeRequest({ deadlineMs: Date.now() + SERVER_BUDGET_MS }));
+    expect(result.catalogRefresh.status).toBe("committed");
+  };
+  ids = [...existing, arrival];
+  const config = loadConfig();
+  await refresh(config);
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual(["model-a", arrival]);
+  expect(config.providers[provider]?.selectedModels).toEqual(["model-a", arrival]);
+  const saved = loadConfig();
+  const known = saved.modelDiscovery!.knownModels![provider]!;
+  known.ids = [...existing, "leaving"].sort();
+  known.removed = [arrival, ...Array.from({ length: 1_999 }, (_, i) => "old-" + i)];
+  known.missing = { leaving: 2 };
+  saveConfig(saved);
+  ids = [...existing, "replacement"];
+  const live = loadConfig();
+  await refresh(live);
+  expect(live.providers[provider]?.selectedModels).toEqual(["model-a", "replacement"]);
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual(live.providers[provider]?.selectedModels);
+  expect(catalogSlugs()).toContain(`${provider}/replacement`);
+  expect(catalogSlugs()).not.toContain(`${provider}/${arrival}`);
+}), SERVER_BUDGET_MS);
 
 test("policy off: a sync-discovered arrival is hidden, disabled, and recorded", () => lifecycle.run(async () => {
     startUpstream();

@@ -7,14 +7,7 @@ import { adoptPersistedModelDiscovery } from "../config/live-reconcile";
 import type { OcxConfig } from "../types";
 import { reconcileSuccessfulModelDiscoveries } from "./new-model-policy";
 
-/** Policy writes replace the array. Retirement and admission can leave its length unchanged. */
-function admitSelections(target: OcxConfig, run: () => boolean): Record<string, string[] | undefined> {
-  const before = new Map(Object.entries(target.providers).map(([name, provider]) => [name, provider.selectedModels]));
-  run();
-  return Object.fromEntries(Object.entries(target.providers)
-    .filter(([name, provider]) => provider.selectedModels !== before.get(name))
-    .map(([name, provider]) => [name, provider.selectedModels]));
-}
+import { capturePolicySelections } from "./model-policy-choices";
 
 function inventory(config: OcxConfig): unknown {
   const validated = validateConfigCandidate(config);
@@ -103,8 +96,7 @@ export function finalizeModelDiscovery(
       }
       // Re-evaluate against the latest baseline and manual choices under the mutation lock.
       // A second caller then adopts a first caller's result rather than disabling an ID twice.
-      let changed = false;
-      const selectedModels = admitSelections(fresh, () => changed = reconcile(fresh));
+      const { changed, selectedModels } = capturePolicySelections(fresh, () => reconcile(fresh));
       return { changed, value: { modelDiscovery: fresh.modelDiscovery, disabledModels: fresh.disabledModels, selectedModels } };
     });
     if (result.status === "unavailable" || !result.value) return false;

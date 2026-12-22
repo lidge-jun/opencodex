@@ -84,6 +84,34 @@ describe("removed model history", () => {
     expect(config.disabledModels!.filter(id => id === "vendor/manual")).toHaveLength(1);
   });
 
+  test.each(["off", "admit"] as const)("retire an automatic %s choice on a refresh with no additions", policy => {
+    const config = makeConfig(["seed"], [], policy);
+    const manual = [...list("old-", 1_999), "outgoing"].map(id => "vendor/" + id);
+    if (policy === "off") config.disabledModels = manual;
+    reconcile(config, ["seed", "old"]);
+    const baseline = config.modelDiscovery!.knownModels!.vendor!;
+    baseline.removed = ["old", ...list("old-", 1_999)];
+    baseline.ids = ["seed", "outgoing"];
+    baseline.missing = { outgoing: 2 };
+    expect(reconcile(config, ["seed"])).toBe(true);
+    if (policy === "admit") expect(config.providers.vendor.selectedModels).toEqual(["keep"]);
+    else expect(config.disabledModels).toEqual(manual);
+    expect(reconcile(config, ["seed"])).toBe(false);
+  });
+
+  test("normalizing a complete effort family preserves its selected wire tier", () => {
+    const config = makeConfig(["seed"], [], "admit");
+    reconcile(config, ["seed", "family-high"]);
+    const models = [
+      { provider: "vendor", id: "family", antigravityEffortWireModelIds: {
+        low: "family-low", medium: "family-medium", high: "family-high",
+      } },
+      { provider: "vendor", id: "another" },
+    ];
+    reconcileSuccessfulModelDiscoveries({ config, models, authoritativeProviders: ["vendor"], now });
+    expect(config.providers.vendor.selectedModels).toEqual(["keep", "family-high", "another"]);
+  });
+
   test.each(["off", "admit"] as const)("a same-size manual edit cancels %s ownership", policy => {
     const config = makeConfig(["seed"], [], policy);
     reconcile(config, ["seed", "old"]);

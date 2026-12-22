@@ -6,6 +6,7 @@ import { compareCatalogHealPaths } from "./catalog/heal-observation";
 import { getConfigDir, saveConfigPreservingClaudeCode, ultraFastTierEnabled, websocketsEnabled, withExpectedConfigGenerationSync } from "../config";
 import { resolveMultiAgentMode, resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { reconcileSuccessfulModelDiscoveries } from "../providers/new-model-policy";
+import { capturePolicySelections } from "../providers/model-policy-choices";
 import { pendingModelSelectionProviders } from "../providers/initial-model-selection";
 import { COMBO_NAMESPACE } from "../combos";
 import { getAuthStorePath } from "../oauth/store";
@@ -167,7 +168,9 @@ interface CandidateState {
   readonly legacyBackup?: PreparedCatalogFileWrite;
   readonly notices: readonly CatalogNotice[];
   readonly modelEntitlements: CodexModelEntitlementSnapshot;
-  readonly discoveryConfig?: OcxConfig;
+  readonly discovery?: Pick<OcxConfig, "disabledModels" | "modelDiscovery"> & {
+    selectedModels: Record<string, string[] | undefined>;
+  };
   readonly pickerSnapshot?: RefreshedPickerSnapshot;
   readonly providerContentRevisions: ReadonlyMap<string, string>;
   /** Routed namespaces this candidate empties only because the driving config lacks them. */
@@ -514,14 +517,15 @@ export async function gatherCodexCatalogCandidate(
           : !hasRoutedEntries(source.catalog) ? source.catalog : null)
         : null);
     const discoveryConfig = structuredClone(snapshot.config) as OcxConfig;
-    const discoveryChanged = reconcileSuccessfulModelDiscoveries({
-      config: discoveryConfig,
-      models: routedModels,
-      authoritativeProviders: providerModelOutcomes
-        .filter(outcome => outcome.state === "authoritative")
-        .map(outcome => outcome.provider),
-      now: new Date().toISOString(),
-    });
+    const { changed: discoveryChanged, selectedModels } = capturePolicySelections(discoveryConfig, () =>
+      reconcileSuccessfulModelDiscoveries({
+        config: discoveryConfig,
+        models: routedModels,
+        authoritativeProviders: providerModelOutcomes
+          .filter(outcome => outcome.state === "authoritative")
+          .map(outcome => outcome.provider),
+        now: new Date().toISOString(),
+      }));
     // Do not replace a usage snapshot from a partial provider inventory.
     const pickerSnapshot = providerModelOutcomes.some(outcome => outcome.state === "degraded")
       ? null
@@ -599,7 +603,9 @@ export async function gatherCodexCatalogCandidate(
       notices: Object.freeze([...notices]),
       modelEntitlements,
       providerContentRevisions,
-      ...(discoveryChanged ? { discoveryConfig } : {}),
+      ...(discoveryChanged ? { discovery: {
+        modelDiscovery: discoveryConfig.modelDiscovery, disabledModels: discoveryConfig.disabledModels, selectedModels,
+      } } : {}),
       ...(pickerSnapshot ? { pickerSnapshot } : {}),
       routedRemoval: unconfiguredRoutedRemoval(active, preparedCatalog, snapshot.config),
     });
@@ -778,10 +784,14 @@ export async function convergeCodexCatalog(
   const state = candidateStates.get(gathered.candidate as object)!;
   lifecycle.onCommitBegin?.();
   const committed = await commitCodexCatalogCandidate(gathered.candidate, request.deadlineMs, lifecycle);
-  if (committed.kind === "committed" && state.discoveryConfig) {
+  if (committed.kind === "committed" && state.discovery) {
     const mutable = snapshot.config as OcxConfig;
-    mutable.modelDiscovery = state.discoveryConfig.modelDiscovery;
-    mutable.disabledModels = state.discoveryConfig.disabledModels;
+    mutable.modelDiscovery = state.discovery.modelDiscovery;
+    mutable.disabledModels = state.discovery.disabledModels;
+    for (const [name, selection] of Object.entries(state.discovery.selectedModels)) {
+      const provider = mutable.providers[name];
+      if (provider) provider.selectedModels = selection;
+    }
     saveConfigPreservingClaudeCode(mutable);
   }
   if (committed.kind === "committed" && state.pickerSnapshot) {

@@ -210,7 +210,7 @@ function normalizeEffortFamilies(config: OcxConfig, provider: string, rows: Anti
     baseline = { ...prior, ids: normalizeIds(prior.ids), removed: [...new Set(prior.removed.map(normalize))],
       ...(Object.keys(missing).length ? { missing } : {}) };
   }
-  return { discoveredIds: normalizeIds(rows.map(row => row.id)), baseline, inheritedDisables };
+  return { discoveredIds: normalizeIds(rows.map(row => row.id)), baseline, inheritedDisables, aliases };
 }
 
 /** Apply authoritative provider rows to a mutable convergence copy; degraded providers are omitted. */
@@ -232,7 +232,7 @@ export function reconcileSuccessfulModelDiscoveries(options: {
   for (const provider of options.authoritativeProviders) {
     const configured = options.config.providers[provider];
     if (!configured || configured.liveModels === false) continue;
-    const { discoveredIds, baseline, inheritedDisables } = normalizeEffortFamilies(
+    const { discoveredIds, baseline, inheritedDisables, aliases } = normalizeEffortFamilies(
       options.config, provider, byProvider.get(provider) ?? [],
     );
     const discovery = options.config.modelDiscovery ??= {};
@@ -255,16 +255,16 @@ export function reconcileSuccessfulModelDiscoveries(options: {
     if (!baselineChanged && priorBaseline) known[provider] = priorBaseline;
     const saved = known[provider]!;
     if (baselineChanged && priorBaseline?.automaticChoices) {
-      saved.automaticChoices = priorBaseline.automaticChoices;
+      saved.automaticChoices = { ...priorBaseline.automaticChoices };
     }
     const disabled = extendPolicyChoices(provider, "disabled", options.config.disabledModels ?? [],
-      [...result.slugsToDisable, ...inheritedDisables], saved);
+      [...result.slugsToDisable, ...inheritedDisables], saved, aliases);
     if (disabled) {
       options.config.disabledModels = disabled;
       changed = true;
     }
     const selected = extendPolicyChoices(provider, "selected", configured.selectedModels ?? [],
-      result.idsToAdmit, saved);
+      result.idsToAdmit, saved, aliases);
     if (selected) {
       configured.selectedModels = selected;
       changed = true;

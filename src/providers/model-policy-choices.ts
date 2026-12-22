@@ -2,6 +2,16 @@ import { createHash } from "node:crypto";
 import type { OcxConfig } from "../types";
 import { routedSlug } from "./slug-codec";
 
+/** Policy writes replace the array. Retirement and admission can leave its length unchanged. */
+export function capturePolicySelections(target: OcxConfig, run: () => boolean) {
+  const before = new Map(Object.entries(target.providers).map(([name, provider]) => [name, provider.selectedModels]));
+  const changed = run();
+  const selectedModels = Object.fromEntries(Object.entries(target.providers)
+    .filter(([name, provider]) => provider.selectedModels !== before.get(name))
+    .map(([name, provider]) => [name, provider.selectedModels]));
+  return { changed, selectedModels };
+}
+
 type PolicyList = "disabled" | "selected";
 type KnownModelBaseline = NonNullable<NonNullable<OcxConfig["modelDiscovery"]>["knownModels"]>[string];
 
@@ -20,8 +30,10 @@ export function extendPolicyChoices(
   current: readonly string[],
   arrivals: readonly string[],
   baseline: KnownModelBaseline,
+  aliases: ReadonlyMap<string, string>,
 ): string[] | undefined {
-  if (!arrivals.length) return;
+  const receipt = baseline.automaticChoices?.[list];
+  if (!arrivals.length && !receipt) return;
   const disabled = list === "disabled";
   const belongs = (value: string) => !disabled || value.startsWith(provider + "/");
   const scoped = disabled ? current.filter(belongs) : current;
@@ -32,23 +44,26 @@ export function extendPolicyChoices(
     seen.add(value);
     additions.push(value);
   }
-  if (!additions.length) return;
-
-  const receipt = baseline.automaticChoices?.[list];
   const count = receipt?.count ?? 0;
   const verified = Number.isSafeInteger(count) && count > 0 && count <= scoped.length
     && (disabled || count < scoped.length)
     && receipt?.digest === digest(provider, list, count, scoped);
   const obsolete = new Set<string>();
   if (verified) {
-    const retained = new Set([...baseline.ids, ...baseline.removed]
+    const retained = new Set([...baseline.ids, ...baseline.removed, ...aliases.keys()]
       .map(id => disabled ? routedSlug(provider, id) : id));
     for (const value of scoped.slice(-count)) {
       if (!retained.has(value)) obsolete.add(value);
     }
   }
+  if (!additions.length && !obsolete.size) return;
   const next = current.filter(value => !obsolete.has(value)).concat(additions);
   const managed = (verified ? count : 0) - obsolete.size + additions.length;
+  if (!managed) {
+    delete baseline.automaticChoices?.[list];
+    if (!Object.keys(baseline.automaticChoices ?? {}).length) delete baseline.automaticChoices;
+    return next;
+  }
   baseline.automaticChoices = {
     ...baseline.automaticChoices,
     [list]: { count: managed, digest: digest(provider, list, managed, disabled ? next.filter(belongs) : next) },
