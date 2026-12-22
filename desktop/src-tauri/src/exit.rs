@@ -597,10 +597,7 @@ async fn finish_and_exit_after(app: &AppHandle, reason: ExitReason) {
 }
 
 /// Prepare for an update's restart: confirm ownership, drain, and confirm the child is gone.
-///
-/// This is awaited rather than fired and forgotten, because the pinned updater's Windows install
-/// ends the process itself. A restart asked for after `install` returns is a restart that never
-/// happens there, so the stop has to be finished before the installer is started at all.
+/// The pinned Windows installer exits this process, so the stop must finish before install.
 pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
     let Some(reason) = app
         .try_state::<ExitCoordinator>()
@@ -614,7 +611,12 @@ pub async fn prepare_restart(app: &AppHandle) -> RestartReadiness {
         drain_now(app, reason);
         return RestartReadiness::Busy;
     }
-    let drained = drain_current(app).await;
+    let drained = crate::update_exit::recover_failed_drain(
+        app,
+        drain_current(app).await,
+        Instant::now() + runtime_stop::DEADLINE,
+    )
+    .await;
     let verdict = with_service_stopped(drained, || async {
         let deadline = Instant::now() + runtime_stop::DEADLINE;
         crate::service_resume::stop_for_update(app, deadline).await

@@ -86,7 +86,9 @@ recorded executable is this CLI's own, `runtime: "this-cli"`). A live Task Sched
 app's `ocx.exe` would hold the file the installer replaces, so the shell writes a one-shot
 `service-resume.json` (the configuration home) into its config directory and runs the bundled
 `ocx service stop`; a failed or timed-out stop, or an unanswered resolve, turns the verdict into
-`DrainFailed`, which keeps `msiexec` from starting. The marker is written before the stop and kept
+`DrainFailed`, which keeps `msiexec` from starting unless the failed drain is the recorded
+app-owned Windows child: `desktop/src-tauri/src/update_exit.rs` terminates that tree, waits for its
+child-exit event, and runs `ocx stop --json` again. The marker is written before the stop and kept
 when the stop fails, because the task may have ended before its proof failed. The next run that proves
 nothing listens on that home (a relaunch, or the recovery after a failed install) runs the bundled
 `ocx service start` instead of spawning its own runtime and attaches to the service; the marker is

@@ -186,7 +186,8 @@ terminate the request handler during self-unload. The shell reads that run's `oc
 rather than inferring it, and treats a stop as done only when the CLI reported exit 0 **and** that
 no proxy of this home is left running. A service that failed while the proxy happened to stop
 satisfies the second and not the first, and it is exactly the case that may respawn the runtime a
-moment later. Nothing kills the child.
+moment later. The normal drain never kills the child. On Windows, a failed drain may terminate the
+recorded app-owned tree through `desktop/src-tauri/src/update_exit.rs`; its exit event and a second bundled stop still have to prove the runtime and service are down before an update can install.
 
 A drain that does not complete within `runtime_stop::DEADLINE` (30 seconds; 75 on Windows, where the
 CLI's checked service stop needs longer, see [desktop supervision](ops/desktop-supervision.md)) is
@@ -203,9 +204,7 @@ An in-app update downloads and signature-checks the package, confirms who owns t
 drains it and confirms the child is gone, and only then installs. The order is not cosmetic: the
 pinned updater's Windows installer hands off to the installer process and ends this one, so a
 restart asked for after `install` is never reached, and the package would be replaced under a
-runtime still serving out of those files. A drain that did not complete refuses the install and
-leaves the update pending. Neither that refusal nor an install that fails after the drain strands
-the app: `ExitCoordinator::abort_restart` takes a coordinated restart's settled drain phase back to
+runtime still serving out of those files. A failed drain first uses the app-owned Windows recovery when ownership is proven; unknown ownership, failed termination, or a failed second stop refuses the install and leaves the update pending. Neither that refusal nor an install that fails after the drain strands the app: `ExitCoordinator::abort_restart` takes a coordinated restart's settled drain phase back to
 idle with no claimed reason, so a close hides again and Quit works. When the drain had stopped the
 runtime and it was wanted before the update **or** requested again while draining, the startup
 sequence brings one back in recovery mode. A runtime already stopped from the tray stays stopped after a failed update unless the person

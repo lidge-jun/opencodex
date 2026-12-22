@@ -64,6 +64,8 @@ mod supervisor;
 mod traffic_lights;
 mod tray;
 mod tray_availability;
+mod update_exit;
+mod update_exit_decision;
 mod updater;
 mod widget;
 mod window;
@@ -167,6 +169,34 @@ impl AppState {
         let _ = Self::slot(&self.child_pid).take();
         let _ = Self::slot(&self.child_spawned).take();
         let _ = Self::slot(&self.child).take();
+    }
+
+    /// Terminate the app-owned runtime tree for the last-resort Windows update recovery.
+    ///
+    /// The normal path always asks the bundled CLI to stop gracefully. This method is reached only
+    /// after that stop failed, the endpoint identified this recorded child, and the caller will run
+    /// the CLI stop again before allowing an installer to start. `taskkill /T /F` is scoped to the
+    /// recorded PID and its descendants; an unverified listener never reaches this method.
+    #[cfg(target_os = "windows")]
+    pub fn terminate_owned_runtime_tree(&self) -> Result<(), String> {
+        let pid = self
+            .child_pid()
+            .ok_or_else(|| "the app-owned runtime child is no longer recorded".to_owned())?;
+        let system_root = std::env::var_os("SystemRoot")
+            .filter(|root| !root.is_empty())
+            .ok_or_else(|| "Windows SystemRoot is unavailable".to_owned())?;
+        let taskkill = std::path::PathBuf::from(system_root)
+            .join("System32")
+            .join("taskkill.exe");
+        let status = std::process::Command::new(taskkill)
+            .args(["/PID", &pid.to_string(), "/T", "/F"])
+            .status()
+            .map_err(|error| format!("taskkill could not be started ({error})"))?;
+        if !status.success() {
+            return Err(format!("taskkill refused to terminate runtime PID {pid}"));
+        }
+        self.release();
+        Ok(())
     }
 }
 
