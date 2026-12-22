@@ -1,6 +1,7 @@
 import { expect } from "bun:test";
 import { installEndpointHooks, test, fetch, startServer, serveUpstream, ownCleanup, caseSignal, testDir, isolatedCodexHome, originalFetch } from "../helpers/claude-endpoint-lifetime";
 import { redirectCanonicalCodexTo } from "../helpers/pool-retry-harness";
+import { holdTimer } from "../helpers/hold-timer";
 import { logsFromApiBody } from "../helpers/logs-api";
 import { rmSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
@@ -263,40 +264,39 @@ test("native generated-agent passthrough preserves legacy thinking", async () =>
 });
 
 test("native Anthropic passthrough clears the header deadline before streaming the body", async () => {
+  // The deadline is expired by hand once headers are in, so a slow runner cannot expire it early.
+  const deadline = holdTimer(123_457);
   const encoder = new TextEncoder();
+  let finishBody = () => {};
   const upstream = serveUpstream({
     port: 0,
     fetch() {
-      const body = new ReadableStream<Uint8Array>({
+      return new Response(new ReadableStream<Uint8Array>({
         start(controller) {
           controller.enqueue(encoder.encode('event: message_start\ndata: {"type":"message_start"}\n\n'));
-          setTimeout(() => {
+          finishBody = () => {
             controller.enqueue(encoder.encode('event: message_stop\ndata: {"type":"message_stop"}\n\n'));
             controller.close();
-          }, 600);
+          };
         },
-      });
-      return new Response(body, { headers: { "content-type": "text/event-stream" } });
+        cancel() { finishBody = () => {}; },
+      }), { headers: { "content-type": "text/event-stream" } });
     },
   });
-  const config = mockConfig("http://127.0.0.1:1/v1", {
-    anthropicBaseUrl: upstream.url.toString().replace(/\/$/, ""),
-  });
-  config.connectTimeoutMs = 200;
+  const config = mockConfig("http://127.0.0.1:1/v1", { anthropicBaseUrl: upstream.url.origin });
+  config.connectTimeoutMs = 123_457;
   saveConfig(config);
   const server = startServer(0);
   try {
     const response = await fetch(new URL("/v1/messages", server.url), {
       method: "POST",
       headers: { "content-type": "application/json", "x-api-key": "sk-ant-test" },
-      body: JSON.stringify({
-        model: "claude-test",
-        max_tokens: 16,
-        stream: true,
-        messages: [{ role: "user", content: "hi" }],
-      }),
+      body: JSON.stringify({ model: "claude-test", max_tokens: 16, stream: true, messages: [{ role: "user", content: "hi" }] }),
     });
     expect(response.status).toBe(200);
+    expect(deadline.armedCount()).toBe(1);
+    deadline.expire();
+    finishBody();
     expect(await response.text()).toContain("message_stop");
   } finally {
     await server.stop(true);

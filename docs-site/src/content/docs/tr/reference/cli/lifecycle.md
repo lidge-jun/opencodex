@@ -259,14 +259,18 @@ erişilebilirliği, Codex eklentisi ve proje yapılandırması uyarıları ve be
 geçmiş geçişi. Codex app-home hedefleme bölümü ayrıca dar Windows Orca çalışma
 zamanı ana dizini uyumsuzluğunu algılar ve geçerli olduğunda servis geçişini
 açıklar. Bu tanılama tarafından gösterilen yollar işletim sistemi kullanıcı
-adını maskeler. Doctor onarım ipuçları yazdırır ancak bunları uygulamaz.
+adını maskeler. Doctor onarım ipuçları yazdırır ancak bunları uygulamaz. Windows'ta tek bir istisna
+vardır: **Private files** bölümü, Windows açılmasına izin vermediğinde OpenCodex'in yazdığı bir
+dosyanın izinlerini geri yükler. Dosyanın içeriği değişmez. Ayrıntılar için İngilizce
+[Windows File Permissions](/troubleshooting/windows-acl-timeouts/#a-private-file-cannot-be-opened) sayfasına bakın.
 
 **OAuth güvenilirliği** bölümü kimlik bilgisi depolama alanının yazılabilir olup
 olmadığını, `OPENCODEX_HOME` altında yenileme tek uçuş/kilit dosyalarının
 oluşturulup oluşturulamayacağını, bir kurtarma `Action:` ile sağlıklı olmayan
 OAuth veya Codex havuz hesaplarını (maskelenmiş kimlikler) ve Codex iletme
 yolunun resmi istemci meta verileri üretmediğine dair statik bir OK bildirir.
-Doctor asla kimlik bilgilerini değiştirmez veya onarımlar uygulamaz.
+Doctor kimlik bilgilerinin içeriğini asla değiştirmez. Yukarıda açıklanan Windows dosya izinleri
+dışında onarım uygulamaz.
 
 ## Katalog senkronizasyonu
 

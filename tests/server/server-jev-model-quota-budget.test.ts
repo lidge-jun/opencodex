@@ -160,6 +160,38 @@ test("trusted-profile overflow keeps quota guidance when profile-only and quota-
   expect(result.quota?.selected).toBe("nearly_exhausted");
 });
 
+test("oversized serialized envelope returns invalid without invoking the model", async () => {
+  const cfg = config();
+  const fixture = (() => {
+    for (let size = 100; size <= 500; size++) {
+      const rows: JevCandidate[] = Array.from({ length: 21 }, (_, i) => ({
+        key: `p/${i}`,
+        provider: "p",
+        model: `${"界".repeat(size)}${i}`,
+        reasoningEfforts: ["low", "medium", "high"],
+      }));
+      const input = buildJevModelPrompt(buildJevState(body, rows), rows);
+      const raw = JEV_MODEL_INSTRUCTIONS + input;
+      const serialized = serializeJevModelRequest({ model: "p/judge", instructions: JEV_MODEL_INSTRUCTIONS, input });
+      if (bytes(raw) <= JEV_MAX_REQUEST_BYTES && bytes(serialized) > JEV_MAX_REQUEST_BYTES) return { rows };
+    }
+    throw new Error("fixture must straddle raw and serialized model request bounds");
+  })();
+  let calls = 0;
+  const invoker = createJevModelInvoker({
+    req: new Request("http://localhost/v1/responses"),
+    config: cfg,
+    options: {},
+    handleResponses: async () => {
+      calls++;
+      return Response.json({ status: "completed", output: [{ type: "message", content: [{ type: "output_text", text: '{"choice":"p/0:low"}' }] }] });
+    },
+  });
+  const result = await resolveJevComboDecision({ ...options(cfg, fixture.rows, invoker) });
+  expect(result.gate).toBe("invalid");
+  expect(calls).toBe(0);
+});
+
 test("reasoning envelope itself participates in pre-invocation quota stripping", async () => {
   const cfg = config(true);
   const seen: string[] = [];

@@ -5,14 +5,17 @@ import { join } from "node:path";
 import { loadConfig, saveConfig, writePid, writeRuntimePort } from "../../src/config";
 import { commitKeyLoginProvider, providerConfigFromKeyLoginProvider } from "../../src/oauth/login-cli";
 import { KEY_LOGIN_PROVIDERS } from "../../src/oauth/key-providers";
-import { startServer } from "../../src/server";
 import { createLocalAttestationSecret } from "../../src/lib/local-management-attestation";
 import type { LocalProviderReloadResult } from "../../src/server/local-provider-reload-client";
 import type { OcxConfig } from "../../src/types";
 import { refreshUserCostOverlays } from "../../src/usage/user-cost-overlays";
 import { installIsolatedCodexHome, type IsolatedCodexHome } from "../helpers/isolated-codex-home";
+import { createServerTracker } from "../helpers/leftover-servers";
 import { managementFetch as fetch } from "../helpers/management-auth";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { SERVER_BUDGET_MS } from "../helpers/test-budget";
+
+const { startServer, stopLeftoverServers } = createServerTracker();
 
 /**
  * Regression: `ocx login <key-provider>` used to POST the unmerged preset row
@@ -58,6 +61,8 @@ beforeEach(() => {
 
 afterEach(async () => {
   try {
+    // A case that times out never reaches its own stop, and its server would keep this home open.
+    await stopLeftoverServers();
     await upstream?.stop(true);
   } finally {
     upstream = undefined;
@@ -124,5 +129,5 @@ describe("CLI key-login live-update overlay preservation", () => {
     } finally {
       await server.stop(true);
     }
-  }, 15_000);
+  }, SERVER_BUDGET_MS);
 });

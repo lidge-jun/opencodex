@@ -366,6 +366,11 @@ export function codexVersionSupportsPersistent(version: string | null): boolean 
   return compareCodexVersions(version, "0.177.0") >= 0;
 }
 
+/** Codex accepts arbitrary nonempty custom reasoning levels from 0.138. */
+export function codexVersionSupportsCustomEfforts(version: string | null): boolean {
+  return compareCodexVersions(version, "0.138.0") >= 0;
+}
+
 /** Parse already-observed runtime-selection bytes without consulting the filesystem. */
 export function parsePersistedCodexRuntime(
   bytes: string | Uint8Array,
