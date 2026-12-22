@@ -3,9 +3,11 @@ import { configuredUltraFastSlugs, retainedFlexPolicyBySlug } from "./catalog/co
 import { join } from "node:path";
 import { compareCatalogHealPaths } from "./catalog/heal-observation";
 
-import { getConfigDir, saveConfigPreservingClaudeCode, ultraFastTierEnabled, websocketsEnabled, withExpectedConfigGenerationSync } from "../config";
+import { getConfigDir, ultraFastTierEnabled, websocketsEnabled, withExpectedConfigGenerationSync } from "../config";
 import { resolveMultiAgentMode, resolveMultiAgentModeByModel } from "../config/multi-agent-surface";
 import { reconcileSuccessfulModelDiscoveries } from "../providers/new-model-policy";
+import { persistCatalogDiscovery } from "../providers/new-model-policy-runtime";
+import { adoptPersistedModelDiscovery } from "../config/live-reconcile";
 import { capturePolicySelections } from "../providers/model-policy-choices";
 import { pendingModelSelectionProviders } from "../providers/initial-model-selection";
 import { COMBO_NAMESPACE } from "../combos";
@@ -785,14 +787,22 @@ export async function convergeCodexCatalog(
   lifecycle.onCommitBegin?.();
   const committed = await commitCodexCatalogCandidate(gathered.candidate, request.deadlineMs, lifecycle);
   if (committed.kind === "committed" && state.discovery) {
-    const mutable = snapshot.config as OcxConfig;
-    mutable.modelDiscovery = state.discovery.modelDiscovery;
-    mutable.disabledModels = state.discovery.disabledModels;
-    for (const [name, selection] of Object.entries(state.discovery.selectedModels)) {
-      const provider = mutable.providers[name];
-      if (provider) provider.selectedModels = selection;
+    // The catalog write has finished. Only publish choices to the running
+    // process after the config transaction revalidates the candidate.
+    const discovery = state.discovery;
+    const result = withExpectedConfigGenerationSync(state.generation, () => {
+      try { return persistCatalogDiscovery(snapshot.config as OcxConfig, discovery); }
+      catch { return false; }
+    });
+    if (result.kind !== "matched" || !result.value) {
+      return {
+        changed: committed.changed,
+        catalogRefresh: { status: "failed", reason: "disk", phase: "commit", retryable: false,
+          partialWrite: committed.changed || committed.writes.keyedBackup === "written"
+            || committed.writes.legacyBackup === "written" },
+      };
     }
-    saveConfigPreservingClaudeCode(mutable);
+    adoptPersistedModelDiscovery(snapshot.config as OcxConfig, discovery);
   }
   if (committed.kind === "committed" && state.pickerSnapshot) {
     persistMostUsedPickerSnapshot(snapshot.config as OcxConfig, state.pickerSnapshot);

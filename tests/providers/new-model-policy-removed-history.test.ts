@@ -110,6 +110,15 @@ describe("removed model history", () => {
     ];
     reconcileSuccessfulModelDiscoveries({ config, models, authoritativeProviders: ["vendor"], now });
     expect(config.providers.vendor.selectedModels).toEqual(["keep", "family-high", "another"]);
+    for (const mode of ["discovery", "converge", "converge", "converge"] as const) {
+      reconcile(config, ["another"], mode);
+      expect(config.providers.vendor.selectedModels).toEqual(["keep", "family-high", "another"]);
+    }
+    expect(config.modelDiscovery!.knownModels!.vendor!.removed).toContain("family");
+    const baseline = config.modelDiscovery!.knownModels!.vendor!;
+    baseline.removed = list("other-", 2_000);
+    reconcile(config, ["another"]);
+    expect(config.providers.vendor.selectedModels).toEqual(["keep", "another"]);
   });
 
   test.each(["off", "admit"] as const)("a same-size manual edit cancels %s ownership", policy => {

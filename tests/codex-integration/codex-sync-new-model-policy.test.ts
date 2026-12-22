@@ -129,6 +129,40 @@ function catalogSlugs(): string[] {
   return (catalog.models ?? []).flatMap(entry => typeof entry.slug === "string" ? [entry.slug] : []);
 }
 
+test.each(["edit", "failure"])("catalog publication preserves live policy on a late %s", mode => lifecycle.run(async () => {
+  startUpstream();
+  seedCodexCatalog();
+  const initial = persistedConfig({ global: "on" });
+  initial.providers[provider]!.newModelPolicy = "admit";
+  initial.providers[provider]!.selectedModels = ["model-a"];
+  saveConfig(initial);
+  const live = loadConfig();
+  const previous = structuredClone(live.modelDiscovery);
+  ids = [...existing, arrival];
+  const refresh = () => convergeCodexCatalog(captureCatalogAdmissionSnapshot(live),
+    createCatalogConvergeRequest({ deadlineMs: SERVER_BUDGET_MS }));
+  let seen = false;
+  setPersistedConfigMutationBeforeCommitForTests(() => {
+    seen = true;
+    if (mode === "failure") throw new Error("fixture write failed");
+    const disk = loadConfig();
+    disk.providers[provider]!.selectedModels = ["model-b"];
+    writeFileSync(home.path("config.json"), JSON.stringify(disk));
+  });
+  const attempt = await refresh();
+  expect(seen).toBe(true);
+  expect(attempt.catalogRefresh).toMatchObject({ status: "failed", phase: "commit", partialWrite: true });
+  expect(live.providers[provider]?.selectedModels).toEqual(["model-a"]);
+  expect(live.modelDiscovery).toEqual(previous);
+  expect(loadConfig().modelDiscovery).toEqual(previous);
+  expect(loadConfig().providers[provider]?.selectedModels).toEqual(mode === "edit" ? ["model-b"] : ["model-a"]);
+  if (mode === "failure") {
+    clearModelCache(provider);
+    expect((await refresh()).catalogRefresh.status).toBe("committed");
+    expect(loadConfig().providers[provider]?.selectedModels).toEqual(["model-a", arrival]);
+  }
+}), SERVER_BUDGET_MS);
+
 test("management convergence saves selection replacements with their policy history", () => lifecycle.run(async () => {
   startUpstream();
   seedCodexCatalog();
@@ -139,7 +173,7 @@ test("management convergence saves selection replacements with their policy hist
   const refresh = async (config: OcxConfig) => {
     clearModelCache(provider);
     const result = await convergeCodexCatalog(captureCatalogAdmissionSnapshot(config),
-      createCatalogConvergeRequest({ deadlineMs: Date.now() + SERVER_BUDGET_MS }));
+      createCatalogConvergeRequest({ deadlineMs: SERVER_BUDGET_MS }));
     expect(result.catalogRefresh.status).toBe("committed");
   };
   ids = [...existing, arrival];

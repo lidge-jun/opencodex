@@ -402,7 +402,11 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
       /** Saved under separate active and removed limits; absent on baselines older builds wrote. */
       separateLimits?: true;
       /** Evidence for the automatic suffix of each provider-local list. No duplicate model ids. */
-      automaticChoices?: Partial<Record<"disabled" | "selected", { count: number; digest: string }>>;
+      automaticChoices?: Partial<Record<"disabled" | "selected", {
+        count: number; digest: string;
+        /** Positions in the verified suffix that were observed as tiers of a complete effort family. */
+        familyTiers?: number[];
+      }>>;
     }>;
     recentArrivals?: Record<string, Array<{
       id: string;

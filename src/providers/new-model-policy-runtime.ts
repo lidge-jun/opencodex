@@ -22,6 +22,32 @@ function inventory(config: OcxConfig): unknown {
     policy: validated.config.modelDiscovery?.newModelPolicy }));
 }
 
+/** Management and timer refreshes have already prepared their catalog from this view. */
+export function persistCatalogDiscovery(
+  live: OcxConfig,
+  updates: Pick<OcxConfig, "modelDiscovery" | "disabledModels"> & { selectedModels: Record<string, string[] | undefined> },
+): boolean {
+  const filePath = fileBackedConfigPath(live);
+  if (filePath !== undefined && filePath !== getConfigPath()) return false;
+  const expected = inventory(live);
+  if (expected === null) return false;
+  const saved = mutatePersistedConfig(fresh => {
+    if (!isDeepStrictEqual(expected, inventory(fresh))
+      || !isDeepStrictEqual(live.disabledModels ?? [], fresh.disabledModels ?? [])
+      || !isDeepStrictEqual(live.modelDiscovery ?? {}, fresh.modelDiscovery ?? {})) {
+      return { changed: false, value: false };
+    }
+    fresh.modelDiscovery = structuredClone(updates.modelDiscovery);
+    fresh.disabledModels = structuredClone(updates.disabledModels);
+    for (const [name, selected] of Object.entries(updates.selectedModels)) {
+      if (!fresh.providers[name]) return { changed: false, value: false };
+      fresh.providers[name].selectedModels = structuredClone(selected);
+    }
+    return { changed: true, value: true };
+  });
+  return saved.status === "committed" && saved.value;
+}
+
 export function captureModelDiscoveryBaseline(config: OcxConfig) {
   const identity = inventory(config);
   const disk = readConfigDiagnostics();

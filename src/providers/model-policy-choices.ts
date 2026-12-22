@@ -16,8 +16,9 @@ export function capturePolicySelections(target: OcxConfig, run: () => boolean) {
 type PolicyList = "disabled" | "selected";
 type KnownModelBaseline = NonNullable<NonNullable<OcxConfig["modelDiscovery"]>["knownModels"]>[string];
 
-function digest(provider: string, list: PolicyList, count: number, values: readonly string[]): string {
-  return createHash("sha256").update(JSON.stringify([provider, list, count, values])).digest("hex");
+function digest(provider: string, list: PolicyList, count: number, values: readonly string[], tiers: number[] = []): string {
+  const input = tiers.length ? [provider, list, count, values, tiers] : [provider, list, count, values];
+  return createHash("sha256").update(JSON.stringify(input)).digest("hex");
 }
 
 /**
@@ -46,21 +47,29 @@ export function extendPolicyChoices(
     additions.push(value);
   }
   const count = receipt?.count ?? 0;
-  const verified = Number.isSafeInteger(count) && count > 0 && count <= scoped.length
+  const priorTiers = receipt?.familyTiers ?? [];
+  const verified = Array.isArray(priorTiers) && priorTiers.length <= count
+    && Number.isSafeInteger(count) && count > 0 && count <= scoped.length
     && (disabled || count < scoped.length)
-    && receipt?.digest === digest(provider, list, count, scoped);
+    && receipt?.digest === digest(provider, list, count, scoped, priorTiers);
   const obsolete = new Set<string>();
+  const familyTiers: number[] = [];
   if (verified) {
-    // The catalog normalizes complete effort families to a public base id.
-    // Keep the original wire tier while it belongs to a listed family.
-    const tiers = rows.flatMap(row => antigravityEffortFamilyIds(row) ?? []);
-    const retained = new Set([...baseline.ids, ...baseline.removed, ...tiers]
-      .map(id => disabled ? routedSlug(provider, id) : id));
-    for (const value of scoped.slice(-count)) {
-      if (!retained.has(value)) obsolete.add(value);
+    // A tier can be absent during removal grace or while its family is in
+    // history. Only a complete roster can establish the relationship.
+    const key = (id: string) => disabled ? routedSlug(provider, id) : id;
+    const confirmed = new Set(rows.flatMap(row => antigravityEffortFamilyIds(row) ?? []).map(key));
+    const prior = new Set(priorTiers);
+    const retained = new Set([...baseline.ids, ...baseline.removed].map(key));
+    for (const [i, value] of scoped.slice(-count).entries()) {
+      const family = (confirmed.has(value) || prior.has(i))
+        && retained.has(value.slice(0, value.lastIndexOf("-")));
+      if (family) familyTiers.push(i - obsolete.size);
+      else if (!retained.has(value)) obsolete.add(value);
     }
   }
-  if (!additions.length && !obsolete.size) return;
+  if (!additions.length && !obsolete.size
+    && (!verified || JSON.stringify(priorTiers) === JSON.stringify(familyTiers))) return;
   const next = current.filter(value => !obsolete.has(value)).concat(additions);
   const managed = (verified ? count : 0) - obsolete.size + additions.length;
   if (!managed) {
@@ -70,7 +79,11 @@ export function extendPolicyChoices(
   }
   baseline.automaticChoices = {
     ...baseline.automaticChoices,
-    [list]: { count: managed, digest: digest(provider, list, managed, disabled ? next.filter(belongs) : next) },
+    [list]: {
+      count: managed,
+      digest: digest(provider, list, managed, disabled ? next.filter(belongs) : next, familyTiers),
+      ...(familyTiers.length ? { familyTiers } : {}),
+    },
   };
   return next;
 }
