@@ -172,15 +172,24 @@ function readManifest(dir: string): StoredManifest | null {
   }
 }
 
-/** Whether usage.jsonl starts with the rows of the oldest piece, as only a restored file does. */
-function startsWithPiece(ledgerPath: string, piece: LedgerPiece): boolean {
+/**
+ * Whether usage.jsonl looks like a restored file: it starts with the rows of the oldest piece and is long
+ * enough for the rows of all of them. A range can end with a gap, which no restored file holds.
+ */
+function holdsPieces(ledgerPath: string, pieces: readonly LedgerPiece[]): boolean {
+  const piece = pieces[0];
+  if (!piece) return false;
+  const least = pieces.reduce((sum, { start, nextStart }) => {
+    const range = nextStart - start;
+    return sum + (range >= USAGE_LEDGER_GAP_BYTES ? range - USAGE_LEDGER_GAP_BYTES : range);
+  }, 0);
   let fd: number | undefined;
   let part: ReturnType<typeof openLedgerPart> | undefined;
   try {
     fd = openSync(ledgerPath, "r");
     part = piece.kind === "part" ? openLedgerPart(piece.path) : undefined;
     const bytes = part ? part.end - part.start : statSync(piece.path).size;
-    if (bytes === 0 || fstatSync(fd).size < bytes) return false;
+    if (bytes === 0 || fstatSync(fd).size < Math.max(bytes, least)) return false;
     const head = Buffer.alloc(Math.min(bytes, RESTORED_HEAD_BYTES));
     if (part) {
       for (let filled = 0; filled < head.length;) {
@@ -273,7 +282,7 @@ export function readLedgerLayout(ledgerPath: string, { allowOverflow = false }: 
     }
   });
   // Without its record a finished restore looks like a split ledger, and every row would count twice.
-  if (!manifest && pieces[0] && startsWithPiece(ledgerPath, pieces[0])) {
+  if (!manifest && holdsPieces(ledgerPath, pieces)) {
     throw new UsageLedgerIncompleteError(`usage.jsonl was restored, but ${join(dir, LEDGER_MANIFEST_NAME)}, which records that, is missing or damaged. Stop OpenCodex and move ${dir} to another place. Keep it: rows that arrived during the restore can be in it`);
   }
   const missing = (from: number, to: number) => new UsageLedgerIncompleteError(`the part between offsets ${from} and ${to} is missing in ${dir}`);

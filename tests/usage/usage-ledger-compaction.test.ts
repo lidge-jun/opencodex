@@ -460,6 +460,16 @@ test.each([
   expect(readFileSync(ledger, "utf8")).toBe(rows(0, 805));
 });
 
+test("a lost manifest does not make a normal ledger look restored, even if old rows were appended again", async () => {
+  writeFileSync(ledger, rows(0, 800));
+  await compact({ now: later });
+  expect(partFiles().length).toBeGreaterThan(1);
+  // As much as the whole oldest part, so its beginning is the same.
+  appendFileSync(ledger, rows(0, 400));
+  rmSync(join(usageSegmentsDir(ledger), LEDGER_MANIFEST_NAME));
+  expect(ids()).toEqual([...range(800), ...range(400)]);
+});
+
 test("the size limit does not bring back old parts after a restore that was cut off", async () => {
   process.env.OPENCODEX_HOME = home;
   try {
