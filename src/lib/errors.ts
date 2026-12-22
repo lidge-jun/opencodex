@@ -1,4 +1,4 @@
-import { replayRefusalVerdict } from "./upstream-retry";
+import { isReplayRefusalCode, replayRefusalVerdict, replayRefusedStatus } from "./upstream-retry";
 import { recognizedUpstreamError } from "./recognized-upstream-error";
 export { recognizedUpstreamError } from "./recognized-upstream-error";
 import { formatRetryAfterAdvice, parseRetryAfterFromMessage } from "./retry-delay";
@@ -784,6 +784,7 @@ export function adapterFailureFromMessage(message: string): { httpStatus: number
 
 /** Map a terminal Responses error object to the HTTP status we record in /api/logs. */
 export function httpStatusFromTerminalError(error: {
+  retryable?: boolean;
   type?: string;
   code?: string | null;
   message?: string;
@@ -791,8 +792,9 @@ export function httpStatusFromTerminalError(error: {
   if (!error) return 502;
   if (error.code === SPEND_LEDGER_STORAGE_UNAVAILABLE_CODE) return 503;
   if (error.code === "client_closed_request" || error.code === "client_cancelled") return 499;
-  // These fixed replay refusals retain their client HTTP policy across terminal-event decoding.
-  if (error.code === "upstream_response_refused" || error.code === "upstream_reset_replay_refused") return 429;
+  if (isReplayRefusalCode(error.code)) {
+    return replayRefusedStatus(error.code, replayRefusalVerdict(error).explicitVeto);
+  }
   if (isCyberPolicyCode(error.code) || (error.message ? isCyberPolicyMessage(error.message) : false)) {
     return 400;
   }
