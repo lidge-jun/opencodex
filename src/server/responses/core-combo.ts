@@ -116,7 +116,7 @@ import {
 } from "./core-errors";
 import { ModelDeniedError } from "../../lib/denied-models";
 import { comboBilledMembers, comboDenialPolicy } from "./combo-model-denial";
-import { comboDecisionHop, comboPrimaryHop } from "./combo-hop-check";
+import { comboDecisionHop, comboPrimaryHop, paidFallbackHop } from "./combo-hop-check";
 import {
   adoptComboFailureLog,
   buildComboChildHeaders,
@@ -172,7 +172,7 @@ import { mandatoryResponsesReasoningReplayUnavailable } from "./core-replay";
 import { carryReplayRefusalToClient, isReplayRefusalCode, settleOperatorReplacement, UPSTREAM_RESET_REPLAY_REFUSED_CODE } from "../../lib/upstream-retry";
 import { createComboProtocolLanes, dispatchNativeComboChild } from "./core-combo-native";
 import { createJevModelInvoker } from "./jev-model-invoke";
-import { createJevSubscriptionExhaustionReceipt, jevSubscriptionFallback, jevSubscriptionTargetAllowed } from "../../combos/jev-subscription-fallback";
+import { createJevSubscriptionExhaustionReceipt, jevSubscriptionTargetAllowed } from "../../combos/jev-subscription-fallback";
 import { createJevSubscriptionGate } from "./jev-subscription-gate";
 import { comboRequestedEffortLabel } from "./combo-requested-effort";
 import { clientWireOf } from "../inference/client-wire";
@@ -297,19 +297,13 @@ export async function executeComboResponses(
   // children replay a snapshot and skip theirs.
   observeLinkTurnExpansion(options.linkTurn, req, logCtx, body,
     requestedPreviousId.trim().length > 0 ? (unresolvedPrevious ? "unexpanded" : "chained") : "none");
-  const jevFallback = createJevSubscriptionGate({
-    config, liveConfig, combo, comboId, startCombo: admissionSnapshot.rawCombo, admission: options.admission,
-  });
+  const jevFallback = createJevSubscriptionGate({ config, liveConfig, combo, comboId, startCombo: admissionSnapshot.rawCombo, admission: options.admission });
   const admittedJevFallback = jevFallback.admitted;
   const subscriptionAllowed = jevFallback.subscriptionAllowed;
   const liveCombo = () => liveConfig.combos?.[comboId];
   // Live metered consent, checked before every paid send.
-  const maySpendOnTarget = (target: (typeof combo.targets)[number], route?: ReturnType<typeof routeConcreteModel>): boolean => {
-    const live = liveCombo();
-    const paidRule = combo.quotaOnlyFallback === true || admittedJevFallback || jevSubscriptionFallback(live);
-    return !comboTargetRequiresConsent(config, target, paidRule, route ?? boundComboTargetRoute(config, admittedBindings, target))
-      || admissionMayUseMeteredComboTargets(liveConfig, options.admission, live);
-  };
+  const maySpendOnTarget = (target: (typeof combo.targets)[number], route?: ReturnType<typeof routeConcreteModel>): boolean =>
+    jevFallback.maySpendOnTarget(target, route, boundComboTargetRoute(config, admittedBindings, target));
   const mayUseTarget = (target: (typeof combo.targets)[number]): boolean =>
     maySpendOnTarget(target) && (combo.strategy !== "jev" || target.provider !== JEV_PROVIDER_ID);
   // The combo ladder owns the whole logical request, so the catalog diagnostic is counted here for
@@ -1109,15 +1103,9 @@ export async function executeComboResponses(
     }
     if (admittedJevFallback && firstComboTarget) jevFallback.setSelectedModel(targetRoute.modelId);
     if (firstComboTarget && paidSource) {
-      const hop = guardFallbackHop(config, {
-        site: "combo", route: `combo/${comboId}`, aliases: [requestedModel], admission: options.admission,
-        from: { provider: paidSource.providerName, model: paidSource.modelId },
-        to: { provider: targetRoute.providerName, model: targetRoute.modelId },
-        trigger: "quota_exhausted",
-      });
+      const hop = paidFallbackHop({ config, comboId, requestedModel, admission: options.admission, paidSource, targetRoute });
       if (!hop.ok) return hop.response;
-      const previous = pendingHopCommit;
-      pendingHopCommit = previous ? () => { previous(); hop.commit(); } : hop.commit;
+      const previous = pendingHopCommit; pendingHopCommit = previous ? () => { previous(); hop.commit(); } : hop.commit;
     }
     if (preservedModel !== undefined && targetRoute.modelId !== preservedModel) {
       if (lastFailedChildLog) adoptFailedChildLog(lastFailedChildLog);
@@ -1442,12 +1430,8 @@ export async function executeComboResponses(
         let currentPaidSource: RouteResult | undefined;
         if (!subscriptionAllowed(admittedTarget, actualRoute, source => { currentPaidSource = source; })) return comboUnavailable(comboId);
         if (currentPaidSource) {
-          const hop = guardFallbackHop(liveConfig, {
-            site: "combo", route: `combo/${comboId}`, aliases: [requestedModel], admission: options.admission,
-            from: { provider: currentPaidSource.providerName, model: currentPaidSource.modelId },
-            to: { provider: actualRoute.providerName, model: actualRoute.modelId },
-            trigger: "quota_exhausted",
-          });
+          const hop = paidFallbackHop({ config: liveConfig, comboId, requestedModel, admission: options.admission,
+            paidSource: currentPaidSource, targetRoute: actualRoute });
           if (!hop.ok) return hop.response;
         }
         if (pinnedSend && pinnedRouteChanged()) return toolLoopTargetUnavailableResponse();

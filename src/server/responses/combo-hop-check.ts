@@ -1,7 +1,7 @@
 import { guardFallbackHop } from "../../routing/fallback-policy";
 import { isComboTargetInCooldown, comboCooldownRetryAfterSeconds } from "../../combos/failover";
 import { comboTargetSkipTrigger } from "../../combos/resolve";
-import { resolvedComboDestination } from "../../router";
+import { resolvedComboDestination, type RouteResult } from "../../router";
 import type { OcxConfig, OcxComboTarget } from "../../types";
 import type { FallbackAdmission, FallbackTarget } from "../../routing/fallback-policy";
 
@@ -87,6 +87,26 @@ export function comboDecisionHop(
     admission,
   });
   return hop.ok ? { ok: true, commit: hop.commit } : { ok: false, response: hop.response };
+}
+
+/** Paid fallback admitted by JEV subscription exhaustion still obeys the operator's hop policy. */
+export function paidFallbackHop(input: {
+  config: OcxConfig;
+  comboId: string;
+  requestedModel: string;
+  admission: FallbackAdmission | undefined;
+  paidSource: RouteResult;
+  targetRoute: RouteResult;
+}): ComboHopCheck {
+  return guardFallbackHop(input.config, {
+    site: "combo",
+    route: `combo/${input.comboId}`,
+    aliases: [input.requestedModel],
+    from: { provider: input.paidSource.providerName, model: input.paidSource.modelId },
+    to: { provider: input.targetRoute.providerName, model: input.targetRoute.modelId },
+    trigger: "quota_exhausted",
+    admission: input.admission,
+  });
 }
 
 function sameDestination(a: OcxComboTarget, b: OcxComboTarget): boolean {

@@ -3,7 +3,7 @@ import type { NormalizedComboConfig, NormalizedComboTarget } from "../../combos/
 import { routeConcreteModel, type RouteResult } from "../../router";
 import { admissionMayUseMeteredComboTargets } from "../admission-model-scope";
 import type { HandleResponsesOptions } from "./core-options";
-import { requestStartComboConfig } from "./combo-admission-snapshot";
+import { comboTargetRequiresConsent, requestStartComboConfig } from "./combo-admission-snapshot";
 import {
   jevSubscriptionExhaustionReceiptActive, jevSubscriptionFallback, jevSubscriptionTargetAllowed,
   type JevSubscriptionExhaustionReceipt,
@@ -45,10 +45,19 @@ export function createJevSubscriptionGate(input: {
   };
   const recoveryAllowed = (target: NormalizedComboTarget): boolean =>
     !target.metered && (admitted || jevSubscriptionFallback(liveCombo())) && subscriptionAllowed(target);
+  const maySpendOnTarget = (
+    target: NormalizedComboTarget, route?: RouteResult, fallbackRoute?: RouteResult,
+  ): boolean => {
+    const live = liveCombo();
+    const paidRule = input.combo.quotaOnlyFallback === true || admitted || jevSubscriptionFallback(live);
+    return !comboTargetRequiresConsent(input.config, target, paidRule, route ?? fallbackRoute)
+      || admissionMayUseMeteredComboTargets(input.liveConfig, input.admission, live);
+  };
   return {
     admitted,
     subscriptionAllowed,
     recoveryAllowed,
+    maySpendOnTarget,
     get peerEligible() { return peerEligible; },
     setPeerEligible(value: ((target: OcxComboTarget, route: RouteResult) => boolean) | undefined) { peerEligible = value; },
     get selectedModel() { return selectedModel; },
