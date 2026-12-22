@@ -2,6 +2,7 @@ import { BUN_RUNTIME_PATH_ENV, BUN_RUNTIME_SOURCE_ENV } from "../lib/bun-runtime
 import type { BunRuntimeSource } from "../lib/bun-runtime";
 import { serviceApiTokenFilePath } from "../lib/service-secrets";
 import { selfLaunchArgv } from "../lib/self-launch-argv";
+import { quotePowerShell } from "../lib/powershell-quote.mjs";
 import { windowsEnvIndirectBatchValue } from "../lib/win-paths";
 
 const SHIM_MARKER = "opencodex codex autostart shim";
@@ -241,9 +242,7 @@ endlocal\r
 `;
 }
 
-function psString(value: string): string {
-  return `'${value.replace(/'/g, "''")}'`;
-}
+const psString = quotePowerShell;
 
 export function buildWindowsPowerShellCodexShim(realCodexPath: string, bunPath: string, cliPath: string, bunRuntimeSource: BunRuntimeSource): string {
   const internalCommands = CODEX_INTERNAL_COMMANDS.map(command => psString(command)).join(", ");
