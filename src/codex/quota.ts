@@ -536,8 +536,13 @@ export function setAccountQuotaFromParsed(
       next.shortWindowAbsent = true;
       poolShortWindowEvidence.set(next, evidence);
     }
-    const unknownAt = poolTopologyUnknownAt.get(legacyExisting);
-    if (unknownAt !== undefined) poolTopologyUnknownAt.set(next, unknownAt);
+  }
+  // Only a WHAM read with usage settles an owed topology read. A credits-only WHAM read
+  // restarts its clock, like an empty one; headers keep it.
+  const topologyUnknownAt = legacyExisting && poolTopologyUnknownAt.get(legacyExisting);
+  const whamRead = wham !== undefined && mayRevokeTopology;
+  if (topologyUnknownAt !== undefined && !(whamRead && snapshotHasUsage(quota))) {
+    poolTopologyUnknownAt.set(next, whamRead ? updatedAt : topologyUnknownAt);
   }
   if (isMain && mainWriter) {
     if (wham && next.shortWindowAbsent === true) {
@@ -1117,8 +1122,11 @@ function hydrateAccountQuotasFromDisk(): void {
       if (retained.shortWindowAbsent === true && typeof evidence?.identity === "string" && Number.isFinite(evidence.observedAt)) {
         poolShortWindowEvidence.set(retained, evidence);
       }
-      const unknownAt = parsed.poolTopologyUnknownAt?.[accountId];
-      if (typeof unknownAt === "number" && Number.isFinite(unknownAt)) poolTopologyUnknownAt.set(retained, unknownAt);
+      const unknownAt: unknown = parsed.poolTopologyUnknownAt?.[accountId];
+      // A time that cannot be right, such as one after a clock correction, means due now.
+      if (unknownAt !== undefined) {
+        poolTopologyUnknownAt.set(retained, typeof unknownAt === "number" && unknownAt >= 0 && unknownAt <= now ? unknownAt : 0);
+      }
       if (!accountQuota.has(accountId)) accountQuota.set(accountId, retained);
     }
   } catch {

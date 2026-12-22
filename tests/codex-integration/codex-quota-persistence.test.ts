@@ -63,34 +63,73 @@ describe("Codex quota snapshot persistence", () => {
     expect(hasCurrentMainShortWindowAbsence()).toBe(false);
   });
 
-  test("the topology read owed after an empty WHAM survives a restart and later headers", async () => {
-    const start = Date.now();
-    const usage = { rate_limit: { allowed: true,
-      primary_window: { limit_window_seconds: 604800, used_percent: 30 }, secondary_window: null } };
+  const weeklyUsage = { rate_limit: { allowed: true,
+    primary_window: { limit_window_seconds: 604800, used_percent: 30 }, secondary_window: null } };
+  const wham = (usage: Parameters<typeof parseUsageQuota>[0]) => {
     const parsed = parseUsageQuota(usage);
+    setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed),
+      undefined, false, true, null, { data: usage });
+  };
+  /** An empty WHAM leaves a topology read owed; then restart with that state, optionally edited on disk. */
+  async function restartOwingTopologyRead(start: number, savedAt?: unknown) {
     saveCodexAccountCredential("pool-a", {
       accessToken: "fixture-access", refreshToken: "fixture-refresh", chatgptAccountId: "fixture-account",
       expiresAt: start + 3600_000,
     });
-    setAccountQuotaFromParsed("pool-a", parsed, undefined, undefined, poolWhamPolicyObservation(usage, parsed));
-    setAccountQuotaFromParsed("pool-a", null, undefined, undefined, null, undefined, false, true, null, { data: { rate_limit: {} } });
+    wham(weeklyUsage);
+    wham({ rate_limit: {} });
     expect(getAccountQuota("pool-a")?.shortWindowAbsent).toBeUndefined();
     advance(250);
     await settleQuotaPersistenceForTests();
     const path = join(home, FILE);
-    const saved = readFileSync(path);
+    const file = JSON.parse(readFileSync(path, "utf8"));
+    expect(file.poolTopologyUnknownAt["pool-a"]).toBeNumber();
+    if (savedAt !== undefined) file.poolTopologyUnknownAt["pool-a"] = savedAt;
     clearAccountQuota();
-    writeFileSync(path, saved);
-    jest.setSystemTime(start + 4 * 60_000);
+    writeFileSync(path, JSON.stringify(file));
     const record = readCodexAccountRecord("pool-a");
     const writer = record?.credential && capturePoolQuotaWriter("pool-a", { ...record.credential, generation: record.generation });
     if (!writer) throw new Error("missing writer");
-    applyAccountQuotaFromUpstreamHeaders("pool-a", new Headers({
-      "x-codex-primary-window-minutes": "10080", "x-codex-primary-used-percent": "31",
-    }), undefined, undefined, { poolWriter: writer, poolResponse: true });
-    const quota = getAccountQuota("pool-a");
-    expect(quota).toMatchObject({ weeklyPercent: 31, updatedAt: start + 4 * 60_000 });
-    expect(poolQuotaRefreshObservedAt(quota!, record)).toBeLessThan(start + 60_000);
+    return {
+      header(minutes: string) {
+        applyAccountQuotaFromUpstreamHeaders("pool-a", new Headers({
+          "x-codex-primary-window-minutes": minutes, "x-codex-primary-used-percent": "31",
+        }), undefined, undefined, { poolWriter: writer, poolResponse: true });
+        expect(getAccountQuota("pool-a")).toMatchObject({ updatedAt: Date.now() });
+      },
+      observedAt: () => poolQuotaRefreshObservedAt(getAccountQuota("pool-a")!, record),
+    };
+  }
+
+  test.each([["weekly", "10080"], ["five-hour", "300"]])("the topology read owed after an empty WHAM survives a restart and a later %s header", async (_window, minutes) => {
+    const start = Date.now();
+    const account = await restartOwingTopologyRead(start);
+    jest.setSystemTime(start + 4 * 60_000);
+    account.header(minutes);
+    expect(account.observedAt()).toBeLessThan(start + 60_000);
+  });
+
+  test("a credits-only WHAM restarts an owed topology read and a full one settles it", async () => {
+    const start = Date.now();
+    const account = await restartOwingTopologyRead(start);
+    jest.setSystemTime(start + 2 * 60_000);
+    wham({ rate_limit_reset_credits: { available_count: 1 } } as Parameters<typeof parseUsageQuota>[0]);
+    jest.setSystemTime(start + 4 * 60_000);
+    account.header("10080");
+    expect(account.observedAt()).toBe(start + 2 * 60_000);
+    wham(weeklyUsage);
+    expect(account.observedAt()).toBe(start + 4 * 60_000);
+    advance(250);
+    await settleQuotaPersistenceForTests();
+    expect(JSON.parse(readFileSync(join(home, FILE), "utf8")).poolTopologyUnknownAt).toBeUndefined();
+  });
+
+  test.each([["future", 8.64e15], ["negative", -1], ["text", "soon"], ["null", null]])("an owed topology read with a %s time is due at once", async (_kind, savedAt) => {
+    const start = Date.now();
+    const account = await restartOwingTopologyRead(start, savedAt);
+    jest.setSystemTime(start + 4 * 60_000);
+    account.header("10080");
+    expect(account.observedAt()).toBe(0);
   });
 
   test("a weekly-only WHAM observation retains absence through the existing disk format", async () => {
