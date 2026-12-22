@@ -101,9 +101,15 @@ export interface SidecarAuthState {
  * not the catalog's.
  */
 export const AUTH_SLOT_MODELS = {
-  codex: "gpt-5.6-luna",
+  codex: "gpt-6-luna",
   anthropic: "claude-haiku-4-5",
 } as const;
+/** The Codex slot before 261222. Settings that still name it stay writable when the picker hides it. */
+const PREVIOUS_CODEX_SLOT_MODEL = "gpt-5.6-luna";
+
+export function isCodexAuthSlotModel(id: string): boolean {
+  return id === AUTH_SLOT_MODELS.codex || id === PREVIOUS_CODEX_SLOT_MODEL;
+}
 
 export interface SidecarAuthSlot {
   provider: string;

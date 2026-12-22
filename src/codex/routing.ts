@@ -1,3 +1,4 @@
+import { isTransientOnlyAffinityBlock } from "./routing/transient-affinity-block";
 import { codexAccountUsesCreditsAfterLimit } from "./account-credit-use";
 import { clearIdleWindowSteering, pickIdleWindowAccount } from "./routing/idle-window";
 import { getEffectiveCodexAutoSwitchThreshold } from "./account-auto-switch";
@@ -133,7 +134,6 @@ import {
 import { mayRebindAffinityForQuota } from "./routing/cache-affinity";
 import {
   clearAllManualPreferences,
-  consumeManualPreference,
   forgetManualPreference,
   forgetRoutingPreferencesOutside,
   forgetRuntimeActiveCodexAccount,
@@ -283,42 +283,6 @@ export function reconcileCodexRoutingHealth(context: GenerationContext): number 
   commitHealthReconcile(context.generation, context.codexAccountIds);
   return removed;
 }
-/**
- * Is a transient failure streak the ONLY thing standing between this thread and its account?
- *
- * The point is the word "only". A binding must still be released for every cause that means
- * the account cannot serve this conversation at all -- a quota refusal it already answered,
- * an operator pause, a plan exclusion, an unusable or superseded credential, a hard cooldown,
- * an avoided quota window. What is left after those is a 5xx streak and the escalating
- * soft-avoid window it writes, and that is a statement about right now, not about ownership.
- *
- * #4269 is the cautionary case: a retryable 503 whose human-readable body happened to contain
- * the word "reauthentication" was classified as an auth failure. A failure's blast radius has
- * to come from the scope it was recorded at, which is what this predicate reads.
- *
- * Deliberately NOT gated on `pool.cacheAffinity`. That flag chooses between cache-first and
- * capacity-first QUOTA routing; it says nothing about how a failure should be attributed, and
- * an operator who prefers capacity-first has not asked for three 503s to cost them a prefix.
- */
-function isTransientOnlyAffinityBlock(
-  config: OcxConfig,
-  entry: ThreadAffinityEntry,
-  now: number,
-  quotaScope?: CodexQuotaScope,
-  selectionOptions?: CodexAccountUsabilityOptions,
-): boolean {
-  if (!isThreadAffinityGenerationLive(entry)) return false;
-  if (hasUnrecoveredCodexQuotaRefusal(entry.accountId, quotaScope)) return false;
-  if (isCodexAccountPaused(config, entry.accountId)) return false;
-  if (isCodexAccountRotationExcluded(config, entry.accountId, now, selectionOptions)) return false;
-  if (!isCodexAccountUsable(config, entry.accountId, selectionOptions)) return false;
-  if (getCodexQuotaHealthSnapshot(entry.accountId, quotaScope, now) !== null) return false;
-  if (isCodexQuotaAvoided(entry.accountId, quotaScope, now)) return false;
-  return shouldFailover(config, entry.accountId, now)
-    || isCodexAccountSoftAvoided(entry.accountId, now)
-    || isCodexPoolRefreshCooling(entry.accountId, now);
-}
-
 
 function healthyTransientDetourAccount(
   config: OcxConfig,
@@ -840,6 +804,21 @@ export function previewCodexAccountForRequest(
     return hasConfiguredPoolAccount(config, active, selectionOptions) ? active : null;
   }
   return active;
+}
+
+/** Read-only Pool choice for fallback authorization. Undefined means a mutable decision would be required. */
+export function previewCodexHardLockSelection(
+  threadId: string | null, config: OcxConfig, now: number, quotaScope: CodexQuotaScope | undefined,
+  options: CodexAccountUsabilityOptions, lineage?: CodexThreadLineage,
+): string | null | undefined {
+  const pin = pinnedCodexAccountId(config);
+  if (pin !== undefined && codexAccountPinDrainReason(config, pin, options, now) !== undefined) return undefined;
+  const affinity = (threadId && getThreadAffinity(threadId, quotaScope))
+    || (lineage?.legacyConversationKey && getThreadAffinity(lineage.legacyConversationKey, quotaScope));
+  if (affinity && (isThreadAffinityExpired(affinity, now) || isTransientOnlyAffinityBlock(config, affinity, now, quotaScope, options))) {
+    return undefined;
+  }
+  return previewCodexAccountForRequest(threadId, config, now, quotaScope, options, undefined, lineage);
 }
 
 export function resolveCodexAccountForThreadDetailed(

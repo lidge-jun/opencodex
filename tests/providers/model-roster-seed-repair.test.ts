@@ -2,7 +2,7 @@ import { describe, expect, test } from "bun:test";
 import { mergeConfiguredModelsIntoLiveCatalog } from "../../src/codex/catalog/provider-fetch";
 import { routedMaxOutputTokens } from "../../src/codex/catalog/model-hints";
 import { projectStartupConfigRepairs } from "../../src/providers/model-rename-startup";
-import { projectStaleModelRosters, STALE_MODEL_ROSTERS } from "../../src/providers/stale-model-roster-migration";
+import { PROVIDER_DEFAULT_MODEL_MOVES, PROVIDER_DEFAULT_MODELS_VERSION, projectStaleModelRosters, STALE_MODEL_ROSTERS } from "../../src/providers/stale-model-roster-migration";
 import {
   ALIBABA_TOKEN_PLAN_MAX_OUTPUT_TOKENS,
   META_MODEL_API_MODELS,
@@ -20,6 +20,113 @@ import { enrichProviderFromRegistry } from "../../src/providers/derive";
 import type { OcxConfig, OcxProviderConfig } from "../../src/types";
 
 const PREVIEW = "MiniMax-M3.1-Flash";
+
+describe.each([
+  ["orcarouter", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+  ["orcarouter-oauth", "https://api.orcarouter.ai/v1", "openai/gpt-5.5", ["openai/gpt-5.5", "anthropic/claude-opus-4.8", "google/gemini-3.5-flash", "orcarouter/auto"]],
+  ["aimlapi", "https://api.aimlapi.com/v1", "openai/gpt-5.6-terra", ["openai/gpt-5.6-terra", "openai/gpt-6.1-terra", "anthropic/claude-sonnet-5-5", "google/gemini-3.5-flash", "deepseek/deepseek-v4-flash", "z-ai/glm-5.3-flash", "moonshot/kimi-k3"]],
+  ["bizrouter", "https://api.bizrouter.ai/v1", "openai/gpt-5.6-sol", ["openai/gpt-5.6-sol", "openai/gpt-6-sol", "openai/gpt-6-luna", "anthropic/claude-sonnet-5", "google/gemini-3.5-flash"]],
+])("%s saved GPT roster upgrade", (provider, baseUrl, oldDefault, oldModels) => {
+  const make = (url = baseUrl, models = oldModels, model = oldDefault) => ({ providers: {
+    [provider]: { adapter: "openai-chat", baseUrl: url, defaultModel: model, models: [...models] },
+  } } as unknown as OcxConfig);
+  test("refreshes the untouched roster and migrates its old default", () => {
+    const first = projectStartupConfigRepairs(make());
+    expect(first.config.providers[provider]!.models).toContain("openai/gpt-6.2-sol");
+    expect(first.config.providers[provider]!.defaultModel).toBe("openai/gpt-6.2-sol");
+    expect(projectStartupConfigRepairs(structuredClone(first.config)).changed).toBe(false);
+  });
+  test("keeps custom destinations and model lists", () => {
+    // The one-time marker is recorded whenever a moved preset is present, so compare the row.
+    const untouched = (config: OcxConfig) => {
+      const before = structuredClone(config.providers![provider]);
+      expect(projectStartupConfigRepairs(config).config.providers![provider]).toEqual(before);
+    };
+    untouched(make("https://other.example/v1"));
+    untouched(make(baseUrl, [...oldModels, "custom"]));
+    const customAdapter = make();
+    customAdapter.providers[provider]!.adapter = "openai-responses";
+    untouched(customAdapter);
+  });
+  test("keeps a custom default while upgrading an untouched roster", () => {
+    expect(projectStartupConfigRepairs(make(baseUrl, oldModels, "custom")).config.providers[provider]!.defaultModel).toBe("custom");
+  });
+  test("upgrades the old default when a custom list already contains the new model", () => {
+    const models = [...oldModels, "custom", "openai/gpt-6.2-sol"];
+    const row = projectStartupConfigRepairs(make(baseUrl, models)).config.providers[provider]!;
+    expect(row.defaultModel).toBe("openai/gpt-6.2-sol");
+    expect(row.models).toEqual(models);
+  });
+  test("fills missing model metadata without replacing explicit metadata", () => {
+    const config = make();
+    config.providers[provider]!.modelInputModalities = { [oldDefault]: ["text"] };
+    const row = projectStartupConfigRepairs(config).config.providers[provider]!;
+    expect(row.modelInputModalities?.["openai/gpt-6.2-sol"]).toEqual(["text", "image"]);
+    const customized = make();
+    customized.providers[provider]!.modelInputModalities = { "openai/gpt-6.2-sol": ["text"] };
+    expect(projectStartupConfigRepairs(customized).config.providers[provider]!.modelInputModalities?.["openai/gpt-6.2-sol"]).toEqual(["text"]);
+  });
+});
+
+describe.each([
+  ["openai-apikey", "openai-responses", "https://api.openai.com/v1", "gpt-5.5"],
+  ["tokenlab", "openai-chat", "https://api.tokenlab.sh/v1", "gpt-5.6-terra"],
+])("%s verified default upgrade", (provider, adapter, baseUrl, oldDefault) => {
+  const makeConfig = (model = oldDefault, url = baseUrl, models = [oldDefault, "gpt-6.2-sol"]) => ({ providers: {
+    [provider]: { adapter, baseUrl: url, defaultModel: model, models },
+  } } as unknown as OcxConfig);
+  test("fresh seed and saved old default use GPT-6.2 Sol", () => {
+    expect(PROVIDER_REGISTRY.find(row => row.id === provider)!.defaultModel).toBe("gpt-6.2-sol");
+    const first = projectStartupConfigRepairs(makeConfig());
+    expect(first.config.providers[provider]!.defaultModel).toBe("gpt-6.2-sol");
+    expect(first.changed).toBe(true);
+    expect(projectStartupConfigRepairs(structuredClone(first.config)).changed).toBe(false);
+  });
+  test("keeps customized defaults and destinations, and rows missing the new model", () => {
+    for (const config of [makeConfig("custom"), makeConfig("gpt-6.2-sol"), makeConfig(oldDefault, "https://other.example/v1"), makeConfig(oldDefault, baseUrl, [oldDefault])]) {
+      const before = structuredClone(config.providers![provider]);
+      expect(projectStartupConfigRepairs(config).config.providers![provider]).toEqual(before);
+    }
+  });
+});
+
+describe("saved default moves run once", () => {
+  const openai = (defaultModel: string, extra: Record<string, unknown> = {}) => ({ ...extra, providers: { "openai-apikey": {
+    adapter: "openai-responses", baseUrl: "https://api.openai.com/v1", defaultModel, models: ["gpt-5.5", "gpt-6.2-sol"],
+  } } } as unknown as OcxConfig);
+
+  test("records the marker, so a later deliberate choice of the old model stays", () => {
+    const first = projectStartupConfigRepairs(openai("gpt-5.5"));
+    expect(first.config.providers!["openai-apikey"]!.defaultModel).toBe("gpt-6.2-sol");
+    expect(first.config.providerDefaultModelsVersion).toBe(PROVIDER_DEFAULT_MODELS_VERSION);
+    const reselected = structuredClone(first.config);
+    reselected.providers!["openai-apikey"]!.defaultModel = "gpt-5.5";
+    const second = projectStartupConfigRepairs(reselected);
+    expect(second.changed).toBe(false);
+    expect(second.config.providers!["openai-apikey"]!.defaultModel).toBe("gpt-5.5");
+  });
+
+  test("a config already past the marker is left alone", () => {
+    const config = openai("gpt-5.5", { providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION });
+    expect(projectStartupConfigRepairs(config).changed).toBe(false);
+  });
+
+  test("a config with none of the moved presets records the marker, so adding one later on the old default stays", () => {
+    const config = { providers: { groq: { adapter: "openai-chat", baseUrl: "https://api.groq.com/openai/v1" } } } as unknown as OcxConfig;
+    const projection = projectStartupConfigRepairs(config);
+    expect(projection.config.providerDefaultModelsVersion).toBe(PROVIDER_DEFAULT_MODELS_VERSION);
+    const later = { ...projection.config, providers: { ...projection.config.providers, ...openai("gpt-5.5").providers } } as OcxConfig;
+    expect(projectStartupConfigRepairs(later).config.providers!["openai-apikey"]!.defaultModel).toBe("gpt-5.5");
+  });
+
+  test("CometAPI is not migrated: no released registry shipped it", () => {
+    expect(PROVIDER_DEFAULT_MODEL_MOVES.map(([provider]) => provider)).not.toContain("cometapi");
+    const config = { providers: { cometapi: {
+      adapter: "openai-chat", baseUrl: "https://api.cometapi.com/v1", defaultModel: "gpt-6.1-sol", models: ["gpt-6.1-sol", "gpt-6.2-sol"],
+    } } } as unknown as OcxConfig;
+    expect(projectStartupConfigRepairs(config).config.providers!.cometapi!.defaultModel).toBe("gpt-6.1-sol");
+  });
+});
 
 describe("DeepSeek Pro saved roster refresh", () => {
   const before = ["deepseek-chat", "deepseek-reasoner", "deepseek-flash", "deepseek-v4-flash", "deepseek-v4-flash-vision-exp"];
@@ -445,7 +552,8 @@ describe("International roster refresh follows the saved destination", () => {
 
   test("leaves pay-as-you-go and Custom destinations, and their allowlists, untouched", () => {
     for (const baseUrl of ["https://dashscope-intl.aliyuncs.com/compatible-mode/v1", "https://gateway.example.test/v1"]) {
-      const config = row(baseUrl, ["deepseek-v3.2", "deepseek-v4-flash"]);
+      // Past the one-time default moves, so any change would come from the roster or metadata repairs.
+      const config = { ...row(baseUrl, ["deepseek-v3.2", "deepseek-v4-flash"]), providerDefaultModelsVersion: PROVIDER_DEFAULT_MODELS_VERSION };
       const original = structuredClone(config);
       expect(projectStartupConfigRepairs(config).changed).toBe(false);
       expect(config).toEqual(original);

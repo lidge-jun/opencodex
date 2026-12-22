@@ -34,7 +34,7 @@ import {
 import { advisorPlanRootConfig } from "./advisor-plan-slot";
 import { requireSendAdmission } from "./send-admission";
 import { parseSyntheticRowId } from "../fast-row";
-import { resolveComboId, comboIdFromRawBody, comboExclusion, getCombo, NoAvailableComboTargetsError, pickComboTarget, targetKey } from "../../combos";
+import { assertComboCodexAccountBinding, resolveComboId, comboIdFromRawBody, comboExclusion, getCombo, NoAvailableComboTargetsError, pickComboTarget, targetKey } from "../../combos";
 import { INTERCEPT_TARGET_UNAVAILABLE_CODE, interceptTargetUnavailableResponse, resolveChosenTarget, resolveShadowCallTarget } from "./shadow-target-availability";
 import {
   MEMORY_MODEL_TARGET_UNAVAILABLE_CODE,
@@ -106,10 +106,8 @@ import {
   captureRouteStaticPolicy,
   comboDestinationQuotaExhausted,
   previewRouteModel,
-  resolvedComboDestination,
-  routeConcreteModel,
-  routeCompactionModel,
-  routeModel,
+  resolvedComboDestination, routeComboTargetModel, routeBoundComboChildModel,
+  routeConcreteModel, routeCompactionModel, routeModel,
   NoEligiblePolicyCandidateError,
   AnthropicSecondaryInstanceUnavailableError,
 } from "../../router";
@@ -778,7 +776,7 @@ export async function prepareResponsesRequest(
     });
     if (pinned === "quota-exhausted") throw new ComboToolTargetQuotaExhaustedError();
     if (!pinned) throw new ComboToolTargetUnavailableError();
-    const routed = routeConcreteModel(config, `${pinned.target.provider}/${pinned.target.model}`);
+    const routed = routeComboTargetModel(config, pinned.target);
     const pinnedRoute: RouteResult = { ...routed, combo: pinned, routeKind: "combo",
       routeReason: routed.routeReason === "blocked-model-redirect" ? "blocked-model-redirect" : COMBO_TOOL_LOOP_PIN_REASON };
     if (comboTargetRequiresConsent(config, pinned.target, true, pinnedRoute)
@@ -822,6 +820,7 @@ export async function prepareResponsesRequest(
     return { from, to: selector, pinned: true };
   };
   const captureInboundRoutePolicy = (candidate: RouteResult, captureRequestPolicy = true): RouteResult => {
+    assertComboCodexAccountBinding(candidate, options.comboExpectedCodexAccount);
     const recoveryProvider = options.compactionRecoveryTargetProvider;
     if (recoveryProvider !== undefined && (candidate.providerName !== recoveryProvider
       || candidate.credentialDomainRewrite || candidate.combo || candidate.routeKind === "policy")) {
@@ -854,7 +853,7 @@ export async function prepareResponsesRequest(
         throw new NoAvailableComboTargetsError(candidate.combo.comboId,
           comboExclusion(config, candidate.combo.comboId, target => !metered(target), repickNow, quotaExhausted));
       }
-      const routed = routeConcreteModel(config, `${pick.target.provider}/${pick.target.model}`);
+      const routed = routeComboTargetModel(config, pick.target);
       candidate = { ...routed, combo: pick, routeKind: "combo", routeReason: routed.routeReason === "blocked-model-redirect" ? "blocked-model-redirect" : "combo-pick" };
     }
     // The collapsed pick skips executeComboResponses, so its model lock is enforced here.
@@ -900,11 +899,12 @@ export async function prepareResponsesRequest(
     // may fall back to the configured default provider; combo attempts and the
     // later fallback/recovery re-routes keep the ordinary reservation.
     const routeInbound = (modelId: string) => {
-      const resolved = concreteSelection
-        ? routeConcreteModel(config, modelId)
-        : parsed._compactionRequest === true
-          ? routeCompactionModel(config, modelId, routeEvidence(options, parsed))
-          : routeSelector(modelId);
+      const resolved = routeBoundComboChildModel(config, modelId, options.comboExpectedCodexAccount)
+        ?? (concreteSelection
+          ? routeConcreteModel(config, modelId)
+          : parsed._compactionRequest === true
+            ? routeCompactionModel(config, modelId, routeEvidence(options, parsed))
+            : routeSelector(modelId));
       // A Pool 2 selector may leave Pool 2 only through an operator-configured cross-provider
       // blocked-model redirect, which the router marks as a credential-domain rewrite. Any other
       // destination means the selector fell through to default resolution, which stays refused.

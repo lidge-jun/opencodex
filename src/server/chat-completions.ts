@@ -1,3 +1,4 @@
+import { withSseIdleKeepalive } from "../lib/sse-idle-keepalive";
 import { rememberSessionInspectorIngress } from "../session-inspector/request-log-hook";
 import { projectLocalModelRefusalLog } from "./request-log-failure-detail";
 import { carryWorkflowRefusal } from "./workflow-refusal";
@@ -879,7 +880,7 @@ async function handleChatCompletionsWithBudget(
     if (stream) {
       // Stream failures surface as an error SSE frame then abort the body — never a
       // success completion that embeds `[error] ...` + clean [DONE].
-      return new Response(chatSse, {
+      return new Response(withSseIdleKeepalive(chatSse), {
         status: 200,
         headers: {
           "Content-Type": "text/event-stream; charset=utf-8",

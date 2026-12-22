@@ -1,3 +1,4 @@
+import { withDerivedCatalogInstructions } from "./native-instructions";
 import { projectAntigravitySelectedModels } from "../../providers/antigravity-effort-families";
 import { configuredUltraFastSlugs, retainedFlexPolicyBySlug } from "./configured-tiers";
 import { rankPickerUsage } from "./picker-order-policy";
@@ -175,7 +176,7 @@ function loadCatalogForRetainedSync(path: string): RawCatalog | null {
   if (active && (!isDefaultCatalogPath(path) || findNativeTemplate(active))) return active;
   return readCatalog(catalogBackupPathFor(path))
     ?? (isDefaultCatalogPath(path) ? readCatalog(legacyCatalogBackupPath()) : null)
-    ?? readCatalog(activeCodexModelsCachePath())
+    ?? withDerivedCatalogInstructions(readCatalog(activeCodexModelsCachePath()))
     ?? active;
 }
 

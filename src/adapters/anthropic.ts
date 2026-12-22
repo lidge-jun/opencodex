@@ -50,6 +50,8 @@ import {
 import { applyAnthropicPerMessageEffort } from "./anthropic/per-message-effort";
 import {
   claudeFamilyVersion,
+  defaultsToProgressUpdates,
+  mapsReasoningNoneToLowEffort,
   rejectsCombinedSampling,
   rejectsForcedToolChoice,
   rejectsSamplingParameters,
@@ -202,20 +204,20 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       // request before it can emit its stop sequence (#545). Say "disabled" out loud where the
         // model both defaults to thinking and accepts being told not to.
       const family = claudeFamilyVersion(parsed.modelId);
-      const nativeOpus55 = usesNativeAnthropicEndpoint(provider) && family?.family === "opus" && family.major === 5 && family.minor === 5;
+      const nativeProgressUpdates = usesNativeAnthropicEndpoint(provider) && defaultsToProgressUpdates(parsed.modelId);
       const summary = (parsed._rawBody as { reasoning?: { summary?: unknown } } | undefined)?.reasoning?.summary;
       // Codex sends "auto" by default, so only an explicit concise/detailed request opts out of updates (#7728).
       const summaryRequested = summary === "concise" || summary === "detailed";
       // Operator policy for the adaptive `thinking.display` field (#8363). Unset and "auto" keep
       // the built-in selection. Any model entry wins over the provider-wide value, including an
       // explicit "auto" that opts one model back out. "updates" is only sendable where this
-      // adapter already sent it (native Opus 5.5), so anywhere else it is treated as auto rather
+      // adapter already sent it (native Opus 5.5+), so anywhere else it is treated as auto rather
       // than inventing a display value the model never received.
       const modelThinkingDisplay = modelRecordValue(provider.modelThinkingDisplay, parsed.modelId);
       const configuredThinkingDisplay = modelThinkingDisplay !== undefined
         ? modelThinkingDisplay
         : provider.thinkingDisplay;
-      const thinkingDisplayPolicy = configuredThinkingDisplay === "updates" && !nativeOpus55
+      const thinkingDisplayPolicy = configuredThinkingDisplay === "updates" && !nativeProgressUpdates
         ? "auto"
         : configuredThinkingDisplay ?? "auto";
       const thinkingToggleWire = declaresThinkingToggleWire(provider, parsed.modelId);
@@ -244,6 +246,9 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         body.thinking = { type: "between_tools" };
         delete body.temperature;
         delete body.top_p;
+      } else if (!reasoningControlsUnsupported && (thinkingEnabled === undefined || nativeThinkingContract) && effectiveReasoning === "none" && mapsReasoningNoneToLowEffort(parsed.modelId)) {
+        // Opus 5.6 and Sonnet 5.6 have no off switch; thinking stays adaptive at the lowest effort.
+        body.output_config = { effort: "low" };
       } else if (!reasoningControlsUnsupported && thinkingEnabled !== false && (thinkingEnabled === undefined || supportsReasoningEffort || nativeThinkingContract) && typeof effectiveReasoning === "string" && effectiveReasoning !== "none") {
         if (usesAdaptiveThinking(parsed.modelId)) {
           // Adaptive-thinking models replace the token budget with an effort knob and reject
@@ -252,13 +257,13 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
           // default 8192-token request can spend everything on thought and return empty text.
           // Opus 4.7+ defaults `display` to "omitted": the stream then carries signature-only
           // thinking blocks, so a Chat client sees minutes of heartbeats and no reasoning delta
-          // during a long think (#5824). Native Opus 5.5 selects its display below;
+          // during a long think (#5824). Native Opus 5.5+ selects its display below;
           // other models request summarized thinking unless the caller hides it.
           // Under the default policy this stays the pre-existing selection, including its local
           // hideThinkingSummary behavior; a configured "summarized" overrides that hiding.
           // An explicit request summary forces summarized on every adaptive model (#7881), so it
           // also outranks a configured "omitted". "updates" already degraded to auto above
-          // because only native Opus 5.5 can send it.
+          // because only native Opus 5.5+ can send it.
           // Local hideThinkingSummary only speaks for the built-in policy, where it keeps its
           // pre-existing meaning; an operator choice replaces that local preference.
           const hiddenThinkingDisplay = (thinkingDisplayPolicy === "omitted" && !summaryRequested)
@@ -310,7 +315,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
         delete body.top_p;
       }
 
-      if (nativeOpus55 && !reasoningControlsUnsupported && thinkingEnabled !== false && !parsed._anthropicImageSummary) {
+      if (nativeProgressUpdates && !reasoningControlsUnsupported && thinkingEnabled !== false && !parsed._anthropicImageSummary) {
         // An explicit per-request summary (concise/detailed) still forces summarized (#7881).
         body.thinking = summaryRequested || thinkingDisplayPolicy === "summarized"
           ? { type: "adaptive", display: "summarized" }
@@ -360,7 +365,7 @@ export function createAnthropicAdapter(provider: OcxProviderConfig, cacheRetenti
       }
       const selectedToolChoice = body.tool_choice as { type?: string; name?: string } | undefined;
       if (rejectsForcedToolChoice(parsed.modelId) && (selectedToolChoice?.type === "any" || selectedToolChoice?.type === "tool")) {
-        // Claude Opus 5.5 and Sonnet 5.5 reject forced tool use regardless of whether adaptive thinking is
+        // Claude Opus 5.5+ and Sonnet 5.5+ reject forced tool use regardless of whether adaptive thinking is
         // explicit. Anthropic's migration guidance recommends auto plus a prompt instruction;
         // this keeps the request usable but cannot preserve the caller's forced-tool guarantee.
         if (selectedToolChoice.type === "tool" && Array.isArray(body.tools)) {

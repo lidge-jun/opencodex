@@ -98,6 +98,68 @@ for (const reasoning of [false, true]) {
   });
 }
 
+test("trusted-profile overflow keeps quota guidance when profile-only and quota-only each fit", async () => {
+  const cfg = config();
+  publishDecisionKeyQuota("p", cfg.providers.p!, [{ window: "weekly", percent: 90, observedAt: now }]);
+  const fixture = { input: "Fixture task" };
+  let rows: JevCandidate[] | undefined;
+  for (let size = 50; size <= 500; size++) {
+    const candidates: JevCandidate[] = Array.from({ length: 32 }, (_, i) => ({
+      key: `p/${i}`,
+      provider: "p",
+      model: `${"x".repeat(size)}${i}`,
+      reasoningEfforts: ["low", "high"],
+      modelProfile: "n".repeat(500),
+    }));
+    const state = buildJevState(fixture, candidates);
+    const quotaRows = jevQuotaCandidates({
+      body: fixture, config: cfg, candidates,
+      fallback: { targetKey: candidates[0]!.key, effort: "low" }, decisionQuotaSignals: true, now: () => now,
+    });
+    const quotaInstructions = JEV_MODEL_INSTRUCTIONS + " " + JEV_QUOTA_INSTRUCTION;
+    const baseBytes = bytes(serializeJevModelRequest({ model: "p/judge", instructions: JEV_MODEL_INSTRUCTIONS, input: buildJevModelPrompt(state, candidates) }));
+    const quotaTrustBytes = bytes(serializeJevModelRequest({
+      model: "p/judge", instructions: quotaInstructions,
+      input: buildJevModelPrompt(state, quotaRows, { decisionTrustModelProfiles: true }),
+    }));
+    const quotaNoTrustBytes = bytes(serializeJevModelRequest({
+      model: "p/judge", instructions: quotaInstructions,
+      input: buildJevModelPrompt(state, quotaRows),
+    }));
+    const trustNoQuotaBytes = bytes(serializeJevModelRequest({
+      model: "p/judge", instructions: JEV_MODEL_INSTRUCTIONS,
+      input: buildJevModelPrompt(state, candidates, { decisionTrustModelProfiles: true }),
+    }));
+    const trustNoQuotaMediumBytes = bytes(serializeJevModelRequest({
+      model: "p/judge", instructions: JEV_MODEL_INSTRUCTIONS,
+      input: buildJevModelPrompt(state, candidates, { decisionTrustModelProfiles: true }),
+    }, "medium"));
+    if (baseBytes <= JEV_MAX_REQUEST_BYTES
+      && quotaTrustBytes > JEV_MAX_REQUEST_BYTES
+      && trustNoQuotaBytes <= JEV_MAX_REQUEST_BYTES
+      && trustNoQuotaMediumBytes <= JEV_MAX_REQUEST_BYTES
+      && quotaNoTrustBytes <= JEV_MAX_REQUEST_BYTES) {
+      rows = candidates;
+      break;
+    }
+  }
+  expect(rows).toBeDefined();
+  const seen: string[] = [];
+  const result = await resolveJevComboDecision({
+    ...options(cfg, rows!, async request => {
+      seen.push(request.input);
+      return { text: JSON.stringify({ choice: `${rows![0]!.key}:low` }) };
+    }),
+    decisionTrustModelProfiles: true,
+    decisionQuotaSignals: true,
+  });
+  expect(result.gate).toBe("apply");
+  expect(seen).toHaveLength(1);
+  expect(seen[0]).toContain("Quota nearly_exhausted");
+  expect(seen[0]).not.toContain("Trusted model profile:");
+  expect(result.quota?.selected).toBe("nearly_exhausted");
+});
+
 test("reasoning envelope itself participates in pre-invocation quota stripping", async () => {
   const cfg = config(true);
   const seen: string[] = [];

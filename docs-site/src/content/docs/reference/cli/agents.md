@@ -295,13 +295,19 @@ decision deadline (1000–120000, default 4000); `-` clears any of the three.
 
 `ocx combo set <id> --decision-quota-signals on|off|-` controls per-Combo advisory evidence.
 `--decision-quota-tiers '{"limited":80}'` sets partial threshold overrides; `-` clears them.
-Both are JEV-only. Omitted policy survives `--targets-file` or `--targets` replacement and rename. Without
+`--decision-trust-model-profiles on|off|-` controls whether target `modelProfile` notes fill
+trusted `instructions.model_profiles` entries for TypeSafe and System One when no built-in profile
+exists; built-in profiles stay authoritative and `-` clears the switch. When enabled, Decisions uses
+the resolved profile in choice descriptions and the model backend appends it to option descriptions.
+All three are JEV-only. Omitted policy survives
+`--targets-file` or `--targets` replacement and rename. Without
 `--strategy`, replacing the targets of an existing Combo keeps its stored strategy, so a JEV Combo stays JEV with
-its decision method, quota settings and session pin; a new Combo defaults to failover. If the kept JEV
+its decision method, quota settings, model-profile trust and session pin; a new Combo defaults to failover. If the kept JEV
 policy rejects the new targets, the command fails, names that policy, and saves nothing. Off retains thresholds;
 switching away from JEV removes both settings. This adds quota data to the selected decision
 backend, not probes, new account selection or hard exclusions. See
-[quota defaults, freshness and privacy](/guides/combos/#advisory-quota-signals-for-jev).
+[quota defaults, freshness and privacy](/guides/combos/#advisory-quota-signals-for-jev) and
+[operator model profiles and cost tiers](/guides/combos/#operator-model-profiles-and-cost-tiers-for-jev).
 
 `ocx combo set <id> --session-pin <duration|->` (JEV only) keeps each client session on the target
 JEV chose for it while the session stays active, so the provider prompt cache stays warm. The
@@ -326,10 +332,11 @@ A `--targets-file` document is a nonempty ordered array, for example this shape
 with provider/model values replaced by actual configured candidates:
 
 ```json
-[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","lastResort":false}]
+[{"provider":"example","model":"raw/model","weight":1,"reasoningEfforts":["high"],"modelProfile":"Reasoning tasks","costTier":"low","lastResort":false}]
 ```
 
-Optional fields are `weight`, `reasoningEfforts`, `modelProfile` and `lastResort`.
+Optional fields are `weight`, `reasoningEfforts`, `modelProfile`, `costTier` and `lastResort`.
+`costTier` is `low`, `medium`, `high`, or `null` to clear a stored tier.
 Efforts are a unique nonempty list of `low`, `medium`, `high`, `xhigh`, `max`, `ultra`;
 empty/none/minimal custom-model semantics do not apply. Files or explicit piped
 `-` have a 4 MiB limit and 30-second read deadline; the serialized management body

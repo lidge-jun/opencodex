@@ -24,8 +24,14 @@ export { AUTO_COMPACT_WINDOW_DEFAULT, AUTO_CONTEXT_FLOOR } from "./long-context"
  * Behind a gateway Claude Code accounts an unmarked id at 200k, so unset tier slots use
  * concrete model ids when the map marks them (#5755). Claude Code sends a marked alias
  * such as `sonnet[1m]` upstream unresolved. Haiku has no automatic fill.
+ *
+ * Each fill follows what the installed CLI resolves the alias to: 2.1.354 sends 5.6 for `opus` and
+ * `sonnet`, 2.1.353 still sends 5.5 (request capture, 2026-12-22). Anthropic asks for 2.1.354 or later
+ * with both 5.6 models (code.claude.com/docs/en/model-config). An unknown version keeps 5.5.
  */
 const CLAUDE_CODE_NATIVE_TIERS = { opus: "claude-opus-5-5", sonnet: "claude-sonnet-5-5" } as const;
+const CLAUDE_CODE_56_TIERS = { opus: "claude-opus-5-6", sonnet: "claude-sonnet-5-6" } as const;
+const CLAUDE_56_MIN_CLAUDE_CODE = parseStrictSemver("2.1.354")!;
 const FABLE_52_MODEL = "claude-fable-5-2";
 // Anthropic rejects Fable 5.2 with a Claude Code identity below this floor.
 const FABLE_52_MIN_CLAUDE_CODE = parseStrictSemver("2.1.290")!;
@@ -251,14 +257,16 @@ type ModelEnvConfig = AutoContextConfigSlice & {
   tierModels?: ClaudeTierModels;
 };
 
-/** Only probe if the installed CLI can affect the automatic Fable selection. */
+/** Only probe if the installed CLI can affect an automatic Opus, Sonnet or Fable selection. */
 export async function probeClaudeCodeVersionForTierFill(
   claudeCode: ModelEnvConfig | undefined,
   windows: Record<string, number>,
 ): Promise<string | null> {
-  if (claudeCode?.tierModels?.fable !== undefined || claudeCode?.contextAccounting === "200k" || !windows[FABLE_52_MODEL]) {
-    return null;
-  }
+  const tiers = claudeCode?.tierModels;
+  const versioned = (tiers?.fable === undefined && windows[FABLE_52_MODEL])
+    || (tiers?.opus === undefined && windows[CLAUDE_CODE_56_TIERS.opus])
+    || (tiers?.sonnet === undefined && windows[CLAUDE_CODE_56_TIERS.sonnet]);
+  if (claudeCode?.contextAccounting === "200k" || !versioned) return null;
   const { probeInstalledClaudeCodeVersion } = await import("./subagent-force-status");
   return probeInstalledClaudeCodeVersion();
 }
@@ -289,9 +297,11 @@ export function effectiveModelEnv(
   const tier = (configured: string | undefined, native: string) =>
     configured ?? (shouldMarkOneMillion(windows[native], auto) ? native : undefined);
   set("ANTHROPIC_MODEL", claudeCode?.model);
-  set("ANTHROPIC_DEFAULT_OPUS_MODEL", tier(claudeCode?.tierModels?.opus, CLAUDE_CODE_NATIVE_TIERS.opus));
-  set("ANTHROPIC_DEFAULT_SONNET_MODEL", tier(claudeCode?.tierModels?.sonnet, CLAUDE_CODE_NATIVE_TIERS.sonnet));
   const installed = parseStrictSemver(claudeCodeVersion);
+  const native = installed && compareStrictSemver(installed, CLAUDE_56_MIN_CLAUDE_CODE) >= 0
+    ? CLAUDE_CODE_56_TIERS : CLAUDE_CODE_NATIVE_TIERS;
+  set("ANTHROPIC_DEFAULT_OPUS_MODEL", tier(claudeCode?.tierModels?.opus, native.opus));
+  set("ANTHROPIC_DEFAULT_SONNET_MODEL", tier(claudeCode?.tierModels?.sonnet, native.sonnet));
   const fable = installed && compareStrictSemver(installed, FABLE_52_MIN_CLAUDE_CODE) >= 0
     ? FABLE_52_MODEL : "claude-fable-5-1";
   set("ANTHROPIC_DEFAULT_FABLE_MODEL", tier(claudeCode?.tierModels?.fable, fable));

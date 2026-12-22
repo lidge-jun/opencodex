@@ -24,7 +24,7 @@ import {
 } from "./live-sideband";
 import { createLiveSidebandAdmissionWatch } from "./live-sideband-admission";
 import { markActivity } from "../../lib/sidecar-tracker";
-import { isReplayRefusalResponse } from "../../lib/upstream-retry";
+import { recordSyntheticReplayRefusal } from "../request-log-failure-detail";
 import {
   buildWarmupCompletionFrames,
   buildWsErrorFrame,
@@ -447,10 +447,7 @@ export function createWebsocketHandler(
             }));
             // This ingress finalizes directly, without the HTTP deferred logger.
             // Preserve recorder provenance before framing a synthetic 429 as a WS error.
-            if (isReplayRefusalResponse(response)) {
-              logCtx.causeHint = "transport-ambiguous";
-              logCtx.terminalSource = "synthetic";
-            }
+            recordSyntheticReplayRefusal(logCtx, response);
             // Remote Link holds release only for a turn every admission accepted (link-websocket.ts).
             if (response.ok) ws.data.responsesActivity?.notifyAccepted(frame.input);
             const observeLog = nativeControl?.relayActive
