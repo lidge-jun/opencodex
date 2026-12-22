@@ -217,7 +217,7 @@ export function importOrcaAccounts(options: { sourceDir: string; registryPath: s
         }
         throw error;
       }
-      advanceCodexCredentialMutationEpoch();
+      advanceCodexCredentialMutationEpoch("pool");
       state.result.imported = additions.length;
       return state.result;
     });

@@ -326,6 +326,20 @@ function missingCredentialMessage(backend: AlphaSearchSidecarBackend): string {
  * is no ChatGPT forward candidate — this function does not re-check that, so a mis-call would
  * spend the sidecar even when the relay could have copied bytes.
  */
+export function alphaSearchBackendScopeDenial(config: OcxConfig, admission: DataPlaneAdmission | undefined,
+  body: unknown, resolved: ResolvedAlphaSearchSidecar, backendModel = sidecarSettingsForAlphaSearch(resolved.backend, config).model) {
+  const requestedModel = (body as { model?: unknown } | null)?.model;
+  return admissionScopeDenial(
+    config,
+    admission,
+    typeof requestedModel === "string" && requestedModel.trim() ? requestedModel : undefined,
+    {
+      providerName: resolved.backend === "exa" ? resolved.backend : resolved.providerName,
+      modelId: backendModel,
+    },
+  );
+}
+
 export async function handleAlphaSearchSidecarFallback(
   body: unknown,
   config: OcxConfig,
@@ -352,16 +366,7 @@ export async function handleAlphaSearchSidecarFallback(
   // of the inference one. Exa has no configured provider entry, so its own
   // backend name is the destination.
   const settings = sidecarSettingsForAlphaSearch(resolved.backend, config);
-  const requestedModel = (body as { model?: unknown } | null)?.model;
-  const denial = admissionScopeDenial(
-    config,
-    admission,
-    typeof requestedModel === "string" && requestedModel.trim() ? requestedModel : undefined,
-    {
-      providerName: resolved.backend === "exa" ? resolved.backend : resolved.providerName,
-      modelId: settings.model,
-    },
-  );
+  const denial = alphaSearchBackendScopeDenial(config, admission, body, resolved, settings.model);
   if (denial) return denial;
 
   const queries = extractAlphaSearchQueries(body);

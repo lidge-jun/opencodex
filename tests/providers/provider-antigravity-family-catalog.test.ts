@@ -11,6 +11,7 @@ import { projectAntigravitySelectedModels } from "../../src/providers/antigravit
 import { reconcileSuccessfulModelDiscoveries } from "../../src/providers/new-model-policy";
 import { listManagementModelRows } from "../../src/server/management/model-rows";
 import type { OcxConfig } from "../../src/types";
+import { catalogProjectionKey, projectHubDiscoveries } from "../../src/server/catalog-download";
 
 const originalHome = process.env.OPENCODEX_HOME;
 let testHome: string;
@@ -39,6 +40,20 @@ function config(): OcxConfig {
     fetch: ((input: RequestInfo | URL, init?: RequestInit) => globalThis.fetch(input, init)) as typeof fetch,
   } } };
 }
+
+test("shared-destination projection follows the same current evidence as routing", async () => {
+  globalThis.fetch = (async () => Response.json(cca())) as typeof fetch;
+  const cfg = config();
+  cfg.runtimeRole = "hub";
+  cfg.providers[provider]!.selectedModels = [`${base}-high`];
+  await gatherRoutedModels(cfg);
+  cfg.providers.backup = { ...cfg.providers[provider]! };
+  await gatherRoutedModels({ ...cfg, providers: { backup: cfg.providers.backup } });
+  const models = [provider, "backup"].map(name => ({ slug: `${name}/${base}` }));
+  expect(projectHubDiscoveries({ models }, cfg)?.models.map(row => row.slug)).toEqual([models[1]!.slug]);
+  clearModelCache("backup");
+  expect(projectHubDiscoveries({ models }, cfg)?.models.map(row => row.slug)).toEqual([]);
+});
 
 test("cold, cached and refreshed catalog retain discovered family efforts and wire routing", async () => {
   let calls = 0;
@@ -105,5 +120,11 @@ test("policy off, suffix selections and retained defaults stay grouped through m
     policy: { nativeBackfillSlugs: [], unsupportedNativeEntries: "drop", warningPolicy: "suppress" },
   });
   expect(merged.map(entry => entry.slug)).toEqual([`${provider}/${base}`]);
+  cfg.runtimeRole = "hub";
+  const discoveredKey = catalogProjectionKey(cfg);
+  expect(projectHubDiscoveries({ models: merged }, cfg)?.models.map(row => row.slug)).toContain(`${provider}/${base}`);
+  clearModelCache(provider);
+  expect(catalogProjectionKey(cfg)).not.toBe(discoveredKey);
+  expect(projectHubDiscoveries({ models: merged }, cfg)?.models.map(row => row.slug)).not.toContain(`${provider}/${base}`);
   expect(resolveAntigravityEffortWireModel(`${base}-high`, "low", baseUrl)).toEqual({ wireModelId: `${base}-high` });
 });

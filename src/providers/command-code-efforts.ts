@@ -31,6 +31,15 @@ const COMMAND_CODE_MODEL_EFFORTS = {
     efforts: ["low", "medium", "high", "xhigh", "max"],
     profileUrl: "https://commandcode.ai/models/claude-fable-5-1",
   },
+  // Captured profile payloads 2026-12-22: claude-opus-5-6.html and claude-sonnet-5-6.html.
+  "claude-opus-5-6": {
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+    profileUrl: "https://commandcode.ai/models/claude-opus-5-6",
+  },
+  "claude-sonnet-5-6": {
+    efforts: ["low", "medium", "high", "xhigh", "max"],
+    profileUrl: "https://commandcode.ai/models/claude-sonnet-5-6",
+  },
   // Captured profile payload 2026-09-23: claude-opus-5-5.html.
   "claude-opus-5-5": {
     efforts: ["low", "medium", "high", "xhigh", "max"],

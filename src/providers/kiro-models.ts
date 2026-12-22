@@ -17,9 +17,13 @@ export const KIRO_MODELS = [
   "gpt-6.2-astra",
   // 261212 preemptive: GPT-6.3 Astra (mirrors Kiro's GPT-6.1 Sol seed; provider listing unverified).
   "gpt-6.3-astra",
+  // 261222 preemptive: Kiro has not listed these; mirror the corresponding 5.5 rows.
+  "claude-sonnet-5.6",
   // Listed on kiro.dev/docs/models (2026-10-24).
   "claude-sonnet-5.5",
   "claude-sonnet-5",
+  // 261222 preemptive: mirrors Opus 5.5 until Kiro publishes the model.
+  "claude-opus-5.6",
   // Listed on kiro.dev/docs/models (2026-10-24).
   "claude-opus-5.5",
   "claude-opus-5",
@@ -55,8 +59,10 @@ export const KIRO_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
   "gpt-6.2-sol": 272_000,
   "gpt-6.2-astra": 272_000,
   "gpt-6.3-astra": 272_000,
+  "claude-sonnet-5.6": 1_000_000,
   "claude-sonnet-5.5": 1_000_000,
   "claude-sonnet-5": 1_000_000,
+  "claude-opus-5.6": 1_000_000,
   "claude-opus-5.5": 1_000_000,
   "claude-opus-5": 1_000_000,
   "claude-opus-4.8": 1_000_000,

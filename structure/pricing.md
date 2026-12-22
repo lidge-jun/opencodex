@@ -44,6 +44,16 @@ the existing Anthropic multiplier, including after a configuration rename or cha
 The destination fallback leaves user price overrides intact. Standard, assumed Fast, and
 third-party routes retain their previous rates.
 
+## Claude 5.6
+
+`src/usage/expected-prices.ts` records the published Claude Opus 5.6 and Sonnet 5.6 rates at
+4 / 20 / 0.20 / 5 and 2 / 10 / 0.10 / 2.50 per million input, output, cache-read and 5-minute
+cache-write tokens. Both cache-read rates are 0.05x input. Anthropic and Cursor rows are verified;
+Devin and Devin CLI rows are verified-derived estimates because Devin's live catalog and
+`modelCostData` table do not list either 5.6 id yet. Venice uses the numbers in its own 5.6 model
+catalog. Cursor Fast pricing applies only to Opus 5.6 at 2x; the Anthropic Messages priority rule
+does not gain an Opus 5.6 entry because that endpoint has no Fast mode for this model.
+
 ## OpenAI Flex
 
 For OpenAI Flex the usage record preserves the exact wire model only when the official

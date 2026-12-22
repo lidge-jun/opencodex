@@ -1,7 +1,7 @@
 import { sealCredentialRefusal } from "./credential-recovery-attempt";
 import { recordSessionInspectorPayload, wrapSessionInspectorResponse } from "../session-inspector/request-log-hook";
 import { retainAdapterFailureResponse } from "./responses/image-context-recovery";
-import { recordUpstreamProviderErrorDetail } from "./request-log-failure-detail";
+import { recordSyntheticReplayRefusal, recordUpstreamProviderErrorDetail } from "./request-log-failure-detail";
 import { normalizeNativeChatContent } from "../adapters/openai-chat/native-content";
 import { attachComboFailureEvidence, ownedChatErrorPayload, type ClientErrorContract } from "../lib/client-error-body";
 import type { FailureVerdictSink } from "../chat/failure-verdict";
@@ -917,7 +917,7 @@ export async function runNativeChatAttempt(
       // the upstream body stays upstream evidence.
       logCtx.errorCode = refusalCode;
       logCtx.causeHint = "transport-ambiguous";
-      if (isReplayRefusalResponse(response)) logCtx.terminalSource = "synthetic";
+      recordSyntheticReplayRefusal(logCtx, response);
     } else if (isCyberPolicyCode(upstreamCode) || classified.code === CYBER_POLICY_ERROR_CODE) {
       classified.code = CYBER_POLICY_ERROR_CODE;
       classified.type = cyberPolicyErrorType(upstreamType);

@@ -210,3 +210,22 @@ describe("non-authoritative tier cost provenance", () => {
     expect(tracker.outcome.responseServiceTier).toBe(responseTier);
   });
 });
+
+test.each([
+  // The native ultrafast tier was sent: a non-authoritative echo proves nothing (#9985).
+  { wire: "ultrafast", echo: "default", authoritative: false, fastOutcome: "unknown", reason: undefined },
+  // An authoritative echo of the tier that was sent declines nothing.
+  { wire: "ultrafast", echo: "ultrafast", authoritative: true, fastOutcome: "unknown", reason: undefined },
+  { wire: "ultrafast", echo: "default", authoritative: true, fastOutcome: "downgraded", reason: "response-declined" },
+  // Something other than the requested tier was sent, which stays a downgrade.
+  { wire: "default", echo: "default", authoritative: false, fastOutcome: "downgraded", reason: "wire-unavailable" },
+])("inherited ultrafast sent as $wire with a $echo echo (authoritative: $authoritative) is $fastOutcome", row => {
+  const metadata = createAdapterTierMetadata({
+    capability: true, eligibility: "eligible", demandDecision: "inherit", callerTier: "ultrafast",
+    fastWire: { kind: "service-tier", canonicalToWire: { priority: "priority" }, foreignCallerTiers: "verbatim" },
+    responseTierAuthoritative: row.authoritative,
+  }, { kind: "forward-caller" }, "service-tier", row.wire)!;
+  metadata.observeResponseServiceTier(row.echo);
+  expect(metadata.outcome).toMatchObject({ wireValue: row.wire, responseServiceTier: row.echo, fastOutcome: row.fastOutcome, confirmation: row.fastOutcome });
+  expect(metadata.outcome.fastDowngradeReason).toBe(row.reason as never);
+});

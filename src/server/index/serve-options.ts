@@ -3,6 +3,7 @@ import type { Server, ServerWebSocket } from "bun";
 import {
   claudeInterceptRouteAllowed,
   trustedLoopbackForIngress,
+  trustedLoopbackForManagement,
   type ServeOptionsContext,
 } from "./serve-contract";
 import { serveDiscoveredModels } from "./serve-models-route";
@@ -743,9 +744,8 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           }
         }
         const mgmtResponse = await handleManagementAPI(req, url, config, requestManagementApiDeps, principal, managementSessionControl, {
-          trustedLoopback: trustedLoopbackForIngress(ingress, config.hostname ?? "127.0.0.1")
-            && (!url.pathname.startsWith("/api/codex/desktop-compatibility/")
-              || ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(requestServer.requestIP(req)?.address ?? "")),
+          trustedLoopback: trustedLoopbackForManagement(ingress, config.hostname ?? "127.0.0.1", url.pathname, principal, { peer: requestServer.requestIP(req)?.address, headers: req.headers, declaredProxy: config.dashboardTrustedProxy })
+            && (!url.pathname.startsWith("/api/codex/desktop-compatibility/") || ["127.0.0.1", "::1", "::ffff:127.0.0.1"].includes(requestServer.requestIP(req)?.address ?? "")),
           guiSessionIssuance: managementSessionIssuance(req, managementAuth),
         });
         // A local read capability authenticates the request; sign its single-use nonce so the
@@ -1188,7 +1188,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           }
           return withRequestLogId(
             withCors(responseWithDeferredRequestLog(response, requestId, start, logCtx), req, policy),
-            requestId,
+            requestId, true,
           );
         }, { requestId, start, logCtx });
       }

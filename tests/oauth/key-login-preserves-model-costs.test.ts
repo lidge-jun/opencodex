@@ -45,6 +45,20 @@ describe("key login preserves a custom destination and disabled state", () => {
   });
 
   test("refuses a matching URL saved with an adapter the registry does not declare for it", () => {
+    // BizRouter gained preserveCustomDestination with its Responses default (2026-12-22), so a
+    // saved custom "bizrouter" row on another gateway is now refused rather than overwritten.
+    expect(keyLoginDestinationConflict("bizrouter", {
+      adapter: "openai-chat",
+      baseUrl: "https://relay.example.test/v1",
+      apiKey: "sk-relay",
+      authMode: "key",
+    })).toContain("already configured with a different destination");
+    expect(keyLoginDestinationConflict("bizrouter", {
+      adapter: "openai-chat",
+      baseUrl: "https://api.bizrouter.ai/v1/",
+      apiKey: "sk-old",
+      authMode: "key",
+    })).toBeUndefined();
     expect(keyLoginDestinationConflict("subq", {
       adapter: "google",
       baseUrl: "https://api.subq.ai/v1",

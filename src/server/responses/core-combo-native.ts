@@ -35,7 +35,8 @@ import {
   sealRequestAttemptIdentity,
   type RequestLogContext,
 } from "../request-log";
-import { captureRouteStaticPolicy, routeConcreteModel } from "../../router";
+import { captureRouteStaticPolicy, routeComboTargetModel } from "../../router";
+import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { comboDefaultEffort, concreteComboRequestBody, getCombo, type JevDecision } from "../../combos";
 import { comboAdvertisesEffortUnion } from "../../combos/capability-policy";
 import { comboStripsReasoningControls, stripUnsupportedReasoningControls } from "../../combos/request";
@@ -122,6 +123,10 @@ interface NativeMessagesComboSource {
   readonly inbound: "messages";
   readonly envelope: ProtocolEnvelope;
   readonly selector?: NativeMessagesSelector;
+  /** Called for the accepted Messages or bridge child before the parent log can finalize. */
+  onChildCommitted?(childLog: RequestLogContext, native: boolean): void;
+  /** Called for a non-replayable failed child whose response will be served. */
+  onChildFailed?(childLog: RequestLogContext, native: boolean): void;
   dispatchNativeChild(input: Omit<NativeComboChildRun, "finishLog"> & { finishLog: NativeMessagesFinishLog }): Promise<Response>;
 }
 
@@ -238,7 +243,7 @@ export function createComboProtocolLanes(input: {
     let verdict: CandidateVerdict = {};
     let targetRoute: RouteResult | undefined;
     try {
-      targetRoute = routeConcreteModel(config, key);
+      targetRoute = routeComboTargetModel(config, target);
     } catch {
       // Not evidence about the path; dispatch keeps the existing routing failure surface.
       targetRoute = undefined;
@@ -283,7 +288,7 @@ export function createComboProtocolLanes(input: {
     refusal: () => {
       if (!reject) return undefined;
       const enabled = targets.filter(target => {
-        const provider = config.providers[target.provider];
+        const provider = resolveComboTargetProvider(config, target).provider;
         return provider !== undefined && provider.disabled !== true;
       });
       if (enabled.length === 0) return undefined;

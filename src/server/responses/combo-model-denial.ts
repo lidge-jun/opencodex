@@ -1,5 +1,5 @@
 import { ModelDeniedError, modelDeniedResponse, projectModelDeniedLog } from "../../lib/denied-models";
-import { routeConcreteModel } from "../../router";
+import { routeComboTargetModel, type routeConcreteModel } from "../../router";
 import { JEV_PROVIDER_ID } from "../../combos/jev-service-exchange";
 import type { OcxConfig } from "../../types";
 import type { RequestLogContext } from "../request-log";
@@ -45,6 +45,8 @@ export function comboDenialPolicy(
   config: OcxConfig,
   requestedModel: string,
   logCtx: RequestLogContext,
+  resolveTarget: (target: { provider: string; model: string }) => ReturnType<typeof routeConcreteModel> =
+    target => routeComboTargetModel(config, target),
 ): ComboDenialPolicy {
   const verdicts = new Map<string, boolean>();
   let firstDenial: ModelDeniedError | undefined;
@@ -52,7 +54,7 @@ export function comboDenialPolicy(
   // and a reload in between must be able to move a member either way.
   const deniedNow = (provider: string, model: string): boolean => {
     try {
-      routeConcreteModel(config, `${provider}/${model}`);
+      resolveTarget({ provider, model });
       return false;
     } catch (error) {
       if (!(error instanceof ModelDeniedError)) return false;
@@ -76,7 +78,7 @@ export function comboDenialPolicy(
     },
     route(provider, model) {
       try {
-        return routeConcreteModel(config, `${provider}/${model}`);
+        return resolveTarget({ provider, model });
       } catch (error) {
         if (!(error instanceof ModelDeniedError)) throw error;
         firstDenial ??= error;
