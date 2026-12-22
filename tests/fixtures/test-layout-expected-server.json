@@ -189,6 +189,7 @@
   "management-route-intent-native-errors.test.ts": "server",
   "management-route-intent-native-review.test.ts": "server",
   "management-route-registry.test.ts": "server",
+  "model-feed-status.test.ts": "server",
   "management-sidecar-anthropic-instance.test.ts": "server",
   "management-workflow-budget-routes.test.ts": "server",
   "memory-watchdog.test.ts": "server",

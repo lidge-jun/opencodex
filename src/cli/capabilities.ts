@@ -14,6 +14,7 @@ import { OBSERVE_SYSTEM_CAPABILITIES } from "./capabilities-observe-system";
 import { ACCESS_REMOTE_CAPABILITIES } from "./capabilities-access-remote";
 import { LAB_CAPABILITIES } from "./capabilities-lab";
 import { ROUTE_TO_CAPABILITIES } from "./capabilities-route-to";
+import { MODEL_FEED_CAPABILITIES } from "./capabilities-model-feed";
 
 export const CAPABILITIES: readonly Capability[] = [
   ...BASE_CAPABILITIES,
@@ -25,6 +26,7 @@ export const CAPABILITIES: readonly Capability[] = [
   ...ACCESS_REMOTE_CAPABILITIES,
   ...LAB_CAPABILITIES,
   ...ROUTE_TO_CAPABILITIES,
+  ...MODEL_FEED_CAPABILITIES,
 ];
 
 export { HEAD_CAPABILITIES } from "./capabilities-base";

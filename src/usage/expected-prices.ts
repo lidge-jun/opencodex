@@ -39,7 +39,7 @@ export interface Cost4 {
  * can plausibly hold, so an overlay cannot overflow the estimate to Infinity
  * and serialize cost fields as null.
  */
-export const MAX_COST4_RATE = 1_000_000;
+export { MAX_COST4_RATE } from "./cost-limits";
 
 export type ExpectedPriceStatus = "verified" | "verified-derived" | "unverified";
 

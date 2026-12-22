@@ -42,6 +42,9 @@ import { liveDesktopSkew } from "./desktop-runtime-skew";
 import { collectLocalCredentials, type LocalCredentialSnapshot } from "../local-credentials/inventory";
 import { collectLinkConnectionGeneration } from "./status-link";
 import { readChildLinkMarker, readClientLinkState } from "../client/link-state";
+import type { ModelFeedStatus } from "../model-feed/reader";
+import { resolveModelFeedStatus } from "./model-feed-status";
+import type { RuntimeApiDeps } from "./runtime-api";
 
 /**
  * The state of the data-plane admission secret the SERVICE will use. State only -- never the value.
@@ -123,6 +126,7 @@ export type CliRemoteHubStatus = {
 };
 
 export type CliStatusJson = {
+  modelFeed: ModelFeedStatus;
   /**
    * This installation's stored provider credentials, counted passively, with an opaque generation
    * that changes on every credential publication. Omitted when the count cannot be proven complete
@@ -894,7 +898,7 @@ export function missingCodexCatalogLines(missingCatalogPath: string | null): str
 }
 
 /** `mainAccountPolicy`: only `--json` asks; the human report reads the same accounts once via OAuth health. */
-export async function collectStatus(options: { mainAccountPolicy?: boolean } = {}): Promise<CliStatusView> {
+export async function collectStatus(options: { mainAccountPolicy?: boolean; runtimeApi?: RuntimeApiDeps } = {}): Promise<CliStatusView> {
   const cliCommand = collectCliPathDiagnostics();
   const configDiagnostics = readConfigDiagnostics();
   const config = configDiagnostics.config;
@@ -930,8 +934,11 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
   // Prefer identity-verified liveness (runtime-port + /healthz) over ocx.pid alone (#618).
   // Pass the already-resolved diagnostics config so findLiveProxy does not re-load and
   // warn on malformed config.json (status --json must stay stderr-clean).
-  const live = await findLiveProxy({
+  const live = await (options.runtimeApi?.findLiveProxy ?? findLiveProxy)({
     configFn: () => ({ port: config.port, hostname: config.hostname }),
+  });
+  const liveModelFeedStatus = await resolveModelFeedStatus(config.modelFeed, options.runtimeApi, {
+    live: options.runtimeApi?.baseUrl ? undefined : live,
   });
   const mainAccountHardLock = options.mainAccountPolicy && live
     ? (await (await import("../oauth/health")).fetchCodexHealthFromLiveProxy(undefined, async () => live)).mainAccountHardLock
@@ -1119,6 +1126,7 @@ export async function collectStatus(options: { mainAccountPolicy?: boolean } = {
       ...(localCredentials === undefined ? {} : { localCredentials }),
       ...(connectionGeneration === undefined ? {} : { link: { connectionGeneration } }),
       schemaVersion: 1,
+      modelFeed: liveModelFeedStatus,
       runtimeRole: config.runtimeRole ?? "standalone",
       proxy: {
         running: proxyUp,

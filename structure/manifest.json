@@ -99,7 +99,7 @@
       "tier": 1,
       "title": "Runtime",
       "scope": "Entrypoints, process lifecycle, CLI surface, and the Remote Hub, sideband, and request-compatibility contracts on that path.",
-      "documents": ["bin/", "src/adapters/", "src/chat/", "src/claude/", "src/cli.ts", "src/cli/", "src/client/", "src/codex/", "src/combos/", "src/compatibility/", "src/config.ts", "src/config/", "src/generated/", "src/github/", "src/grok/", "src/images/", "src/index.ts", "src/lab/", "src/lib/", "src/oauth/", "src/providers/", "src/reasoning-effort.ts", "src/remote/", "src/responses/", "src/router.ts", "src/server/", "src/service.ts", "src/service/", "src/stall-timeout.ts", "src/storage/", "src/tray/", "src/types.ts", "src/update/", "src/usage/", "src/vision/", "src/web-search/", "src/config/persisted-mutation.ts"]
+      "documents": ["bin/", "src/adapters/", "src/chat/", "src/claude/", "src/cli.ts", "src/cli/", "src/client/", "src/codex/", "src/combos/", "src/compatibility/", "src/config.ts", "src/config/", "src/generated/", "src/github/", "src/grok/", "src/images/", "src/index.ts", "src/lab/", "src/lib/", "src/oauth/", "src/providers/", "src/reasoning-effort.ts", "src/reasoning-levels.ts", "src/remote/", "src/responses/", "src/router.ts", "src/server/", "src/service.ts", "src/service/", "src/stall-timeout.ts", "src/storage/", "src/tray/", "src/types.ts", "src/update/", "src/usage/", "src/vision/", "src/web-search/", "src/config/persisted-mutation.ts"]
     },
     {
       "path": "routing-policy.md",
@@ -796,6 +796,13 @@
       "title": "Model Price Overrides",
       "scope": "User price policies, prompt-length rate selection, provider pricing registrations, automatic price catalog tiers, relay multiplier, credit-billing bounds and provenance, persistence and estimate cache invalidation.",
       "documents": ["src/config/live-reconcile.ts", "src/cli/models-runtime.ts", "src/types/provider.ts", "src/config/schema/leaf-validators.ts", "src/server/management/model-routes.ts", "src/usage/cost.ts", "src/usage/credit-billing.ts", "src/usage/user-cost-overlays.ts", "src/usage/user-cost-validation.ts", "src/usage/price-catalog.ts", "src/usage/price-catalog-version.ts", "src/usage/provider-pricing.ts", "src/usage/provider-cost.ts", "src/server/management/model-row-price.ts", "gui/src/components/ModelPriceDialog.tsx"]
+    },
+    {
+      "path": "model-feed.md",
+      "tier": 2,
+      "title": "Model Feed Payload",
+      "scope": "Signed ocx.model-feed envelope verification, config-directory storage, synchronous reads, refresh status and bounded optional download.",
+      "documents": ["src/model-feed/"]
     },
     {
       "path": "clients/export-model-names.md",

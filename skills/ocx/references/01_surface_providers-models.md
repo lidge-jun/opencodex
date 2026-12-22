@@ -8,7 +8,7 @@
 Use these declarations to choose a task, then check its flags and authority before execution.
 Non-mutating probes may still contact providers, consume quota or refresh caches.
 
-Declared capabilities: 61.
+Declared capabilities: 62.
 
 ### `ocx models price`
 
@@ -1202,3 +1202,22 @@ State-changing: yes. JSON mode: `envelope`.
 | `--json` | boolean | Emit the validated command result as JSON. |
 
 - Sends only pickerOrder:null and pickerOrderMode:null. Explicitly clears native-inclusive order as well; does not change featured models or force selection.
+
+### `ocx models feed status`
+
+Usage: `ocx models feed status [--json]`
+
+Read the signed model-feed status from the running proxy without downloading it.
+
+State-changing: no. JSON mode: `envelope`.
+
+| Method | Route |
+|---|---|
+| GET | `/api/model-feed/status` |
+
+| Flag | Value | Meaning |
+|---|---|---|
+| `--json` | boolean | Emit the model-feed status envelope as JSON. |
+
+- Reads the running proxy's model-feed projection and never starts a refresh. If the proxy is unavailable, it reports the local stored revision as unchecked.
+- The status reports off, no-key, none, current, stale or unchecked, plus revision, issue time, last successful check, a fixed last-error code and ignored counters.

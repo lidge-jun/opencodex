@@ -1259,6 +1259,11 @@ export const catalogAutoRefreshSchema = z.object({
   intervalMinutes: z.number().int().min(0).max(1440).optional(),
 }).strict();
 
+/** Signed remote model-feed setting. The absent section and absent flag are default-on. */
+export const modelFeedSchema = z.object({
+  enabled: z.boolean().optional(),
+}).strict();
+
 /**
  * One spend scope's ceiling.
  *

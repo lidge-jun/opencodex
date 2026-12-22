@@ -96,6 +96,7 @@ export interface ManagementRoute {
 
 /** Every reachable management route. */
 export const MANAGEMENT_ROUTES: readonly ManagementRoute[] = [
+  { method: "GET", path: "/api/model-feed/status", module: "server/management/model-feed-routes", mutates: false },
   // server/management-api
   { method: "GET", path: "/api/stop", module: "server/management-api", mutates: false },
   { method: "POST", path: "/api/stop", module: "server/management-api", mutates: true },
