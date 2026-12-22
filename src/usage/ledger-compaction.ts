@@ -19,7 +19,7 @@ import { closeSync, existsSync, fstatSync, linkSync, mkdirSync, openSync, readdi
 import { basename, dirname, join } from "node:path";
 import { flushDirectoryToDisk, flushFileToDisk, flushPathToDisk, renameDurably } from "../lib/durable-sync";
 import {
-  isLedgerPieceName, lateLedgerBytes, LEDGER_MANIFEST_NAME, ledgerIdentityText, ledgerManifestText, partFileName, pendingFileName, readLedgerLayout, readRestoreMark,
+  isLedgerPieceName, lateLedgerBytes, LEDGER_MANIFEST_NAME, ledgerIdentityText, ledgerManifestText, openLedgerPiece, partFileName, pendingFileName, readLedgerLayout, readRestoreMark,
   restoredHead, usageSegmentsDir, type LedgerIdentity, type LedgerLayout, type LedgerManifest, type LedgerPiece,
 } from "./ledger-layout";
 import { completeRowsEnd, CUT_OFF_ROW_MS, deleteOutgoingFile, isInUse, moveRows, outgoingName, parseOutgoingName, type OutgoingStep } from "./ledger-outgoing";
@@ -392,7 +392,7 @@ class Run {
     const { maxBytes, ledgerPath } = this.options;
     const layout = readLedgerLayout(ledgerPath);
     if (maxBytes === undefined || !layout) return;
-    const sizes = layout.pieces.map(storedBytes);
+    const sizes = layout.pieces.map(piece => rowBytes(piece, layout.original));
     let total = sizes.reduce((sum, size) => sum + size, statSync(ledgerPath, { throwIfNoEntry: false })?.size ?? 0);
     if (total <= maxBytes) return;
     const target = Math.floor(maxBytes * USAGE_LEDGER_RETENTION_TARGET_RATIO);
@@ -414,9 +414,9 @@ class Run {
   }
 }
 
-function storedBytes(piece: LedgerPiece): number {
+function rowBytes(piece: LedgerPiece, original: LedgerIdentity): number {
   if (piece.kind === "pending") return statSync(piece.path).size;
-  const part = openLedgerPart(piece.path);
+  const part = openLedgerPiece(piece, original);
   try { return part.end - part.start; } finally { part.close(); }
 }
 
@@ -485,7 +485,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
   if (!layout) return { kind: "plain" };
   const temporary = join(run.dir, RESTORE_NAME);
   removeIfPresent(temporary);
-  assertSpace(run.dir, layout.pieces.reduce((sum, piece) => sum + storedBytes(piece), statSync(ledgerPath, { throwIfNoEntry: false })?.size ?? 0));
+  assertSpace(run.dir, layout.pieces.reduce((sum, piece) => sum + rowBytes(piece, layout.original), statSync(ledgerPath, { throwIfNoEntry: false })?.size ?? 0));
 
   let current: number | undefined;
   let output = openSync(temporary, "wx+", 0o600);
@@ -518,10 +518,8 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     const plainSizes = new Map<string, number>();
     for (const piece of layout.pieces) {
       if (piece.kind === "part") {
-        const part = openLedgerPart(piece.path);
+        const part = openLedgerPiece(piece, layout.original);
         try {
-          if (part.start !== piece.start || part.nextStart !== piece.nextStart) throw new LedgerCompactionError(`${piece.path} holds another range than its name says`);
-          if (part.ledgerId !== ledgerIdentityText(layout.original)) throw new LedgerCompactionError(`${piece.path} belongs to another ledger`);
           await copy(part.read, part.start, part.end);
         } finally { part.close(); }
         continue;

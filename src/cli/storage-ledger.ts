@@ -34,8 +34,8 @@ interface LedgerStatus {
 }
 
 async function readStatus(): Promise<LedgerStatus> {
-  const [{ loadConfig }, { usageLogPath }, layoutModule, { openLedgerPart }, { readCompactionFailure }] = await Promise.all([
-    import("../config"), import("../usage/log"), import("../usage/ledger-layout"), import("../usage/ledger-part"), import("../usage/ledger-compaction"),
+  const [{ loadConfig }, { usageLogPath }, layoutModule, { readCompactionFailure }] = await Promise.all([
+    import("../config"), import("../usage/log"), import("../usage/ledger-layout"), import("../usage/ledger-compaction"),
   ]);
   const path = usageLogPath();
   const plain = statSync(path, { throwIfNoEntry: false })?.size ?? 0;
@@ -47,7 +47,7 @@ async function readStatus(): Promise<LedgerStatus> {
       status.waitingFiles += 1;
       continue;
     }
-    const part = openLedgerPart(piece.path);
+    const part = layoutModule.openLedgerPiece(piece, layout!.original);
     status.historyBytes += part.end - part.start;
     status.compressedParts += 1;
     part.close();

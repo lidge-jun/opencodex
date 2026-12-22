@@ -6,8 +6,8 @@
  * (`log.ts`) and replacing the file (`ledger-retention.ts`) are not reads and stay with their owners.
  */
 import { closeSync, fstatSync, openSync, readSync, statSync } from "node:fs";
-import { fillLedgerGap, ledgerIdentityText, readLedgerLayout, UsageLedgerIncompleteError, type LedgerLayout, type LedgerPiece } from "./ledger-layout";
-import { openLedgerPart, type LedgerPart } from "./ledger-part";
+import { fillLedgerGap, openLedgerPiece, readLedgerLayout, UsageLedgerIncompleteError, type LedgerIdentity, type LedgerLayout, type LedgerPiece } from "./ledger-layout";
+import type { LedgerPart } from "./ledger-part";
 import { usageLogPath } from "./log-normalize";
 
 const READ_ALL_CHUNK_BYTES = 1024 * 1024;
@@ -100,7 +100,7 @@ interface OpenPiece extends LedgerPiece {
   close(): void;
 }
 
-function openPiece(piece: LedgerPiece, ledgerId: string): OpenPiece {
+function openPiece(piece: LedgerPiece, original: LedgerIdentity): OpenPiece {
   if (piece.kind === "pending") {
     const file = openPlainFile(piece.path);
     return {
@@ -112,20 +112,7 @@ function openPiece(piece: LedgerPiece, ledgerId: string): OpenPiece {
   }
   let part: LedgerPart | undefined;
   // Opened on first use: most reads want the newest rows only.
-  const opened = (): LedgerPart => {
-    if (part) return part;
-    const candidate = openLedgerPart(piece.path);
-    if (candidate.start !== piece.start || candidate.nextStart !== piece.nextStart) {
-      candidate.close();
-      throw new UsageLedgerIncompleteError(`${piece.path} holds another range than its name says`);
-    }
-    if (candidate.ledgerId !== ledgerId) {
-      candidate.close();
-      throw new UsageLedgerIncompleteError(`${piece.path} belongs to another ledger`);
-    }
-    part = candidate;
-    return part;
-  };
+  const opened = (): LedgerPart => part ??= openLedgerPiece(piece, original);
   return {
     ...piece,
     end: () => opened().end,
@@ -142,8 +129,7 @@ function openSplitLedger(path: string, layout: LedgerLayout): UsageLedgerFile {
     current?.close();
   };
   try {
-    const ledgerId = ledgerIdentityText(layout.original);
-    for (const piece of layout.pieces) pieces.push(openPiece(piece, ledgerId));
+    for (const piece of layout.pieces) pieces.push(openPiece(piece, layout.original));
     try {
       current = openPlainFile(path);
     } catch (error) {

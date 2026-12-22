@@ -7,13 +7,14 @@ import { queryRequestHistory, closeRequestHistoryIndex } from "../../src/routing
 import { buildIndexFile } from "../../src/routing/history/build-file";
 import { usageLedgerRetentionStatus } from "../../src/server/usage-ledger-retention";
 import { inspectUsageFilterIndexHealth, refreshUsageFilterIndexForHome } from "../../src/usage/filter-index";
-import { restoreUsageLedger } from "../../src/usage/ledger-compaction";
+import { compactUsageLedger, restoreUsageLedger } from "../../src/usage/ledger-compaction";
 import { currentUsageLogRevision, openUsageLedger, usageLedgerStoredBytes } from "../../src/usage/ledger-file";
 import { LEDGER_MANIFEST_NAME, ledgerManifestText, partFileName, pendingFileName, readLedgerLayout, USAGE_LEDGER_GAP_BYTES, USAGE_LEDGER_MAX_ROW_BYTES, UsageLedgerIncompleteError, usageSegmentsDir } from "../../src/usage/ledger-layout";
 import { openLedgerPart, writeLedgerPart } from "../../src/usage/ledger-part";
 import { scanUsageLedgerCooperatively } from "../../src/usage/ledger-scanner";
 import { appendUsageEntry, readRecentUsageEntries, readUsageEntries, readUsageSnapshotForManagement, resetUsageReadCacheForTests, usageLogIdentityKey, usageLogPath, usageLogRevisionKey, type PersistedUsageEntry } from "../../src/usage/log";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
+import { repoPath } from "../helpers/repo-root";
 
 let home = "";
 let previousHome: string | undefined;
@@ -267,7 +268,7 @@ describe("a ledger that is not whole", () => {
     expect(() => currentUsageLogRevision()).toThrow("is missing");
   });
 
-  test("a part of another ledger under the expected name is refused by reading and by restoring", async () => {
+  test("a part of another ledger under the expected name is refused wherever parts are opened", async () => {
     writeFileSync(usageLogPath(), lines(0, 50));
     const [first] = await compress(renameLedger());
     const part = openLedgerPart(first!);
@@ -279,8 +280,17 @@ describe("a ledger that is not whole", () => {
     const before = readFileSync(first!);
     await expect(scanUsageLedgerCooperatively({ onEntry: () => {} })).rejects.toThrow("belongs to another ledger");
     await expect(restoreUsageLedger({ ledgerPath: usageLogPath(), settleMs: 0 })).rejects.toThrow("belongs to another ledger");
+    await expect(compactUsageLedger({ ledgerPath: usageLogPath(), rotate: false, maxBytes: 1 })).rejects.toThrow("belongs to another ledger");
+    const cli = Bun.spawnSync([process.execPath, repoPath("src/cli/index.ts"), "storage", "ledger", "--json"], { env: { ...process.env, OPENCODEX_HOME: home, HOME: home }, stderr: "pipe" });
+    expect(cli.stderr.toString()).toContain("belongs to another ledger");
+    expect(cli).toMatchObject({ exitCode: 1 });
+    expect(cli.stdout.toString()).toBe("");
+    // Without the manifest the oldest part is compared with usage.jsonl.
+    rmSync(manifestPath());
+    writeFileSync(usageLogPath(), lines(50, 200));
+    expect(() => readLedgerLayout(usageLogPath())).toThrow("belongs to another ledger");
     expect(readFileSync(first!)).toEqual(before);
-  });
+  }, 30_000);
 
   test("parts dropped by the size limit are gone for every reader, also before they are deleted", async () => {
     writeFileSync(usageLogPath(), lines(0, 50));

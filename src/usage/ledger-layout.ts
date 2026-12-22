@@ -17,7 +17,7 @@
 import { createHash } from "node:crypto";
 import { closeSync, fstatSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
-import { LedgerPartError, openLedgerPart } from "./ledger-part";
+import { LedgerPartError, openLedgerPart, type LedgerPart } from "./ledger-part";
 
 export const USAGE_SEGMENTS_DIRNAME = "usage-segments";
 /** The largest row the ledger accepts, without its LF. Every reader skips a longer one. */
@@ -172,11 +172,21 @@ function readManifest(dir: string): StoredManifest | null {
   }
 }
 
+/** Opens a compressed piece. A name can be copied, so what the part says about itself has to agree with it. */
+export function openLedgerPiece(piece: LedgerPiece, original: LedgerIdentity): LedgerPart {
+  const part = openLedgerPart(piece.path);
+  const wrong = part.start !== piece.start || part.nextStart !== piece.nextStart ? "holds another range than its name says"
+    : part.ledgerId !== ledgerIdentityText(original) ? "belongs to another ledger" : undefined;
+  if (wrong === undefined) return part;
+  part.close();
+  throw new UsageLedgerIncompleteError(`${piece.path} ${wrong}`);
+}
+
 /**
  * Whether usage.jsonl looks like a restored file: it starts with the rows of the oldest piece and is long
  * enough for the rows of all of them. A range can end with a gap, which no restored file holds.
  */
-function holdsPieces(ledgerPath: string, pieces: readonly LedgerPiece[]): boolean {
+function holdsPieces(ledgerPath: string, pieces: readonly LedgerPiece[], original: LedgerIdentity): boolean {
   const piece = pieces[0];
   if (!piece) return false;
   const least = pieces.reduce((sum, { start, nextStart }) => {
@@ -184,10 +194,10 @@ function holdsPieces(ledgerPath: string, pieces: readonly LedgerPiece[]): boolea
     return sum + (range >= USAGE_LEDGER_GAP_BYTES ? range - USAGE_LEDGER_GAP_BYTES : range);
   }, 0);
   let fd: number | undefined;
-  let part: ReturnType<typeof openLedgerPart> | undefined;
+  let part: LedgerPart | undefined;
   try {
     fd = openSync(ledgerPath, "r");
-    part = piece.kind === "part" ? openLedgerPart(piece.path) : undefined;
+    part = piece.kind === "part" ? openLedgerPiece(piece, original) : undefined;
     // Of a plain file only what it held when it was renamed: late rows may have come after the restore.
     const bytes = part ? part.end - part.start : piece.nextStart - piece.start - USAGE_LEDGER_GAP_BYTES;
     if (bytes === 0 || fstatSync(fd).size < Math.max(bytes, least)) return false;
@@ -283,7 +293,7 @@ export function readLedgerLayout(ledgerPath: string, { allowOverflow = false }: 
     }
   });
   // Without its record a finished restore looks like a split ledger, and every row would count twice.
-  if (!manifest && holdsPieces(ledgerPath, pieces)) {
+  if (!manifest && holdsPieces(ledgerPath, pieces, original)) {
     throw new UsageLedgerIncompleteError(`usage.jsonl was restored, but ${join(dir, LEDGER_MANIFEST_NAME)}, which records that, is missing or damaged. Stop OpenCodex and move ${dir} to another place. Keep it: rows that arrived during the restore can be in it`);
   }
   const missing = (from: number, to: number) => new UsageLedgerIncompleteError(`the part between offsets ${from} and ${to} is missing in ${dir}`);
