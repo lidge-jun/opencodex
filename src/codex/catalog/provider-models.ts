@@ -1119,8 +1119,9 @@ async function fetchProviderModelsUncached(
     // current capture's retain set on read (warm-cache OCX-111 / #1308).
     // Azure hints depend on the admitted config root. Keep only upstream evidence in the
     // shared TTL/stale cache; every read reapplies metadata and retention for its own root.
-    const forCache = azureMetadata ? upstream : withConfiguredRetention(live, { retainComboTargets: false });
-    const returned = withConfiguredRetention(azureMetadata ? live : forCache, { warnDrops: true });
+    const rawCache = !!azureMetadata || captured.policy.reserveReasoningOutputHeadroom;
+    const forCache = rawCache ? upstream : withConfiguredRetention(live, { retainComboTargets: false });
+    const returned = withConfiguredRetention(rawCache ? live : forCache, { warnDrops: true });
     const droppedConfiguredIds = configured
       .map(model => model.id)
       .filter(id => !returned.some(model => model.id === id));

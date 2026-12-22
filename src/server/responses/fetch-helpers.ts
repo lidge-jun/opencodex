@@ -40,7 +40,7 @@ import { redactSecretString } from "../../lib/redact";
 import { inheritTlsContextProof, isTlsContextTransparentExecutor, markTlsContextTransparentExecutor } from "../../lib/tls-context-proof";
 import { outboundCredentials } from "../../lib/outbound-credential-registry";
 import { replayRefusalResponse } from "../../lib/upstream-retry";
-import { compressUpstreamRequestBody, isCanonicalCodexResponsesUrl } from "./request-compression";
+import { compressUpstreamRequestBody, gzipNanoGptRequestBody, isCanonicalCodexResponsesUrl, type CompressedUpstreamBody } from "./request-compression";
 import { attemptBodyEncoding, sentBodyBytes, wireElapsedMs } from "../../usage/attempt-wire";
 import { markAttemptWire } from "./attempt-wire-marks";
 import { redeemOutboundTurnState, TURN_STATE_BINDING_INIT, turnStateBinding } from "../turn-state-handles";
@@ -267,48 +267,52 @@ export function sendWithConnectionPolicy(
     return Promise.reject(new Error("Cannot apply classical TLS groups to a custom provider transport"));
   }
   const body = init?.body;
-  const compressed = compressUpstreamRequestBody(target, body, headers);
-  if (compressed) {
-    headers.set("Content-Encoding", compressed.encoding);
-    headers.delete("Content-Length");
-  }
-  const largeCodexBody = !compressed && typeof body === "string"
-    && isCanonicalCodexResponsesUrl(target)
-    && Buffer.byteLength(body, "utf8") >= 1024 * 1024;
-  const sendInit: RequestInit = {
-    ...init,
-    ...(compressed ? { body: compressed.body } : largeCodexBody ? { body: Buffer.from(body, "utf8") } : {}),
-    headers,
-    redirect: "manual",
-    ...(fresh ? { keepalive: false } : {}),
-    ...(classicalTls ? { tls: { ...(init as BunFetchRequestInit | undefined)?.tls, ecdhCurve: "X25519:P-256:P-384" } } : {}),
-    ...egressInit,
-    ...(decide || redirectedToLoopback ? { [EGRESS_DECIDED]: true } : {}),
-    ...{ [UPSTREAM_REWRITTEN]: true },
-  };
-  assertSendAdmission();
-  const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
-  if (method !== "GET" && method !== "HEAD") assertTurnReplayAdmission();
-  (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_GUARD]?.(target, headers);
-  // Final headers, after plugin rewrites: an upstream can only echo what it received here, so the
-  // request log refuses any diagnostic that repeats one of these values (see request-log-terminal-status).
-  outboundCredentials().remember(headers);
-  const signal = sendInit.signal ?? (input instanceof Request ? input.signal : undefined);
-  if (signal?.aborted) return Promise.reject(signal.reason);
-  (init as Record<symbol, ((body: BodyInit | null | undefined) => void) | undefined> | undefined)?.[PHYSICAL_DISPATCH]?.(body);
-  (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_OBSERVER]?.(target, headers);
-  (init as { [HTTP_WIRE_SEND]?: (body: BodyInit | null | undefined) => void } | undefined)?.[HTTP_WIRE_SEND]?.(body);
-  // #9434: the bytes and coding this send actually puts on the wire, and its time to headers.
-  const requestBytes = sentBodyBytes(sendInit.body);
-  const bodyEncoding = attemptBodyEncoding(headers.get("content-encoding"));
-  const sentAt = performance.now();
-  return physicalFetch(input, sendInit).then(response => {
-    if (response instanceof Response) {
-      markAttemptWire(response, { transport: "https", responseHeadersMs: wireElapsedMs(sentAt, performance.now()),
-        ...(requestBytes !== undefined ? { requestBytes } : {}), ...(bodyEncoding ? { bodyEncoding } : {}) });
+  // Everything from here to the physical send runs without an await, also after a background gzip.
+  const send = (compressed: CompressedUpstreamBody | null): Promise<Response> => {
+    if (compressed) {
+      headers.set("Content-Encoding", compressed.encoding);
+      headers.delete("Content-Length");
     }
-    return response;
-  });
+    const largeCodexBody = !compressed && typeof body === "string"
+      && isCanonicalCodexResponsesUrl(target)
+      && Buffer.byteLength(body, "utf8") >= 1024 * 1024;
+    const sendInit: RequestInit = {
+      ...init,
+      ...(compressed ? { body: compressed.body } : largeCodexBody ? { body: Buffer.from(body, "utf8") } : {}),
+      headers,
+      redirect: "manual",
+      ...(fresh ? { keepalive: false } : {}),
+      ...(classicalTls ? { tls: { ...(init as BunFetchRequestInit | undefined)?.tls, ecdhCurve: "X25519:P-256:P-384" } } : {}),
+      ...egressInit,
+      ...(decide || redirectedToLoopback ? { [EGRESS_DECIDED]: true } : {}),
+      ...{ [UPSTREAM_REWRITTEN]: true },
+    };
+    assertSendAdmission();
+    const method = (init?.method ?? (input instanceof Request ? input.method : "GET")).toUpperCase();
+    if (method !== "GET" && method !== "HEAD") assertTurnReplayAdmission();
+    (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_GUARD]?.(target, headers);
+    // Final headers, after plugin rewrites: an upstream can only echo what it received here, so the
+    // request log refuses any diagnostic that repeats one of these values (see request-log-terminal-status).
+    outboundCredentials().remember(headers);
+    const signal = sendInit.signal ?? (input instanceof Request ? input.signal : undefined);
+    if (signal?.aborted) return Promise.reject(signal.reason);
+    (init as Record<symbol, ((body: BodyInit | null | undefined) => void) | undefined> | undefined)?.[PHYSICAL_DISPATCH]?.(body);
+    (init as Record<symbol, ((destination: string, headers: Headers) => void) | undefined> | undefined)?.[PHYSICAL_SEND_OBSERVER]?.(target, headers);
+    (init as { [HTTP_WIRE_SEND]?: (body: BodyInit | null | undefined) => void } | undefined)?.[HTTP_WIRE_SEND]?.(body);
+    // #9434: the bytes and coding this send actually puts on the wire, and its time to headers.
+    const requestBytes = sentBodyBytes(sendInit.body);
+    const bodyEncoding = attemptBodyEncoding(headers.get("content-encoding"));
+    const sentAt = performance.now();
+    return physicalFetch(input, sendInit).then(response => {
+      if (response instanceof Response) {
+        markAttemptWire(response, { transport: "https", responseHeadersMs: wireElapsedMs(sentAt, performance.now()),
+          ...(requestBytes !== undefined ? { requestBytes } : {}), ...(bodyEncoding ? { bodyEncoding } : {}) });
+      }
+      return response;
+    });
+  };
+  const pending = gzipNanoGptRequestBody(target, body, headers);
+  return pending ? pending.then(send) : send(compressUpstreamRequestBody(target, body, headers));
 }
 
 interface CodexWsExecutor { provider: OcxProviderConfig; http: typeof globalThis.fetch }
