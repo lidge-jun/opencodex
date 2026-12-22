@@ -37,7 +37,7 @@ function checkedSuites(xml: string): string[] {
   let end = 0;
   const malformed = (): never => { throw new Error("the report is not well formed"); };
   // Bun escapes "<" and ">" inside attributes and text, so every "<" starts a tag.
-  for (const match of xml.matchAll(/<(\/?)([A-Za-z]+)(?:\s[^<>]*?)?(\/?)>|<\?xml[^<>]*\?>/g)) {
+  for (const match of xml.matchAll(/<(\/?)([A-Za-z]+)(?:\s+[A-Za-z]+="[^"<>]*")*\s*(\/?)>|<\?xml[^<>]*\?>/g)) {
     if (xml.slice(end, match.index).includes("<")) malformed();
     end = match.index + match[0].length;
     const [tag, closing, name, selfClosing] = match;

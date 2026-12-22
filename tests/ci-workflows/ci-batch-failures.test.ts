@@ -46,6 +46,8 @@ describe("failing files in a report", () => {
     ["a suite without a file", report(suite(A, true) + '<testsuite name="x" tests="0" failures="0"></testsuite>', 1, 1), "names no file"],
     ["a tag closed by another", report(suite(A, true) + suite(B, false), 2, 1).replace("</testsuite></testsuites>", "</wrong></testsuites>"), "not well formed"],
     ["a tag that is never closed", report(suite(A, true) + suite(B, false).replace("</testcase>", ""), 2, 1), "not well formed"],
+    ["a tag with a broken attribute", report(suite(A, true) + suite(B, false), 2, 1).replace('<failure type="AssertionError">', '<failure type="AssertionError" junk>'), "not well formed"],
+    ["an attribute that is never closed", report(suite(A, true) + suite(B, false), 2, 1).replace('<failure type="AssertionError">', '<failure type="AssertionError>'), "not well formed"],
     ["text after the last tag was cut", report(suite(A, true) + suite(B, false) + "<testcase name=", 2, 1), "not well formed"],
     ["a suite that counts a failure it does not show", report(suite(A, true) + suite(B, false).replace('failures="0"', 'failures="1"'), 2, 1), "a suite lists"],
     ["a suite that shows a failure it does not count", report(suite(A, true).replace('failures="1"', 'failures="0"') + suite(B, false), 2, 1), "a suite lists"],
