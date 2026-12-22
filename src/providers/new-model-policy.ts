@@ -210,7 +210,7 @@ function normalizeEffortFamilies(config: OcxConfig, provider: string, rows: Anti
     baseline = { ...prior, ids: normalizeIds(prior.ids), removed: [...new Set(prior.removed.map(normalize))],
       ...(Object.keys(missing).length ? { missing } : {}) };
   }
-  return { discoveredIds: normalizeIds(rows.map(row => row.id)), baseline, inheritedDisables, aliases };
+  return { discoveredIds: normalizeIds(rows.map(row => row.id)), baseline, inheritedDisables };
 }
 
 /** Apply authoritative provider rows to a mutable convergence copy; degraded providers are omitted. */
@@ -232,7 +232,7 @@ export function reconcileSuccessfulModelDiscoveries(options: {
   for (const provider of options.authoritativeProviders) {
     const configured = options.config.providers[provider];
     if (!configured || configured.liveModels === false) continue;
-    const { discoveredIds, baseline, inheritedDisables, aliases } = normalizeEffortFamilies(
+    const { discoveredIds, baseline, inheritedDisables } = normalizeEffortFamilies(
       options.config, provider, byProvider.get(provider) ?? [],
     );
     const discovery = options.config.modelDiscovery ??= {};
@@ -253,18 +253,18 @@ export function reconcileSuccessfulModelDiscoveries(options: {
     // Keep the previous timestamp when nothing else moved, so a steady-state roster does not
     // make the baseline look dirty on the next comparison either.
     if (!baselineChanged && priorBaseline) known[provider] = priorBaseline;
-    const saved = known[provider]!;
+    const choices = known[provider]!;
     if (baselineChanged && priorBaseline?.automaticChoices) {
-      saved.automaticChoices = { ...priorBaseline.automaticChoices };
+      choices.automaticChoices = { ...priorBaseline.automaticChoices };
     }
     const disabled = extendPolicyChoices(provider, "disabled", options.config.disabledModels ?? [],
-      [...result.slugsToDisable, ...inheritedDisables], saved, aliases);
+      [...result.slugsToDisable, ...inheritedDisables], choices, byProvider.get(provider) ?? []);
     if (disabled) {
       options.config.disabledModels = disabled;
       changed = true;
     }
     const selected = extendPolicyChoices(provider, "selected", configured.selectedModels ?? [],
-      result.idsToAdmit, saved, aliases);
+      result.idsToAdmit, choices, byProvider.get(provider) ?? []);
     if (selected) {
       configured.selectedModels = selected;
       changed = true;

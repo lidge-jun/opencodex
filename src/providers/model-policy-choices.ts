@@ -1,5 +1,6 @@
 import { createHash } from "node:crypto";
 import type { OcxConfig } from "../types";
+import { antigravityEffortFamilyIds, type AntigravityEffortFamilyRow } from "./antigravity-effort-families";
 import { routedSlug } from "./slug-codec";
 
 /** Policy writes replace the array. Retirement and admission can leave its length unchanged. */
@@ -30,7 +31,7 @@ export function extendPolicyChoices(
   current: readonly string[],
   arrivals: readonly string[],
   baseline: KnownModelBaseline,
-  aliases: ReadonlyMap<string, string>,
+  rows: readonly AntigravityEffortFamilyRow[],
 ): string[] | undefined {
   const receipt = baseline.automaticChoices?.[list];
   if (!arrivals.length && !receipt) return;
@@ -50,7 +51,10 @@ export function extendPolicyChoices(
     && receipt?.digest === digest(provider, list, count, scoped);
   const obsolete = new Set<string>();
   if (verified) {
-    const retained = new Set([...baseline.ids, ...baseline.removed, ...aliases.keys()]
+    // The catalog normalizes complete effort families to a public base id.
+    // Keep the original wire tier while it belongs to a listed family.
+    const tiers = rows.flatMap(row => antigravityEffortFamilyIds(row) ?? []);
+    const retained = new Set([...baseline.ids, ...baseline.removed, ...tiers]
       .map(id => disabled ? routedSlug(provider, id) : id));
     for (const value of scoped.slice(-count)) {
       if (!retained.has(value)) obsolete.add(value);
