@@ -3,8 +3,8 @@
  *
  * A span is only an address. The file must still be the one the spans came from, and the bytes on
  * both sides of each span must still be line ends, otherwise the read fails as a whole. The caller
- * compares the row's own identity (its request id) on top, so an index can be stale but never
- * answer with another row.
+ * compares the hash and request id it recorded on top, so an index can be stale but never answers
+ * with another row or with a row that changed after it was indexed.
  */
 import { closeSync, fstatSync, openSync, readSync } from "node:fs";
 import { exactFileIdentity, type UsageLogRevision } from "./log";
@@ -28,6 +28,12 @@ export class UsageLedgerSpanError extends Error {
 }
 
 const LF = 0x0a;
+
+/** Recorded with each span, to notice a line that was rewritten in place. */
+export function usageLedgerLineHash(line: Uint8Array): number {
+  return Bun.hash.xxHash32(line);
+}
+
 /** Spans closer than this are read together. */
 const COALESCE_GAP_BYTES = 64 * 1024;
 const MAX_WINDOW_BYTES = 1024 * 1024;

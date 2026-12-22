@@ -14,6 +14,7 @@ import {
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "../../usage/log";
+import { usageLedgerLineHash } from "../../usage/ledger-lines";
 import { historyNameWriter } from "./names";
 import { HISTORY_INDEX_DDL, HISTORY_META_KEYS, HISTORY_SCHEMA_VERSION, HISTORY_TABLE_DDL } from "./schema";
 
@@ -121,11 +122,11 @@ function attemptFacts(entry: PersistedUsageEntry): {
 
 const ROW_INSERT = `
 INSERT OR IGNORE INTO history_rows (
-  byte_offset, byte_length, request_id, timestamp, provider_ref, model_ref, requested_model_ref,
+  byte_offset, byte_length, line_hash, request_id, timestamp, provider_ref, model_ref, requested_model_ref,
   status, surface_ref, inbound_protocol_ref, api_key_ref, conversation_ref, profile_ref,
   profile_revision_ref, duration_ms, first_output_ms, usage_status_ref, terminal_status_ref,
   close_reason_ref, attempt_count, sent_upstream
-) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
+) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`;
 
 const ATTEMPT_INSERT = `
 INSERT OR IGNORE INTO history_attempts (
@@ -136,6 +137,7 @@ interface PendingRow {
   entry: PersistedUsageEntry;
   offset: number;
   length: number;
+  hash: number;
 }
 
 function parsedEntryFromLine(line: string): PersistedUsageEntry | null {
@@ -181,12 +183,12 @@ export function ingestSourceTail(
   const insert = dbHandle.prepare(ROW_INSERT);
   const insertAttempt = dbHandle.prepare(ATTEMPT_INSERT);
   const ref = historyNameWriter(dbHandle);
-  const insertRow = ({ entry, offset, length }: PendingRow): void => {
+  const insertRow = ({ entry, offset, length, hash }: PendingRow): void => {
     const facts = attemptFacts(entry);
     const profile = entry.routeDecision?.profile;
     // `changes` counts real inserts only; a replayed or duplicate request id adds nothing.
     const { changes } = insert.run(
-      offset, length, entry.requestId, entry.timestamp, ref(entry.provider), ref(entry.model),
+      offset, length, hash, entry.requestId, entry.timestamp, ref(entry.provider), ref(entry.model),
       // Old canonical JSONL rows can predate bounded selector persistence. Encode
       // the disposable projection on rebuild so exact filters match across versions.
       typeof entry.requestedModel === "string" ? ref(encodePersistedRequestedModel(entry.requestedModel)) : null,
@@ -216,7 +218,7 @@ export function ingestSourceTail(
     const ingestLine = (line: Buffer, offset: number) => {
       const entry = parsedEntryFromLine(line.toString("utf-8"));
       if (!entry) return;
-      pending.push({ entry, offset, length: line.length });
+      pending.push({ entry, offset, length: line.length, hash: usageLedgerLineHash(line) });
       if (pending.length >= REQUEST_HISTORY_INSERT_BATCH) commitBatch();
     };
 

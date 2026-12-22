@@ -34,7 +34,7 @@ export const HISTORY_META_KEYS = {
 
 /**
  * `*_ref` columns point into `history_names`. `byte_offset` and `byte_length` span the row's ledger
- * line without its LF. `sent_upstream` is 0 for a request that never reached any target, and
+ * line without its LF, and `line_hash` is the hash of those bytes. `sent_upstream` is 0 for a request that never reached any target, and
  * `history_attempts` holds the attempts of rows that made more than one, so health scoring needs
  * no ledger read.
  */
@@ -52,6 +52,7 @@ CREATE TABLE IF NOT EXISTS history_names (
 CREATE TABLE IF NOT EXISTS history_rows (
   byte_offset          INTEGER PRIMARY KEY,
   byte_length          INTEGER NOT NULL,
+  line_hash            INTEGER NOT NULL,
   request_id           TEXT NOT NULL,
   timestamp            INTEGER NOT NULL,
   provider_ref         INTEGER NOT NULL,

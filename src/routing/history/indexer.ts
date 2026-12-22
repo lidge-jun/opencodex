@@ -21,7 +21,7 @@
  */
 
 import { Database } from "bun:sqlite";
-import { existsSync, renameSync, unlinkSync } from "node:fs";
+import { existsSync, renameSync, statSync, unlinkSync } from "node:fs";
 import { getConfigDir } from "../../config";
 import { recordOwnedConfigPath } from "../../lib/config-ownership";
 import {
@@ -31,7 +31,7 @@ import {
   type PersistedUsageEntry,
   type UsageLogRevision,
 } from "../../usage/log";
-import { readUsageLedgerLines, UsageLedgerSpanError } from "../../usage/ledger-lines";
+import { readUsageLedgerLines, usageLedgerLineHash, UsageLedgerSpanError } from "../../usage/ledger-lines";
 import {
   HISTORY_DDL,
   HISTORY_META_KEYS,
@@ -166,6 +166,8 @@ class IntegrityHandedOff {
 
 let db: Database | null = null;
 let dbPath = "";
+/** The file `db` opened. Another process, such as `ocx logs rebuild-index`, may put a new one in its place. */
+let dbFile: string | null = null;
 let openPromise: Promise<RequestHistoryIndexMeta> | null = null;
 let manualRebuild: Promise<RequestHistoryIndexMeta> | null = null;
 let workerRebuild: WorkerRebuild | null = null;
@@ -309,6 +311,7 @@ function destroyAndRecreate(path: string, reason: string): Database {
   resetAndCreateSchema(fresh);
   setMeta(fresh, HISTORY_META_KEYS.lastError, reason);
   db = fresh;
+  dbFile = fileIdentity(path);
   corruptHandle = null;
   movedHandle = null;
   validatedBuildPath = null;
@@ -341,9 +344,20 @@ function retireOldFormat(handle: Database, schemaVersion: string | null): void {
     : `[request-history] removed the old index (format ${schemaVersion ?? "unknown"}), freed ${formatBytes(outcome.bytes)}`);
 }
 
+function fileIdentity(path: string): string | null {
+  const stat = statSync(path, { bigint: true, throwIfNoEntry: false });
+  return stat ? `${stat.dev}:${stat.ino}` : null;
+}
+
 function openIndexDb(): Database {
   if (integrityDrain) throw new IntegrityHandedOff(integrityDrain);
   const path = indexDbPath();
+  if (db && dbFile !== fileIdentity(dbPath)) {
+    // SQLite answers every further read of a replaced file with an I/O error.
+    prepareIndexReplacement();
+    try { db.close(); } catch { /* already unusable */ }
+    db = null;
+  }
   if (db) return db;
   let handle: Database | undefined;
   try {
@@ -373,6 +387,7 @@ function openIndexDb(): Database {
   }
   dbPath = path;
   db = handle;
+  dbFile = fileIdentity(path);
   if (validatedBuildPath === path) {
     integrity.acceptRebuilt(handle, path);
     validatedBuildPath = null;
@@ -837,7 +852,7 @@ export interface HistoryEntrySelection<T> {
 
 /**
  * Select rows in the index, then read them from the ledger. A row is accepted only when its line
- * still carries the selected request id. If the ledger moved under the index, the index is rebuilt
+ * is still the one that was indexed. If the ledger moved under the index, the index is rebuilt
  * once; a second mismatch reports the history as unavailable instead of guessing.
  */
 export async function withRequestHistoryEntries<T>(
@@ -852,9 +867,13 @@ export async function withRequestHistoryEntries<T>(
         source,
         selection.rows.map(row => ({ offset: row.byte_offset, length: row.byte_length })),
         (line, index) => {
+          const row = selection.rows[index]!;
+          if (usageLedgerLineHash(line) !== row.line_hash) {
+            throw new UsageLedgerSpanError("a recorded row was rewritten");
+          }
           let entry: PersistedUsageEntry | null = null;
           try { entry = JSON.parse(line.toString("utf-8")) as PersistedUsageEntry; } catch { /* reported below */ }
-          if (entry?.requestId !== selection.rows[index]!.request_id) {
+          if (entry?.requestId !== row.request_id) {
             throw new UsageLedgerSpanError("a recorded row holds another request");
           }
           selection.onEntry(entry, index);

@@ -20,15 +20,16 @@ export interface RequestHistoryFilters {
   to?: number;
 }
 
-/** Where a row's ledger line is, and the request id that line must carry. */
+/** Where a row's ledger line is, and what that line must still be. */
 export interface HistoryRowLocation {
   byte_offset: number;
   byte_length: number;
+  line_hash: number;
   request_id: string;
   timestamp: number;
 }
 
-export const ROW_LOCATION_COLUMNS = "byte_offset, byte_length, request_id, timestamp";
+export const ROW_LOCATION_COLUMNS = "byte_offset, byte_length, line_hash, request_id, timestamp";
 /** Newest first; rows sharing a timestamp come in reverse ledger order. */
 export const HISTORY_PAGE_ORDER = "ORDER BY timestamp DESC, byte_offset DESC";
 

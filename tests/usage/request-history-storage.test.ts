@@ -8,7 +8,7 @@
 import { afterEach, beforeEach, describe, expect, spyOn, test } from "bun:test";
 import { Database } from "bun:sqlite";
 import {
-  appendFileSync, closeSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, statSync, truncateSync, writeFileSync, writeSync,
+  appendFileSync, closeSync, copyFileSync, existsSync, mkdtempSync, openSync, readdirSync, readFileSync, renameSync, rmSync, statSync, truncateSync, writeFileSync, writeSync,
 } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
@@ -16,7 +16,7 @@ import { flushConfigDirHardeningForTests } from "../../src/config/paths";
 import { removeOwnedConfigState } from "../../src/lib/config-ownership";
 import { flushWindowsSecretAclReapsBeforeRemoval } from "../../src/lib/windows-secret-acl";
 import { retiredFilePath } from "../../src/routing/history/build-file";
-import { flushHistoryFileDeletionsForTests, setHistoryFreeBytesForTests } from "../../src/routing/history/index-files";
+import { flushHistoryFileDeletionsForTests, setHistoryFreeBytesForTests, withSoleAccess } from "../../src/routing/history/index-files";
 import {
   closeRequestHistoryIndex,
   maintainRequestHistoryIndex,
@@ -107,6 +107,29 @@ describe("rows stay in the ledger", () => {
     const row = await requestHistoryRowById("req-1");
     expect([row?.requestId, row?.timestamp]).toEqual(["req-1", 1001]);
     expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-3", "req-2", "req-1", "req-0"]);
+  });
+
+  test("a row rewritten in place under the same id is indexed again", async () => {
+    seed(3);
+    expect((await queryRequestHistory({ provider: "a" }, undefined, 10)).rows).toHaveLength(3);
+    const text = readFileSync(usageLogPath(), "utf8").replace('"requestId":"req-1","timestamp":1001,"provider":"a"', '"requestId":"req-1","timestamp":1001,"provider":"b"');
+    expect(text).toContain('"provider":"b"');
+    const fd = openSync(usageLogPath(), "r+");
+    try { writeSync(fd, text, 0); } finally { closeSync(fd); }
+    expect(ids((await queryRequestHistory({ provider: "a" }, undefined, 10)).rows)).toEqual(["req-2", "req-0"]);
+    expect(ids((await queryRequestHistory({ provider: "b" }, undefined, 10)).rows)).toEqual(["req-1"]);
+  });
+
+  test.skipIf(process.platform === "win32")("an index another process replaced is opened again", async () => {
+    seed(3);
+    await openRequestHistoryIndex();
+    const replacement = join(home, "replacement.sqlite");
+    copyFileSync(indexPath(), replacement);
+    renameSync(replacement, indexPath());
+    for (const suffix of ["-wal", "-shm"]) rmSync(indexPath() + suffix, { force: true });
+    seed(1, 3);
+    expect(ids((await queryRequestHistory({}, undefined, 10)).rows)).toEqual(["req-3", "req-2", "req-1", "req-0"]);
+    expect((await requestHistoryRowById("req-3"))?.timestamp).toBe(1003);
   });
 
   test("a ledger that keeps moving is reported as unavailable instead of guessed", async () => {
@@ -215,6 +238,17 @@ describe("an index in the old format", () => {
       await holder.exited;
     }
     expect(maintainRequestHistoryIndex()).toBe("removed");
+  });
+
+  test.skipIf(process.platform === "win32")("nobody can start using the file while it is being moved", () => {
+    seed(1);
+    writeFormat3Index(indexPath());
+    let refused: unknown;
+    expect(withSoleAccess(indexPath(), () => {
+      const late = new Database(indexPath());
+      try { late.exec("PRAGMA journal_mode = WAL"); } catch (error) { refused = (error as { code?: string }).code; } finally { late.close(); }
+    })).toBe(true);
+    expect(refused).toBe("SQLITE_BUSY");
   });
 
   test("an older version's table creation leaves the new rows alone", async () => {

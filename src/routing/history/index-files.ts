@@ -74,22 +74,33 @@ export function ledgerCoversIndex(state: HistoryFileState, revision: UsageLogRev
 }
 
 /**
- * True when no other connection, in this process or another, has the file open. Leaving WAL mode
- * needs exactly that, so SQLite answers the question itself. It also folds the WAL into the file.
+ * Run `move`, which renames the file, while no other connection in any process has it open. Returns
+ * false when one does. OpenCodex always opens the index in WAL mode, and leaving that mode needs
+ * sole access, so SQLite answers the question itself and folds the WAL into the file.
+ *
+ * On POSIX the exclusive lock is held across the rename, so a process that opens the file meanwhile
+ * gets SQLITE_BUSY on its first statement and cannot attach a WAL to the file on its way out. Windows
+ * refuses to rename an open file, which protects such a process but means closing it here first.
  */
-function takeSoleAccess(path: string): boolean {
+export function withSoleAccess(path: string, move: () => void): boolean {
   const handle = new Database(path, { readwrite: true, create: false });
   try {
     handle.exec("PRAGMA busy_timeout = 0");
     const statement = handle.prepare<{ journal_mode: string }, []>("PRAGMA journal_mode = DELETE");
     try {
-      return statement.get()?.journal_mode === "delete";
+      if (statement.get()?.journal_mode !== "delete") return false;
     } finally {
       statement.finalize();
     }
+    if (process.platform === "win32") handle.close();
+    else handle.exec("BEGIN EXCLUSIVE");
+    move();
+    removeSideFiles(path);
+    return true;
   } catch (error) {
     const code = (error as { code?: unknown } | null)?.code;
     if (typeof code === "string" && /^SQLITE_(BUSY|LOCKED)/.test(code)) return false;
+    if (isSharingViolation(error)) return false;
     throw error;
   } finally {
     handle.close();
@@ -118,21 +129,12 @@ export async function flushHistoryFileDeletionsForTests(): Promise<void> {
 export type HistoryFileOutcome = { kind: "done"; bytes: number } | { kind: "in-use" };
 
 /**
- * Remove the file unless something has it open. A process that opens it between the check and the
- * rename keeps reading its own copy on POSIX; on Windows the rename fails and is retried later.
- * Deleting 16 GB takes about 0.2 s, so the renamed file is deleted off the serving thread.
+ * Remove the file unless something has it open. Deleting 16 GB takes about 0.2 s, so the renamed file is deleted off the serving thread.
  */
 export function removeHistoryFile(path: string): HistoryFileOutcome {
   const bytes = statSync(path).size;
-  if (!takeSoleAccess(path)) return { kind: "in-use" };
   const retired = retiredFilePath(path, process.pid);
-  try {
-    renameSync(path, retired);
-    removeSideFiles(path);
-  } catch (error) {
-    if (isSharingViolation(error)) return { kind: "in-use" };
-    throw error;
-  }
+  if (!withSoleAccess(path, () => renameSync(path, retired))) return { kind: "in-use" };
   const deletion = rm(retired, { force: true })
     .catch(() => { /* the sweep of abandoned builds removes it once this process is gone */ })
     .finally(() => { deletions.delete(deletion); });
@@ -152,14 +154,7 @@ export function keptHistoryFilePath(path: string, schemaVersion: string | null):
 
 export function setHistoryFileAside(path: string, target: string): HistoryFileOutcome {
   const bytes = statSync(path).size;
-  if (!takeSoleAccess(path)) return { kind: "in-use" };
-  try {
-    renameSync(path, target);
-    removeSideFiles(path);
-  } catch (error) {
-    if (isSharingViolation(error)) return { kind: "in-use" };
-    throw error;
-  }
+  if (!withSoleAccess(path, () => renameSync(path, target))) return { kind: "in-use" };
   return { kind: "done", bytes };
 }
 

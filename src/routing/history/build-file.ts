@@ -13,10 +13,10 @@ import type { UsageLogRevision } from "../../usage/log";
 import { ingestSourceTail, recordSourceMeta, resetAndCreateSchema, setMeta } from "./ingest";
 import { HISTORY_INDEX_DDL, HISTORY_META_KEYS } from "./schema";
 
-/** Request ids arrive in random order, so their index stays in memory while it is built. */
-const BUILD_CACHE_KIB = 128 * 1024;
-/** SQLite sizes its sort buffers from the cache; the large one took 1 GB to index 3.4 million rows. */
-const INDEX_CACHE_KIB = 16 * 1024;
+/** A larger cache did not build a 3.4 million row index faster, it only kept more memory. */
+const LOAD_CACHE_KIB = 16 * 1024;
+/** SQLite sizes its sort buffers from the cache: 128 MiB here took 1 GB for the same index. */
+const INDEX_CACHE_KIB = 2 * 1024;
 
 const BUILD_SIDE_FILES = ["", "-journal", "-wal", "-shm"] as const;
 
@@ -87,7 +87,7 @@ export function buildIndexFile(
   try {
     build.exec("PRAGMA journal_mode = MEMORY");
     build.exec("PRAGMA synchronous = OFF");
-    build.exec(`PRAGMA cache_size = -${BUILD_CACHE_KIB}`);
+    build.exec(`PRAGMA cache_size = -${LOAD_CACHE_KIB}`);
     resetAndCreateSchema(build, { deferIndexes: true });
     setMeta(build, HISTORY_META_KEYS.lastError, reason);
     recordSourceMeta(build, revision);
@@ -97,7 +97,6 @@ export function buildIndexFile(
       onProgress,
     });
     build.exec(`PRAGMA cache_size = -${INDEX_CACHE_KIB}`);
-    build.exec("PRAGMA shrink_memory");
     build.exec(HISTORY_INDEX_DDL);
     // Validate before publication while still off the serving thread. The
     // published handle can then be trusted until its periodic worker check.
