@@ -21,7 +21,7 @@ A renamed file owns 4 MiB of offsets after its last byte (`USAGE_LEDGER_GAP_BYTE
 1. `usage.jsonl` is flushed and renamed once it has 256 MiB. The next append creates a new one.
 2. The renamed file is written into parts of up to 512 MiB of rows (`src/usage/ledger-part.ts`): independent zstd frames of about 256 KiB, a description and a checksum. `zstd -dc` prints the rows.
 3. Each part is flushed, read back, compared byte for byte and only then gets its final name.
-4. The plain file stays until it has not changed for an hour. Then the parts are compared with it once more, it is renamed to `*.retired`, which readers ignore, and it is deleted after any row that still reached it is in `usage.jsonl`.
+4. The plain file stays until it has not changed for an hour. Then the parts are compared with it once more, it is renamed to `*.retired`, which readers ignore, and it is deleted after any row that still reached it is in `usage.jsonl`. The file name records where in `usage.jsonl` such a move started, so a repeated move adds only the rows that are missing after that point.
 
 While the plain file exists, readers use it and ignore the parts. A crash at any step leaves every row readable exactly once, and the next run continues from the files that are there (`tests/usage/usage-ledger-compaction.test.ts`). `src/lib/durable-sync.ts` does the flushes: `F_FULLFSYNC` on macOS and a write-through move on Windows. If the disk does not confirm one, nothing is deleted.
 

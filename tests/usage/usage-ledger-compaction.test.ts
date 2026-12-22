@@ -1,6 +1,6 @@
 /** Compressing old rows and putting them back never loses or doubles a row, wherever it is cut off. */
 import { afterEach, beforeEach, describe, expect, test } from "bun:test";
-import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmdirSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
+import { appendFileSync, closeSync, existsSync, mkdirSync, mkdtempSync, openSync, readdirSync, readFileSync, rmdirSync, rmSync, statSync, truncateSync, writeFileSync, writeSync } from "node:fs";
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import {
@@ -115,7 +115,7 @@ describe("compressing", () => {
     const [pending] = pendingFiles();
     const safe = statSync(join(usageSegmentsDir(ledger), pending!)).size;
     await compact({ now: later });
-    writeFileSync(join(usageSegmentsDir(ledger), pending + "." + safe + ".retired"), rows(0, 501));
+    writeFileSync(join(usageSegmentsDir(ledger), pending + "." + safe + "@0.retired"), rows(0, 501));
     // Reads are 8 MiB plus the length of the longest row without its line feed.
     const filler = JSON.stringify({ requestId: "r9999", note: "z".repeat(1000) }) + "\n";
     const before = Math.floor((8 * 1024 * 1024 + row(500).length - 1 - 40) / filler.length);
@@ -133,11 +133,39 @@ describe("compressing", () => {
     const safe = statSync(join(usageSegmentsDir(ledger), pending!)).size;
     await compact({ now: later });
     // What is left if the process dies between the append and the deletion.
-    writeFileSync(join(usageSegmentsDir(ledger), pending + "." + safe + ".retired"), rows(0, 502));
+    writeFileSync(join(usageSegmentsDir(ledger), pending + "." + safe + "@0.retired"), rows(0, 502));
     appendFileSync(ledger, row(500));
     await compact({ now: later });
     expect(ids()).toEqual(range(502));
     expect(files().some(name => name.endsWith(".retired"))).toBe(false);
+  });
+
+  test("a move that stopped inside a row, or right before its line feed, is completed", async () => {
+    for (const cut of [10, row(501).length - 1]) {
+      writeFileSync(ledger, rows(0, 500));
+      await compact();
+      const [pending] = pendingFiles();
+      const safe = statSync(join(usageSegmentsDir(ledger), pending!)).size;
+      await compact({ now: later });
+      writeFileSync(join(usageSegmentsDir(ledger), pending + "." + safe + "@0.retired"), rows(0, 502));
+      writeFileSync(ledger, row(500) + row(501).slice(0, cut));
+      await compact({ now: later });
+      appendFileSync(ledger, row(502));
+      const complete = seen().filter(line => line.endsWith("}")).map(line => Number(JSON.parse(line).requestId.slice(1)));
+      expect(complete).toEqual(range(503));
+      await restoreUsageLedger({ ledgerPath: ledger });
+      rmSync(ledger);
+    }
+  });
+
+  test("a late row that equals one already in the current file is kept as well", async () => {
+    writeFileSync(ledger, rows(0, 500));
+    const open = openSync(ledger, "a");
+    await compact();
+    appendFileSync(ledger, row(500));
+    await compact({ now: later, onStep: name => { if (name === "retired") writeSync(open, row(500) + row(500)); } });
+    closeSync(open);
+    expect(ids()).toEqual([...range(500), 500, 500, 500]);
   });
 
   test("a compressed file that was damaged during the wait is never trusted", async () => {
@@ -321,6 +349,27 @@ describe("a crash at any step", () => {
     expect(ids()).toEqual(range(800));
     expect(await compact({ now: later })).toEqual({ kind: "idle" });
     expect(ids()).toEqual(range(800));
+  });
+
+  test.each(["compact", "restore"] as const)("after late rows were moved, before their file is deleted: %s", async mode => {
+    writeFileSync(ledger, rows(0, 800));
+    const open = openSync(ledger, "a");
+    await compact();
+    appendFileSync(ledger, row(800));
+    if (mode === "restore") {
+      crash("restore", "restore-committed");
+      writeSync(open, row(801) + row(802));
+    } else {
+      const stop = (name: CompactionStep): void => { if (name === "retired") { writeSync(open, row(801) + row(802)); throw new Error("stop"); } };
+      await expect(compact({ now: later, onStep: stop })).rejects.toThrow("stop");
+    }
+    closeSync(open);
+    crash(mode, "late-rows-moved");
+    expect(ids()).toEqual(range(803));
+    appendFileSync(ledger, row(803));
+    await compact({ now: later });
+    expect(ids()).toEqual(range(804));
+    expect(files().filter(name => name.endsWith(".retired"))).toEqual([]);
   });
 
   test("while dropping parts for the size limit", async () => {

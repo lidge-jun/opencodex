@@ -41,15 +41,17 @@ const TEMPORARY_SUFFIX = ".tmp";
 const RESTORE_NAME = "restore" + TEMPORARY_SUFFIX;
 /**
  * A plain file on its way out, with the length that is safe elsewhere: `<name>.<length>.retired`, and
- * for the usage.jsonl that a restore replaced `replaced.<length>.retired`. Readers ignore both.
+ * for the usage.jsonl that a restore replaced `replaced.<length>.retired`. If rows after that length
+ * have to be moved, `@<offset>` records where in usage.jsonl the move starts. Readers ignore all of them.
  */
-const RETIRED = /^(.+)\.(\d+)\.retired$/;
+const RETIRED = /^(.+)\.(\d+)(?:@(\d+))?\.retired$/;
 const REPLACED_NAME = "replaced";
-const retiredName = (name: string, safeBytes: number): string => `${name}.${safeBytes}.retired`;
+const retiredName = (name: string, safeBytes: number, movedTo?: number): string =>
+  `${name}.${safeBytes}${movedTo === undefined ? "" : `@${movedTo}`}.retired`;
 export const LEDGER_STATUS_NAME = "status.json";
 
 export type CompactionStep =
-  | "renamed" | "recorded" | "part-written" | "part-verified" | "part-published" | "before-delete" | "retired" | "deleted"
+  | "renamed" | "recorded" | "part-written" | "part-verified" | "part-published" | "before-delete" | "retired" | "late-rows-moved" | "deleted"
   | "drop-recorded" | "restore-written" | "restore-marked" | "restore-linked" | "restore-committed" | "restore-piece-deleted";
 
 export interface CompactionOptions {
@@ -138,30 +140,40 @@ function lineEndAfter(read: LedgerRead, from: number, end: number): number {
   return end;
 }
 
-/** Which of these rows the file does not hold. It can be many GB, so it is read in chunks. */
-function rowsNotIn(path: string, rows: Buffer[]): { missing: Buffer[]; endsInRow: boolean } {
+/**
+ * How many of the rows, which were appended in order, the file already holds after `from`. It can have
+ * grown by a lot since, so it is read in chunks.
+ */
+function countMovedRows(path: string, from: number, rows: Buffer[]): { moved: number; endsInRow: boolean } {
   let fd: number;
   try {
     fd = openSync(path, "r");
   } catch (error) {
-    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { missing: rows, endsInRow: false };
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return { moved: 0, endsInRow: false };
     throw error;
   }
   try {
     const overlap = Math.max(0, ...rows.map(row => row.length));
     const buffer = Buffer.allocUnsafe(8 * CHUNK_BYTES + overlap);
-    let missing = rows;
+    let moved = 0;
     let kept = 0;
     let lastByte = 0x0a;
-    for (let position = 0; ;) {
+    // The byte before shows whether the file ended in the middle of a row even then.
+    for (let position = Math.max(0, from - 1); ;) {
       const count = readSync(fd, buffer, kept, buffer.length - kept, position);
-      if (count <= 0) return { missing, endsInRow: lastByte !== 0x0a };
+      if (count <= 0) return { moved, endsInRow: lastByte !== 0x0a };
       position += count;
       const window = buffer.subarray(0, kept + count);
       lastByte = window[window.length - 1]!;
-      missing = missing.filter(row => !window.includes(row));
+      let searched = 0;
+      while (moved < rows.length) {
+        const index = window.indexOf(rows[moved]!, searched);
+        if (index < 0) break;
+        searched = index + rows[moved]!.length;
+        moved += 1;
+      }
       // A row can lie across two chunks.
-      kept = Math.min(overlap, window.length);
+      kept = Math.min(overlap, window.length - searched);
       window.copy(buffer, 0, window.length - kept);
     }
   } finally {
@@ -171,9 +183,10 @@ function rowsNotIn(path: string, rows: Buffer[]): { missing: Buffer[]; endsInRow
 
 /**
  * Appends the rows after `from` in an outgoing file to usage.jsonl and returns once they are on the
- * disk. Can be repeated after a crash: a row that already arrived is not added again.
+ * disk. `movedTo` is the length usage.jsonl had before the first try, so repeating this after a crash
+ * adds only what is missing.
  */
-function keepLateRows(fd: number, from: number, ledgerPath: string): void {
+function keepLateRows(fd: number, from: number, ledgerPath: string, movedTo: number): void {
   const size = fstatSync(fd).size;
   if (size <= from) return;
   const late = Buffer.alloc(size - from);
@@ -189,11 +202,11 @@ function keepLateRows(fd: number, from: number, ledgerPath: string): void {
     if (row.length > 0) rows.push(row);
     start += row.length + 1;
   }
-  const { missing: wanted, endsInRow } = rowsNotIn(ledgerPath, rows);
-  if (wanted.length === 0) return;
-  const missing = wanted.flatMap(row => [row, Buffer.from("\n")]);
-  // An earlier try may have been cut off in the middle of a row.
+  const { moved, endsInRow } = countMovedRows(ledgerPath, movedTo, rows);
+  const missing = rows.slice(moved).flatMap(row => [row, Buffer.from("\n")]);
+  // The file, or an earlier try, may end in the middle of a row.
   if (endsInRow) missing.unshift(Buffer.from("\n"));
+  if (missing.length === 0) return;
   const target = openSync(ledgerPath, "a", 0o600);
   try {
     writeFully(target, Buffer.concat(missing));
@@ -201,21 +214,33 @@ function keepLateRows(fd: number, from: number, ledgerPath: string): void {
   } finally {
     closeSync(target);
   }
+  // This may have created the file, and its name has to survive as well.
+  flushDirectoryToDisk(dirname(ledgerPath));
 }
 
+const ledgerSize = (path: string): number => statSync(path, { throwIfNoEntry: false })?.size ?? 0;
+
 /** Deletes a plain file whose first `safeBytes` are stored elsewhere. Later rows are moved first. */
-function deletePlainFile(path: string, safeBytes: number, ledgerPath: string): void {
+function deletePlainFile(path: string, safeBytes: number, ledgerPath: string, step: (step: CompactionStep) => void, movedTo?: number): void {
+  if (movedTo === undefined && statSync(path).size > safeBytes) {
+    movedTo = ledgerSize(ledgerPath);
+    const name = RETIRED.exec(basename(path))?.[1] ?? basename(path);
+    const recorded = join(dirname(path), retiredName(name, safeBytes, movedTo));
+    renameDurably(path, recorded);
+    path = recorded;
+  }
   const fd = openSync(path, "r");
   let open = true;
   try {
-    keepLateRows(fd, safeBytes, ledgerPath);
-    const moved = fstatSync(fd).size;
+    keepLateRows(fd, safeBytes, ledgerPath, movedTo ?? ledgerSize(ledgerPath));
+    if (movedTo !== undefined) step("late-rows-moved");
+    const moved = Math.max(safeBytes, fstatSync(fd).size);
     if (process.platform === "win32") {
       closeSync(fd);
       open = false;
     }
     unlinkSync(path);
-    if (open) keepLateRows(fd, Math.max(safeBytes, moved), ledgerPath);
+    if (open) keepLateRows(fd, moved, ledgerPath, ledgerSize(ledgerPath));
   } finally {
     if (open) closeSync(fd);
   }
@@ -303,12 +328,12 @@ class Run {
   /** Finish deletions that were cut off. */
   deleteRetired(restoreIsOpen: boolean): void {
     for (const name of readdirSync(this.dir)) {
-      const [, original, safeBytes] = RETIRED.exec(name) ?? [];
+      const [, original, safeBytes, movedTo] = RETIRED.exec(name) ?? [];
       if (original === undefined) continue;
       const path = join(this.dir, name);
       // A restore that never happened: this is a second name of the usage.jsonl in use.
       if (original === REPLACED_NAME && restoreIsOpen) unlinkSync(path);
-      else deletePlainFile(path, Number(safeBytes), this.options.ledgerPath);
+      else deletePlainFile(path, Number(safeBytes), this.options.ledgerPath, this.step, movedTo === undefined ? undefined : Number(movedTo));
     }
   }
 
@@ -418,7 +443,7 @@ class Run {
       const retired = join(this.dir, retiredName(basename(piece.path), before.size));
       renameDurably(piece.path, retired);
       this.step("retired");
-      deletePlainFile(retired, before.size, this.options.ledgerPath);
+      deletePlainFile(retired, before.size, this.options.ledgerPath, this.step);
       this.step("deleted");
       flushDirectoryToDisk(this.dir);
       return 0;
@@ -497,8 +522,8 @@ function deletePieces(ledgerPath: string, plain: Record<string, number>, step: (
   for (const name of readdirSync(dir)) {
     const path = join(dir, name);
     const retired = RETIRED.exec(name);
-    if (retired) deletePlainFile(path, Number(retired[2]), ledgerPath);
-    else if (plain[name] !== undefined) deletePlainFile(path, plain[name], ledgerPath);
+    if (retired) deletePlainFile(path, Number(retired[2]), ledgerPath, step, retired[3] === undefined ? undefined : Number(retired[3]));
+    else if (plain[name] !== undefined) deletePlainFile(path, plain[name], ledgerPath, step);
     else if (isLedgerPieceName(name) || name.endsWith(TEMPORARY_SUFFIX) || name === LEDGER_STATUS_NAME) removeIfPresent(path);
     else continue;
     step("restore-piece-deleted");
@@ -555,6 +580,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     }
   };
   let committed = false;
+  let linked = false;
   try {
     const plainSizes = new Map<string, number>();
     for (const piece of layout.pieces) {
@@ -612,6 +638,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
       // A second name keeps the replaced file until rows that still reach it have been moved.
       try {
         linkSync(ledgerPath, join(run.dir, retiredName(REPLACED_NAME, copied)));
+        linked = true;
         flushDirectoryToDisk(run.dir);
       } catch { /* no hard links here; the open file is checked below instead */ }
     }
@@ -626,7 +653,7 @@ export async function restoreUsageLedger(options: Pick<CompactionOptions, "ledge
     committed = true;
     flushDirectoryToDisk(dirname(ledgerPath));
     run.step("restore-committed");
-    if (current !== undefined) keepLateRows(current, copied, ledgerPath);
+    if (current !== undefined && !linked) keepLateRows(current, copied, ledgerPath, ledgerSize(ledgerPath));
     deletePieces(ledgerPath, Object.fromEntries(plainSizes), run.step);
     return { kind: "restored", bytes };
   } finally {
