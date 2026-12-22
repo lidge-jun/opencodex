@@ -165,3 +165,49 @@ test("translated Chat route sends a comment while the Responses upstream is sile
     rmSync(dir, { recursive: true, force: true });
   }
 }, 25_000);
+
+test("Responses passthrough sends idle comments after response.created", async () => {
+  const { mkdtempSync, rmSync } = await import("node:fs");
+  const { tmpdir } = await import("node:os");
+  const { join } = await import("node:path");
+  const { installIsolatedCodexHome } = await import("../helpers/isolated-codex-home");
+  const { saveConfig } = await import("../../src/config");
+  const { createServerTracker } = await import("../helpers/leftover-servers");
+  const oldHome = process.env.OPENCODEX_HOME;
+  const codexHome = installIsolatedCodexHome("ocx-responses-keepalive-");
+  const dir = mkdtempSync(join(tmpdir(), "ocx-responses-keepalive-"));
+  process.env.OPENCODEX_HOME = dir;
+  const upstream = Bun.serve({ port: 0, idleTimeout: 30, fetch() {
+    return new Response(new ReadableStream<Uint8Array>({ start(controller) {
+      controller.enqueue(enc.encode('event: response.created\ndata: {"type":"response.created","response":{"id":"r1","status":"in_progress"}}\n\n'));
+    } }), { headers: { "content-type": "text/event-stream" } });
+  } });
+  const { startServer, stopLeftoverServers } = createServerTracker();
+  try {
+    saveConfig({ port: 0, defaultProvider: "mock", providers: { mock: {
+      adapter: "openai-responses", baseUrl: `${upstream.url.toString().replace(/\/$/, "")}/v1`, apiKey: "k", allowPrivateNetwork: true,
+    } } } as import("../../src/types").OcxConfig);
+    const proxy = startServer(0);
+    const response = await fetch(new URL("/v1/responses", proxy.url), {
+      method: "POST", headers: { "content-type": "application/json" },
+      body: JSON.stringify({ model: "mock/test-model", stream: true, input: "hi" }),
+    });
+    expect(response.status).toBe(200);
+    const reader = response.body!.getReader();
+    const timeout = setTimeout(() => { void reader.cancel("test timeout"); }, 17_000);
+    let received = "";
+    try {
+      while (!received.includes(": opencodex keepalive")) {
+        const next = await reader.read();
+        if (next.done) break;
+        received += dec.decode(next.value, { stream: true });
+      }
+      expect(received).toContain("response.created");
+      expect(received).toContain(": opencodex keepalive");
+    } finally { clearTimeout(timeout); await reader.cancel(); }
+  } finally {
+    await stopLeftoverServers(); upstream.stop(true); codexHome.restore();
+    if (oldHome === undefined) delete process.env.OPENCODEX_HOME; else process.env.OPENCODEX_HOME = oldHome;
+    rmSync(dir, { recursive: true, force: true });
+  }
+}, 25_000);

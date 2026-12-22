@@ -1510,7 +1510,7 @@ export function createServeOptions(ctx: ServeOptionsContext) {
           }
           return withRequestLogId(
             withCors(responseWithDeferredRequestLog(response, requestId, start, logCtx), req, policy),
-            requestId,
+            requestId, true,
           );
         }, { requestId, start, logCtx });
       }
