@@ -13,7 +13,8 @@
  * already have passed, so their number is part of the ledger identity: it changes, and every index is
  * rebuilt once instead of missing them.
  */
-import { readdirSync, readFileSync, statSync } from "node:fs";
+import { createHash } from "node:crypto";
+import { closeSync, openSync, readdirSync, readFileSync, readSync, statSync } from "node:fs";
 import { dirname, join } from "node:path";
 
 export const USAGE_SEGMENTS_DIRNAME = "usage-segments";
@@ -44,6 +45,12 @@ export interface LedgerLayout {
   identity: LedgerIdentity;
   /** Contiguous, oldest first. */
   pieces: LedgerPiece[];
+  /** Whether the manifest names exactly this range. */
+  recorded: boolean;
+  /** Parts of a range whose plain original is still there. */
+  superseded: string[];
+  /** Parts before the recorded start, which only wait for deletion. */
+  dropped: string[];
   /** Offset of the oldest stored byte. Readers count from here. */
   base: number;
   /** Offset of the first byte of `usage.jsonl`. */
@@ -62,12 +69,13 @@ export class UsageLedgerIncompleteError extends Error {
 }
 
 const NAME = /^(\d{16})-(\d{16})(?:\+(\d+))?\.(\d+)_(\d+)_(\d+(?:\.\d+)?)\.(pending\.jsonl|jsonl\.zst)$/;
+export const isLedgerPieceName = (name: string): boolean => NAME.test(name);
 const IDENTITY = /^(\d+)_(\d+)_(\d+(?:\.\d+)?)$/;
 const offsetText = (offset: number): string => {
   if (!Number.isSafeInteger(offset) || offset < 0) throw new RangeError("invalid ledger offset");
   return String(offset).padStart(16, "0");
 };
-const identityText = ({ dev, ino, birthtimeMs }: LedgerIdentity): string => `${dev}_${ino}_${birthtimeMs}`;
+export const ledgerIdentityText = ({ dev, ino, birthtimeMs }: LedgerIdentity): string => `${dev}_${ino}_${birthtimeMs}`;
 
 export function usageSegmentsDir(ledgerPath: string): string {
   return join(dirname(ledgerPath), USAGE_SEGMENTS_DIRNAME);
@@ -75,11 +83,11 @@ export function usageSegmentsDir(ledgerPath: string): string {
 
 /** `identity` is that of the original file, without late bytes. */
 export function pendingFileName(identity: LedgerIdentity, start: number, sizeBeforeRename: number): string {
-  return `${offsetText(start)}-${offsetText(start + sizeBeforeRename + USAGE_LEDGER_GAP_BYTES)}.${identityText(identity)}.pending.jsonl`;
+  return `${offsetText(start)}-${offsetText(start + sizeBeforeRename + USAGE_LEDGER_GAP_BYTES)}.${ledgerIdentityText(identity)}.pending.jsonl`;
 }
 
 export function partFileName(identity: LedgerIdentity, start: number, nextStart: number, lateBytes = 0): string {
-  return `${offsetText(start)}-${offsetText(nextStart)}${lateBytes > 0 ? `+${lateBytes}` : ""}.${identityText(identity)}.jsonl.zst`;
+  return `${offsetText(start)}-${offsetText(nextStart)}${lateBytes > 0 ? `+${lateBytes}` : ""}.${ledgerIdentityText(identity)}.jsonl.zst`;
 }
 
 export const LEDGER_MANIFEST_NAME = "manifest.json";
@@ -88,10 +96,52 @@ export const LEDGER_MANIFEST_NAME = "manifest.json";
 export interface LedgerManifest {
   start: number;
   currentStart: number;
+  /** Set shortly before usage.jsonl is replaced by a file that holds every row again. */
+  restored?: RestoredHead;
 }
 
-export function ledgerManifestText(identity: LedgerIdentity, { start, currentStart }: LedgerManifest): string {
-  return `${JSON.stringify({ format: 1, ledger: identityText(identity), start, currentStart })}\n`;
+/**
+ * Recognizes the restored file by its size and first bytes. Those are the oldest rows, which the
+ * usage.jsonl it replaces does not have. A file id would not survive a copy of the home.
+ */
+export interface RestoredHead { bytes: number; headSha256: string }
+const RESTORED_HEAD_BYTES = 64 * 1024;
+
+export function restoredHead(fd: number, bytes: number): RestoredHead {
+  const head = Buffer.alloc(Math.min(bytes, RESTORED_HEAD_BYTES));
+  let filled = 0;
+  while (filled < head.length) {
+    const count = readSync(fd, head, filled, head.length - filled, filled);
+    if (count <= 0) break;
+    filled += count;
+  }
+  return { bytes, headSha256: createHash("sha256").update(head.subarray(0, filled)).digest("hex") };
+}
+
+function holdsRestoredRows(ledgerPath: string, expected: RestoredHead): boolean {
+  let fd: number;
+  try {
+    fd = openSync(ledgerPath, "r");
+  } catch (error) {
+    if ((error as NodeJS.ErrnoException).code === "ENOENT") return false;
+    throw error;
+  }
+  try {
+    return statSync(ledgerPath).size >= expected.bytes && restoredHead(fd, expected.bytes).headSha256 === expected.headSha256;
+  } finally {
+    closeSync(fd);
+  }
+}
+
+/** Whether a restore was announced, and whether it replaced usage.jsonl. Then the pieces are leftovers. */
+export function readRestoreMark(ledgerPath: string): "none" | "open" | "committed" {
+  const restored = readManifest(usageSegmentsDir(ledgerPath))?.restored;
+  if (!restored) return "none";
+  return holdsRestoredRows(ledgerPath, restored) ? "committed" : "open";
+}
+
+export function ledgerManifestText(identity: LedgerIdentity, { start, currentStart, restored }: LedgerManifest): string {
+  return `${JSON.stringify({ format: 1, ledger: ledgerIdentityText(identity), start, currentStart, ...(restored ? { restored } : {}) })}\n`;
 }
 
 interface StoredManifest extends LedgerManifest { ledger: string }
@@ -102,22 +152,33 @@ function readManifest(dir: string): StoredManifest | null {
     const valid = value.format === 1 && typeof value.ledger === "string" && IDENTITY.test(value.ledger)
       && [value.start, value.currentStart].every(offset => Number.isSafeInteger(offset) && offset! >= 0)
       && value.start! <= value.currentStart!;
-    return valid ? { ledger: value.ledger!, start: value.start!, currentStart: value.currentStart! } : null;
+    if (!valid) return null;
+    const { bytes, headSha256 } = value.restored ?? {};
+    const restored = Number.isSafeInteger(bytes) && bytes! > 0 && typeof headSha256 === "string" ? { bytes: bytes!, headSha256 } : undefined;
+    return { ledger: value.ledger!, start: value.start!, currentStart: value.currentStart!, ...(restored ? { restored } : {}) };
   } catch {
     return null;
   }
 }
 
-function pendingLateBytes(path: string, start: number, nextStart: number): number {
+function pendingLateBytes(path: string, start: number, nextStart: number, allowOverflow: boolean): number {
   const end = start + statSync(path).size;
-  if (end > nextStart) {
+  if (end > nextStart && !allowOverflow) {
     throw new UsageLedgerIncompleteError(`${path} grew by more than it may after it was renamed. Its rows are still there; run \`${USAGE_LEDGER_RESTORE_COMMAND}\` to put them back`);
   }
+  return lateLedgerBytes(end, nextStart);
+}
+
+/** How much of a renamed file that ends at `end` was written after the rename. */
+export function lateLedgerBytes(end: number, nextStart: number): number {
   return Math.max(0, end - (nextStart - USAGE_LEDGER_GAP_BYTES));
 }
 
-/** The pieces before `usage.jsonl`, or null when the ledger is that one file. */
-export function readLedgerLayout(ledgerPath: string): LedgerLayout | null {
+/**
+ * The pieces before `usage.jsonl`, or null when the ledger is that one file. `allowOverflow` is for the
+ * restore, which reads whole files and not offsets.
+ */
+export function readLedgerLayout(ledgerPath: string, { allowOverflow = false }: { allowOverflow?: boolean } = {}): LedgerLayout | null {
   const dir = usageSegmentsDir(ledgerPath);
   let listing: string[];
   try {
@@ -128,6 +189,7 @@ export function readLedgerLayout(ledgerPath: string): LedgerLayout | null {
   }
   const stored = readManifest(dir);
   if (listing.length === 0 && stored === null) return null;
+  if (stored?.restored && holdsRestoredRows(ledgerPath, stored.restored)) return null;
   let owner = listing.length === 0 ? stored!.ledger : undefined;
   const found = listing.map(name => {
     const [, start, nextStart, late, dev, ino, birthtime, kind] = NAME.exec(name)!;
@@ -140,11 +202,12 @@ export function readLedgerLayout(ledgerPath: string): LedgerLayout | null {
   const [, dev, ino, birthtime] = IDENTITY.exec(owner!)!;
   const original: LedgerIdentity = { dev: dev!, ino: ino!, birthtimeMs: Number(birthtime) };
   const pending = found.filter(piece => piece.kind === "pending");
+  const parts = found.filter(piece => piece.kind === "part");
+  const isDropped = (piece: LedgerPiece): boolean => piece.nextStart <= (manifest?.start ?? 0);
+  const isSuperseded = (piece: LedgerPiece): boolean => pending.some(plain => piece.start >= plain.start && piece.nextStart <= plain.nextStart);
   const pieces: LedgerPiece[] = [
-    ...pending.map(piece => ({ ...piece, lateBytes: pendingLateBytes(piece.path, piece.start, piece.nextStart) })),
-    // Parts before the recorded start were dropped by the size limit and only wait for deletion.
-    ...found.filter(piece => piece.kind === "part" && piece.nextStart > (manifest?.start ?? 0)
-      && !pending.some(original => piece.start >= original.start && piece.nextStart <= original.nextStart)),
+    ...pending.map(piece => ({ ...piece, lateBytes: pendingLateBytes(piece.path, piece.start, piece.nextStart, allowOverflow) })),
+    ...parts.filter(piece => !isDropped(piece) && !isSuperseded(piece)),
   ].sort((a, b) => a.start - b.start);
   pieces.forEach((piece, index) => {
     if (piece.nextStart <= piece.start) throw new UsageLedgerIncompleteError(`${piece.path} has an impossible range`);
@@ -169,6 +232,9 @@ export function readLedgerLayout(ledgerPath: string): LedgerLayout | null {
     identity: { ...original, ino: original.ino + marks },
     base,
     pieces,
+    recorded: manifest !== null && manifest.start === base && manifest.currentStart === currentStart,
+    superseded: parts.filter(isSuperseded).map(piece => piece.path),
+    dropped: parts.filter(piece => isDropped(piece) && !isSuperseded(piece)).map(piece => piece.path),
     currentStart,
     names: `${listing.join("\n")}\n${JSON.stringify(manifest)}`,
   };

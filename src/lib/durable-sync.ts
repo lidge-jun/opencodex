@@ -11,6 +11,7 @@ import { dirname, toNamespacedPath } from "node:path";
 
 const F_FULLFSYNC = 51;
 const EINTR = 4;
+const MOVEFILE_REPLACE_EXISTING = 0x1;
 const MOVEFILE_WRITE_THROUGH = 0x8;
 
 function fullFlushDarwin(fd: number): void {
@@ -48,13 +49,14 @@ export function flushDirectoryToDisk(dir: string): void {
 }
 
 /**
- * Rename within one folder and return once the new name is on the disk. The target must not exist:
- * on Windows an existing one makes this fail, elsewhere the caller has to rule it out.
+ * Rename within one volume and return once the new name is on the disk. Without "replace" the target
+ * must not exist: on Windows an existing one makes this fail, elsewhere the caller has to rule it out.
  */
-export function renameDurably(from: string, to: string): void {
+export function renameDurably(from: string, to: string, options: { replace?: boolean } = {}): void {
   if (process.platform !== "win32") {
     renameSync(from, to);
     flushDirectoryToDisk(dirname(to));
+    if (dirname(from) !== dirname(to)) flushDirectoryToDisk(dirname(from));
     return;
   }
   const { dlopen, ptr } = require("bun:ffi") as typeof import("bun:ffi");
@@ -66,7 +68,8 @@ export function renameDurably(from: string, to: string): void {
     const source = wide(from);
     const target = wide(to);
     // Write-through returns only after the move is on the disk.
-    if (kernel.symbols.MoveFileExW(ptr(source), ptr(target), MOVEFILE_WRITE_THROUGH) === 0) {
+    const flags = MOVEFILE_WRITE_THROUGH | (options.replace ? MOVEFILE_REPLACE_EXISTING : 0);
+    if (kernel.symbols.MoveFileExW(ptr(source), ptr(target), flags) === 0) {
       throw Object.assign(new Error(`could not move ${from}`), { code: "EBUSY" });
     }
   } finally {
