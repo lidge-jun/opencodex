@@ -1,10 +1,11 @@
 import { afterEach, spyOn } from "bun:test";
-import { existsSync, mkdirSync, readdirSync, readFileSync } from "node:fs";
+import { existsSync, mkdirSync, readdirSync, readFileSync, writeFileSync } from "node:fs";
 import { join } from "node:path";
 import { applyCodexCliUpdate } from "../../src/codex/cli-update-apply";
 import { allocateCodexCliUpdateGateOwner, beginCodexCliSelectionParentWrite, codexCliUpdateSelectionGate, createCodexCliUpdateFence,
-  resetCodexCliSelectionGatesForTests, type CodexCliUpdateCommitWindow } from "../../src/codex/cli-update-selection-gate";
+  resetCodexCliSelectionGatesForTests, withCodexCliSelectionParentWriteAsync, type CodexCliUpdateCommitWindow } from "../../src/codex/cli-update-selection-gate";
 import { createCodexCliWorkerCommitWindow } from "../../src/codex/cli-update-worker";
+import { setAgentsMaxDepth } from "../../src/codex/features";
 import { startWindowsCliChild, type WindowsCliChild, type WindowsCliChildPolicy } from "../../src/codex/windows-cli-child";
 import { hardenSecretDirAsync } from "../../src/lib/windows-secret-acl";
 import type { createWindowsApplyFixtures } from "./codex-cli-windows-apply-fixture";
@@ -16,6 +17,16 @@ type Fixture = Awaited<ReturnType<Fixtures["fixture"]>>;
 export function codexSettingsAllowed(): boolean {
   resetCodexCliSelectionGatesForTests();
   const write = beginCodexCliSelectionParentWrite(); write.exit(); return write.entered;
+}
+
+/** Saves a setting in a config.toml of its own as the dashboard does, in a process that has just started. Throws while an update blocks it. */
+export async function saveCodexSetting(folder: string, depth: number): Promise<string> {
+  resetCodexCliSelectionGatesForTests();
+  const path = join(folder, "config.toml");
+  if (!existsSync(path)) writeFileSync(path, "");
+  const result = await withCodexCliSelectionParentWriteAsync(() => setAgentsMaxDepth(depth, path));
+  if (!result.ok) throw new Error(result.error);
+  return readFileSync(path, "utf8");
 }
 
 /** Whole updates as the worker runs them: durable recovery record, real npm and version child, real observers. */
