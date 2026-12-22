@@ -496,6 +496,11 @@ describe("which choices count as forcing a client tool", () => {
     [{ tools: [{ type: "namespace", name: "project", tools: [{ type: "function", name: "advisor" }] }], tool_choice: { type: "function", namespace: "functions", name: "advisor" } }, false],
     [{ tools: [search], tool_choice: { type: "function", namespace: "functions", name: "web_search" } }, false],
     [{ tools: [tool], tool_choice: { type: "function", namespace: "functions", name: "todo" } }, true],
+    // Codex groups its ordinary tools under "functions"; they are root tools.
+    ...["functions", "", undefined].flatMap(namespace => ["web_search", "advisor"].map(name => [{
+      tools: [{ type: "namespace", name: "functions", tools: [{ type: "function", name }] }, search], tool_choice: { type: "function", name, ...(namespace === undefined ? {} : { namespace }) },
+    }, true] as [Record<string, unknown>, boolean])),
+    [{ tools: [{ type: "namespace", name: "functions", tools: [{ type: "function", name: "web_search" }] }, search], tool_choice: { type: "allowed_tools", mode: "required", tools: [{ type: "function", namespace: "functions", name: "web_search" }] } }, true],
     [{ tools: [{ type: "tool_search" }], tool_choice: { type: "tool_search" } }, true],
     [{ tools: [{ type: "mcp", server_label: "docs" }], tool_choice: "required" }, false],
     [{ tools: [{ type: "image_generation" }], tool_choice: { type: "image_generation" } }, false],

@@ -54,11 +54,15 @@ const isClientTool = (entry: unknown): entry is Rec => isRec(entry) && !HOSTED_T
 const namespaceMembers = (entry: unknown): unknown[] =>
   isRec(entry) && entry.type === "namespace" && Array.isArray(entry.tools) ? entry.tools : [];
 
-/** Tools declared at the root, including inline ones. A namespace is one entry. */
+/**
+ * Tools declared at the root, including inline ones. A namespace is one entry, except the reserved
+ * "functions" group, whose members are root tools (as in src/responses/parser-tools.ts).
+ */
 function declaredToolEntries(body: Rec): unknown[] {
   const inline = Array.isArray(body.input) ? body.input.flatMap(item => isRec(item)
     && (item.type === "additional_tools" || item.type === "tool_search_output") && Array.isArray(item.tools) ? item.tools : []) : [];
-  return [...(Array.isArray(body.tools) ? body.tools : []), ...inline];
+  return [...(Array.isArray(body.tools) ? body.tools : []), ...inline]
+    .flatMap(entry => isRec(entry) && entry.type === "namespace" && entry.name === "functions" ? namespaceMembers(entry) : [entry]);
 }
 
 /** Whether one selector picks a tool the client runs. The declared type decides; a name alone does not. */
