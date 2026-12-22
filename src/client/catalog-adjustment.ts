@@ -26,6 +26,13 @@ export interface CatalogAdjustment {
   /** `defaultLevel` is present only when the Hub's default was one of the removed levels. */
   changedModels: Array<{ model: string; defaultLevel?: string }>;
   omittedModels: string[];
+  /** Models no Codex can read, because their level list is missing or malformed. Present only when there are any. */
+  unreadableModels?: string[];
+}
+
+/** False when the level list is missing or malformed. Codex then rejects the whole file, in every version. */
+export function readableCatalogRow(entry: RawEntry): boolean {
+  return !catalogEffortCompatibility([entry], new Set(), "0.138.0").unsupportedEfforts.includes("");
 }
 
 /**
@@ -41,18 +48,22 @@ function replacementDefault(removed: string, remaining: readonly string[]): stri
   return ranked.filter(level => codexEffortRank(level) <= ceiling).at(-1) ?? ranked[0] ?? remaining[0]!;
 }
 
-/** Undefined when no usable catalog remains, or when something other than an unknown level is wrong. */
+/** Undefined when no usable catalog remains. Without an observed ladder only unreadable rows are left out. */
 export function adjustCatalogForCodex(
   body: string,
-  supported: ReadonlySet<string>,
+  supported: ReadonlySet<string> | null,
   version: string | null,
 ): { body: string; adjustment: CatalogAdjustment } | undefined {
   const catalog = JSON.parse(body) as { models: RawEntry[] };
-  const { unsupportedEfforts } = catalogEffortCompatibility(catalog.models, supported, version);
-  if (unsupportedEfforts.includes("")) return undefined;
+  const unreadable: string[] = [];
+  const readable = catalog.models.filter(entry => readableCatalogRow(entry) || !unreadable.push(String(entry.slug)));
+  const { unsupportedEfforts } = catalogEffortCompatibility(readable, supported, version);
   const removed = new Set(unsupportedEfforts);
-  const record: CatalogAdjustment = { removedLevels: [...unsupportedEfforts], changedModels: [], omittedModels: [] };
-  let models = catalog.models.flatMap(entry => {
+  const record: CatalogAdjustment = {
+    removedLevels: [...unsupportedEfforts], changedModels: [], omittedModels: [],
+    ...(unreadable.length ? { unreadableModels: unreadable } : {}),
+  };
+  let models = readable.flatMap(entry => {
     const levels = catalogEntryEfforts(entry);
     const originalDefault = typeof entry.default_reasoning_level === "string" ? entry.default_reasoning_level : undefined;
     const defaultRemoved = originalDefault !== undefined && removed.has(originalDefault);
@@ -95,14 +106,16 @@ export function catalogAdjustmentNotice(next: CatalogAdjustment | undefined, pat
     const installed = JSON.parse(readFileSync(path, "utf8")) as Record<string, unknown> | null;
     if (JSON.stringify(installed?.[RECORD_FIELD]) === JSON.stringify(next)) return null;
   } catch { /* No readable catalog, so nothing was shown yet. */ }
-  const { removedLevels, changedModels, omittedModels } = next;
+  const { removedLevels, changedModels, omittedModels, unreadableModels = [] } = next;
   const defaults = changedModels.flatMap(row => row.defaultLevel ? [`${row.model} (${row.defaultLevel})`] : []);
   // Names come from another machine.
   return terminalSafeText([
-    `This Codex cannot use the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${names(removedLevels)}.`,
+    ...(removedLevels.length ? [`This Codex cannot use the reasoning ${removedLevels.length === 1 ? "level" : "levels"} ${names(removedLevels)}.`] : []),
     ...(changedModels.length ? [`Removed from ${names(changedModels.map(row => row.model))}.`] : []),
     ...(defaults.length ? [`New default level: ${names(defaults)}.`] : []),
     ...(omittedModels.length ? [`Left out, because no usable level remains: ${names(omittedModels)}.`] : []),
-    "Upgrade Codex and run `ocx sync` to restore the full list.",
+    ...(removedLevels.length ? ["Upgrade Codex and run `ocx sync` to restore the full list."] : []),
+    ...(unreadableModels.length ? [`Left out, because Codex cannot read ${unreadableModels.length === 1 ? "its" : "their"} reasoning levels: ${names(unreadableModels)}. `
+      + `Correct or remove ${unreadableModels.length === 1 ? "it" : "them"} on the Hub, then run \`ocx sync\`.`] : []),
   ].join(" "));
 }

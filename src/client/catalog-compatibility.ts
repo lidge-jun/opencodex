@@ -17,7 +17,7 @@
  * Every other incompatible catalog is refused.
  */
 import { loadBundledCatalogObservation, type ConfirmCatalogSelection } from "../codex/catalog/bundled";
-import { adjustCatalogForCodex, type CatalogAdjustment } from "./catalog-adjustment";
+import { adjustCatalogForCodex, readableCatalogRow, type CatalogAdjustment } from "./catalog-adjustment";
 import { catalogEffortCompatibility, codexSupportedReasoningEfforts } from "../codex/catalog/effort";
 import { recoverCodexRuntimeForCatalog, runtimeRecoveryResolved } from "../codex/runtime-recovery";
 import type { RestoreRuntimeSelection } from "../codex/runtime";
@@ -141,8 +141,9 @@ export class ClientCatalogIncompatibleError extends Error {
 
 /**
  * Fail closed: refuse an incompatible catalog before anything is written. With `onAdjusted`, a
- * catalog whose only fault is a reasoning level this Codex cannot use is not refused: the callback
- * receives the bytes to write instead. Another installed Codex that reads the full catalog comes first.
+ * catalog with reasoning levels this Codex cannot use is not refused: the callback receives the bytes
+ * to write instead. Another installed Codex that reads every level comes first. A row that no Codex can
+ * read is left out before that question, so it neither blocks the others nor starts a search.
  */
 export function assertClientCatalogCompatible(
   body: string,
@@ -179,12 +180,16 @@ export function assertClientCatalogCompatible(
   const onConfirmed = (undo: RestoreRuntimeSelection) => { restore = undo; };
   const recover: CatalogCompatibilityDeps["recoverRuntime"] = deps.recoverRuntime ?? (deps.supportedEfforts ? undefined :
     (accepts => runtimeRecoveryResolved(recoverCodexRuntimeForCatalog(accepts, { incumbentVersion, onConfirmed }))));
-  const models = parseModels(body);
-  if (models && recover?.((supported, version) => catalogEffortCompatibility(models, supported, version).compatible, onConfirmed)) return restore;
-  const adjusted = onAdjusted && judged ? adjustCatalogForCodex(body, judged, incumbentVersion) : undefined;
-  if (adjusted !== undefined) {
-    onAdjusted!(adjusted.body, adjusted.adjustment);
-    return confirmFor(adjusted.body);
+  const all = parseModels(body) ?? [];
+  const models = onAdjusted ? all.filter(readableCatalogRow) : all;
+  const readsAll = (supported: ReadonlySet<string> | null, version: string | null) =>
+    catalogEffortCompatibility(models, supported, version).compatible;
+  const recovered = models.length > 0 && !readsAll(judged, incumbentVersion) && recover?.(readsAll, onConfirmed);
+  if (recovered && models.length === all.length) return restore;
+  const adjusted = onAdjusted && adjustCatalogForCodex(body, recovered ? null : judged, incumbentVersion);
+  if (adjusted) {
+    onAdjusted(adjusted.body, adjusted.adjustment);
+    return recovered ? restore : judged ? confirmFor(adjusted.body) : undefined;
   }
   throw new ClientCatalogIncompatibleError(assessment.unsupportedEfforts, assessment.affectedModels);
 }

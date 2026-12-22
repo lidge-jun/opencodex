@@ -69,8 +69,11 @@ describe("a catalog with a level this Codex cannot use (#10018)", () => {
     expect(result.adjustment.omittedModels).toEqual(["gpt-5.5", "codex-auto-review"]);
   });
 
-  test("an empty level name is not an unknown level", () => {
-    expect(adjusted(catalog(row("vendor/a", ["low"]), row("vendor/b", ["low", "", "future"])))).toBeUndefined();
+  test("a model with an empty level name is left out as a whole, and the message names it", () => {
+    const result = adjusted(catalog(row("vendor/a", ["low"]), row("vendor/b", ["low", "", "future"])))!;
+    expect(result.models.map(model => model.slug)).toEqual(["vendor/a"]);
+    const notice = catalogAdjustmentNotice(result.adjustment, join(tmpdir(), "ocx-no-such-catalog.json"))!;
+    expect(notice).toBe("Left out, because Codex cannot read its reasoning levels: vendor/b. Correct or remove it on the Hub, then run `ocx sync`.");
   });
 
   test("the message names at most three models", () => {
@@ -110,7 +113,6 @@ describe("the catalog gate", () => {
   test("a caller that cannot write an adjusted copy, and a catalog without a usable model, are refused", () => {
     expect(() => assertClientCatalogCompatible(partly, old)).toThrow(ClientCatalogIncompatibleError);
     expect(() => written(catalog(row("vendor/new", ["future"])), old)).toThrow(ClientCatalogIncompatibleError);
-    expect(() => written(catalog(row("vendor/a", ["low"]), row("vendor/b", ["low", ""])), old)).toThrow(ClientCatalogIncompatibleError);
   });
 
   test.each([
@@ -121,11 +123,28 @@ describe("the catalog gate", () => {
     ["null instead of a list", { slug: "vendor/b", supported_reasoning_levels: null }],
     ["a name instead of a list", { slug: "vendor/b", supported_reasoning_levels: "low" }],
     ["a default that is not a name", { ...row("vendor/b", ["low"]), default_reasoning_level: 3 }],
-  ])("a level written as %s is refused on every Codex", (_name, bad) => {
-    const body = catalog(row("vendor/a", ["low"]), bad);
-    for (const version of ["0.137.0", "0.179.0"]) {
-      expect(() => written(body, { ...old, observedVersion: () => version })).toThrow(ClientCatalogIncompatibleError);
+  ])("a model with %s is left out on every Codex, and the others stay", (_name, bad) => {
+    const good = row("vendor/a", ["low"]);
+    const noOtherCodex = { recoverRuntime: () => { throw new Error("no Codex can read this row, so none is searched"); } };
+    for (const [levels, version] of [[OLD, "0.137.0"], [OLD, "0.179.0"], [null, null]] as const) {
+      const deps = { supportedEfforts: () => levels, observedVersion: () => version, ...noOtherCodex };
+      const result = JSON.parse(written(catalog(good, bad), deps));
+      expect(result.models).toEqual([good]);
+      expect(result.opencodex_adjusted).toEqual({ removedLevels: [], changedModels: [], omittedModels: [], unreadableModels: ["vendor/b"] });
+      expect(() => written(catalog(bad), deps)).toThrow(ClientCatalogIncompatibleError);
+      expect(() => assertClientCatalogCompatible(catalog(good, bad), { ...deps, recoverRuntime: () => false })).toThrow(ClientCatalogIncompatibleError);
     }
+  });
+
+  test("an unreadable model does not stop another Codex from getting every level of the others", () => {
+    const body = catalog(row("vendor/new", ["low", "future"]), { slug: "vendor/b" });
+    const asked: boolean[] = [];
+    const result = JSON.parse(written(body, { ...old, recoverRuntime: accepts => { asked.push(accepts(OLD, "0.137.0"), accepts(OLD, "0.138.0")); return true; } }));
+    expect(asked).toEqual([false, true]);
+    expect(result.models).toEqual([row("vendor/new", ["low", "future"])]);
+    const both = JSON.parse(written(body, { ...old, recoverRuntime: () => false }));
+    expect(both.models).toEqual([row("vendor/new", ["low"])]);
+    expect(both.opencodex_adjusted).toMatchObject({ removedLevels: ["future"], changedModels: [{ model: "vendor/new" }], unreadableModels: ["vendor/b"] });
   });
 
   test("a model without reasoning levels or without a default is accepted", () => {

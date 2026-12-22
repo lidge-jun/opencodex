@@ -136,7 +136,8 @@ selection unchanged. General `ocx status` still discovers alternatives for runti
 A Codex older than 0.138.0 cannot read a catalog with a reasoning level it does not know. If no other
 installed Codex can read the hub's catalog, `ocx connect` and `ocx sync` remove only the levels it
 cannot use from the copy on this machine. The same applies to the level `persistent` before Codex
-0.177.0. A model without any usable level is left out. OpenCodex tells you once what changed. Upgrade
+0.177.0. A model without any usable level is left out, and so is a model whose list of levels is missing or
+damaged. OpenCodex tells you once what changed. Upgrade
 Codex and run `ocx sync` to get the full list back.
 
 A client stores no provider credentials and no catalog of its own, so its local config and
