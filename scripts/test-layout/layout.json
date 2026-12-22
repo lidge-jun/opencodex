@@ -175,6 +175,7 @@
     "agent-task-recovery-cache.test.ts": "server",
     "agent-task-recovery-combo.test.ts": "server",
     "agent-task-recovery-fallback.test.ts": "server",
+    "agent-task-recovery-policy.test.ts": "server",
     "agent-task-recovery-security.test.ts": "server",
     "agent-task-recovery.test.ts": "server",
     "alias-management-api.test.ts": "server",
