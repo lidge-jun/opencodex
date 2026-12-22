@@ -25,6 +25,7 @@ export const LOG_ERROR_CODES: ReadonlySet<string> = new Set([
   "subscription_required", "server_is_overloaded", "invalid_request_error", "upstream_error",
   // local refusals and proxy decisions
   "server_busy", "unsupported_feature", "usage_limit_reached", "undeclared_tool_call", "outbound_body_too_large",
+  "structured_output_not_conforming", "structured_output_schema_invalid",
   "codex_no_account", "upstream_reset_replay_refused", "upstream_response_refused", "memory_model_target_unavailable",
   "intercept_target_unavailable", "observation_barrier_timeout", "claude_thread_unsupported",
   "claude_compatibility_configuration", "claude_compatibility_unsupported",

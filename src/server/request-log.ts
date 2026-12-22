@@ -123,6 +123,7 @@ import type { RequestMetricsRecorder } from "./request-metrics";
 import { requestBodyField, requestBodyLogField, type RequestBodyEntryField, type RequestBodyLogContext } from "./request-body-facts";
 import { clientDeliveryField } from "../usage/client-delivery";
 import type { ClientDeliveryEntryField, ClientDeliveryLogContext } from "./client-delivery";
+import { clearClientDeliveryLiveForTests, endClientDeliveryLive } from "./client-delivery-live";
 import type {
   CacheDiagnosticDraft,
   CacheDiagnosticFinalFacts,
@@ -241,6 +242,8 @@ export interface RequestLogContext extends DaybreakProgramFields, UpstreamErrorD
   /** Internal: client-facing selector written into response.model; never an upstream observation. */
   responseModelEcho?: string;
   usage?: OcxUsage;
+  /** Wire-observed total token count with no input/output breakdown. */
+  usageTotalOnlyTokens?: number;
   usageLogInputTokens?: number;
   /**
    * The output ceiling this request may actually spend, for the durable spend reservation
@@ -1374,6 +1377,7 @@ function writeFinalRequestLog(
   addLog: (entry: RequestLogEntry) => void = addRequestLog,
   attemptStatus?: number,
 ): void {
+  endClientDeliveryLive(requestId);
   // Mid-stream web-search aborts used to emit response.failed and land as 502/upstream_server_error.
   // Prefer the client-close classification whenever the captured reason says so.
   // A coordinated (attemptStatus) write carries an authoritative outer outcome; skip the heuristic.
@@ -1454,8 +1458,9 @@ function writeFinalRequestLog(
     ? aggregateAttemptUsage(attempts)
     : null;
   const loggedUsage = aggregate?.usage ?? existing.usage;
-  const usageStatus = aggregate?.status ?? existing.status;
-  const totalTokens = aggregate?.totalTokens ?? existing.totalTokens;
+  const totalOnlyTokens = loggedUsage ? undefined : logCtx.usageTotalOnlyTokens;
+  const usageStatus = aggregate?.status ?? (totalOnlyTokens !== undefined ? "reported" : existing.status);
+  const totalTokens = aggregate?.totalTokens ?? (totalOnlyTokens !== undefined ? totalOnlyTokens : existing.totalTokens);
   const spend = requestSpendRecord(logCtx, attempts);
   const durationMs = Date.now() - start;
   logCtx.requestMetricsRecorder?.recordFinalRequest({
@@ -1863,4 +1868,5 @@ export function clearRequestLogsForTests(): void {
   requestLogBytes = 0;
   requestLogsHydratedFromDisk = false;
   requestLogObserversForTests.clear();
+  clearClientDeliveryLiveForTests();
 }

@@ -195,7 +195,7 @@ function createAnthropicMessageWriter(
     terminalDelivered = true;
   };
   // Transient upstream statuses become overloaded_error so Anthropic SDK clients back off.
-  const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed" | "replay_refused", evidence?: UpstreamConditionEvidence, replay?: MessagesTerminalReplay) => {
+  const fail = (status: number, message: string, upstreamDerived = false, code?: string, local = false, contract?: "stream_incomplete" | "transport_failed" | "replay_refused" | "structured_output_not_conforming", evidence?: UpstreamConditionEvidence, replay?: MessagesTerminalReplay) => {
     if (terminated && (code !== "translation_buffer_limit" || terminalDelivered)) return;
     terminated = true;
     const type = code === "translation_buffer_limit" ? "request_too_large"
@@ -399,7 +399,24 @@ function createAnthropicMessageWriter(
       if (terminal.status === "incomplete") {
         const outcome = anthropicIncompleteOutcome(terminal.incomplete?.reason, terminal.incomplete?.message);
         if ("stopReason" in outcome) finish(outcome.stopReason, terminal.usageOnWire ? responsesUsage(terminal.usage) : null);
-        else fail(529, outcome.failMessage, true, undefined, isProxyError(terminal), "stream_incomplete");
+        else {
+          const local = isProxyError(terminal);
+          const explicitVeto = terminal.incomplete?.retryable === false || terminal.retryable === false;
+          const replay = explicitVeto
+            ? messagesTerminalReplay({ code: outcome.code, type: outcome.type, status: outcome.status },
+              outcome.failMessage, true, outcome.status ?? 529, local)
+            : undefined;
+          fail(
+            outcome.status ?? 529,
+            outcome.failMessage,
+            outcome.upstreamDerived ?? true,
+            outcome.code,
+            local,
+            outcome.contract ?? "stream_incomplete",
+            undefined,
+            replay,
+          );
+        }
         return;
       }
       const error = (terminal.error ?? {}) as unknown as Rec;
@@ -409,7 +426,7 @@ function createAnthropicMessageWriter(
       }
       const message = typeof error.message === "string" ? error.message : "upstream request failed";
       const code = typeof error.code === "string" ? error.code : undefined;
-      const deterministic = code === UNDECLARED_TOOL_CALL_ERROR_CODE;
+      const deterministic = code === UNDECLARED_TOOL_CALL_ERROR_CODE || code === "structured_output_schema_invalid";
       const transportFailure = isEncoderTransportFailure(terminal);
       const classified = transportFailure ? { ...error, code: "upstream_stream_error", status: 502 } : error;
       const overflow = isContextOverflowError(classified, message);

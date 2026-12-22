@@ -350,8 +350,9 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   skills?: OcxSkillsConfig;
   /** Opt-in process-local aggregate request metrics on the authenticated management plane. */
   metricsExport?: { enabled?: boolean };
-  /** Opt-in operator CLI for OpenAI Batch jobs (`ocx batch`); off unless `enabled` is true. */
+  /** Batch is off by default. Read-only access permits job and result queries without submission. */
   openaiBatch?: { enabled?: boolean };
+  openaiBatchAccess?: "read-only";
   /** Opt-in explicit Antigravity CLI task delegation (`ocx agy-task`); off unless `enabled` is true. */
   agyDelegation?: OcxAgyDelegationConfig;
   telemetry?: OcxTelemetryConfig;
@@ -1182,7 +1183,7 @@ export interface OcxConfig extends OcxLinkHomeConfig, CodexAccountLoginConfig {
   /** Prefer other identities, reserving the current native sign-in as pool fallback. */
   codexPreserveSignedInAccount?: boolean;
   /** New-session account rotation strategy for the Codex pool. Default quota (today's behaviour). */
-  accountPoolStrategy?: OcxAccountPoolRotationStrategy | "reset-first";
+  accountPoolStrategy?: OcxAccountPoolRotationStrategy | "reset-first" | "preserve-long-quota";
   /** Successful new-session binds retained on one round-robin selection. Default 1; range 1..100. */
   accountPoolStickyLimit?: number;
   /** Consecutive non-2xx upstream responses before switching future new threads. Default 3. 0 = disabled. */

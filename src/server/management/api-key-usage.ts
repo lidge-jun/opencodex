@@ -1,3 +1,5 @@
+import { isPassiveRead } from "../../lib/passive-read";
+import { readUsageApiKeyRollupGroups } from "../../usage/filter-index";
 import {
   currentUsageLogRevision,
   usageLogIdentityKey,
@@ -224,6 +226,24 @@ export async function readApiKeyUsageRollup(configuredIds: string[], maxReadByte
     if (existing) return await existing;
 
     const flight = (async (): Promise<ApiKeyUsageSnapshot> => {
+      const grouped = isPassiveRead() ? null : await readUsageApiKeyRollupGroups(configuredIds, now - SEVEN_DAYS_MS);
+      if (grouped) {
+        const counts = new Map<string, number>();
+        for (const id of configuredIds) counts.set(id, (counts.get(id) ?? 0) + 1);
+        const groups = new Map(grouped.groups.map(group => [group.apiKeyId, group]));
+        const rollup = new Map<string, ApiKeyUsage>();
+        for (const id of configuredIds) {
+          const group = groups.get(id);
+          rollup.set(id, counts.get(id)! > 1 ? { ambiguous: true } : {
+            requests7d: group?.requests7d ?? 0, totalRequests: group?.totalRequests ?? 0,
+            ...(group?.lastUsedAt != null ? { lastUsedAt: new Date(group.lastUsedAt).toISOString() } : {}),
+          });
+        }
+        return cacheApiKeyUsageFromRollup({ rollup,
+          ...(grouped.attributionSince !== null ? { attributionSince: new Date(grouped.attributionSince).toISOString() } : {}),
+          ...(grouped.snapshot.oversizedRows > 0 ? { usageIncomplete: true as const, usageIncompleteReason: "oversized_rows" as const } : {}),
+        }, configuredIds, usageLogIdentityKey(grouped.snapshot.revision), grouped.snapshot.revision?.size ?? 0, maxReadBytes, Date.now());
+      }
       const accumulator = createApiKeyUsageAccumulator(configuredIds, now);
       const scan = await scanUsageLedgerCooperatively({ onEntry: entry => accumulator.add(entry) });
       return cacheApiKeyUsageFromRollup(
@@ -235,7 +255,7 @@ export async function readApiKeyUsageRollup(configuredIds: string[], maxReadByte
         usageLogIdentityKey(scan.revision),
         scan.revision?.size ?? 0,
         maxReadBytes,
-        now,
+        Date.now(),
       );
     })();
     rollupFlights.set(idsKey, flight);

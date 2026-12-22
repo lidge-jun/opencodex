@@ -190,6 +190,10 @@ Regression coverage: `tests/server/startup-prompt.test.ts`,
 
 ### Paid OpenAI Batch submission
 
+For retrieval alone, an operator may configure `"openaiBatchAccess": "read-only"`
+and omit `openaiBatch`. This limits the local Batch CLI to live reads. Use a credential
+with only the necessary read permissions and keep the paid credential separate.
+
 `ocx batch submit` and `ocx batch approve` without `--dry-run` spend the user's
 OpenAI API credit. They require `openaiBatch.enabled` and refuse agent-driven
 runs. An agent can prepare an offline review or dry run and read job status or
@@ -200,6 +204,11 @@ project and chooses Yes at the confirmation, which defaults to No. Keep the
 operator's configuration and key in an OS account or environment separate from
 the preparing agent. Do not unset the agent markers or call the Batch API
 directly to work around this boundary.
+
+For direct `submit`, the operator checks the model, request count, byte count and
+input digest in their terminal. Submission requires an explicit Yes and defaults
+to No, including with `--json`. The operator must verify the active key's project
+separately or use the project-bound review workflow.
 
 ### Pending Codex account validation
 

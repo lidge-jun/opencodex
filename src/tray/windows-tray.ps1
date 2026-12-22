@@ -198,6 +198,8 @@ function Start-StartupHealthProbe {
     $script:startupProbeStarted = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   } catch {
     Write-ActionLog "startup-health probe launch failed: $($_.Exception.GetType().Name)"
+    $script:startupHealth = $null
+    $script:startupHealthCheckedAt = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     if ($null -ne $script:startupProbeProcess) {
       # Process.Start succeeded but the async pipe setup failed: Dispose alone
       # would leave the Bun child running, so terminate it before cleanup.
@@ -205,6 +207,15 @@ function Start-StartupHealthProbe {
     } else {
       Complete-StartupHealthProbe
     }
+  }
+}
+
+function Invoke-StartupHealthProbe {
+  try { Start-StartupHealthProbe }
+  catch {
+    Write-ActionLog "startup-health probe dispatch failed: $($_.Exception.GetType().Name)"
+    $script:startupHealth = $null
+    Complete-StartupHealthProbe
   }
 }
 
@@ -478,7 +489,7 @@ $script:pendingDeadline = 0L
 $script:pendingOldProxyPid = $null
 $script:pendingProcess = $null
 
-function Set-PendingAction([string]$Action, [int]$TimeoutSeconds) {
+function Set-PendingAction([string]$Action, [long]$TimeoutSeconds) {
   if ($null -ne $script:pendingAction) {
     Write-ActionLog "$Action ignored because $($script:pendingAction) is still pending"
     return $false
@@ -496,6 +507,25 @@ function Set-PendingAction([string]$Action, [int]$TimeoutSeconds) {
   $script:pendingDeadline = $script:pendingStarted + ($TimeoutSeconds * 1000)
   $script:pendingOldProxyPid = $script:proxyPid
   return $true
+}
+
+function Get-StopWatchdogSeconds {
+  # The CLI inherits this same environment setting and rejects anything except a
+  # positive safe decimal integer. Invalid or absent values keep the 60s default.
+  # The tray adds the existing 15s polling margin on top of the CLI stop budget.
+  $budgetMs = 60000L
+  $raw = [Environment]::GetEnvironmentVariable("OCX_STOP_DEADLINE_MS")
+  if ($null -ne $raw) {
+    $trimmed = $raw.Trim()
+    # Match the CLI parser: leading zeros are part of the numeric text, not its length.
+    $digits = $trimmed -replace '^0+', ''
+    $parsed = 0L
+    if ($trimmed -match '^[0-9]+$' -and $digits.Length -gt 0 -and $digits.Length -le 16 -and
+        [long]::TryParse($digits, [ref]$parsed) -and $parsed -gt 0 -and $parsed -le 9007199254740991L) {
+      $budgetMs = [Math]::Max($budgetMs, $parsed)
+    }
+  }
+  return [long][Math]::Ceiling($budgetMs / 1000.0) + 15L
 }
 
 function Complete-PendingAction([bool]$Success) {
@@ -527,16 +557,50 @@ function Complete-PendingAction([bool]$Success) {
   }
 }
 
+# Liveness predicate for the tray's /healthz response. A standalone or Home proxy reports
+# status "ok"; the connected-client machine listener reports service, role, pid and port
+# without status (src/client/machine-listener.ts). Missing status and explicit null must
+# stay distinguishable, so property presence is checked through PSObject.Properties. The
+# service, port and optional runtime-record PID checks apply to both response shapes.
+function Test-TrayHealthOnline($Health, [int]$Port, $TargetPid) {
+  if ($null -eq $Health) { return $false }
+  if ($Health.service -isnot [string]) { return $false }
+  if ($Health.service -ne "opencodex") { return $false }
+  $healthPort = 0
+  if (-not [int]::TryParse([string]$Health.port, [ref]$healthPort) -or $healthPort -ne $Port) { return $false }
+  $healthPid = 0
+  if (-not [int]::TryParse([string]$Health.pid, [ref]$healthPid)) { return $false }
+  if ($null -ne $TargetPid) {
+    $targetPidValue = 0
+    if (-not [int]::TryParse([string]$TargetPid, [ref]$targetPidValue) -or $healthPid -ne $targetPidValue) { return $false }
+  }
+  $statusProperty = $Health.PSObject.Properties["status"]
+  if ($null -ne $statusProperty) {
+    if ($statusProperty.Value -isnot [string]) { return $false }
+    return $statusProperty.Value -eq "ok"
+  }
+  $roleProperty = $Health.PSObject.Properties["role"]
+  if ($null -eq $roleProperty) { return $false }
+  if ($roleProperty.Value -isnot [string]) { return $false }
+  return $roleProperty.Value -eq "client"
+}
+
 function Update-TrayState {
   $target = Read-ListenTarget
   $script:port = [int]$target.port
-  $health = $null
   $origin = "http://$($target.host):$($script:port)"
-  try { $health = Read-JsonUrl "$origin/healthz" } catch { }
-  $pidMatches = $null -eq $target.pid -or [int]$target.pid -eq [int]$health.pid
-  $script:online = $null -ne $health -and $health.status -eq "ok" -and $health.service -eq "opencodex" -and [int]$health.port -eq $script:port -and $pidMatches
+  try { $health = Read-JsonUrl "$origin/healthz" } catch { $health = $null }
+  $script:online = Test-TrayHealthOnline $health $script:port $target.pid
   $script:proxyPid = if ($script:online) { [int]$health.pid } else { $null }
   $cameOnline = $script:online -and -not $script:wasOnline
+  if ($cameOnline) {
+    # A restart-safety reading belongs to the listener that produced it. Route or
+    # service changes during an outage can invalidate it before a fresh probe returns.
+    # A probe launched before the outage must not settle into the cache afterward.
+    if ($null -ne $script:startupProbeProcess) { Stop-StartupHealthProbe }
+    $script:startupHealth = $null
+    $script:startupHealthCheckedAt = 0L
+  }
   $script:wasOnline = $script:online
   $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
   Maintain-UpdateBadgeProbe $now
@@ -579,7 +643,7 @@ function Update-TrayState {
   if ($script:online -and ($cameOnline -or $refreshDue) -and $null -eq $script:startupProbeProcess) {
     # Record the attempt so launch failures and invalid results remain throttled.
     $script:startupHealthCheckedAt = $now
-    Start-StartupHealthProbe
+    Invoke-StartupHealthProbe
   }
   if ($script:online) {
     $statusItem.Text = (Get-TrayText "Proxy: Online (port $($script:port))" "代理: 在线 (端口 $($script:port))")
@@ -635,12 +699,15 @@ function Update-TrayState {
     $now = [DateTimeOffset]::UtcNow.ToUnixTimeMilliseconds()
     $elapsed = $now - $script:pendingStarted
     $reached = ($script:pendingAction -eq "Start Proxy" -and $script:online) -or
-      ($script:pendingAction -eq "Stop Proxy" -and -not $script:online) -or
       ($script:pendingAction -eq "Restart Proxy" -and $elapsed -gt 3000 -and $script:online -and $script:proxyPid -ne $script:pendingOldProxyPid)
     $commandFailed = $false
+    $commandCompleted = $false
     if ($null -ne $script:pendingProcess) {
       try {
-        $commandFailed = $script:pendingProcess.HasExited -and $script:pendingProcess.ExitCode -ne 0
+        if ($script:pendingProcess.HasExited) {
+          if ($script:pendingProcess.ExitCode -eq 0) { $commandCompleted = $true }
+          else { $commandFailed = $true }
+        }
       } catch {
         Write-ActionLog "pending process result inspection failed: $($_.Exception.GetType().Name)"
         # If we cannot inspect the tracked command, we cannot prove it is still
@@ -649,7 +716,16 @@ function Update-TrayState {
         $commandFailed = $true
       }
     }
+    # The CLI owns Stop and Restart teardown, restoration and replacement checks.
+    # Listener loss or a new PID observed while it is still running is only interim
+    # state; the exit status decides whether the action completed or failed.
+    $awaitsCommandResult = $null -ne $script:pendingProcess -and $script:pendingAction -ne "Start Proxy"
     if ($commandFailed) { Complete-PendingAction $false }
+    elseif ($awaitsCommandResult) {
+      if ($commandCompleted) { Complete-PendingAction $true }
+      elseif ($now -gt $script:pendingDeadline) { Complete-PendingAction $false }
+    }
+    elseif ($commandCompleted) { Complete-PendingAction $true }
     elseif ($reached) { Complete-PendingAction $true }
     elseif ($now -gt $script:pendingDeadline) { Complete-PendingAction $false }
   }
@@ -669,7 +745,9 @@ $startItem.add_Click({
   }
 })
 $stopItem.add_Click({
-  if (-not (Set-PendingAction "Stop Proxy" 15)) { return }
+  # Cover the CLI's teardown/restoration budget (60s by default, or an inherited
+  # OCX_STOP_DEADLINE_MS) plus the same 15s polling margin as Start.
+  if (-not (Set-PendingAction "Stop Proxy" (Get-StopWatchdogSeconds))) { return }
   $statusItem.Text = (Get-TrayText "Proxy: Stopping..." "代理: 停止中...")
   $stopProcess = Start-OcxCommand @("stop") -TrackExit
   if ($stopProcess -is [System.Diagnostics.Process]) {

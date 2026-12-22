@@ -13,6 +13,7 @@ import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { openAIChatTransport, stripBracketedModelSuffix } from "../../adapters/openai-chat/wire";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
 import { anthropicBaseRequestHeaders, applyAnthropicKeyAuth, resolveAnthropicMessagesUrl } from "../../adapters/anthropic";
+import { resolveProviderHeaders } from "../../providers/provider-header-resolve";
 import { applyCommandCodeProviderSessionHeader } from "../../providers/command-code-session";
 import { openRouterProviderPayload, resolveOpenRouterRouting } from "../../providers/openrouter-routing";
 import { resolveOpenCodeGoTransport } from "../../providers/opencode-go-transport";
@@ -115,11 +116,12 @@ function derive(config: OcxConfig, name: string, row: OcxProviderConfig, model: 
     url = resolveAnthropicMessagesUrl(routed);
     rawHeaders = anthropicBaseRequestHeaders(true);
     applyAnthropicKeyAuth(rawHeaders, routed);
-    if (routed.headers) {
-      const configured = new Set(Object.keys(routed.headers).map(name => name.toLowerCase()));
-      for (const name of Object.keys(rawHeaders)) if (configured.has(name.toLowerCase())) delete rawHeaders[name];
-      Object.assign(rawHeaders, routed.headers);
-    }
+    // Resolve ${ENV} references exactly as the Anthropic adapter does: an unset reference is
+    // omitted and the resolved value, not the reference text, is sent and fingerprinted.
+    const providerHeaders = resolveProviderHeaders(routed.headers);
+    const configured = new Set(Object.keys(providerHeaders).map(name => name.toLowerCase()));
+    for (const name of Object.keys(rawHeaders)) if (configured.has(name.toLowerCase())) delete rawHeaders[name];
+    Object.assign(rawHeaders, providerHeaders);
     applyCommandCodeProviderSessionHeader(rawHeaders, url, { probeKey });
   }
   const headers = new Headers(rawHeaders);
@@ -252,7 +254,10 @@ export async function runProviderCompletionTest(
   try { authority = derive(config, name, row, model, probeKey); } catch { return fail("network"); }
   // The Anthropic adapter refuses an empty key even on local or keyOptional rows.
   if (authority.wire === "anthropic" && !authority.routed.apiKey?.trim()) return fail("credential_missing");
+  // Headers normalization trims values, so mask the transmitted (trimmed) spelling as well as the raw one.
+  const resolvedHeaderValues = Object.values(resolveProviderHeaders(authority.routed.headers));
   const secrets = [authority.routed.apiKey, ...Object.values(authority.routed.headers ?? {}),
+    ...resolvedHeaderValues, ...resolvedHeaderValues.map(value => value.trim()).filter(Boolean),
     ...[...authority.headers].filter(([name]) => name === "authorization" || name === "x-api-key").map(([, value]) => value)];
   result.wire = authority.wire;
   result.wireModel = authority.wireModel;

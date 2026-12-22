@@ -189,9 +189,26 @@ A vetoed opaque-state refusal is never rebuilt or resent. For xAI's exact HTTP 4
 decrypt refusal, `rememberVetoedReasoningCiphertextRejection` in
 `src/server/responses/core-opaque-recovery.ts` records digests of the reasoning ciphertext that
 request sent, keyed to the thread and serving identity for five minutes, and the original failure
-is returned unchanged. A later request from the client omits only the recorded fragments and their
-IDs. An observation that cannot be stored selectively leaves any prior entry and its expiry unchanged.
-Other statuses and wordings record nothing. See
+is returned unchanged. The observation fingerprints every reasoning `encrypted_content` in the rejected
+outbound request because xAI does not identify the failing value. A later request from the client
+omits matching items and their IDs, including a valid ciphertext that accompanied the refused one.
+An observation that cannot be stored selectively leaves any prior entry and its expiry unchanged.
+A fitting later veto extends the shared deadline for the combined selection.
+Other statuses and wordings, including an opaque compaction-blob decode refusal, record nothing. Gateway native compact classifies the same veto from
+its untouched buffered response against the send's own serialized attempt record and applies the
+rejection memo per attempt before serialization; routed compact records the same veto in
+`src/server/responses/adapter-dispatch.ts` before the vetoed loop exits. If applying a rejection
+memo leaves no readable continuation, compact returns HTTP 400 `context_length_exceeded` with
+advice to resume on the original provider or start from a readable summary. Both compact paths
+evaluate the projected continuation with the resolved destination policy: reasoning `content`
+counts only when `preserveResponsesReasoningContent` permits it and reasoning items are not
+dropped, stripped ciphertext never counts, and a compaction checkpoint counts only when its proxy
+envelope decodes to readable summary text or the destination decodes the native blob without a
+serving-identity strip. An opaque checkpoint projected to `OPAQUE_COMPACTION_NOTE` is not readable
+history. Native compact checks the sanitized gateway body before compaction-item scrub; routed
+compact checks the bound request body before adapter serialization. Empty messages,
+`compaction_trigger`, `additional_tools`, and `configuration_update` never count as readable
+history; routed compaction's synthetic prompt is also excluded. See
 [xAI ciphertext refusals](../providers/xai-grok.md#reasoning-ciphertext-refusal).
 
 When an emergency compaction attempt carries a replay veto, compaction recovery publishes a

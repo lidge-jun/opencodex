@@ -5,6 +5,7 @@ import { POOL_KEY_CODEX } from "../pool-rotation";
 import { isCanonicalOpenAiForwardProvider } from "../../providers/openai-tiers";
 import type { OcxConfig } from "../../types";
 import type { CodexCooldownSource } from "./cooldown-math";
+import { generationAlreadyReconciled, generationWriterMayCommit } from "../../lib/generation-fence";
 
 export type CodexUpstreamHealth = {
   consecutiveFailures: number;
@@ -398,11 +399,11 @@ export function deleteAllScopedHealth(accountId: string): void {
 }
 
 export function isHealthAccountAdmissible(accountId: string, writerGeneration: number): boolean {
-  return writerGeneration >= lastReconciledGeneration || liveHealthAccountIds.has(accountId);
+  return generationWriterMayCommit(writerGeneration, lastReconciledGeneration, () => liveHealthAccountIds.has(accountId));
 }
 
 export function isHealthGenerationReconciled(generation: number): boolean {
-  return generation <= lastReconciledGeneration;
+  return generationAlreadyReconciled(generation, lastReconciledGeneration);
 }
 
 export function pruneHealthAccountsForContext(codexAccountIds: ReadonlySet<string>): number {

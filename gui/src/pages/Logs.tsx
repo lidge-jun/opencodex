@@ -23,7 +23,9 @@ import { LogsClientChip } from "./logs-client-chip";
 import { ProtocolBadge } from "../components/protocols/ProtocolBadge";
 import { ProtocolTracePanel } from "../components/protocols/ProtocolTracePanel";
 import { ClientDeliveryPanel } from "../components/protocols/ClientDeliveryPanel";
+import { ActiveRequestDetailDialog, ActiveRequestsPanel } from "../components/protocols/ActiveRequestProgress";
 import { parseProtocolTraceV1 } from "../../../src/protocols/dto";
+import { normalizeClientDeliveryLiveSnapshot, type ClientDeliveryLiveSnapshot } from "../../../src/usage/client-delivery-live";
 import { logsClockAnchor, logsClockNow, type LogsClockAnchor } from "./logs-clock";
 import { DEFAULT_LOG_FILTER_STATE, extractLogFilterOptions, filterLogs, hasActiveLogFilters, type LogFilterState } from "./logs-filter";
 
@@ -79,7 +81,7 @@ type LogUsageStatus = "reported" | "unreported" | "unsupported" | "estimated";
 
 type MetricUnavailableReason =
   | "usage_missing" | "usage_unsupported" | "output_missing" | "invalid_duration"
-  | "price_unmatched" | "invalid_cache_breakdown"
+  | "price_unmatched" | "pricing_inputs_missing" | "invalid_cache_breakdown"
   | "invalid_usage" | "combo_attempt_unavailable"
   | "ttft_missing" | "decode_window_missing" | "decode_window_too_short"
   | "credit_cost_unrepresentable";
@@ -332,6 +334,7 @@ const METRIC_REASON_KEYS = {
   output_missing: "logs.detail.reason.output_missing",
   invalid_duration: "logs.detail.reason.invalid_duration",
   price_unmatched: "logs.detail.reason.price_unmatched",
+  pricing_inputs_missing: "logsV2.pricingInputsMissing",
   invalid_cache_breakdown: "logs.detail.reason.invalid_cache_breakdown",
   invalid_usage: "logs.detail.reason.invalid_usage",
   combo_attempt_unavailable: "logs.detail.reason.combo_attempt_unavailable",
@@ -486,6 +489,8 @@ export default function Logs({ apiBase }: { apiBase: string }) {
     { error: null, count: 0 },
   );
   const [detail, setDetail] = useState<LogEntry | null>(null);
+  const [activeRequests, setActiveRequests] = useState<ClientDeliveryLiveSnapshot[]>([]);
+  const [liveDetail, setLiveDetail] = useState<ClientDeliveryLiveSnapshot | null>(null);
   const [filters, setFilters] = useState<LogFilterState>(DEFAULT_LOG_FILTER_STATE);
   const [filterClockNow, setFilterClockNow] = useState(() => Date.now());
   const filterClockRef = useRef<{
@@ -501,6 +506,8 @@ export default function Logs({ apiBase }: { apiBase: string }) {
     filterClockRef.current = clock;
     // Cached display rows never establish a cursor, including A -> B -> A.
     logPollRef.current = { key: resourceKey, cursor: null, rows: [] };
+    setActiveRequests([]);
+    setLiveDetail(null);
     setFilterClockNow(Date.now());
     return () => { clock.active = false; };
   }, [resourceKey]);
@@ -589,6 +596,10 @@ export default function Logs({ apiBase }: { apiBase: string }) {
       // Guard these local side effects here as fetch/body readers may ignore abort.
       if (!isCurrent()) throw signal.reason ?? new DOMException("Obsolete log request", "AbortError");
       logPollRef.current = { key: resourceKey, cursor: parsed.cursor, rows: next };
+      const live = (parsed.active ?? [])
+        .map(normalizeClientDeliveryLiveSnapshot)
+        .filter((item): item is ClientDeliveryLiveSnapshot => item !== undefined);
+      setActiveRequests(previous => live.length === 0 && previous.length === 0 ? previous : live);
       // Reconcile when the accepted snapshot changes, using the latest user state
       // rather than filters captured when the request started. Persist disappearance
       // as All so a later ring cannot resurrect a cleared selection.
@@ -824,6 +835,8 @@ export default function Logs({ apiBase }: { apiBase: string }) {
             )}
           />
 
+          <ActiveRequestsPanel snapshots={activeRequests} t={t} onOpen={setLiveDetail} />
+
           {conversationTotals && (
             <div className="logs-conversation-totals m-0">
               <Notice tone="ok">
@@ -882,7 +895,7 @@ export default function Logs({ apiBase }: { apiBase: string }) {
           )}
           {/* Stale rows after a sustained poll outage, or any settled failure while auto-refresh is
               off (no next tick will recover). Cleared by the first successful fetch. */}
-          {pollFailing && logs.length > 0 && (
+          {pollFailing && (logs.length > 0 || activeRequests.length > 0) && (
             <Notice tone="err">
               {t("logs.loadError")}{" "}
               <button type="button" className="btn btn-ghost btn-sm" onClick={retryLogs} disabled={logsResource.refreshing}>
@@ -894,14 +907,16 @@ export default function Logs({ apiBase }: { apiBase: string }) {
 
       {/* A cold failure must not also render the empty state: "nothing came back" and "there is
           nothing to show" are different answers, and showing both at once tells the user neither. */}
-      {logsState.kind === "failed-cold" ? null : logsState.showSkeleton && logs.length === 0 ? (
+      {logsState.kind === "failed-cold" ? null : logsState.showSkeleton && logs.length === 0 && activeRequests.length === 0 ? (
         <div className={cn(panelBody, "p-3")}>
           <DataSurfaceSkeleton label={t("common.loading")} rows={6} />
         </div>
       ) : filteredLogs.length === 0 ? (
-        <div className={panelBody}>
-          <EmptyState title={logs.length > 0 && activeFilters ? t("logs.noMatchingRequests") : t("logs.noRequests")} />
-        </div>
+        activeRequests.length > 0 ? null : (
+          <div className={panelBody}>
+            <EmptyState title={logs.length > 0 && activeFilters ? t("logs.noMatchingRequests") : t("logs.noRequests")} />
+          </div>
+        )
       ) : (
         <div className={panelBody}>
         <div ref={scrollContainerRef} className="logs-table-wrap relative max-h-[calc(100dvh-304px)] overflow-auto [overflow-anchor:none]">
@@ -1088,6 +1103,15 @@ export default function Logs({ apiBase }: { apiBase: string }) {
       )}
       </section>
 
+      {liveDetail && (
+        <ActiveRequestDetailDialog
+          key={liveDetail.requestId}
+          apiBase={apiBase}
+          snapshot={liveDetail}
+          t={t}
+          onClose={() => setLiveDetail(null)}
+        />
+      )}
       {detail && (
         <LogDetailDialog
           detail={detail}
@@ -1474,7 +1498,7 @@ function LogDetailDialog({
                   const attemptBilling = attemptCost?.kind === "value" ? attemptCost.estimate.billing : undefined;
                   const decodeRate = attempt.displayMetrics?.decodeTokPerSecond;
                   const decodeRateLabels = decodeRateLabelKeys(decodeRate?.kind === "value" ? decodeRate : {});
-                  const attemptReasoning = reasoningEffortDisplay(attempt, t);
+                  const attemptReasoning = reasoningEffortDisplay(attempt, t, detail);
                   // A credit-billed attempt has no token allocation, so its resolved token key
                   // explains nothing about the amount; only a token-priced leg names one.
                   const matched = attemptCost?.kind === "value" && !attemptCost.estimate.billing

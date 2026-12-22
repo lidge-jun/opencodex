@@ -116,8 +116,8 @@ export const ZAI_GLM_5X_NATIVE_VISION_MODELS = ["glm-5.3-flash", ...ZAI_GLM_54_M
 export const ZAI_CODING_PLAN_MODELS = [...ZAI_GLM_54_MODELS, "glm-5.3", "glm-5.3[1m]", "glm-5.3-flash", "glm-5.2", "glm-5.2[1m]", "glm-5.1", "glm-5", "glm-4.6"];
 /** Static roster of the BigModel Coding Plan Responses row. */
 export const BIGMODEL_RESPONSES_MODELS = ["glm-5.4", "glm-5.3", "glm-5.3-flash", "glm-5-turbo"];
-/** Static Gemini API (AI Studio) roster; see the google entry for the 2026-11-26 sources. */
-export const GOOGLE_GEMINI_API_MODELS = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-4-carbon", "gemini-4-argon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"];
+/** Static Gemini API (AI Studio) roster; Argon is retained in metadata for saved-request compatibility. */
+export const GOOGLE_GEMINI_API_MODELS = ["gemini-4-neon", "gemini-4-hydrogen", "gemini-helium", "gemini-4-carbon", "gemini-3.8-flash", "gemini-3.6-flash", "gemini-3.5-flash-lite", "gemini-3.1-pro-preview"];
 /**
  * The 5.x rows whose images the PROXY has to describe, which is NOT the same set as
  * the 5.x rows themselves.
@@ -190,11 +190,15 @@ export const MINIMAX_MODELS_BEFORE_M31 = [
   "MiniMax-M2",
 ];
 export const MINIMAX_MODELS_BEFORE_M4 = [MINIMAX_M31_FLASH, ...MINIMAX_MODELS_BEFORE_M31];
-export const MINIMAX_MODELS = [MINIMAX_M31_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
+/** DeepSeek-Flash, served by MiniMax on the Token Plan / Coding Plan (M Plan). */
+export const MINIMAX_DEEPSEEK_FLASH = "DeepSeek-Flash";
+/** The MiniMax roster before DeepSeek-Flash was added. */
+export const MINIMAX_MODELS_BEFORE_DEEPSEEK_FLASH = [MINIMAX_M31_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
+export const MINIMAX_MODELS = [MINIMAX_M31_FLASH, MINIMAX_DEEPSEEK_FLASH, MINIMAX_M4, ...MINIMAX_MODELS_BEFORE_M31];
 /** Models that honour reasoning_split and answer with structured reasoning_details. */
 export const MINIMAX_REASONING_SPLIT_MODELS = MINIMAX_MODELS_BEFORE_M31;
 export const MINIMAX_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
-  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH || id === MINIMAX_M4 ? 1_000_000 : 204_800]),
+  MINIMAX_MODELS.map(id => [id, id === "MiniMax-M3" || id === MINIMAX_M31_FLASH || id === MINIMAX_M4 || id === MINIMAX_DEEPSEEK_FLASH ? 1_000_000 : 204_800]),
 );
 /** MiniMax's OpenAI-compatible M3 endpoints accept image_url; keep video off Codex's input enum. */
 export const MINIMAX_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
@@ -285,9 +289,12 @@ export const META_MUSE_CODE_REASONING_EFFORTS = [...META_MUSE_REASONING_EFFORTS,
 export const META_MUSE_CODE_REASONING_EFFORT_MAP: Record<string, string> = Object.fromEntries(
   META_MUSE_CODE_REASONING_EFFORTS.map(effort => [effort, effort]),
 );
-/** Both Muse Spark 1.3 tiers publish a 1,048,576-token window (dev.meta.ai/docs/models). */
+/** Muse Ember 1.1 publishes a 1,048,576-token window and a 524,288-token output cap (dev.meta.ai/docs/muse-ember). */
 export const META_MUSE_CONTEXT_WINDOW = 1_048_576;
-export const META_MUSE_MODELS = ["muse-spark-1.3", "muse-spark-1.3-contributor"];
+export const META_MUSE_EMBER_MODEL = "muse-ember-1.1";
+export const META_MUSE_EMBER_MAX_OUTPUT_TOKENS = 524_288;
+export const META_MUSE_MODELS_BEFORE_EMBER = ["muse-spark-1.3", "muse-spark-1.3-contributor"];
+export const META_MUSE_MODELS = [...META_MUSE_MODELS_BEFORE_EMBER, META_MUSE_EMBER_MODEL];
 /*
  * Muse Wonder (preview), announced 2026-10-12 (research.meta.ai/blog/muse-wonder). Per
  * dev.meta.ai/docs/models and dev.meta.ai/docs/pricing-rate-limits, verified 2026-10-13:
@@ -296,15 +303,17 @@ export const META_MUSE_MODELS = ["muse-spark-1.3", "muse-spark-1.3-contributor"]
  * reachable only inside Muse Code subscriptions and has no Model API id, so it is absent.
  */
 export const META_MUSE_WONDER_MODEL = "muse-wonder-1.0";
-/** Roster both direct Meta providers serve: the Spark 1.3 tiers plus Muse Wonder. */
+export const META_MODEL_API_MODELS_BEFORE_EMBER = [...META_MUSE_MODELS_BEFORE_EMBER, META_MUSE_WONDER_MODEL];
+/** Roster both direct Meta providers serve: the Spark 1.3 tiers, Muse Ember and Muse Wonder. */
 export const META_MODEL_API_MODELS = [...META_MUSE_MODELS, META_MUSE_WONDER_MODEL];
-/** Model API ladders: Spark stops at xhigh; Wonder documents minimal..max. */
+/** Model API ladders: Spark stops at xhigh; Ember and Wonder document minimal..max. */
 export const META_MODEL_API_REASONING_EFFORTS: Record<string, string[]> = Object.fromEntries(
-  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL ? META_MUSE_CODE_REASONING_EFFORTS : META_MUSE_REASONING_EFFORTS]),
+  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL || id === META_MUSE_EMBER_MODEL ? META_MUSE_CODE_REASONING_EFFORTS : META_MUSE_REASONING_EFFORTS]),
 );
 export const META_MODEL_API_REASONING_EFFORT_MAPS: Record<string, Record<string, string>> = Object.fromEntries(
-  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL ? META_MUSE_CODE_REASONING_EFFORT_MAP : META_MUSE_REASONING_EFFORT_MAP]),
+  META_MODEL_API_MODELS.map(id => [id, id === META_MUSE_WONDER_MODEL || id === META_MUSE_EMBER_MODEL ? META_MUSE_CODE_REASONING_EFFORT_MAP : META_MUSE_REASONING_EFFORT_MAP]),
 );
+export const META_MODEL_API_DEFAULT_REASONING_EFFORTS: Record<string, string> = { [META_MUSE_EMBER_MODEL]: "max" };
 /**
  * Daybreak program aliases. These `-latest` ids are the stable contract: OpenAI repoints
  * them at newer snapshots over time (red -> gpt-5.6-cyber, blue -> gpt-5.6-sol as of
@@ -1513,3 +1522,77 @@ export const NODECODE_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = {
 export const NODECODE_MODEL_INPUT_MODALITIES: Record<string, string[]> = {
   "nodecode-cyber-v1": ["text", "image"],
 };
+
+/*
+ * NodeHelix catalog checked 2026-12-19 against GET https://nodehelix.io/api/v1/models,
+ * https://nodehelix.io/pricing.json, and https://nodehelix.io/api/v1/openapi.json.
+ * GET /api/v1/models is public (no API key required; returns 200 for any Bearer value) and also
+ * lists image (seedream-*) and video (seedance-*) models, so the preset seeds only the 12 LLM
+ * chat models (liveModels: false) and sets apiKeyValidation: "unknown". Context windows,
+ * max output tokens (32,768 across all LLM models, matching the gateway cap in openapi.json),
+ * and input modalities come from pricing.json. deepseek-v4-pro, glm-5.2, and deepseek-v4-flash
+ * are text-only; the other nine models accept text and image input.
+ */
+export const NODEHELIX_MODELS = [
+  "deepseek-v4.1-flash-economy",
+  "deepseek-v4.1-flash",
+  "deepseek-v4-pro",
+  "glm-5.4",
+  "glm-5.3-flash",
+  "glm-5.2",
+  "seed-2.1-turbo",
+  "seed-2.0-pro",
+  "seed-2.0-lite",
+  "seed-2.0-mini",
+  "deepseek-v4-flash",
+  "seed-2.0-code",
+];
+export const NODEHELIX_MODEL_CONTEXT_WINDOWS: Record<string, number> = {
+  "deepseek-v4.1-flash-economy": 1_024_000,
+  "deepseek-v4.1-flash": 1_024_000,
+  "deepseek-v4-pro": 1_024_000,
+  "glm-5.4": 1_024_000,
+  "glm-5.3-flash": 1_024_000,
+  "glm-5.2": 1_024_000,
+  "seed-2.1-turbo": 256_000,
+  "seed-2.0-pro": 256_000,
+  "seed-2.0-lite": 256_000,
+  "seed-2.0-mini": 256_000,
+  "deepseek-v4-flash": 1_048_576,
+  "seed-2.0-code": 262_144,
+};
+export const NODEHELIX_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = Object.fromEntries(
+  NODEHELIX_MODELS.map(id => [id, 32_768]),
+);
+const NODEHELIX_TEXT_ONLY_MODELS = ["deepseek-v4-pro", "glm-5.2", "deepseek-v4-flash"];
+export const NODEHELIX_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  NODEHELIX_MODELS.map(id => [
+    id, NODEHELIX_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"],
+  ]),
+);
+
+/**
+ * NotHoly (https://docs.notholy.com/en/api/models). IDs, windows and modalities are each row's
+ * `id`, `context_length` and `input_modalities` in the public GET https://api.notholy.com/v1/models
+ * (2026-12-16), without the rows whose `status` is `deprecated`. notholy-vector is the catalog
+ * default (`default: true`). Every row lists `max_output_tokens` 131072. A model that does not list
+ * `image` answers an image part with 400, so text-only rows are seeded as text. The preset uses this
+ * seeded list (liveModels: false): the public model list answers without a key and cannot validate one.
+ */
+export const NOTHOLY_MODELS = [
+  "notholy-specter",
+  "notholy-pulse",
+  "notholy-vector",
+  "notholy-wraith",
+  "notholy-shade",
+];
+export const NOTHOLY_MODEL_CONTEXT_WINDOWS: Record<string, number> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, 1_048_576]),
+);
+export const NOTHOLY_MODEL_MAX_OUTPUT_TOKENS: Record<string, number> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, 131_072]),
+);
+const NOTHOLY_TEXT_ONLY_MODELS = ["notholy-specter"];
+export const NOTHOLY_MODEL_INPUT_MODALITIES: Record<string, string[]> = Object.fromEntries(
+  NOTHOLY_MODELS.map(id => [id, NOTHOLY_TEXT_ONLY_MODELS.includes(id) ? ["text"] : ["text", "image"]]),
+);

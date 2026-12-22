@@ -1,3 +1,4 @@
+import { randomBytes } from "node:crypto";
 import { existsSync, mkdirSync, mkdtempSync, rmSync, writeFileSync } from "node:fs";
 import http from "node:http";
 import https from "node:https";
@@ -459,7 +460,22 @@ export function buildIsolatedConfig(
   return config;
 }
 
+export function createEngineAdminToken(): string {
+  return randomBytes(32).toString("hex");
+}
+
+type StartupLogs = Record<"stdout" | "stderr", string[]>;
+
+export function formatEngineStartupLogs(logs: StartupLogs, adminToken: string): string {
+  // A credential may span reads. Join each pipe before inserting any labels.
+  return (["stdout", "stderr"] as const)
+    .filter((tag) => logs[tag].length)
+    .map((tag) => `[${tag}] ${logs[tag].join("").replaceAll(adminToken, "[redacted]")}`)
+    .join("\n");
+}
+
 export async function startEngine(options: EngineLaunchOptions): Promise<EngineHandle> {
+  const adminToken = createEngineAdminToken();
   const port = await allocateLoopbackPort();
   const baseUrl = `http://127.0.0.1:${port}`;
   const rootDir = mkdtempSync(join(tmpdir(), `ocx-e2e-${options.kind}-`));
@@ -470,7 +486,6 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
   mkdirSync(fakeHome, { recursive: true, mode: 0o700 });
   mkdirSync(codexHome, { recursive: true, mode: 0o700 });
 
-  const adminToken = "synth-e2e-admin-token-m1v1";
   const config = buildIsolatedConfig(port, options.upstreamBaseUrl, options.configVariant);
   writeFileSync(join(ocxHome, "config.json"), `${JSON.stringify(config, null, 2)}\n`, { mode: 0o600 });
 
@@ -502,16 +517,19 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     stderr: "pipe",
   });
 
-  const logs: string[] = [];
-  const drainPipe = async (stream: ReadableStream<Uint8Array>, tag: string) => {
+  const logs: StartupLogs = { stdout: [], stderr: [] };
+  const startupLogs = () => formatEngineStartupLogs(logs, adminToken);
+  const drainPipe = async (stream: ReadableStream<Uint8Array>, tag: keyof StartupLogs) => {
     const reader = stream.getReader();
     const dec = new TextDecoder();
     try {
       while (true) {
         const { done, value } = await reader.read();
         if (done) break;
-        if (value) logs.push(`[${tag}] ${dec.decode(value, { stream: true })}`);
+        if (value) logs[tag].push(dec.decode(value, { stream: true }));
       }
+      const tail = dec.decode();
+      if (tail) logs[tag].push(tail);
     } catch {
       /* ignore */
     }
@@ -536,7 +554,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     if (exitedEarly) {
       rmSync(rootDir, { recursive: true, force: true });
       throw new Error(
-        `${options.kind} engine exited early (code=${exitCode}) before /readyz.\n${logs.join("")}`,
+        `${options.kind} engine exited early (code=${exitCode}) before /readyz.\n${startupLogs()}`,
       );
     }
     try {
@@ -577,7 +595,7 @@ export async function startEngine(options: EngineLaunchOptions): Promise<EngineH
     await waitForProcessExit(proc);
     rmSync(rootDir, { recursive: true, force: true });
     throw new Error(
-      `${options.kind} engine did not become ready (healthOk=${healthOk}, readyOk=${readyOk}) within ${startupTimeoutMs}ms.\n${logs.join("")}`,
+      `${options.kind} engine did not become ready (healthOk=${healthOk}, readyOk=${readyOk}) within ${startupTimeoutMs}ms.\n${startupLogs()}`,
     );
   }
 
