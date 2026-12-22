@@ -483,9 +483,9 @@ type MovingSession = { id: string; turns: MovingTurn[] };
 
 /** Consume the same victim during settings preflight and retention. Callers supply newest first. */
 export function takeOldestSession<T extends MovingSession & { lastActivityAt: number }>(
-  ordered: T[], removed?: ReadonlySet<string>, disabling = false,
+  ordered: T[], removed?: ReadonlySet<string>, retainedTurns = Infinity,
 ): T {
-  const idle = (s: T) => disabling || !s.turns.some(t => t.inFlight);
+  const idle = (s: T) => !s.turns.some((t, i) => t.inFlight && i >= s.turns.length - retainedTurns);
   const index = Math.max(0, ordered.findLastIndex(idle));
   const oldest = ordered[index]!.lastActivityAt;
   // Follow an explicit disk trim when the host clock cannot distinguish two sessions.
@@ -641,14 +641,19 @@ function fitGuardedTurns(
 }
 
 /** Reconcile against the actual file on every attempt, including a partial prior cleanup. */
-function mergeSavedTurns(saved: CapturedTurn[], live: CapturedTurn[], source: string, move?: Origin) {
+function mergeSavedTurns(saved: CapturedTurn[], live: CapturedTurn[], source: string, move?: Move) {
   const available = new Map(live.map(turn => [turn.id, turn]));
   const turns: CapturedTurn[] = [];
   let complete = true;
   let changed = false;
   for (const previous of saved) {
     if (move && sameRecord(previous, move)) {
-      changed = true;
+      if (fingerprint(source, previous) === move.tag) changed = true;
+      else {
+        // A different move history is a separate saved record, even with identical request fields.
+        turns.push(previous);
+        complete = false;
+      }
       continue;
     }
     const current = available.get(previous.id);

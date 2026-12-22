@@ -1454,3 +1454,84 @@ for (const cutoff of ["count", "read", "live trim"]) {
     expect(unrelated.filter(existsSync)).toEqual(unrelated);
   });
 }
+
+test("disabling capture clears every active turn even after the pending index rotates", () => {
+  capture("protected", "keep");
+  finish("keep");
+  const parent = saved("protected");
+  const stamp = parent.session.turns[0]!.timestamp;
+  parent.session.turns[0]!.rawBodyJson = JSON.stringify({ input: "body".repeat(6_000) });
+  const bytes = gzipSync(JSON.stringify(parent));
+  writeFileSync(file("protected"), bytes);
+  resetSessionInspectorForTests();
+  setSessionInspectorMemoryLimitsForTests({ maxTurnBytes: 10_000 });
+  expect(getCapturedSessionTurn("protected", "keep")?.rawBodyJson).toBeUndefined();
+  setSessionInspectorMemoryLimitsForTests(null);
+  updateSessionInspectorSettings({ maxSessions: 34, maxTurnsPerSession: 40, persistToDisk: false });
+  const clock = spyOn(Date, "now").mockReturnValue(stamp - 5_000);
+  try {
+    capture("oldest", "first");
+    clock.mockReturnValue(stamp + 5_000);
+    for (let i = 0; i < 1024; i++) capture("group-" + Math.floor(i / 32), "pending-" + i);
+  } finally { clock.mockRestore(); }
+  expect(getCapturedSessionTurn("oldest", "first")?.inFlight).toBe(true);
+  expect(getCapturedSessionTurn("group-31", "pending-1023")?.inFlight).toBe(true);
+
+  const probe = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+  try {
+    const result = updateSessionInspectorSettings({ maxSessions: 33, enabled: false });
+    expect(result.settings.enabled).toBe(false);
+    expect(result.sessionCount).toBe(33);
+    expect(getCapturedSessionDetail("oldest")).toBeNull();
+    expect(getCapturedSessionTurn("protected", "keep")?.id).toBe("keep");
+    expect(getCapturedSessionTurn("group-31", "pending-1023")?.inFlight).toBe(false);
+    expect(readFileSync(file("protected"))).toEqual(bytes);
+  } finally { probe.mockRestore(); }
+});
+
+test("a deferred live move leaves a different source generation intact", () => {
+  capture("source", "sibling");
+  capture("source", "moving", "original", true);
+  const parent = saved("source");
+  persist(false);
+  capture("destination", "moving", "replacement");
+  // Model a saved source with the same request fields and different move history.
+  Object.assign(parent.session.turns[1]!, { priorCaptures: ["a".repeat(64)] });
+  const previous = gzipSync(JSON.stringify(parent));
+  writeFileSync(file("source"), previous);
+  persist(true);
+  finish("moving");
+  expect(saved("destination").session.turns[0]?.status).toBe(200);
+  expect(saved("source").session.turns.map(t => t.id)).toEqual(["sibling", "moving"]);
+  expect(readFileSync(file("source"))).toEqual(previous);
+  expect(deleteCapturedSession("destination")).toBe(true);
+  expect(readFileSync(file("source"))).toEqual(previous);
+});
+
+test("count preflight accounts for the active turn removed by the same settings change", () => {
+  let now = 1_780_000_000_000;
+  const clock = spyOn(Date, "now").mockImplementation(() => ++now);
+  try {
+    capture("protected", "first");
+    for (let i = 0; i < 10; i++) {
+      capture("protected", "later-" + i, i === 9 ? "raw".repeat(3_000) : "next");
+      finish("later-" + i);
+    }
+    populate(5);
+  } finally { clock.mockRestore(); }
+  const turn = getCapturedSessionTurn("protected", "later-9")!;
+  expect(turn.rawBodyJson).toBeDefined();
+  setSessionInspectorMemoryLimitsForTests({ maxTurnBytes: expandedRetainedBytes(turn) - 16 });
+  updateSessionInspectorSettings({ enabled: true });
+  setSessionInspectorMemoryLimitsForTests(null);
+  expect(getCapturedSessionTurn("protected", "later-9")?.rawBodyJson).toBeUndefined();
+  expect(getCapturedSessionTurn("protected", "first")?.inFlight).toBe(true);
+  const before = readFileSync(file("protected"));
+  const probe = spyOn(removal, "supportsSnapshotRemoval").mockReturnValue(false);
+  try {
+    expect(() => updateSessionInspectorSettings({ maxSessions: 5, maxTurnsPerSession: 10 }))
+      .toThrow(removal.SnapshotRemovalUnsupported);
+    expect(getCapturedSessionTurn("protected", "first")?.inFlight).toBe(true);
+    expect(readFileSync(file("protected"))).toEqual(before);
+  } finally { probe.mockRestore(); }
+});

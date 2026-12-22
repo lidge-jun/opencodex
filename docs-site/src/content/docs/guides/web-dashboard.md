@@ -287,6 +287,18 @@ such copy, use its session ID if the inspector can verify the file. Reducing
 the session or turn limits also applies to saved copies within the read
 budget. Check the saved files if the inspector cannot read them.
 
+If a single delete returns 409, the inspector could not verify cleanup. A previous copy
+may still exist outside the list. Keep the current proxy version while resolving the
+conflict. If the session limit excluded the original, raise the limit so both copies can
+load on restart, then retry. A 501 response means this build cannot safely complete
+the operation. A lower limit that would hide a protected capture can also return 501
+without changing the settings.
+
+Before switching to an older proxy, finish any pending cleanup and check the saved
+captures. Older builds can read a moved session without checking its previous location.
+Deleting it there may leave an earlier copy behind. Use **Clear all** only if you intend
+to remove every capture.
+
 Delete a single session to remove its capture. **Clear all** also removes saved captures
 that the dashboard could not load. It keeps your settings and leaves files outside the
 snapshot naming rules, such as `session.backup.json.gz`, untouched. A file named
@@ -299,7 +311,8 @@ On Linux, Clear needs read access to the open directory through `/proc/self/fd`.
 access is unavailable, restore it or use a supported environment with the same data folder
 before retrying. Clear will not delete files by an unchecked path.
 
-On Windows ARM64, the native proxy clears memory but cannot remove saved snapshots. Stop the
+On Windows ARM64, **Clear all** on the native proxy clears memory but cannot remove saved
+snapshots. Stop the
 proxy before inspecting `session-inspector/sessions` in the OpenCodex data folder. The Windows
 x64 build can clear ordinary snapshot files there. When native file attributes are available,
 the dashboard excludes reparse points from loading, storage totals and removal. ARM64 may

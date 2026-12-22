@@ -747,15 +747,15 @@ export function updateSessionInspectorSettings(patch: Partial<SessionInspectorSe
     // A protected snapshot cannot use ordinary loaded-session unlink. Do not hide its only live handle.
     const ordered = sessionsByActivity();
     while (ordered.length > next.maxSessions) {
-      const { id } = takeOldestSession(ordered, undefined, disabling);
+      const { id } = takeOldestSession(ordered, undefined, disabling ? 0 : next.maxTurnsPerSession);
       if (memoryDivergedDiskSessions.has(id) && hasSavedFiles(id)) throw new SnapshotRemovalUnsupported();
     }
   }
   cachedSettings = next;
   if (disabling) {
-    for (const { sessionId, turnId } of pendingByRequestId.values()) {
-      const turn = sessions.get(sessionId)?.turns.find(t => t.id === turnId);
-      if (turn) turn.inFlight = false;
+    // The bounded request index may already have dropped an older in-flight turn.
+    for (const session of sessions.values()) {
+      for (const turn of session.turns) if (turn.inFlight) turn.inFlight = false;
     }
     pendingByRequestId.clear();
   }
