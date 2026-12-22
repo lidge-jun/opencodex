@@ -14,7 +14,9 @@ import { resolveOutputCeiling } from "./input-admission";
 import { buildResponsesTransport } from "../../adapters/openai-responses/transport";
 import { isMetaAiResponsesDestination } from "../../responses/muse-tool-name-alias";
 import { chatCanPreserveMandatoryToolChoice, hasMandatoryToolChoice } from "./combo-required-tool-contract";
-import { isComboVisionDescriptionRefusal, isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal } from "./policy-request-scope";
+import { carriesCompactionTrigger, claudeRejectsForcedChoice, forcedToolChoiceHandling } from "../../protocols/forced-tool-choice";
+import { refuseMandatoryToolChoice, requestUserAgent } from "./mandatory-tool-choice";
+import { isComboVisionDescriptionRefusal, isPolicyCandidateRefusal, isMandatoryToolChoiceRefusal, forcedToolChoiceRefusalModel } from "./policy-request-scope";
 import { isCodexAccountCooldownResponse } from "../../codex/account-cooldown-response";
 import { resolveWireProtocolOverride } from "../adapter-resolve";
 import { parseSyntheticRowId } from "../fast-row";
@@ -82,7 +84,8 @@ import {
 import { runWithSendAdmission } from "./send-admission";
 import { canDescribeComboImages } from "./request-sidecar-auth";
 import {
-  captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, resolvedComboDestination, routeConcreteModel, type RouteResult,
+  captureRouteStaticPolicy, comboDestinationQuotaExhausted, comboRouteDecisionTrace, ComboCodexAccountBindingUnavailableError,
+  resolvedComboDestination, routeConcreteModel, type RouteResult,
 } from "../../router";
 import { resolveComboTargetProvider } from "../../combos/target-provider";
 import { admittedBindingSelectionConfig, boundComboTargetRoute, captureComboTargetBindings, routeAdmittedComboTarget, withComboTargetBinding } from "./combo-target-binding";
@@ -206,6 +209,19 @@ export async function executeComboResponses(
   const admissionSnapshot = snapshotComboAdmission(config, comboId);
   const admittedBindings = captureComboTargetBindings(admissionSnapshot.codexAccountNamespaces, combo.targets);
   const selectionConfig = admittedBindingSelectionConfig(config, admittedBindings);
+  // Hop classification keeps an admitted namespace target's physical destination even after
+  // its live namespace binding disappears; the account failover itself is not a provider hop.
+  const resolvedAdmittedDestination = (target: { provider: string; model: string }): { provider: string; model: string } => {
+    const binding = admittedBindings.get(targetKey(target));
+    if (!binding) return resolvedComboDestination(config, target);
+    return resolvedComboDestination({
+      ...config,
+      codexAccountNamespaces: {
+        ...(config.codexAccountNamespaces ?? {}),
+        [binding.namespace]: binding.accountId,
+      },
+    }, target);
+  };
   // Every image probe and the child it admits plan with these request-start sidecar settings.
   const comboVisionSidecar = { settings: admissionSnapshot.vision };
   const liveConfig = advisorPlanRootConfig(config);
@@ -353,6 +369,9 @@ export async function executeComboResponses(
   let comboPayloadReadable = false;
   const payloadEligible = (target: (typeof combo.targets)[number]): boolean =>
     comboPayloadReadable || !unreadableEncryptedAgentTask || canDecryptUnreadableAgentTask(target);
+  // A Claude member that rejects the forced choice; names the model when no member can honor it.
+  let forcedChoiceModel: string | undefined;
+  const forcedChoiceTargets = new Set<string>();
   const museToolEligible = (target: (typeof combo.targets)[number]): boolean => {
     if (!hasMandatoryToolChoice(body)) return true;
     try {
@@ -367,6 +386,13 @@ export async function executeComboResponses(
       const provider = resolveWireProtocolOverride(route.providerName, modelId, route.provider, inboundWire, policy);
       // Copilot's Auto account may settle on a different wire; the child checks that result.
       if (route.providerName === "github-copilot" && provider.authMode !== "forward") return true;
+      // A compaction turn passes here; the member itself decides once the turn is parsed.
+      if (claudeRejectsForcedChoice(body, provider.adapter, modelId, options.messagesForcesClientTool) && !carriesCompactionTrigger(body)
+        && forcedToolChoiceHandling(config, requestUserAgent(req, options)).action === "refuse") {
+        forcedChoiceModel ??= modelId;
+        forcedChoiceTargets.add(targetKey(target));
+        return false;
+      }
       return provider.adapter === "openai-chat" ? chatCanPreserveMandatoryToolChoice(body, provider, modelId)
         : provider.adapter !== "openai-responses" || !isMetaAiResponsesDestination(buildResponsesTransport(provider, { headers: req.headers }).url);
     } catch {
@@ -556,16 +582,19 @@ export async function executeComboResponses(
   const recordedServingModel = overrideRoute || !isToolLoopContinuation(body) ? undefined : servingModelForLane(toolLoopLane, comboId);
   // A quota-only pin that only lacks paid-call consent is refused for consent, as a new turn is.
   let pinBlockedByConsent = false;
+  // A quota-only pin whose Claude model rejects the forced choice is refused for that, naming the model.
+  let pinBlockedByForcedChoice: string | undefined;
   const toolLoopPinRaw = options.compactionRoutingOverride || options.mainHardLockFallbackOverride
     ? undefined
     : toolLoopPinnedPick({
-      config,
+      config: selectionConfig,
       comboId,
       lane: toolLoopLane,
       body,
       eligible: target => {
         const allowed = maySpendOnTarget(target);
         if (!allowed && combo.quotaOnlyFallback) pinBlockedByConsent = true;
+        if (allowed && !museToolEligible(target) && forcedChoiceTargets.has(targetKey(target))) pinBlockedByForcedChoice = target.model;
         return allowed && targetEligible(target);
       },
       quotaExhausted,
@@ -577,6 +606,7 @@ export async function executeComboResponses(
   }
   if (!toolLoopPin && combo.quotaOnlyFallback && isToolLoopContinuation(body)) {
     if (options.abortSignal?.aborted) return clientCancelledResponse();
+    if (pinBlockedByForcedChoice) return refuseMandatoryToolChoice(logCtx, options, pinBlockedByForcedChoice);
     return pinBlockedByConsent ? comboMeteredConsentRefused() : toolLoopTargetUnavailableResponse();
   }
   // The route identity the lane recorded for a quota-only pin, checked again when its child sends.
@@ -617,6 +647,7 @@ export async function executeComboResponses(
         { parentThreadId: inboundClientThreadId },
       );
       if (!options.abortSignal?.aborted && onlyMuseToolIncompatible()) {
+        if (forcedChoiceModel) return refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel);
         return comboUnavailableResponse("No available targets for combo; targets cannot preserve mandatory tool_choice",
           { diagnostics: unsupportedToolChoice(0) });
       }
@@ -638,6 +669,7 @@ export async function executeComboResponses(
     if (protocolRefusal) return protocolRefusal;
     if (onlyReplayIncompatibleTargetsRemain()) return targetIncompatibleResponse();
     if (!options.abortSignal?.aborted && onlyMuseToolIncompatible()) {
+      if (forcedChoiceModel) return refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel);
       return comboUnavailableResponse("No available targets for combo; targets cannot preserve mandatory tool_choice",
         { diagnostics: unsupportedToolChoice(0) });
     }
@@ -664,15 +696,19 @@ export async function executeComboResponses(
     ? recordedServingModel ?? resolvedComboDestination(config, modelLockTarget).model : undefined;
   // An allowed hop is recorded only once its dispatch is admitted below.
   let pendingHopCommit: (() => void) | undefined;
+  // A skip before the first send can replace the picked target; recheck the proactive hop
+  // against the replacement once it clears the loop's local admission checks.
+  let primaryHopRecheck = false;
   if (!toolLoopPin && (combo.strategy ?? "failover") === "failover" && primaryTarget
     && targetKey(primaryTarget) !== targetKey(pick.target)) {
     // A continuation's lock follows the model of the target its lane remembers, not the first target's.
     if (preservedModel !== undefined
-      && resolvedComboDestination(config, pick.target).model !== preservedModel) {
+      && resolvedAdmittedDestination(pick.target).model !== preservedModel) {
       return comboModelChangeRefused();
     }
     const proactive = comboPrimaryHop(config, comboId, requestedModel, primaryTarget, pick.target,
-      { quotaOnlyFallback: combo.quotaOnlyFallback, admission: options.admission }, initialNow);
+      { quotaOnlyFallback: combo.quotaOnlyFallback, admission: options.admission,
+        resolveDestination: resolvedAdmittedDestination }, initialNow);
     if (proactive && !proactive.ok) return proactive.response;
     pendingHopCommit = proactive?.commit;
   }
@@ -955,6 +991,7 @@ export async function executeComboResponses(
         ? streamingIncompleteResponse(responseModel, zeroOutputLimitFailure.usage, "max_output_tokens", options.translatorBudget)
         : jsonIncompleteResponse(responseModel, zeroOutputLimitFailure.usage, "max_output_tokens");
     }
+    if (targetsExhausted && toolChoiceRefusalsOnly === true && forcedChoiceModel) return finalize(refuseMandatoryToolChoice(logCtx, options, forcedChoiceModel));
     if (targetsExhausted && toolChoiceRefusalsOnly === true) return finalize(comboUnavailableResponse("No available targets for combo; attempted targets cannot preserve mandatory tool_choice", { diagnostics: unsupportedToolChoice(comboTargetsDispatched) }));
     if (lastFailure?.status === 429 || lastFailure?.status === 402) return finalize(lastFailure);
     const privacyOrLastFailure = () => xaiPrivacyFailure
@@ -1001,7 +1038,16 @@ export async function executeComboResponses(
     // classified by where the request really goes, not by the selector the combo names. Null when
     // the destination is denied (recorded by `denial.route`); a denied pick is never dispatched.
     const targetResolvedProvider = resolveComboTargetProvider(config, pick.target);
-    const targetRoute = denial.route(pick.target.provider, pick.target.model);
+    let targetRoute: ReturnType<typeof denial.route>;
+    let bindingUnavailable = false;
+    try {
+      targetRoute = denial.route(pick.target.provider, pick.target.model);
+    } catch (error) {
+      // An admitted namespace binding that became unusable is a skipped member, not a ladder failure.
+      if (!(error instanceof ComboCodexAccountBindingUnavailableError)) throw error;
+      targetRoute = null;
+      bindingUnavailable = true;
+    }
     // Every child send rechecks live metered consent and the key's current scope; a member that
     // fails either is skipped and an eligible sibling may still run.
     const dispatchScope = currentAdmissionScope();
@@ -1009,7 +1055,7 @@ export async function executeComboResponses(
     if (targetRoute === null || !scopeAllowed || !maySpendOnTarget(pick.target, targetRoute)) {
       if (scopeAllowed && combo.quotaOnlyFallback) return comboMeteredConsentRefused();
       const skipped: ComboPick = pick;
-      pick = combo.quotaOnlyFallback ? null : await pickWithWait({
+      pick = combo.quotaOnlyFallback && !bindingUnavailable ? null : await pickWithWait({
         exclude: skipped.attempted,
         eligible: targetEligible,
         allowCooldownReprobe: false,
@@ -1027,6 +1073,7 @@ export async function executeComboResponses(
         if (lastFailure) return exhaustedFailure();
         return denial.response(comboMembers) ?? comboUnavailable(comboId);
       }
+      if (firstComboTarget) primaryHopRecheck = true;
       jevDecision = undefined;
       toolLoopTurnEffort = undefined;
       continue;
@@ -1034,6 +1081,17 @@ export async function executeComboResponses(
     if (preservedModel !== undefined && targetRoute.modelId !== preservedModel) {
       if (lastFailedChildLog) adoptFailedChildLog(lastFailedChildLog);
       return comboModelChangeRefused();
+    }
+    if (firstComboTarget && primaryHopRecheck) {
+      primaryHopRecheck = false;
+      if (!toolLoopPin && (combo.strategy ?? "failover") === "failover" && primaryTarget) {
+        const proactive = targetKey(primaryTarget) === targetKey(pick.target) ? undefined
+          : comboPrimaryHop(config, comboId, requestedModel, primaryTarget, pick.target,
+            { quotaOnlyFallback: combo.quotaOnlyFallback, admission: options.admission,
+              resolveDestination: resolvedAdmittedDestination }, Date.now());
+        if (proactive && !proactive.ok) return proactive.response;
+        pendingHopCommit = proactive?.commit;
+      }
     }
     // Selection-free hard-lock preflight grants no hop. Enforce this actual first destination
     // against the locked source, after aliases and redirects resolve.
@@ -1333,7 +1391,7 @@ export async function executeComboResponses(
       const pinnedRouteChanged = (): boolean => comboToolLoopRouteIdentity(targetRoute) !== pinnedRouteIdentity
         || childDestinationMoved()
         || !comboStillHasTarget(liveConfig, comboId, admittedTarget)
-        || !pinnedRouteStillResolves(liveConfig, targetKey(admittedTarget), pinnedRouteIdentity);
+        || !pinnedRouteStillResolves(selectionConfig, targetKey(admittedTarget), pinnedRouteIdentity);
       const sendRefusal = (): Response | undefined => {
         if ((keyListedAtAdmission && !admittedKeyListed()) || !routeAllowedByScope(currentAdmissionScope(), targetRoute)) {
           return admissionModelDeniedResponse(projectAdmissionModelDeniedLog(new AdmissionModelDeniedError(clientModelLabel, targetRoute), logCtx));
@@ -1598,6 +1656,7 @@ export async function executeComboResponses(
     lastFailureUpstreamCode = failure.upstreamCode;
     lastFailureText = failure.classificationText;
     toolChoiceRefusalsOnly = (toolChoiceRefusalsOnly ?? true) && isMandatoryToolChoiceRefusal(failure.response);
+    forcedChoiceModel ??= forcedToolChoiceRefusalModel(failure.response);
     const localDeadline = failure.response.status === 504 && upstreamErrorIsLocal(childLog);
     // A real target failure ends the session pin (#7525).
     if (!localDeadline) jevPin?.forget();
