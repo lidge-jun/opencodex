@@ -12,12 +12,14 @@ import { wide, WindowsChildNative } from "./windows-cli-child-native";
 // The module of Add-Type is loaded by its path: finding it by name analyzes every module on the
 // computer when the analysis cache is empty, as it is here, and that took over 20 seconds. $PSHOME
 // is the folder of the running PowerShell. Without the file, or if it does not load, the name is used.
+// Exit code 5 in place of 4 says that the module did not load by its path before the observer failed.
 export const WINDOWS_CLI_RECOVERY_OBSERVER_SCRIPT = String.raw`
 $ErrorActionPreference='Stop'
+$failure=4
 try {
   $utility=$PSHOME+'\Modules\Microsoft.PowerShell.Utility\Microsoft.PowerShell.Utility.psd1'
   if ([System.IO.File]::Exists($utility)) { Import-Module -Name $utility }
-} catch { }
+} catch { $failure=5 }
 try {
   Add-Type -TypeDefinition @'
 using System; using System.Runtime.InteropServices; using System.Threading;
@@ -43,7 +45,7 @@ public static class OcxCliRecovery {
 '@
   if (![OcxCliRecovery]::Record([IntPtr]::new([long]@JOB@),[IntPtr]::new([long]@FILE@),[Convert]::FromBase64String('@BODY@'))) { exit 3 }
   exit 0
-} catch { exit 4 }
+} catch { exit $failure }
 `;
 
 /** No installer start/resume until the scoped receipt observer was created. */

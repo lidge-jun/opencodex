@@ -10,6 +10,7 @@ import { createCodexCliWorkerCommitWindow } from "../../src/codex/cli-update-wor
 import { startWindowsCliChild, WindowsCliChild, WINDOWS_CLI_OBSERVER_WAIT_MS, type WindowsCliChildPolicy } from "../../src/codex/windows-cli-child";
 import type { WindowsChildNative } from "../../src/codex/windows-cli-child-native";
 import { WINDOWS_CLI_RECOVERY_OBSERVER_SCRIPT } from "../../src/codex/windows-cli-recovery-guardian";
+import { resolveTrustedWindowsPowerShellExe } from "../../src/lib/windows-elevation";
 import { hardenSecretDirAsync } from "../../src/lib/windows-secret-acl";
 import { artifacts, createWindowsApplyFixtures, native, WINDOWS_APPLY_BUDGET_MS } from "../helpers/codex-cli-windows-apply-fixture";
 
@@ -76,7 +77,7 @@ describe("a finished child and its observer", () => {
     const load = lines.findIndex(line => line.includes("Import-Module"));
     expect(lines[load - 1]).toBe("  $utility=$PSHOME+'\\Modules\\Microsoft.PowerShell.Utility\\Microsoft.PowerShell.Utility.psd1'");
     expect(lines[load]).toBe("  if ([System.IO.File]::Exists($utility)) { Import-Module -Name $utility }");
-    expect(lines[load + 1]).toBe("} catch { }");
+    expect(lines[load + 1]).toBe("} catch { $failure=5 }");
     expect(load).toBeLessThan(lines.findIndex(line => line.includes("Add-Type")));
     expect(WINDOWS_CLI_RECOVERY_OBSERVER_SCRIPT.match(/Import-Module/g)).toHaveLength(1);
     expect(WINDOWS_CLI_RECOVERY_OBSERVER_SCRIPT).not.toMatch(/PSModulePath|\$env:/i);
@@ -121,6 +122,16 @@ function answer(child: WindowsCliChild, handle: bigint, wait: () => number | nul
   };
   return () => { k.WaitForSingleObject = before.wait; k.GetExitCodeProcess = before.exit; };
 }
+
+native("a module that does not load by its path is found by name, and a later error says so", () => {
+  // -1 is no job, so a script whose Add-Type worked ends with 3.
+  const script = WINDOWS_CLI_RECOVERY_OBSERVER_SCRIPT.replace("@JOB@", "-1").replace("@FILE@", "-1").replace("@BODY@", "");
+  const notByPath = script.replace("Import-Module -Name $utility", "throw 'not by path'");
+  const noType = (text: string) => text.replace("Add-Type -TypeDefinition", "throw");
+  const exits = [script, notByPath, noType(script), noType(notByPath)].map(text => Bun.spawnSync([resolveTrustedWindowsPowerShellExe(), "-NoLogo", "-NoProfile",
+    "-NonInteractive", "-ExecutionPolicy", "Bypass", "-EncodedCommand", Buffer.from(text, "utf16le").toString("base64")]).exitCode);
+  expect(exits).toEqual([3, 3, 4, 5]);
+}, WINDOWS_APPLY_BUDGET_MS);
 
 native("a finished update is reported as such, and the next one is accepted right after it", async () => {
   const f = await fixture(), first = await update(f, f.deps);
