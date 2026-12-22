@@ -61,7 +61,7 @@ function readReasoningEfforts(raw: unknown, allowPersistent = false): { values?:
   }
   // Canonical order: the catalog writes supported_reasoning_levels in input order and the
   // fallback default picks the first entry, so a caller-chosen order must not leak through.
-  return { values: [...keepReasoningLevels(values)!, ...(values.includes("persistent") ? ["persistent"] : [])] };
+  return { values: [...canonicalizeListedReasoningLevels(values), ...(values.includes("persistent") ? ["persistent"] : [])] };
 }
 
 /** Default effort must be a ladder member that the declared ladder actually includes. */
@@ -142,7 +142,7 @@ import { parseRange, parseUsageSurface, summarizeUsage } from "../../usage/summa
 import { stripCodexRuntimeProviderFields } from "../../codex/auth-context";
 import { getProviderRegistryEntry } from "../../providers/registry";
 import { getDebugLogEntries } from "../../lib/debug-log-buffer";
-import { isListableReasoningLevel, keepReasoningLevels } from "../../reasoning-effort";
+import { canonicalizeListedReasoningLevels, isListableReasoningLevel } from "../../reasoning-effort";
 import { newReasoningLevelNotices } from "../new-reasoning-level";
 import { getInjectionDebugLogEntries } from "../../lib/injection-debug-log";
 import {

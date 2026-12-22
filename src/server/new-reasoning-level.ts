@@ -31,6 +31,8 @@ export function newReasoningLevelVerdict(target: Target, config: OcxConfig, leve
     modelRecordValue(own?.modelReasoningEfforts, modelId) ?? own?.reasoningEfforts,
     modelRecordValue(provider.modelReasoningEfforts, modelId) ?? provider.reasoningEfforts,
   ].filter(list => list !== undefined);
+  // The most specific one decides about "no levels", also against the provider's own list.
+  if (lists[0]?.length === 0) return "not-listed";
   const wireMap = reasoningEffortMapFor(provider, modelId);
   if (lists.some(list => list.includes(level)) || (wireMap && Object.hasOwn(wireMap, level))) return "listed";
   const cached = getRoutingCached(providerName, () => routedCatalogAuthority(providerName, own ?? provider));

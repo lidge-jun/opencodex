@@ -11,7 +11,7 @@ import { buildModelsRequest, resolveModelsAuthToken } from "../../oauth";
 import type { OcxConfig, OcxProviderConfig } from "../../types";
 import { exportDefaultReasoningEffort, exportReasoningEfforts } from "../../clients/config-export/reasoning-metadata";
 import { modelInList } from "../../types";
-import { CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue, type CodexReasoningLevel } from "../../reasoning-effort";
+import { canonicalizeListedReasoningLevels, CODEX_REASONING_LEVELS, codexEffortRank, configuredReasoningEfforts, isNewReasoningLevel, keepReasoningLevels, modelRecordValue, type CodexReasoningLevel } from "../../reasoning-effort";
 import { getModelMetadata, getModelMetadataCaseInsensitive, listModelMetadata, resolveMetadataProvider } from "../../generated/model-metadata";
 import { enrichProviderFromRegistry, shouldCaseFoldMetadataModelId } from "../../providers/derive";
 import { getProviderRegistryEntry } from "../../providers/registry";
@@ -296,15 +296,14 @@ function applyClientReasoningCapabilities(entry: RawEntry, model: CatalogModel):
   if (model.supportsThinkingToggle === undefined && model.supportsReasoningEffort !== false
     && model.supportsReasoning !== false) return;
   // The gate on Codex's version comes later, for all levels at once.
-  const readable = (levels: readonly string[]) => keepReasoningLevels(levels) ?? [];
-  const efforts = exportReasoningEfforts(model, readable);
+  const efforts = exportReasoningEfforts(model, canonicalizeListedReasoningLevels);
   if (efforts === undefined && model.supportsReasoningEffort === undefined) {
     // A negative toggle declaration says nothing about an unknown effort capability.
     const legacy = catalogEntryEfforts(entry).filter(effort => effort !== "none");
     applyReasoningLevels(entry, legacy, typeof entry.default_reasoning_level === "string" ? entry.default_reasoning_level : undefined, true);
     return;
   }
-  const declaredDefault = exportDefaultReasoningEffort(model, readable);
+  const declaredDefault = exportDefaultReasoningEffort(model, canonicalizeListedReasoningLevels);
   applyReasoningLevels(entry, efforts ?? [], declaredDefault, true);
   if (model.supportsThinkingToggle === true && declaredDefault === undefined) {
     delete entry.default_reasoning_level;

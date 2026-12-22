@@ -974,7 +974,8 @@ export function catalogHintsFromModelsApiItem(providerName: string, item: Provid
     ?? item.reasoning_efforts
     ?? reasoningParameters?.efforts
     ?? anthropic?.efforts;
-  const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 16, 32);
+  // One character more than a level name can have, so that a longer one is dropped and not cut to fit.
+  const listedReasoningEfforts = normalizedStringList(rawReasoningEfforts, 16, 33);
   const reasoningEfforts = reasoningCapabilities.supportsReasoning === false || reasoningCapabilities.supportsReasoningEffort === false ? []
     : listedReasoningEfforts
     ? keepReasoningLevels(listedReasoningEfforts)

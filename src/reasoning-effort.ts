@@ -101,6 +101,11 @@ export function canonicalizeReasoningEfforts(values: readonly string[]): string[
   return [...sentinels, ...ordered];
 }
 
+/** The same order for a list that may hold new levels: they follow the known ones, as given. */
+export function canonicalizeListedReasoningLevels(values: readonly string[]): string[] {
+  return [...canonicalizeReasoningEfforts(values), ...new Set(values.filter(isNewReasoningLevel))];
+}
+
 /**
  * Reasoning ladder accepted for the OpenAI vision sidecar. `ultra` is deliberately excluded:
  * the vision describer is a single helper call, and `ultra` would be collapsed to `max` by the

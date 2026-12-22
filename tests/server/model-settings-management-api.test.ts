@@ -385,6 +385,8 @@ describe("per-model settings API", () => {
 
   test("an explicit empty ladder is stored as the no-reasoning override", async () => {
     const h = harness();
+    const mixed = await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: ["minimal", "none"] });
+    expect((await mixed.json() as { reasoningEfforts: string[] }).reasoningEfforts).toEqual(["none", "minimal"]);
     await h.call({ provider: PROVIDER, modelId: MODEL, reasoningEfforts: [] });
     expect(h.config.providers[PROVIDER]!.modelReasoningEfforts).toEqual({ [MODEL]: [] });
   });

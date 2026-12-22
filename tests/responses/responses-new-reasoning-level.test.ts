@@ -14,6 +14,8 @@ import { fetchAllModels } from "../../src/server/management/shared";
 import { resolveAdapter } from "../../src/server/adapter-resolve";
 import { effectiveModelReasoningEfforts } from "../../src/server/management/model-rows";
 import { newReasoningLevelVerdict } from "../../src/server/new-reasoning-level";
+import { concreteComboRequestBody } from "../../src/combos/request";
+import { parseReasoningArgs } from "../../src/cli/models-custom-input";
 import type { OcxConfig, OcxParsedRequest, OcxProviderConfig } from "../../src/types";
 import shippedReasoningLists from "../../src/providers/data/shipped-reasoning-lists.json";
 import { addCurrentLists } from "../../scripts/shipped-reasoning-lists";
@@ -206,6 +208,8 @@ test("a Claude model with a token budget logs what a new level became", async ()
 test.each([
   ["ollama-native", "nova", (body: Record<string, any>) => body.think],
   ["kiro", "claude-opus-5", (body: Record<string, any>) => body.additionalModelRequestFields?.output_config?.effort],
+  ["kiro", "gpt-5.6-luna", (body: Record<string, any>) => body.additionalModelRequestFields?.reasoning?.effort],
+  ["kiro", "gpt-5.6-terra", (body: Record<string, any>) => body.additionalModelRequestFields?.reasoning?.effort],
 ] as const)("%s sends a listed new level and does not refuse the request", async (adapter, model, read) => {
   const row = (efforts: string[]) => provider("a", { adapter, baseUrl: `http://127.0.0.1:${upstream.port}`, modelReasoningEfforts: { [model]: efforts } });
   const build = async (efforts: string[]) => {
@@ -226,6 +230,26 @@ describe("a list decides, wherever the request comes from", () => {
     expect(getRequestLogEntries().at(-1)?.requestedEffort).toBe(`${NEW}->none`);
   });
 
+  test("an empty list the user wrote also wins over the provider's live list", async () => {
+    live.a = { nova: ["low", NEW] };
+    const row = provider("a", { adapter: "openai-chat", modelReasoningEfforts: { nova: [] } });
+    await start({ a: row });
+    expect(await ask("a/nova")).toBeUndefined();
+    expect(getRequestLogEntries().at(-1)?.requestedEffort).toBe(`${NEW}->none`);
+    const custom = { providers: { a: provider("a") }, customModels: [{ provider: "a", modelId: "nova", reasoningEfforts: [] }] } as unknown as OcxConfig;
+    expect(newReasoningLevelVerdict({ providerName: "a", provider: provider("a", { modelReasoningEfforts: { nova: [NEW] } }), modelId: "nova" }, custom, NEW)).toBe("not-listed");
+  });
+
+  test("a combo's forced default replaces a new level too, and a fallback default does not", () => {
+    const body = { model: "combo/one", reasoning: { effort: NEW } };
+    const effort = (mode: "force" | "fallback") =>
+      (concreteComboRequestBody(body, { provider: "a", model: "nova" }, "low", ["low", NEW], undefined, mode).reasoning as { effort: string }).effort;
+    expect(effort("force")).toBe("low");
+    expect(effort("fallback")).toBe(NEW);
+    // Without a target that lists it, the name is not known to be a level and stays as it is.
+    expect(concreteComboRequestBody(body, { provider: "a", model: "nova" }, "low", ["low"], undefined, "force").reasoning).toEqual({ effort: NEW });
+  });
+
   test("ChatGPT passthrough is never judged, and a wire map entry counts as listing the level", () => {
     const verdict = (row: OcxProviderConfig) =>
       newReasoningLevelVerdict({ providerName: "a", provider: row, modelId: "nova" }, { providers: { a: row } } as unknown as OcxConfig, NEW);
@@ -238,8 +262,10 @@ describe("a list decides, wherever the request comes from", () => {
   test("a Chat combo keeps a nested new level for a target that lists it", async () => {
     live.a = { nova: ["low", NEW] };
     live.b = { nova: ["low", "high"] };
-    const combos = { one: { targets: [{ provider: "a", model: "nova" }] }, two: { targets: [{ provider: "b", model: "nova" }] } };
-    await start({ a: provider("a", { adapter: "openai-chat" }), b: provider("b", { adapter: "openai-chat" }) }, { combos, protocols: { rollout: { nativeChatCombos: true } } } as unknown as Partial<OcxConfig>);
+    const forced = { defaultEffort: "low", defaultEffortMode: "force" };
+    const combos = { one: { targets: [{ provider: "a", model: "nova" }] }, two: { targets: [{ provider: "b", model: "nova" }] },
+      three: { targets: [{ provider: "a", model: "nova" }], ...forced }, four: { targets: [{ provider: "b", model: "nova" }], ...forced } };
+    await start({ a: provider("a", { adapter: "openai-chat", modelReasoningEfforts: { nova: ["low", NEW] } }), b: provider("b", { adapter: "openai-chat", modelReasoningEfforts: { nova: ["low", "high"] } }) }, { combos, protocols: { rollout: { nativeChatCombos: true } } } as unknown as Partial<OcxConfig>);
     const nested = async (model: string) => {
       const response = await fetch(`http://127.0.0.1:${proxy!.port}/v1/chat/completions`, { method: "POST", headers: { "content-type": "application/json" },
         body: JSON.stringify({ model, messages: [{ role: "user", content: "hi" }], reasoning: { effort: NEW }, stream: false }) });
@@ -248,6 +274,8 @@ describe("a list decides, wherever the request comes from", () => {
     };
     expect(await nested("combo/one")).toBe(NEW);
     expect(await nested("combo/two")).toBeUndefined();
+    expect(await nested("combo/three")).toBe("low");
+    expect(await nested("combo/four")).toBe("low");
   });
 
   test("the dashboard's model rows show it", () => {
@@ -267,6 +295,10 @@ test("a new level in Anthropic's own model list is kept, and one it does not sup
 describe("new levels in lists", () => {
   test("they follow the known ones, once, and words that are not levels are dropped", () => {
     expect(keepReasoningLevels([NEW, "high", "low", NEW, "auto", "enabled", "Bad Name", ""])).toEqual(["low", "high", NEW]);
+  });
+
+  test("none stays before minimal, however a person orders them", () => {
+    expect(parseReasoningArgs(`${NEW},minimal,low,none`, undefined).reasoningEfforts).toEqual(["none", "minimal", "low", NEW]);
   });
 
   test("a known level is never raised to a new one, and a new one never replaces a known one", () => {
@@ -322,6 +354,18 @@ describe("a new level in the live list of a model that already has a list", () =
 
   test("a copy of that list saved in the config is still OpenCodex's own", async () => {
     expect(await listed(["low", NEW], { modelReasoningEfforts: { [model]: [...builtIn] } })).toEqual([...builtIn, NEW]);
+  });
+
+  test("the same holds for a preset saved under another name", async () => {
+    const row = { adapter: entry.adapter, baseUrl: entry.baseUrl, authMode: "key", apiKey: "fixture-key", modelReasoningEfforts: { [model]: [...builtIn] },
+      fetch: (async () => Response.json({ data: [{ id: model, reasoning_efforts: ["low", NEW] }] })) as unknown as typeof fetch } as OcxProviderConfig;
+    const models = await fetchAllModels({ port: 0, defaultProvider: "my-copy", providers: { "my-copy": row } } as OcxConfig);
+    clearModelCache("my-copy");
+    expect(models.find(item => item.id === model)?.reasoningEfforts).toEqual([...builtIn, NEW]);
+  });
+
+  test("a name that is too long is dropped and never shortened to another one", async () => {
+    expect(await listed(["a".repeat(33), "b".repeat(32)])).toEqual([...builtIn, "b".repeat(32)]);
   });
 
   test("a copy saved by an older release is not the user's either, unless the user says so", async () => {

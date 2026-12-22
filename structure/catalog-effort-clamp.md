@@ -24,7 +24,7 @@ Before a request is built, `src/server/new-reasoning-level.ts` checks it against
   own words, is sent.
 - With a loaded live list, or a provider without one, a level in neither list is left out. The request
   log shows it as `<level>->none`.
-- A configured empty list says that the model has no levels. A `modelReasoningEffortMap` entry for the
+- A configured empty list says that the model has no levels, also against the live list. A `modelReasoningEffortMap` entry for the
   level counts as listing it. An empty list from discovery carries no information.
 - An effort cap replaces a new level, because nothing shows that it is within the ceiling.
 - Without such evidence, and for ChatGPT passthrough, the request stays as it was. Before discovery

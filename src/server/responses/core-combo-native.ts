@@ -379,7 +379,9 @@ function applyComboEffort(
   // With no string anywhere, a present top-level value (an explicit null) is passed on as before.
   const callerEffort = typeof body.reasoning_effort === "string" ? body.reasoning_effort
     // A nested effort counts when it is a level name; the target decides about a new one (#10031).
-    : typeof nested === "string" && (OUTPUT_CONFIG_EFFORTS.has(nested) || isNewReasoningLevel(nested)) ? nested
+    // A forced default wins over a new one here, as it did when the name was ignored.
+    : typeof nested === "string" && (OUTPUT_CONFIG_EFFORTS.has(nested)
+      || (isNewReasoningLevel(nested) && combo.defaultEffortMode !== "force")) ? nested
     : hadEffort ? body.reasoning_effort : undefined;
   const shaped = concreteComboRequestBody(
     callerEffort !== undefined || hadEffort ? { reasoning: { effort: callerEffort } } : {},

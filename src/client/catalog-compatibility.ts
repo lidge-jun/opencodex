@@ -136,7 +136,8 @@ export class ClientCatalogIncompatibleError extends Error {
       + `${namedEfforts(unsupportedEfforts)}, which the selected local Codex CLI rejects${models ? ` (${models})` : ""}. `
       + "The previous catalog was kept and nothing was changed."
       // No Codex version reads a missing or malformed level list, so an upgrade does not help there.
-      + (unsupportedEfforts.includes("") ? " Correct or remove these models on the Hub, then run `ocx sync`." : "")
+      + (unsupportedEfforts.includes("") ? " Correct or remove these models on the Hub, then run `ocx sync`, "
+        + "or `ocx connect` if this machine is not connected yet." : "")
       + (unsupportedEfforts.some(Boolean) ? " Upgrade the Codex CLI to a "
         + "version that supports those levels, or point CODEX_CLI_PATH at one that does and run "
         + "`ocx sync`, then retry. `ocx doctor` reports which runtime is selected." : ""),

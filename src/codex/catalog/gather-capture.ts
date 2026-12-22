@@ -395,7 +395,7 @@ export function captureProviderGather(
   // with the resolver's per-key registry fill would turn "no configured default" into a seed default.
   const provider = recursivelyFreeze(enriched);
   captureCatalogModelPolicy(name, provider);
-  captureUserReasoningLists(provider, configured, getProviderRegistryEntry(name)?.id ?? name);
+  captureUserReasoningLists(provider, configured, (getProviderRegistryEntry(name) ?? registryEntryForProviderDestination(configured))?.id ?? name);
   const fastPolicyAuthority = captureFastPolicyAuthority(
     name,
     provider,

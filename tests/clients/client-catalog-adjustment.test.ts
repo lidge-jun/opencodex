@@ -150,7 +150,7 @@ describe("the catalog gate", () => {
   test("a refused catalog says what helps", () => {
     const message = (body: string) => { try { written(body, { ...old, recoverRuntime: () => false }); return ""; } catch (error) { return String(error); } };
     const unreadable = message(catalog({ slug: "vendor/b" }));
-    expect(unreadable).toContain("Correct or remove these models on the Hub, then run `ocx sync`.");
+    expect(unreadable).toContain("Correct or remove these models on the Hub, then run `ocx sync`, or `ocx connect` if this machine is not connected yet.");
     expect(unreadable).not.toContain("Upgrade the Codex CLI");
     expect(message(catalog(row("vendor/new", ["future"])))).toContain("Upgrade the Codex CLI");
   });

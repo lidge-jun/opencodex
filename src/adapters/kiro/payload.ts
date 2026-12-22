@@ -502,7 +502,7 @@ export function buildKiroPayload(
     }
     // Model eligibility still owns unsupported-effort validation above; wire eligibility
     // is narrower for luna/terra, whose unverified rungs retain the thinking-tag path.
-    const verifiedEffortField = kiroNativeEffortField(parsed.modelId, effort);
+    const verifiedEffortField = configured ? effortField : kiroNativeEffortField(parsed.modelId, effort);
     if (verifiedEffortField) {
       payload.additionalModelRequestFields = { [verifiedEffortField]: { effort } };
     }
