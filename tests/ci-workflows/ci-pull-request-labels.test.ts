@@ -18,14 +18,14 @@ const cannotRun = process.platform === "win32" || !Bun.which("jq");
 
 interface Reading { status: number | null; output: string; values: Record<string, string>; arguments: string }
 
-function read(pages: string, options: { event?: string; number?: string; status?: number } = {}): Reading {
+function read(pages: string, options: { event?: string; number?: string; status?: number; unchanged?: string } = {}): Reading {
   const directory = mkdtempSync(join(tmpdir(), "ocx-pr-labels-"));
   try {
     writeFileSync(join(directory, "pages"), pages);
     writeFileSync(join(directory, "gh"), '#!/bin/bash\necho "$*" >> "$FIXTURE/args"\ncat "$FIXTURE/pages"\nexit "$FIXTURE_STATUS"\n', { mode: 0o755 });
     writeFileSync(join(directory, "args"), "");
     writeFileSync(join(directory, "output"), "");
-    const result = Bun.spawnSync(["bash", SCRIPT], {
+    const result = Bun.spawnSync(["bash", SCRIPT, ...(options.unchanged === undefined ? [] : ["--unchanged", options.unchanged])], {
       env: {
         PATH: `${directory}${delimiter}${process.env.PATH ?? ""}`,
         FIXTURE: directory, FIXTURE_STATUS: String(options.status ?? 0),
@@ -77,6 +77,22 @@ describe.skipIf(cannotRun)("reading the labels", () => {
     expect(result.values).toEqual({});
   }, SPAWN_BUDGET_MS);
 
+  test("the comparison at the end of a run fails on any difference, and on a reading that is missing", () => {
+    const unchanged = "full=false windows=true macos=false";
+    const same = read(page("bug", "ci:windows"), { unchanged });
+    expect(same.status, same.output).toBe(0);
+    expect(same.values).toEqual({});
+    // A label added during the run, one removed, and one replaced by another.
+    for (const labels of [page("ci:windows", "ci:full"), page("bug"), page("ci:macos")]) {
+      const result = read(labels, { unchanged });
+      expect(result.status).toBe(1);
+      expect(result.output).toContain("The labels changed after this run had read them");
+    }
+    // Skipped or failed jobs leave their outputs empty.
+    for (const broken of ["", "full= windows= macos=", "full=true"]) expect(read("[]", { unchanged: broken }).status).toBe(1);
+    expect(read(page("ci:windows"), { unchanged, status: 1 }).status).not.toBe(0);
+  }, SPAWN_BUDGET_MS);
+
   test("other events ask for nothing and call no API", () => {
     const result = read(page("ci:full"), { event: "workflow_dispatch", number: "" });
     expect(result.status).toBe(0);
@@ -85,7 +101,7 @@ describe.skipIf(cannotRun)("reading the labels", () => {
   }, SPAWN_BUDGET_MS);
 });
 
-type Step = { id?: string; run?: string; env?: Record<string, string> };
+type Step = { id?: string; if?: string; run?: string; env?: Record<string, string> };
 const ci = Bun.YAML.parse(readFileSync(repoPath(".github", "workflows", "ci.yml"), "utf8")) as {
   on: { pull_request: { types?: string[] } };
   permissions: Record<string, string>;
@@ -111,6 +127,17 @@ describe("ci.yml", () => {
     });
     expect(ci.jobs.changes?.outputs?.want_windows).toBe("${{ steps.labels.outputs.windows }}");
     expect(ci.jobs.changes?.outputs?.want_macos).toBe("${{ steps.labels.outputs.macos }}");
+  });
+
+  test("the aggregate reads the labels again after its other checks", () => {
+    const job = ci.jobs.ci!;
+    const steps = job.steps ?? [];
+    const last = steps.at(-1)!;
+    expect(last.run).toBe('bash scripts/ci/pull-request-labels.sh --unchanged "$USED"');
+    expect(last.if).toBe("github.event_name == 'pull_request'");
+    expect(last.env?.USED).toBe(["full", "windows", "macos"].map(lane => `${lane}=\${{ needs.changes.outputs.want_${lane} }}`).join(" "));
+    expect(ci.jobs.changes?.outputs?.want_full).toBe("${{ steps.labels.outputs.full }}");
+    expect(job.permissions).toEqual({ contents: "read", actions: "read", "pull-requests": "read" });
   });
 
   test("ci:full brings an out-of-scope pull request into scope, for every job and the aggregate", () => {

@@ -21,7 +21,8 @@ repeats the old event. An API error fails the run. A label starts no run by itse
 changes, `.github/workflows/pr-ci-labels.yml` compares the time with the step that read the labels. If the
 run had read them before, it is cancelled and run again, so an older green result cannot answer a later
 request. Labels set together with a new pull request need no second run, and other labels touch nothing. A
-fork run that waits for a maintainer's approval is never started this way. No job condition reads the draft state: the readiness gate marks a pull
+fork run that waits for a maintainer's approval is never started this way. The `ci` job reads the labels
+once more at the end and fails if they are not the ones the run had read. No job condition reads the draft state: the readiness gate marks a pull
 request ready with `GITHUB_TOKEN`, which starts no workflow, so a job skipped on a draft would never run.
 
 A full `lane=all` dispatch from `dev` provides evidence for its exact source SHA; a PR green, with or without

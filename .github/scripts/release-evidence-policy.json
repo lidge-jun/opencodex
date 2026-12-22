@@ -1402,7 +1402,7 @@
     "version": 1,
     "windowsShards": 8,
     "files": {
-      ".github/workflows/ci.yml": "cc3f892110b36b16f3a7187f9d33820c0b37548d",
+      ".github/workflows/ci.yml": "2473607c429725571d6ec141d2f2d8a11ad80e29",
       ".github/actions/setup-project-bun/action.yml": "c306aca6a2261a6dda3ca1fed39c4711ac27afbe",
       ".github/scripts/release-evidence.cjs": "ace2b9006b2d58ef84ed0996b4e179ff4be15900",
       ".github/scripts/release-evidence.test.cjs": "8dd1c1662f57f45a7d231fdfab5ec9d4a40fba77",
@@ -1421,7 +1421,7 @@
       "scripts/ci/run-changed-tests.sh": "d8ac9eae0c4c996d6d64dfb3978cf8d307079ad8",
       "scripts/ci/affected-tests.ts": "f60b7cc7347f1f6ddf8452f4c026ae6da3a4aa53",
       "scripts/ci/batch-failures.ts": "ff3947e6a183ad0680899885fe5d4e11fe99f3e2",
-      "scripts/ci/pull-request-labels.sh": "8c45c11c9ed0b8274f16ea9bcf7125ceb9a8be3a",
+      "scripts/ci/pull-request-labels.sh": "ee5163e94e2c0e2c67baa7bf552791cf1951557c",
       "scripts/ci/windows-test-set.ts": "2cd32f78f8c73f849d47a52579525fa7d361b9df",
       "scripts/keyring-smoke.ts": "cd3be07ad57796172696dfa053ea1fb129f29365",
       "scripts/privacy-scan.ts": "86314e891b45e49739b94c76cddd9e4cc2d4340f",

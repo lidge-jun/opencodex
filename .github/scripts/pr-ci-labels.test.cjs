@@ -8,14 +8,14 @@ const HEAD = 'a'.repeat(40);
 const NEWER = 'b'.repeat(40);
 const LABELED = '2026-12-22T10:00:00Z';
 const at = seconds => new Date(Date.parse(LABELED) + seconds * 1000).toISOString();
-const pull = { number: 7, updated_at: LABELED, base: { repo: { id: 1 } }, head: { sha: HEAD, ref: 'feature', repo: { id: 1 } } };
+const pull = { number: 7, updated_at: LABELED, base: { repo: { id: 1 } }, head: { sha: HEAD, ref: 'feature', label: 'o:feature', repo: { id: 1 } } };
 const forkPull = { ...pull, head: { ...pull.head, repo: { id: 2 } } };
 const run = (id, over = {}) => ({ id, status: 'in_progress', conclusion: null, head_sha: HEAD, head_branch: 'feature', head_repository: { id: 1 }, display_title: 'ocx pr=7', ...over });
 const forkRun = over => run(1, { status: 'completed', head_repository: { id: 2 }, ...over });
 const changes = (status, labelsAt) => [{ name: 'gates', status: 'queued' }, { name: CHANGES_JOB, status, steps: labelsAt === undefined ? [] : [{ name: LABELS_STEP, started_at: labelsAt }] }];
 
 /** `heads` answers one call each, and `jobs` too for each run. The last answer repeats. */
-function world({ runs = [run(1)], jobs = {}, heads = [HEAD], state = 'open', cancelError, ignoresCancel = false, events = [], on = pull, elapsed = 60 } = {}) {
+function world({ runs = [run(1)], jobs = {}, heads = [HEAD], state = 'open', cancelError, ignoresCancel = false, events = [], on = pull, elapsed = 60, open = [7] } = {}) {
   const calls = [];
   const next = list => list.length > 1 ? list.shift() : list[0];
   const live = new Map(runs.map(item => [item.id, { ...item }]));
@@ -60,7 +60,10 @@ function world({ runs = [run(1)], jobs = {}, heads = [HEAD], state = 'open', can
           calls.push(['force', run_id]);
           finish(run_id);
         },
-        rest: { actions, issues: { listEvents: 'events' }, pulls: { get: async () => ({ data: { state, head: { sha: next(heads) } } }) } },
+        rest: { actions, issues: { listEvents: 'events' }, pulls: {
+          get: async () => ({ data: { state, head: { sha: next(heads) } } }),
+          list: async options => { assert.equal(options.head, 'o:feature'); assert.equal(options.state, 'open'); return { data: open.map(number => ({ number })) }; },
+        } },
       },
     }),
   };
@@ -116,8 +119,18 @@ test('only the newest run of this pull request counts', async () => {
   assert.equal(await it.apply(), 'restarted');
   assert.deepEqual(it.calls[0], ['list', 'ci.yml', HEAD]);
   assert.deepEqual(it.acted(), [['cancel', 5], ['rerun', 5]]);
-  // A run from before the number was part of the name.
-  assert.deepEqual(await outcome({ runs: [run(1, { display_title: 'ocx' })] }), RESTARTED);
+});
+
+test('a run from before the number was part of the name counts only without a second pull request', async () => {
+  const runs = [run(1, { display_title: 'ocx' })];
+  assert.deepEqual(await outcome({ runs }), RESTARTED);
+  for (const open of [[7, 8], [8], []]) {
+    const it = world({ runs, open });
+    await assert.rejects(it.apply(), /may belong to another pull request/);
+    assert.deepEqual(it.acted(), []);
+  }
+  // A numbered run needs no such check.
+  assert.deepEqual(await outcome({ open: [7, 8] }), RESTARTED);
 });
 
 test('a newer head or a closed pull request is left alone, also when it changes during the cancel', async () => {

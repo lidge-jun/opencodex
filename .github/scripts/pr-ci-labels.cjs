@@ -13,7 +13,8 @@ const LABELS_STEP = 'Read the opt-in labels';
 const CI_LABELS = new Set(['ci:full', 'ci:windows', 'ci:macos']);
 // Step times come from the runner and the label time from GitHub, both in whole seconds.
 const CLOCK_MARGIN_MS = 3000;
-// An answer that shows a waiting job counts only this long after the label, because the API can lag.
+// An answer that shows a waiting job counts only this long after the label, because the API can lag. If
+// it lags longer, the run stays as it is and its `ci` job fails, because that reads the labels again.
 const API_LAG_MS = 30000;
 const POLL_MS = 5000;
 // `changes` has a five minute limit.
@@ -32,13 +33,22 @@ async function applyCiLabels({ github, core, owner, repo, pull, now = Date.now, 
   const getJobs = id => github.paginate(github.rest.actions.listJobsForWorkflowRun, { ...params, run_id: id, filter: 'latest', per_page: 100 });
 
   // ci.yml ends the name of a pull request run with its number, because two pull requests can share a
-  // branch and a commit. Runs from before that have no number.
+  // branch and a commit. A run from before that has no number, and then only one open pull request
+  // may have this branch.
   const findRun = async sha => {
     const { data } = await github.rest.actions.listWorkflowRuns({ ...params, workflow_id: WORKFLOW, event: 'pull_request', head_sha: sha, per_page: 100 });
-    return data.workflow_runs
+    const numberOf = run => / pr=(\d+)$/.exec(run.display_title ?? '')?.[1];
+    const newest = data.workflow_runs
       .filter(run => run.head_branch === pull.head.ref && run.head_repository?.id === pull.head.repo?.id)
-      .filter(run => (/ pr=(\d+)$/.exec(run.display_title ?? '')?.[1] ?? String(pull.number)) === String(pull.number))
+      .filter(run => (numberOf(run) ?? String(pull.number)) === String(pull.number))
       .sort((a, b) => b.id - a.id)[0];
+    if (newest && numberOf(newest) === undefined) {
+      const { data: pulls } = await github.rest.pulls.list({ ...params, state: 'open', head: pull.head.label, per_page: 100 });
+      if (pulls.length !== 1 || pulls[0].number !== pull.number) {
+        throw new Error(`run ${newest.id} may belong to another pull request with this branch. Push a commit to start a new run`);
+      }
+    }
+    return newest;
   };
 
   // A fork run waits for a maintainer's approval and has no job before it. The approval keeps

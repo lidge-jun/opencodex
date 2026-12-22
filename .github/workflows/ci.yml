@@ -196,6 +196,7 @@ jobs:
       # by scripts/ci/windows-sensitive-diff.sh, which validates its input and
       # treats the diff as data.
       windows: ${{ steps.windows.outputs.windows }}
+      want_full: ${{ steps.labels.outputs.full }} # the ci:full label
       want_windows: ${{ steps.labels.outputs.windows }} # the ci:windows label
       want_macos: ${{ steps.labels.outputs.macos }} # the ci:macos label
       # The commit every test job checks out. Empty (the event's own commit)
@@ -1758,6 +1759,7 @@ jobs:
       # Read-only, and only for this job: the Windows assertion below reads the run's own
       # job list through the Actions API. The workflow default stays `contents: read`.
       actions: read
+      pull-requests: read # the labels, read again at the end
     steps:
       - name: Assert every job this event requested succeeded
         shell: bash
@@ -1974,3 +1976,20 @@ jobs:
             exit 1
           fi
           echo "Every job requested by ${EVENT_NAME} succeeded; every job it did not request was skipped."
+
+      # The labels as they are now must be the ones this run read, or a green `ci` would answer for
+      # lanes that never ran. This also covers "Re-run failed jobs", which keeps the old reading.
+      - uses: actions/checkout@9c091bb21b7c1c1d1991bb908d89e4e9dddfe3e0 # v7
+        if: github.event_name == 'pull_request'
+        with:
+          ref: ${{ needs.changes.outputs.checkout_ref }}
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Assert the opt-in labels are still the ones this run read
+        if: github.event_name == 'pull_request'
+        env:
+          EVENT_NAME: ${{ github.event_name }}
+          PR_NUMBER: ${{ github.event.pull_request.number }}
+          GH_TOKEN: ${{ github.token }}
+          USED: full=${{ needs.changes.outputs.want_full }} windows=${{ needs.changes.outputs.want_windows }} macos=${{ needs.changes.outputs.want_macos }}
+        run: bash scripts/ci/pull-request-labels.sh --unchanged "$USED"
