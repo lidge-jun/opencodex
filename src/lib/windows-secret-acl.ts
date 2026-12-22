@@ -279,6 +279,8 @@ const SUBSTITUTED_DIAGNOSTIC =
 export interface HardenResult {
   ok: boolean;
   diagnostics?: string;
+  /** With onlyWithoutEntries: the list had entries again, so nothing was changed. */
+  hadEntries?: boolean;
 }
 
 export interface HardenOptions {
@@ -306,6 +308,8 @@ export interface HardenOptions {
   retryTimedOutOnce?: boolean;
   /** "dev:ino" the caller has inspected. Another object at the path is refused before any command. */
   expectedObject?: string;
+  /** For a repair: change nothing if the list has entries by the time this step may run. Async only. */
+  onlyWithoutEntries?: boolean;
 }
 
 /**
@@ -1017,6 +1021,13 @@ export function readWindowsSecretPermissionsAsync(targetPath: string, userSid: s
   return readWindowsPermissionsAsync(targetPath, userSid, timeoutMs, awaitAsyncIcaclsRunner);
 }
 
+async function hasEntriesAsync(targetPath: string, deadline: number): Promise<boolean> {
+  const user = await resolveCurrentWindowsPrincipalAsync(deadline - nowFn());
+  const read = await readWindowsSecretPermissionsAsync(targetPath, user, deadline - nowFn());
+  if (typeof read === "string") throw new Error("The permission list could not be read again");
+  return read.entries.length > 0;
+}
+
 function permissionReadBackSkippedForInjectedRunner(asyncMode: boolean): boolean {
   return !windowsPermissionReaderIsInjectedForTests() && (asyncMode ? asyncIcaclsRunnerInjectedForTests : icaclsRunnerInjectedForTests);
 }
@@ -1509,6 +1520,7 @@ async function runHardenEntryAsync(
     try {
       const before = observe(targetPath);
       assertExpectedObject(before, opts);
+      if (attempt === 0 && opts.onlyWithoutEntries && await hasEntriesAsync(targetPath, deadline)) return { ok: true, hadEntries: true };
       const principal = await runIcaclsAsync(targetPath, directory, deadline, extraReadAces);
       if (!permissionReadBackSkippedForInjectedRunner(true)) {
         requireWindowsAclStepResult(await readWindowsSecretPermissionsAsync(targetPath, principal, deadline - nowFn()), directory, principal, extraReadAces);

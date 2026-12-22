@@ -99,8 +99,11 @@ export function checkPrivateFiles(configDir: string, codexHome: string): Private
       if (!openIsRefused(path)) continue;
       const name = relative(root, path);
       const outcome = repairOwnedSecretPathSync(path, { accessRefused: true, allowAdministratorsOwner: true });
-      if (outcome === "repaired" && !openIsRefused(path)) {
-        lines.push(`  ok  ${name} (${folder}) had lost its permissions and was repaired. Its content is unchanged.`);
+      // "not-needed" too: another process may have repaired the file since the refusal.
+      if ((outcome === "repaired" || outcome === "not-needed") && !openIsRefused(path)) {
+        lines.push(outcome === "repaired"
+          ? `  ok  ${name} (${folder}) had lost its permissions and was repaired. Its content is unchanged.`
+          : `  ok  ${name} (${folder}) can be opened again.`);
         continue;
       }
       failed = true;

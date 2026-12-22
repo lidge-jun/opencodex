@@ -109,7 +109,10 @@ export async function repairOwnedSecretPath(path: string, options: SecretRepairO
     const refused = refusal(read, user, options);
     if (refused) return refused;
     forgetHardenedSecretPath(path);
-    return (await hardenSecretPathAsync(path, repairOptions(before))).ok ? finished(path, before) : "failed";
+    // Earlier steps may have taken a while, so the list is checked again when this one may run.
+    const result = await hardenSecretPathAsync(path, { ...repairOptions(before), onlyWithoutEntries: true });
+    if (result.hadEntries) return "not-needed";
+    return result.ok ? finished(path, before) : "failed";
   } catch { return failure(read, options); }
 }
 

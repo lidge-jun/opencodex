@@ -173,6 +173,18 @@ describe.skipIf(!refusable)("repair of a private file without permissions", () =
     expect(commands).toEqual([]);
   });
 
+  test("entries that appear while the repair waits for its turn are left alone", async () => {
+    const path = damagedFile("auth.json");
+    let reads = 0;
+    setWindowsPermissionReaderForTests(target => {
+      const state = read(target);
+      if (reads++ === 0 || typeof state === "string") return state;
+      return { ...state, entries: [{ type: 0, flags: 0, mask: 0x120089, sid: "S-1-5-21-9-9-9-2002" }] };
+    });
+    expect(await repairOwnedSecretPath(path)).toBe("not-needed");
+    expect(commands).toEqual([]);
+  });
+
   test("a file that is replaced meanwhile is not reported as repaired", () => {
     const path = damagedFile("auth.json");
     onGrant = target => {
@@ -247,6 +259,13 @@ describe.skipIf(!refusable)("ocx doctor", () => {
     expect(statSync(codexLogin).mode & 0o777).toBe(0);
     expect(check()).toEqual({ lines: ["  ok  Every private file can be opened."], failed: false });
     expect(grants()).toBe(2);
+  });
+
+  test("a file another process repaired meanwhile is no failure", () => {
+    const path = damagedFile("auth.json");
+    setWindowsPermissionReaderForTests(target => { chmodSync(path, 0o600); return read(target); });
+    expect(check()).toEqual({ lines: ["  ok  auth.json (OpenCodex home) can be opened again."], failed: false });
+    expect(commands).toEqual([]);
   });
 
   test("includes files from the ownership list", () => {
