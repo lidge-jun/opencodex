@@ -18,7 +18,7 @@ import { MessagesSseFrameContext } from "../lib/messages-sse-error-presentation"
 import { createMessagesSseErrorFilter } from "./messages-sse-error-filter";
 import { normalizeMessagesProxyRefusal, ownedAnthropicErrorPayload, ownedAnthropicErrorResponse, boundedMessagesDisplayCount, messagesOverflowPresentation, messagesRelayedOverflowPresentation } from "../lib/messages-error-body";
 import { CLAUDE_CONTEXT_OVERFLOW_MESSAGE, isProxyError, markProxyError, carryProxyError, attachComboFailureEvidence, comboFailureEvidence } from "../lib/client-error-body";
-import { collectedMessagesHeaders, type MessagesFailureVerdictSink } from "../claude/failure-verdict";
+import { collectedMessagesErrorStatus, collectedMessagesHeaders, type MessagesFailureVerdictSink } from "../claude/failure-verdict";
 import { clientFacingModelLabel, clientFacingModelText } from "../lib/error-destination";
 import { classifyUpstreamCondition } from "../lib/upstream-condition";
 import { CodexInstallationIdUnavailableError } from "../codex/installation-id";
@@ -92,7 +92,7 @@ import {
   replayRefusedStatus,
   UPSTREAM_RESET_REPLAY_REFUSED_CODE,
 } from "../lib/upstream-retry";
-import { isClientClosedMessage, recognizedUpstreamError, UNDECLARED_TOOL_CALL_ERROR_CODE } from "../lib/errors";
+import { UNDECLARED_TOOL_CALL_ERROR_CODE } from "../lib/errors";
 import { formatClientRetryAfter, resolveClientRetryAfter } from "../lib/retry-after";
 import { anthropicRateLimitHeaders } from "./anthropic-rate-limit-headers";
 import { messagesSuccessContentType, upstreamMessagesRequestIdHeaders } from "./messages-response-headers";
@@ -1306,7 +1306,7 @@ async function handleClaudeMessagesWithBudget(
     const legacy = failureVerdictSink.collected ?? message;
     const isError = legacy.type === "error";
     const translatedError = isError && typeof legacy.error === "object"
-      ? (legacy as { error: { code?: unknown; message?: unknown } }).error
+      ? (legacy as { error: { type?: unknown; code?: unknown; message?: unknown } }).error
       : undefined;
     if (translatedError?.code === "translation_buffer_limit") {
       const originalMessage = typeof translatedError.message === "string" ? translatedError.message : "upstream translation buffer exceeded the safe limit";
@@ -1314,17 +1314,8 @@ async function handleClaudeMessagesWithBudget(
       return ownedAnthropicErrorResponse({ status: 413, type: "request_too_large", code: "translation_buffer_limit",
         evidence: { status: 413, message: originalMessage }, overflow: messagesRelayedOverflowPresentation("", legacy) }, legacy);
     }
-    // A declared client refusal keeps its 4xx: as a 502 Claude Code retries a verdict that cannot
-    // change. Server classes and rate limits keep the 502 this path has always answered. A 400
-    // worded as a client close answers the 499 httpStatusFromTerminalError logs for it.
-    const refusalStatus = recognizedUpstreamError(translatedError ?? {})?.httpStatus;
     return new Response(JSON.stringify(message), {
-      status: isError
-        ? translatedError?.code === "context_length_exceeded" ? 400
-          : refusalStatus !== undefined && refusalStatus < 429
-            ? refusalStatus === 400 && isClientClosedMessage(String(translatedError?.message ?? "")) ? 499 : refusalStatus
-            : 502
-        : 200,
+      status: isError ? collectedMessagesErrorStatus(translatedError) : 200,
       headers: collectedMessagesHeaders(failureVerdictSink, message),
     });
   }
