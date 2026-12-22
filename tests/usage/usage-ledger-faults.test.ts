@@ -246,7 +246,7 @@ async function attempt({ prepare, run, restores, burst }: Scenario, position: nu
     before = (operation, target) => {
       if (dead) throw new Stopped();
       const index = operations.push(operation + " " + basename(target)) - 1;
-      if (WINDOWS && restores && operation === "linkSync") world.letGo();
+      if (WINDOWS && restores && operation === "linkSync" && world.holds(world.ledger)) world.letGo();
       // Right after a write was cut off nobody else writes: a row that comes before the code can look at the
       // file continues the cut-off one, as in any file that several programs append to.
       const cutNow = index === position + 1 && hitMove && mode === "short";
@@ -434,7 +434,7 @@ describe.each(Object.keys(scenarios).filter(name => name.startsWith("restoring")
         reached = false;
         before = operation => {
           if (dead) throw new Stopped();
-          if (WINDOWS && restores && operation === "linkSync") world.letGo();
+          if (WINDOWS && restores && operation === "linkSync" && world.holds(world.ledger)) world.letGo();
           if (Math.abs(index - position) <= 1 && operation !== "unlinkSync") { world.append(); world.appendHeld(); }
           if (index++ < position) return false;
           reached = dead = true;
