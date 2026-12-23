@@ -149,7 +149,7 @@ describe("ocx doctor after an unfinished Codex update", () => {
       writeFileSync(join(s.records, token + ".json"), JSON.stringify({ version: 1, token, parentPid: 4242, pgid: null, ...body })); };
     for (let index = 0; index < 257; index++) put(index, { phase: "terminal" });
     const report = checkCodexUpdateLeftovers(s.config, [s.command], probes())!;
-    expect(report).toMatchObject({ failed: true, lines: [expect.stringContaining("257 records of finished Codex updates"), expect.stringContaining("'ocx start'")] });
+    expect(report).toMatchObject({ failed: true, open: false, lines: [expect.stringContaining("257 records of finished Codex updates"), expect.stringContaining("'ocx start'")] });
     expect(report.lines.some(line => REMOVE.test(line) || line.includes("may still be running"))).toBe(false);
     mkdirSync(s.lock);
     expect(checkCodexUpdateLeftovers(s.config, [s.command], probes())!.lines.filter(line => REMOVE.test(line)).map(line => line.includes(".lock'"))).toEqual([true]);
@@ -158,17 +158,20 @@ describe("ocx doctor after an unfinished Codex update", () => {
   });
 
   test("a full list of update jobs is named with what helps, and never with a removal", async () => {
-    const lines = async (full: Awaited<ReturnType<NonNullable<Parameters<typeof checkCodexUpdateJobList>[2]>>>, leftovers = false) => (await checkCodexUpdateJobList("unused", leftovers, async () => full))?.lines.join("\n");
+    const lines = async (full: Awaited<ReturnType<NonNullable<Parameters<typeof checkCodexUpdateJobList>[2]>>>, leftovers: Parameters<typeof checkCodexUpdateJobList>[1] = null) => (await checkCodexUpdateJobList("unused", leftovers, async () => full))?.lines.join("\n");
     expect(await lines(null)).toBeUndefined();
-    expect(await checkCodexUpdateJobList("unused", false, async () => { throw new Error("unsafe_store"); })).toBeNull();
+    expect(await checkCodexUpdateJobList("unused", null, async () => { throw new Error("unsafe_store"); })).toBeNull();
     const freeAt = "2026-12-24T10:00:00.000Z", soon = (await lines({ finished: 60, unclear: 4, freeAt }))!, never = (await lines({ finished: 0, unclear: 64, freeAt: null }))!;
     for (const text of ["full (64)", "60 finished, 4 still running", new Date(freeAt).toLocaleString()]) expect(soon).toContain(text);
     expect(never).toContain("None of them makes room by itself");
     for (const text of [soon, never]) { expect(text).toContain("npm install -g --registry=https://registry.npmjs.org @openai/codex@latest"); expect(text).toContain("Codex settings still work"); expect(text).not.toMatch(REMOVE); }
     // An update may still be open, so nothing here may go around it.
-    for (const text of [(await lines({ finished: 60, unclear: 4, freeAt }, true))!, (await lines({ finished: 0, unclear: 64, freeAt: null }, true))!]) {
+    for (const text of [(await lines({ finished: 60, unclear: 4, freeAt }, { lines: [], failed: true, open: true }))!, (await lines({ finished: 0, unclear: 64, freeAt: null }, { lines: [], failed: true, open: true }))!]) {
       expect(text).toContain("Follow the steps above first"); expect(text).not.toContain("npm install"); expect(text).not.toContain("settings still work");
     }
+    // Too many finished records: no update is open, but settings are refused until OpenCodex has started again.
+    const both = (await lines({ finished: 60, unclear: 4, freeAt }, { lines: [], failed: true, open: false }))!;
+    expect(both).toContain("npm install"); expect(both).not.toMatch(/settings still work|may still be open/);
   });
 
   test("a running starter is named, and lock and record are both listed", () => {

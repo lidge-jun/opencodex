@@ -920,7 +920,7 @@ anteriores. Informan `node_not_trusted`, sin iniciar ese Node.js, cuando otra cu
 carpeta superior, o cuando un enlace lleva a ellos. Usa un Node.js en una carpeta que solo tú y los administradores
 podáis cambiar y vuelve a comprobar. En ambos casos el plan indica cuál es ese Node.js. `target_unresolved` significa que
 no se pudo leer la última versión: inténtalo de nuevo y comprueba la red y el proxy. Con `node_unsupported` y
-`target_unresolved`, el plan también muestra el comando npm para actualizar Codex por tu cuenta. Cierra antes Codex. `target_unverified` significa que la entrada del registro no tiene una suma de
+`target_unresolved`, el plan también muestra el comando npm para actualizar Codex por tu cuenta. Asegúrate de que no haya ninguna actualización en curso y cierra antes Codex. Ese comando actualiza el Codex del npm de tu terminal; si tienes varios, `npm prefix -g` muestra la carpeta que se actualiza. Mientras una actualización anterior siga abierta o no se pueda leer su registro, ningún plan muestra un comando. En ese caso, `ocx doctor` indica qué hacer. `target_unverified` significa que la entrada del registro no tiene una suma de
 comprobación válida o una dirección oficial. No instales esa versión a mano. Un rechazo termina con 0:
 inspecciona `applicable` y `refusal`. Los argumentos de instalación mostrados son orientativos.
 Este comando no instala nada, no cambia el estado de la aplicación ni envía señales a las sesiones.

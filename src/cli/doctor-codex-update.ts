@@ -14,6 +14,8 @@ export interface CodexUpdateLeftovers {
   readonly lines: string[];
   /** True when something of an unfinished update can refuse the next update or a settings change. */
   readonly failed: boolean;
+  /** True when an update may still be open, so nothing may go around it. */
+  readonly open?: boolean;
 }
 interface StoredRecord {
   readonly parentPid: number; readonly phase?: string; readonly pgid?: number | null;
@@ -119,7 +121,7 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
     lines.push("  !!  Windows took too long to check the permissions of the Codex update records, so it is not known whether one is open.",
       "      Codex settings and updates can be refused for the same reason. Run 'ocx doctor' again when the PC is less busy.");
   }
-  if (locks.length === 0 && !open) return lines.length > 0 ? { lines, failed: true } : null;
+  if (locks.length === 0 && !open) return lines.length > 0 ? { lines, failed: true, open: !onlyFinished } : null;
   for (const { lock } of locks) lines.push("  !!  A Codex update left its lock, so the next update is refused: " + lock);
   if (open) lines.push("  !!  A Codex update has an open record, so Codex settings and updates can be refused: " + folder);
   const parents = [...new Set(records.map(record => record.parentPid))].filter(pid => probes.processAlive(pid));
@@ -141,14 +143,14 @@ export function checkCodexUpdateLeftovers(configDir: string, commands: readonly 
     lines.push("         " + (windows ? "Remove-Item -Recurse -Force -LiteralPath " : "rm -r ") + quoted(path, probes.platform));
   }
   lines.push("      5. Start OpenCodex again with 'ocx start'.");
-  return { lines, failed: true };
+  return { lines, failed: true, open: true };
 }
 
 /**
  * Says why a full list of update jobs refuses the next update, and what helps. Null while there is room.
- * With `leftovers`, an update may still be open, so its steps come first and no command is shown.
+ * While an update may still be open, its steps come first and no command is shown.
  */
-export async function checkCodexUpdateJobList(configDir: string, leftovers: boolean, read = readFullCodexCliUpdateJobList): Promise<CodexUpdateLeftovers | null> {
+export async function checkCodexUpdateJobList(configDir: string, leftovers: CodexUpdateLeftovers | null, read = readFullCodexCliUpdateJobList): Promise<CodexUpdateLeftovers | null> {
   let full: Awaited<ReturnType<typeof read>>;
   // A list that cannot be read is no full list. The update itself names that reason.
   try { full = await read(configDir); } catch { return null; }
@@ -160,8 +162,8 @@ export async function checkCodexUpdateJobList(configDir: string, leftovers: bool
     freeAt ? "      Finished ones make room a day after they ended. The next update can start after " + new Date(freeAt).toLocaleString() + "."
       : "      None of them makes room by itself, because OpenCodex does not know for sure how they ended.",
   ];
-  if (leftovers) lines.push("      Follow the steps above first, because an update may still be open. Then run 'ocx doctor' again.");
-  else lines.push("      Codex settings still work. " + (freeAt ? "To update before that" : "To update") + ", make sure that no update is running, close Codex, then run this command:",
+  if (leftovers?.open) lines.push("      Follow the steps above first, because an update may still be open. Then run 'ocx doctor' again.");
+  else lines.push((leftovers ? "      " : "      Codex settings still work. ") + (freeAt ? "To update before that" : "To update") + ", make sure that no update is running, close Codex, then run this command:",
     "         " + codexCliUpdateCommand("latest").join(" "));
   return { failed: true, lines };
 }

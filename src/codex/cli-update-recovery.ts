@@ -286,7 +286,9 @@ function* inspectRecoveryFilesSteps(files: string[], publishChild: boolean): Rec
       const suffix = file.slice(token.length);
       if (suffix !== ".pending" && suffix !== ".terminal.pending") return true;
       const record = yield { kind: "read", token, suffix };
-      if (!record) { terminal.add(token); active.delete(token); continue; }
+      // Only a finished record is removed, and that one has a deciding file. An unfinished write alone can also
+      // vanish because its writer starts it again, so it still counts as open.
+      if (!record) return true;
       const previous = active.get(token) ?? reconciled.get(token);
       if (process.platform === "win32" && suffix === ".pending" && record.phase === "child") {
         const armed = active.get(token);

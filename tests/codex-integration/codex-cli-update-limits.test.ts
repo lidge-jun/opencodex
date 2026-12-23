@@ -5,6 +5,7 @@ import { existsSync, mkdirSync, readFileSync, readdirSync, renameSync, rmSync, u
 import { tmpdir } from "node:os";
 import { join } from "node:path";
 import { admitCodexCliUpdateJob, readCodexCliUpdateJob, readFullCodexCliUpdateJobList, runCodexCliUpdateJob } from "../../src/codex/cli-update-job";
+import { runCodexCliUpdatePlanInWorker } from "../../src/codex/cli-update-job-worker";
 import { codexCliUpdateRecoveryBlocksAdmission, createCodexCliUpdateRecovery } from "../../src/codex/cli-update-recovery";
 import { cleanUpCodexCliUpdateRecords, KEPT_CODEX_CLI_UPDATE_RECORDS as KEPT, removeFinishedCodexCliUpdateRecords } from "../../src/codex/cli-update-recovery-cleanup";
 import { allocateCodexCliUpdateGateOwner, codexCliUpdateSelectionGate, resetCodexCliSelectionGatesForTests } from "../../src/codex/cli-update-selection-gate";
@@ -103,6 +104,29 @@ describe("records of finished updates", () => {
     expect(names(home)[0]).toBe(token(0) + ".terminal");
     expect(codexCliUpdateRecoveryBlocksAdmission(home)).toBe(false);
   });
+
+  posix("only a finished record counts as removed when it vanishes, never an unfinished write", async () => {
+    for (const [suffix, blocks] of [[".pending", true], [".terminal.pending", true], [".json", false], [".terminal", false]] as const) {
+      const home = await newHome(); put(home, 0, { phase: "terminal" }, suffix);
+      const open = fs.openSync, path = join(folder(home), token(0) + suffix);
+      // The writer of an unfinished record deletes it for a moment before it writes it again.
+      const gap = spyOn(fs, "openSync").mockImplementation((...args: Parameters<typeof fs.openSync>) => { if (String(args[0]) === path) rmSync(path, { force: true }); return open(...args); });
+      try {
+        expect(codexCliUpdateRecoveryBlocksAdmission(home), suffix).toBe(blocks);
+        expect(existsSync(path)).toBe(false);
+      } finally { gap.mockRestore(); }
+    }
+  });
+
+  test.skipIf(process.platform === "win32")("the check that a person sees has no command while a record is open or cannot be read", async () => {
+    const home = await newHome();
+    const plan = () => runCodexCliUpdatePlanInWorker({ env: { OPENCODEX_HOME: home }, snapshot: { codexCliPath: null, path: "", pathExt: null, home,
+      nodePath: null, managerRoots: {}, transportEnv: {}, configDir: home, arch: process.arch } as never });
+    expect(await plan()).not.toHaveProperty("openUpdate");
+    put(home, 0);
+    expect(await plan()).not.toHaveProperty("openUpdate");
+    for (const body of [{ phase: "armed" }, "{"]) { put(home, 1, body); expect(await plan()).toMatchObject({ command: null, openUpdate: true }); }
+  }, 2 * SPAWN_BUDGET_MS);
 
   posix("nothing is removed while an update runs, here or in another OpenCodex", async () => {
     const home = await newHome(); putMany(home, 20);

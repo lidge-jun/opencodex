@@ -214,7 +214,7 @@ export async function runDoctor(args: string[] = []): Promise<void> {
   }
 
   const codexLeftovers = checkCodexUpdateLeftovers(getConfigDir(), [process.env.CODEX_CLI_PATH, findFirstCodexOnPath()?.path]);
-  const codexUpdates = [codexLeftovers, await checkCodexUpdateJobList(getConfigDir(), codexLeftovers !== null)].filter(report => report !== null);
+  const codexUpdates = [codexLeftovers, await checkCodexUpdateJobList(getConfigDir(), codexLeftovers)].filter(report => report !== null);
   if (codexUpdates.length > 0) {
     console.log("\nCodex CLI update");
     for (const line of codexUpdates.flatMap(report => report.lines)) console.log(line);

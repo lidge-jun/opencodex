@@ -46,6 +46,8 @@ const REFUSAL: Record<string, TKey> = {
 const REASON_WITH_ADVICE = new Set(["target_unresolved", "target_unverified", "node_unsupported", "node_not_trusted"]);
 /** The install command of the check that came before does not help after these, so it is no longer shown. */
 const REASON_WITHOUT_COMMAND = new Set(["target_unverified", "node_not_trusted"]);
+/** Reasons after which the shown install command helps. */
+const REASON_BY_HAND = new Set(["target_unresolved", "node_unsupported"]);
 const JOB_STATUS: Record<CodexCliUpdateJobView["status"], TKey> = {
   queued: "codexCliUpdate.jobQueued",
   running: "codexCliUpdate.jobRunning",
@@ -208,9 +210,11 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
       {plan && plan.refusal && (
         <InlineBanner tone={plan.refusal === "already_current" ? "ok" : "warn"} role="status">
           <p className="m-0">{refusalKey ? t(refusalKey) : plan.refusal}</p>
+          {plan.command && REASON_BY_HAND.has(plan.refusal) && <p className="m-0">{t("codexCliUpdate.byHand")}</p>}
           {!refusalKey && <code className="text-[12px] text-fg-muted">{plan.refusal}</code>}
         </InlineBanner>
       )}
+      {plan?.openUpdate && <InlineBanner tone="warn" role="status"><p className="m-0">{t("codexCliUpdate.openUpdate")}</p></InlineBanner>}
       {plan && canApply(plan, true) && !job && (
         <fieldset className="acc-desktop__confirm" disabled={busy}>
           <legend>{t("codexCliUpdate.apply")}</legend>
@@ -252,6 +256,7 @@ function CodexCliUpdatePanel({ apiBase }: { apiBase: string }) {
           {settled && job.reason === "owner_state_unknown" && <p className="m-0">{t("codexCliUpdate.reasonOwnerStateUnknown")}</p>}
           {settled && job.status === "refused" && job.reason === "permission_check_timeout" && <p className="m-0">{t("codexCliUpdate.refusalPermissionCheckTimeout")}</p>}
           {settled && job.reason && REASON_WITH_ADVICE.has(job.reason) && <p className="m-0">{t(REFUSAL[job.reason]!)}</p>}
+          {settled && plan?.command && job.reason && REASON_BY_HAND.has(job.reason) && <p className="m-0">{t("codexCliUpdate.byHand")}</p>}
           {settled && job.reason && <p className="m-0 text-[12px] text-fg-muted">{t("codexCliUpdate.reasonLabel")}: <code>{job.reason}</code></p>}
         </InlineBanner>
       )}
