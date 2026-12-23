@@ -227,7 +227,7 @@ describe("when it runs", () => {
       let replaced = 0;
       const { promise: called, resolve } = Promise.withResolvers<void>();
       start({ onLedgerReplaced: () => { replaced += 1; }, run: async () => {
-        rmSync(usageLogPath());
+        // Created while the old one is there. Otherwise ext4 can give it the same number and creation time.
         writeFileSync(join(home, "other"), rows(50, 100));
         renameSync(join(home, "other"), usageLogPath());
         resolve();
