@@ -1,4 +1,6 @@
 {
+  "reply-label-routes.test.ts": "server",
+  "reply-labels-e2e.test.ts": "server",
   "account-diagnostics-routes.test.ts": "server",
   "account-import-project-fallback.test.ts": "server",
   "account-import.test.ts": "server",

@@ -301,13 +301,14 @@ function frames(find: Find) {
       }
       cancelTimeout();
       if (terminal && !passthrough) {
+        let amended;
         try {
-          const amended = amend(tail, delta, find);
-          if (amended) {
-            c.enqueue(amended);
-            return;
-          }
-        } catch {}
+          amended = amend(tail, delta, find);
+        } catch {
+          // The original frames remain available even if an optional rewrite fails.
+          return emit(c);
+        }
+        if (amended) return c.enqueue(amended);
       }
       emit(c);
     },
@@ -334,7 +335,10 @@ function jsonBody(find: Find) {
       let out;
       try {
         out = nonstream(original, find);
-      } catch {}
+      } catch {
+        // Invalid JSON or missing evidence must never truncate the answer.
+        out = original;
+      }
       c.enqueue(out ?? original);
     },
   });

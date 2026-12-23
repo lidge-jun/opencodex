@@ -1,4 +1,6 @@
 {
+  "reply-label-evidence.test.ts": "responses",
+  "reply-label-output.test.ts": "responses",
   "advisor-web-search.test.ts": "advisor",
   "canonical-forward-sampling.test.ts": "responses",
   "chat-inbound-tool-strict-defaults.test.ts": "responses",

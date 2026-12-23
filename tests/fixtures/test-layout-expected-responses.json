@@ -1,4 +1,6 @@
 {
+  "reply-label-evidence.test.ts": "responses",
+  "reply-label-output.test.ts": "responses",
   "agent-assertion-routes.test.ts": "responses",
   "anthropic2-responses-parity.test.ts": "responses",
   "apply-patch-envelope.test.ts": "responses",
