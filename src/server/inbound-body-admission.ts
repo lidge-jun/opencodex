@@ -48,7 +48,7 @@ export const UNGATED_LOOPBACK_ROUTES: ReadonlySet<string> = new Set([
   "/v1/live/sessions",
 ]);
 
-const REQUEST_CONTAINER_RETRY_SECONDS = 5;
+export const REQUEST_CONTAINER_RETRY_SECONDS = 5;
 
 export class InboundBodyCapacityError extends Error {
   constructor() {
