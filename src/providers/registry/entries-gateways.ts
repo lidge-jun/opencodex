@@ -882,6 +882,48 @@ export const PROVIDER_REGISTRY_GATEWAYS: readonly ProviderRegistryEntry[] = [
     modelInputModalities: NODEHELIX_MODEL_INPUT_MODALITIES,
     note: "Pay-as-you-go AI inference gateway operated by PT Trifidia Cipta Korpora with prepaid IDR billing (QRIS and Virtual Account). Create an API key at nodehelix.io/dashboard/ai. Seeds the 12 DeepSeek, GLM, and Seed chat models with deepseek-v4.1-flash as the default; live discovery is off and key validation reports unknown because GET /api/v1/models is public and also lists image and video models. Sends every client through Chat Completions.",
   },
+  {
+    // OpenLux, operated by COGNIS AI PTE. LTD. (Singapore; https://www.openlux.ai/policies/imprint,
+    // https://www.openlux.ai/policies/terms, https://www.openlux.ai/policies/compliance). Contract
+    // checked 2026-12-23 against https://doc.openlux.ai/en/reference/v1/chat/completions and
+    // https://doc.openlux.ai/en/reference/v1/models. GET /v1/models answers 401 without a key and
+    // with an invalid key, so default discovery doubles as key validation. The authenticated
+    // catalog mixes chat, image, video, speech, embedding and rerank rows; every row declares
+    // supported_endpoint_types and a comma-separated tags string, and discovery keeps rows served
+    // on "openai" (Chat Completions) that carry the tool-calling tag "工具" (89 of 285 rows on
+    // 2026-12-23). All eight seeds streamed a function tool call on Chat Completions on 2026-12-23,
+    // with and without reasoning_effort, so every inbound stays on Chat.
+    // The env reference derived from the id is ${OPENLUX_API_KEY}.
+    id: "openlux",
+    label: "OpenLux",
+    adapter: "openai-chat",
+    baseUrl: "https://api.openlux.ai/v1",
+    authKind: "key",
+    dashboardUrl: "https://www.openlux.ai/console/token?channel=c_26yakpob&utm_source=opencodex",
+    liveModels: true,
+    preserveCustomDestination: true,
+    defaultModel: "deepseek-v4.1-flash",
+    models: [
+      "deepseek-v4.1-flash",
+      "claude-sonnet-5-6",
+      "claude-opus-5-6",
+      "gpt-6.2-sol",
+      "gemini-3.5-flash",
+      "glm-5.3",
+      "qwen3.8-max",
+      "kimi-k3",
+    ],
+    modelDiscovery: {
+      path: "models",
+      filter: {
+        allOf: [
+          { path: ["supported_endpoint_types"], containsAny: ["openai"] },
+          { path: ["tags"], containsAny: ["工具"] },
+        ],
+      },
+    },
+    note: "Pay-as-you-go AI API gateway operated by COGNIS AI PTE. LTD. (Singapore): one OpenAI-compatible key for Claude, GPT, Gemini, DeepSeek, GLM, Qwen, Kimi and more. Create an API key at openlux.ai/console/token. Live /v1/models discovery validates the key and lists the tool-capable chat models it can use (image, video, speech, embedding and rerank rows are filtered out). Sends every client through Chat Completions; deepseek-v4.1-flash is the default.",
+  },
   // Xiaomi retires mimo-v2.5 and mimo-v2.5-pro on 2026-10-21 with no redirect
   // (https://mimo.mi.com/docs/en-US/updates/deprecate), so the first-party presets default to V2.6.
   // Saved defaults are not rewritten; V2.5 stays listed until it stops answering.

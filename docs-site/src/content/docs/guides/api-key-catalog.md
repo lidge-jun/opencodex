@@ -9,7 +9,7 @@ stay on that page.
 
 For subscription account rotation, see [`reset-near-weighted`](/reference/configuration/providers/#reset-near-weighted) for the Codex and Anthropic OAuth pools. API-key pools use their own [key selection settings](/reference/configuration/providers/).
 
-opencodex ships 126 built-in presets: 102 key-based, 18 OAuth, five local, and one default
+opencodex ships 127 built-in presets: 103 key-based, 18 OAuth, five local, and one default
 ChatGPT-forward preset. The dashboard's **Add provider** picker opens a key provider's dashboard,
 validates the key where the provider can check one, and stores it. Notable entries:
 
@@ -145,6 +145,7 @@ region-pinned EU routes, is at [opper.ai/models](https://opper.ai/models). Opper
 | Nodecode | `https://api.nodecode.ai/v1` |
 | CometAPI | `https://api.cometapi.com/v1` |
 | NodeHelix | `https://nodehelix.io/api/v1` |
+| OpenLux | `https://api.openlux.ai/v1` |
 | NotHoly | `https://api.notholy.com/v1` |
 | OpenGateway | `https://apis.opengateway.ai/v1` |
 | GitLab Duo | `https://cloud.gitlab.com/ai/v1/proxy/openai/v1` |
@@ -413,6 +414,21 @@ preset seeds the 12 DeepSeek, GLM, and Seed chat models with `deepseek-v4.1-flas
 and a 32,768-token output limit; `deepseek-v4-pro`, `glm-5.2`, and `deepseek-v4-flash` are text
 only, so images for them go to the vision sidecar when one is enabled and available. NodeHelix's [terms](https://nodehelix.io/terms)
 and [privacy policy](https://nodehelix.io/privacy) apply to requests sent to this service.
+
+**[OpenLux](https://www.openlux.ai/?channel=c_26yakpob&utm_source=opencodex)** is a pay-as-you-go AI API gateway
+operated by COGNIS AI PTE. LTD. (Singapore): one OpenAI-compatible key for Claude, GPT, Gemini,
+DeepSeek, GLM, Qwen, Kimi and more. Create an
+[API key](https://www.openlux.ai/console/token?channel=c_26yakpob&utm_source=opencodex), then select **OpenLux** in
+`ocx init` or the dashboard's **Add provider** picker, or run `ocx provider add openlux` and
+supply the key directly or as `${OPENLUX_API_KEY}`. The preset sends every client through Chat
+Completions at `https://api.openlux.ai/v1` (documented in the
+[OpenLux API reference](https://doc.openlux.ai/en/reference/v1/chat/completions)).
+`GET /v1/models` answers `401` without a valid key, so live discovery doubles as key validation;
+the catalog also lists image, video, speech, embedding and rerank models, so discovery keeps only
+rows served on Chat Completions (`supported_endpoint_types` contains `openai`) that carry the
+tool-calling tag (`工具`). The preset seeds eight chat models with `deepseek-v4.1-flash` as the
+default. OpenLux's [terms](https://www.openlux.ai/policies/terms) and
+[privacy policy](https://www.openlux.ai/policies/privacy) apply to requests sent to this service.
 
 **NotHoly** is a pay-per-token API for abliterated open-weight models, for reverse engineering,
 pentest, bug bounty, red team and malware analysis work, prepaid in USD. Create an API key in the
