@@ -71,6 +71,9 @@ read once more while a whole five-second allowance still fits. An update's stop 
 unless `OCX_STOP_DEADLINE_MS` is set. An ordinary `ocx stop` keeps the five-second limit, a
 single read and 60 seconds.
 
+Ending the scheduled task starts PowerShell, which can be slow on a busy PC. During an update this
+step can use up to ten seconds in the same way. An ordinary `ocx stop` keeps two seconds for it.
+
 ## Finish the update
 
 ### If npm staging times out
