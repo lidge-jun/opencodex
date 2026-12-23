@@ -90,8 +90,9 @@ multi-call pairing, overlap and lifecycle release.
   A streaming refusal can close the retry before that send reports terminal usage.
 - Run-turn adapters: preflight support only — the automatic pre-dispatch consultation attempt
   applies, but the synthetic tool is never injected because the run-turn loop cannot intercept it.
-- Native OpenAI passthrough: no advisor support in PR1. The request path is byte-identical to a
-  proxy without the advisor; the limitation is documented, not silently degraded.
+- Native OpenAI passthrough: the opt-in goal policy may add a preflight assessment to canonical Codex goal continuations, without a synthetic tool.
+  Compaction, native control, non-persistable bodies and unexpanded previous responses bypass it. The checked continuation cache retains the injected input with the completed response, including on disk, for its 24-hour TTL.
+  Without an eligible goal, the native request remains unchanged.
 - Fetch-based web-search turns: full manual support. `createAdvisorSidecarStep` shares the same
   consultation and continuation bounds with the normal guard. The search scanner consumes advisor
   calls alongside `web_search`, fulfills them in worker order, and replays paired results without

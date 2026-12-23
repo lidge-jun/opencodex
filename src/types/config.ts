@@ -1608,7 +1608,7 @@ export interface OcxAdvisorConfig {
    * consultation per task once the task has produced orientation evidence (an assistant tool call
    * or a tool result after the latest user message).
    */
-  policy?: "manual" | "preflight" | "adaptive";
+  policy?: "manual" | "preflight" | "adaptive" | "goal";
   /** question-only sends only the worker's explicit question and disables automatic consultations; full sends expanded, bounded task history (up to 128,000 characters per message and 512,000 characters total across the transcript). */
   contextMode?: "context" | "full" | "question-only";
   /** Adaptive task consultation attempts (manual + automatic). Integer 1–3, default 3. */

@@ -24,6 +24,7 @@ import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
 import { internalCallCapability } from "../../src/lib/local-internal-call-capability";
 import type { OcxConfig } from "../../src/types";
 import { advisorActivityStore } from "../../src/advisor/activity";
+import { resolveDataPlaneAdmissionSecret } from "../../src/server/auth-cors";
 import { scanEventsForWebSearch } from "../../src/web-search/loop";
 import type { AdapterEvent } from "../../src/types";
 
@@ -180,6 +181,164 @@ function workerRequest(input: unknown, threadId?: string, stream = true, tools?:
 }
 
 describe("advisor responses wiring (end-to-end)", () => {
+  test.each([
+    { label: "opted-in goal", consent: "v1", input: [
+      { type: "function_call_output", id: "goal-fixture", name: "goal_objective", namespace: "agent", output: "Finish the implementation." },
+      { type: "function_call", call_id: "tool-1", name: "shell", arguments: "{}" },
+      { type: "function_call_output", call_id: "tool-1", output: "Tests pass" },
+    ], trigger: "goal", preflight: true },
+    { label: "missing consent", consent: undefined, input: [
+      { type: "function_call_output", id: "goal-fixture", name: "goal_objective", namespace: "agent", output: "Finish the implementation." },
+    ], trigger: "goal", preflight: false },
+    { label: "malformed goal metadata", consent: "v1", input: [
+      { type: "function_call_output", id: "goal-fixture", name: "goal_objective", namespace: "agent", output: "Finish the implementation." },
+    ], trigger: "{bad-json", preflight: false },
+    { label: "non-goal turn", consent: "v1", input: [
+      { type: "function_call_output", id: "goal-fixture", name: "goal_objective", namespace: "agent", output: "Finish the implementation." },
+    ], trigger: "composer", preflight: false },
+  ])("native Responses passthrough runs goal preflight only for $label", async ({ consent, input, trigger, preflight }) => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const upstream: string[] = [], expertCalls: string[] = [], chatRequests: string[] = [];
+    const config = advisorConfig({ enabled: true, policy: "goal", model: "expert/gpt-6-astra",
+      ...(consent ? { contextSharingConsent: consent } : {}) }, workerProviderFetch([], []));
+    config.providers.worker!.adapter = "openai-responses";
+    config.providers.worker!.baseUrl = "https://chatgpt.com/backend-api/codex";
+    config.providers.worker!.authMode = "forward";
+    config.providers.worker!.fetch = (async (_url, init) => {
+      upstream.push(String(init?.body));
+      return sse([{ type: "response.completed", response: { id: "resp-native", object: "response", status: "completed", output: [
+        { type: "function_call", id: "fc-update", call_id: "update-1", name: "update_goal", arguments: '{"status":"complete"}' },
+      ], usage: { input_tokens: 10, output_tokens: 2, total_tokens: 12 } } }]);
+    }) as typeof fetch;
+    config.providers.expert!.fetch = (async (_url, init) => {
+      expertCalls.push(String(init?.body));
+      return chatCompletion(JSON.stringify({ progress: "progress", completion: "candidate", evidence: "Tests pass", next: "Verify." }));
+    }) as typeof fetch;
+    loopbackInterceptor(config, { chatRequests });
+    const response = await handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json", "thread-id": `native-goal-${trigger}`,
+        authorization: `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "acct-advisor" })}`, "chatgpt-account-id": "acct-advisor" },
+      body: JSON.stringify({ model: "worker/deepseek-v4", input, stream: false,
+        client_metadata: { "x-codex-turn-metadata": JSON.stringify({ thread_id: "native-goal", turn_id: "turn-1", turn_trigger: trigger }) },
+        tools: [{ type: "function", name: "update_goal", parameters: { type: "object" } }] }),
+    }), config, logCtx);
+    expect(response.status).toBe(200);
+    expect(await response.json()).toMatchObject({ id: "resp-native", output: [expect.objectContaining({ name: "update_goal" })] });
+    expect(upstream).toHaveLength(1);
+    expect(expertCalls).toHaveLength(preflight ? 1 : 0);
+    if (preflight) expect(upstream[0]).toContain("Tests pass");
+  });
+
+  test("native goal preflight cancels when the incoming request signal aborts", async () => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const controller = new AbortController();
+    let onExpertFetchStarted!: () => void;
+    const expertFetchStarted = new Promise<void>(resolve => { onExpertFetchStarted = resolve; });
+    let expertSignal: AbortSignal | undefined;
+    const upstream: string[] = [];
+    const config = advisorConfig(
+      { enabled: true, policy: "goal", model: "expert/gpt-6-astra", contextSharingConsent: "v1" },
+      workerProviderFetch([], []),
+    );
+    config.providers.worker!.adapter = "openai-responses";
+    config.providers.worker!.baseUrl = "https://chatgpt.com/backend-api/codex";
+    config.providers.worker!.authMode = "forward";
+    config.providers.worker!.fetch = (async (_url, init) => {
+      upstream.push(String(init?.body));
+      return sse([{ type: "response.completed", response: { id: "resp-after-cancel", status: "completed", output: [] } }]);
+    }) as typeof fetch;
+    config.providers.expert!.fetch = (async (_url, init) => {
+      expertSignal = init?.signal ?? undefined;
+      onExpertFetchStarted();
+      return await new Promise<Response>((_resolve, reject) => {
+        const fallback = setTimeout(() => _resolve(chatCompletion(ADVISOR_ADVICE)), 1_000);
+        const rejectOnAbort = () => {
+          clearTimeout(fallback);
+          reject(new DOMException("request cancelled", "AbortError"));
+        };
+        if (expertSignal?.aborted) rejectOnAbort();
+        else expertSignal?.addEventListener("abort", rejectOnAbort, { once: true });
+      });
+    }) as typeof fetch;
+    loopbackInterceptor(config, { chatRequests: [] });
+    const responsePromise = handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST",
+      signal: controller.signal,
+      headers: {
+        "content-type": "application/json",
+        "thread-id": "native-goal-cancel",
+        authorization: `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "acct-advisor" })}`,
+        "chatgpt-account-id": "acct-advisor",
+      },
+      body: JSON.stringify({
+        model: "worker/deepseek-v4",
+        stream: false,
+        input: [{ type: "function_call_output", id: "goal-cancel", name: "goal_objective", namespace: "agent", output: "Finish." }],
+        client_metadata: { "x-codex-turn-metadata": JSON.stringify({ thread_id: "native-goal-cancel", turn_id: "turn-1", turn_trigger: "goal" }) },
+      }),
+    }), config, logCtx);
+
+    await expertFetchStarted;
+    expect(expertSignal).toBeDefined();
+    expect(expertSignal?.aborted).toBe(false);
+    controller.abort();
+    const response = await responsePromise;
+    expect(expertSignal?.aborted).toBe(true);
+    expect(response.status).toBe(499);
+    expect(upstream).toHaveLength(0);
+  });
+
+  test.each(["completed", "failed"] as const)("native goal assessment replay follows %s terminal status", async terminal => {
+    releaseSpendHome = acquireOwnedSpendHome();
+    const requests: Record<string, unknown>[] = [];
+    const chatRequests: string[] = [];
+    const config = advisorConfig({ enabled: true, policy: "goal", model: "expert/gpt-6-astra", contextSharingConsent: "v1" }, workerProviderFetch([], []));
+    config.apiKeys = [{ id: "goal-replay", key: "goal-replay-secret" }];
+    const admission = resolveDataPlaneAdmissionSecret("goal-replay-secret", config)!;
+    config.providers.worker!.adapter = "openai-responses";
+    config.providers.worker!.baseUrl = "https://chatgpt.com/backend-api/codex";
+    config.providers.worker!.authMode = "forward";
+    config.providers.expert!.fetch = (async () => chatCompletion(JSON.stringify({ progress: "progress",
+      completion: "candidate", evidence: "SYNTHETIC_GOAL_EVIDENCE", next: "Verify." }))) as typeof fetch;
+    loopbackInterceptor(config, { chatRequests });
+    config.providers.worker!.fetch = (async (_url, init) => {
+      const body = JSON.parse(String(init?.body));
+      requests.push(body);
+      const status = requests.length === 1 ? terminal : "completed";
+      return sse([{ type: `response.${status}`, response: { id: `resp-goal-${terminal}-${requests.length}`,
+        status, output: [{ type: "message", id: `msg-${requests.length}`, role: "assistant",
+          content: [{ type: "output_text", text: "Working.", annotations: [] }] }],
+        usage: { input_tokens: 10, output_tokens: 2 } } }]);
+    }) as typeof fetch;
+    const send = (body: Record<string, unknown>) => handleResponses(new Request("http://localhost/v1/responses", {
+      method: "POST", headers: { "content-type": "application/json", "thread-id": `goal-replay-${terminal}`,
+        "x-opencodex-api-key": "goal-replay-secret", authorization: `Bearer ${fakeChatGptJwt({ chatgpt_account_id: "acct-advisor" })}`,
+        "chatgpt-account-id": "acct-advisor" }, body: JSON.stringify({ model: "worker/deepseek-v4", stream: true, ...body }),
+    }), config, logCtx, { admission });
+    const first = await send({ client_metadata: { "x-codex-turn-metadata": JSON.stringify({
+      thread_id: `goal-replay-${terminal}`, turn_id: "one", turn_trigger: "goal" }) }, input: [
+      { type: "function_call_output", id: "goal-replay-objective", name: "goal_objective", namespace: "agent", output: "Finish." },
+      { type: "function_call", call_id: "tool-1", name: "shell", arguments: "{}" },
+      { type: "function_call_output", call_id: "tool-1", output: "Tests pass" },
+    ] });
+    expect(first.status).toBe(200);
+    await first.text();
+    const next = await send({ previous_response_id: `resp-goal-${terminal}-1`, input: [{ role: "user", content: "Continue" }] });
+    if (terminal === "failed") {
+      expect(next.status).toBe(400);
+      expect(await next.text()).not.toContain("SYNTHETIC_GOAL_EVIDENCE");
+      expect(requests).toHaveLength(1);
+      expect(chatRequests).toHaveLength(1);
+      return;
+    }
+    expect(next.status).toBe(200);
+    await next.text();
+    expect(requests).toHaveLength(2);
+    expect(chatRequests).toHaveLength(1);
+    expect(JSON.stringify(requests[1]!.input).split("SYNTHETIC_GOAL_EVIDENCE")).toHaveLength(2);
+    expect(requests[1]).not.toHaveProperty("previous_response_id");
+  });
+
   test("goal policy consults a separate routed model only on goal continuations over HTTP and reconstructed WebSocket requests", async () => {
     releaseSpendHome = acquireOwnedSpendHome();
     const workerBodies: string[] = [], chatRequests: string[] = [], expertBodies: string[] = [];

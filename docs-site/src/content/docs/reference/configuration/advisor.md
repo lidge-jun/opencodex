@@ -101,9 +101,10 @@ it does not prevent another worker from consulting the primary model.
 ### Goal review
 
 `goal` is an opt-in policy for Codex automatic goal turns only. An eligible turn has the canonical
-`turn_trigger=goal` and a current objective. The first user-started turn and native passthrough
-remain on the existing native goal workflow. Unsupported or non-routed paths also keep that
-workflow. This policy does not change native goal state.
+`turn_trigger=goal` and a current objective. The first user-started turn remains on the existing
+native goal workflow. Eligible native Codex passthrough continuations may
+receive automatic assessments, while unsupported paths retain the native workflow. This policy does
+not change native goal state.
 
 The evaluator uses limited evidence and returns advisory statuses. The worker remains responsible
 for the final confirmation and should perform one or two recommended checks. It makes one inexpensive
@@ -111,7 +112,10 @@ automatic evaluation per continuation. After evidence changes, the worker may ma
 optional fresh candidate tool assessment. Advisor provider usage is separate from the native goal
 budget. Successful automatic assessments with unchanged evidence and model settings can be reused
 within the same conversation for five minutes. The bounded cache is held in memory and is cleared
-when the proxy restarts. Assessment text is retained during that time.
+when the proxy restarts. Assessment text is retained during that time. On native passthrough, an
+assessment included in a completed response can also be saved to disk in the local continuation cache
+for its 24-hour retention period. Native control, compaction, non-persistable requests and unexpanded previous
+responses skip native assessment.
 
 Goal review uses the existing `enabled`, `model`, `effort`, and context-sharing consent settings.
 Set it with `ocx advisor set --model <lightweight-model> --effort low --policy goal --context-mode context`, then enable Advisor with the existing context-sharing consent flow.
@@ -316,9 +320,9 @@ tool result without sending context.
 
 ## Limitations
 
-- Native OpenAI passthrough turns (ChatGPT-pool workers) do not get the synthetic tool; advisor
-  support covers routed (translated) providers. Preflight consultation applies to run-turn
-  adapters; the tool does not.
+- Native OpenAI passthrough turns do not get the synthetic tool. Eligible Codex goal continuations
+  can receive a goal preflight assessment. Preflight consultation applies to run-turn adapters; the
+  tool does not.
 - Translated `/v1/messages` requests can receive the synthetic tool when `tool_choice` permits it
   and run preflight under the configured policy. An explicit hosted Advisor selection follows
   the rules in [Authority](#authority) and skips both. Context-sharing consent applies to proxy
