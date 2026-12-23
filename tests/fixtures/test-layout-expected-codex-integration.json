@@ -131,6 +131,7 @@
   "codex-cli-windows-child-pipe.test.ts": "codex-integration",
   "codex-cli-windows-child.test.ts": "codex-integration",
   "codex-cli-windows-installation-files.test.ts": "codex-integration",
+  "codex-cli-windows-job-lifetime.test.ts": "codex-integration",
   "codex-cli-windows-plan.test.ts": "codex-integration",
   "codex-composed-acceptance.test.ts": "codex-integration",
   "codex-config-drift-heal.test.ts": "codex-integration",

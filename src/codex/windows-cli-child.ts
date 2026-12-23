@@ -3,8 +3,10 @@ import { ptr } from "bun:ffi";
 import { securityAttributes, wide, WIN64_CHILD_ABI, WindowsChildNative } from "./windows-cli-child-native";
 import { WindowsChildPipe } from "./windows-cli-child-pipe";
 import { startWindowsCliRecoveryGuardian } from "./windows-cli-recovery-guardian";
+import { nativeCodexCliJobPath, NT_STATUS, openNtObject, statusText } from "./windows-nt-object";
 import type { CodexCliUpdateNativeRecoveryProof } from "./cli-update-recovery";
 
+const JOB_OBJECT_ALL_ACCESS = 0x1f003f; // What CreateJobObjectW asks for.
 /** How long a finished child waits for its recovery observer, which is a PowerShell start of its own. */
 export const WINDOWS_CLI_OBSERVER_WAIT_MS = 60_000;
 export type WindowsCliChildPolicy = "installer" | "pack" | "version";
@@ -201,13 +203,14 @@ export function startWindowsCliChildWithNative(invocation: WindowsCliChildInvoca
   let inheritedHandles: Buffer | undefined, jobList: Buffer | undefined;
   try {
     if (invocation.recoveryJobName) {
-      const name = wide(invocation.recoveryJobName), descriptor = native.privateDescriptor();
+      const path = nativeCodexCliJobPath(invocation.recoveryJobName), descriptor = native.privateDescriptor();
       try {
-        const security = securityAttributes(false, descriptor);
-        k.SetLastError!(0);
-        child.job = native.keep(k.CreateJobObjectW!(ptr(security), ptr(name)));
         // Never adopt a pre-existing object, even inside the current-user boundary.
-        if (k.GetLastError!() === 183) throw new Error("windows_child_job_exists");
+        const { status, handle } = openNtObject(path, descriptor, [],
+          (output, attributes) => native.n.NtCreateJobObject!(output, JOB_OBJECT_ALL_ACCESS, attributes));
+        if (status === NT_STATUS.nameExists) throw new Error("windows_child_job_exists");
+        if (status !== NT_STATUS.success) throw new Error("windows_child_job_" + statusText(status));
+        child.job = native.keep(handle);
       } finally { k.LocalFree!(descriptor); }
     } else child.job = native.keep(k.CreateJobObjectW!(null, null));
     if (invocation.killOnJobClose) {

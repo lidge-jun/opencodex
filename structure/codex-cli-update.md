@@ -467,10 +467,9 @@ before commit/spawn, publishes each child group after spawn, and records termina
 release. On Windows the same protocol uses the native job-store backend's pinned canonical ancestry,
 private DACLs, bounded regular-file reads, file flush and handle-bound publication. Uncertainty is
 durable before commit; each installer/verifier Job name is armed before native creation. Its primary
-PID and native creation FILETIME are published after start. `src/codex/windows-cli-recovery.ts`
-opens only that random global Job for query and verifies the original process lifetime is terminal.
-`src/codex/windows-cli-recovery-guardian.ts` starts a separate observer after Job assignment and
-before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
+PID and native creation FILETIME are published after start. `src/codex/windows-cli-recovery.ts` opens only that random global Job
+for query and verifies the original process lifetime is terminal. Only the ntdll statuses for an unknown name and an unknown PID
+mean absence, never `GetLastError`. `src/codex/windows-cli-recovery-guardian.ts` starts a separate observer after Job assignment and before primary resume. It inherits only a query-only Job handle and a pre-opened private proof file;
 it cannot terminate the installer. Only zero Job members permits its flushed terminal proof. This
 proof is also required after restart: name disappearance alone cannot prove descendant termination.
 An observer that dies or fails leaves its armed evidence fenced for a restart. Normal settlement also

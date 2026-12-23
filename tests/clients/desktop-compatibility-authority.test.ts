@@ -183,8 +183,8 @@ describe("Codex Desktop compatibility authority lifecycle", () => {
     await expect(windowsAuthorityKeyProtection.unprotect(corrupted)).rejects.toThrow("desktop_compatibility_key_protection_failed");
   }, 65_000); // ARM64 still takes the PowerShell path: three calls, each bounded at 20s
 
-  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("secrets of every size come back unchanged while memory is collected", async () => {
-    // Windows gets raw addresses of the secret, the purpose and the result. Small buffers are the ones that Bun can move.
+  test.skipIf(process.platform !== "win32" || process.arch !== "x64")("secrets of every size come back unchanged, with memory collected between the calls", async () => {
+    // This checks the round trip only. A collection cannot be made to fall into a call, so no test covers that the buffers stay referenced.
     for (let round = 0; round < 400; round++) {
       const original = crypto.getRandomValues(new Uint8Array([1, 16, 32, 100, 1_700, 65_000][round % 6]!));
       const encrypted = await windowsAuthorityKeyProtection.protect(Uint8Array.from(original));

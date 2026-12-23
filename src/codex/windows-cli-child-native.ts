@@ -7,7 +7,6 @@ export const WIN64_CHILD_ABI = Object.freeze({ securityAttributes: 24, securityD
   overlapped: 32, event: 24, jobAccounting: 48, activeProcesses: 40, jobExtendedLimit: 144, jobLimitFlags: 16 });
 const KERNEL = {
   GetLastError: { args: [], returns: "u32" },
-  SetLastError: { args: ["u32"], returns: "void" },
   SetHandleInformation: { args: ["u64", "u32", "u32"], returns: "i32" },
   DuplicateHandle: { args: ["u64", "u64", "u64", "ptr", "u32", "i32", "u32"], returns: "i32" },
   GetCurrentProcess: { args: [], returns: "u64" },
@@ -37,6 +36,7 @@ const KERNEL = {
 /** Returns its status itself. The last error of a kernel32 call is a second call, and Bun can make its own in between. */
 const NT = {
   NtReadFile: { args: ["u64", "u64", "ptr", "ptr", "ptr", "ptr", "u32", "ptr", "ptr"], returns: "i32" },
+  NtCreateJobObject: { args: ["ptr", "u32", "ptr"], returns: "i32" },
 } as const satisfies Symbols;
 const ADVAPI = {
   OpenProcessToken: { args: ["u64", "u32", "ptr"], returns: "i32" },
