@@ -84,6 +84,17 @@ describe("records of finished updates", () => {
     expect(names(home)).toEqual(before);
   });
 
+  posix("a record with a file of an unknown kind stays complete, also when its group is tried one by one", async () => {
+    for (const otherFails of [false, true]) {
+      const home = await newHome(); putMany(home, KEPT + 3);
+      put(home, 1, "?", ".unexpected");
+      if (otherFails) fs.chmodSync(join(folder(home), token(0) + ".json"), 0o644);
+      const before = names(home).filter(name => name.startsWith(token(1)));
+      expect(await removeFinishedCodexCliUpdateRecords(home)).toEqual(otherFails ? { removed: 1, failed: 1 } : { removed: 2, failed: 0 });
+      expect(names(home).filter(name => name.startsWith(token(1)))).toEqual(before);
+    }
+  });
+
   posix("a file that was replaced after it was read stays", async () => {
     const home = await newHome(); putMany(home, KEPT + 1);
     const path = join(folder(home), token(0) + ".json");

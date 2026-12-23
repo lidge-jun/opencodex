@@ -164,14 +164,14 @@ describe("ocx doctor after an unfinished Codex update", () => {
     const freeAt = "2026-12-24T10:00:00.000Z", soon = (await lines({ finished: 60, unclear: 4, freeAt }))!, never = (await lines({ finished: 0, unclear: 64, freeAt: null }))!;
     for (const text of ["full (64)", "60 finished, 4 still running", new Date(freeAt).toLocaleString()]) expect(soon).toContain(text);
     expect(never).toContain("None of them makes room by itself");
-    for (const text of [soon, never]) { expect(text).toContain("npm install -g --registry=https://registry.npmjs.org @openai/codex@latest"); expect(text).toContain("Codex settings still work"); expect(text).not.toMatch(REMOVE); }
+    for (const text of [soon, never]) { expect(text).toContain("run 'ocx system codex-cli-update plan'"); expect(text).not.toContain("npm install"); expect(text).toContain("Codex settings still work"); expect(text).not.toMatch(REMOVE); }
     // An update may still be open, so nothing here may go around it.
     for (const text of [(await lines({ finished: 60, unclear: 4, freeAt }, { lines: [], failed: true, open: true }))!, (await lines({ finished: 0, unclear: 64, freeAt: null }, { lines: [], failed: true, open: true }))!]) {
-      expect(text).toContain("Follow the steps above first"); expect(text).not.toContain("npm install"); expect(text).not.toContain("settings still work");
+      expect(text).toContain("Follow the steps above first"); expect(text).not.toMatch(/npm install|codex-cli-update plan/); expect(text).not.toContain("settings still work");
     }
     // Too many finished records: no update is open, but settings are refused until OpenCodex has started again.
     const both = (await lines({ finished: 60, unclear: 4, freeAt }, { lines: [], failed: true, open: false }))!;
-    expect(both).toContain("npm install"); expect(both).not.toMatch(/settings still work|may still be open/);
+    expect(both).toContain("codex-cli-update plan"); expect(both).not.toMatch(/settings still work|may still be open/);
   });
 
   test("a running starter is named, and lock and record are both listed", () => {

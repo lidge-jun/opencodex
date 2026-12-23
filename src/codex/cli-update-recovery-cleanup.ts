@@ -76,9 +76,11 @@ export async function removeFinishedCodexCliUpdateRecords(configDir = getConfigD
   const canonical = realpathSync.native(configDir);
   const run = async (dir: string, store: Store) => {
     const records = new Map<string, { names: string[]; changed: number }>(), listed = store.names();
+    // A file of an unknown kind is unclear evidence, so its whole record stays.
+    const unclear = new Set(listed.filter(name => !FILE.test(name)).map(name => name.slice(0, 36)));
     for (const name of listed) {
       const token = FILE.exec(name)?.[1];
-      if (!token) continue;
+      if (!token || unclear.has(token)) continue;
       let changed = 0;
       try { changed = lstatSync(join(dir, name)).mtimeMs; } catch { /* Removed since it was listed. */ }
       const record = records.get(token) ?? { names: [], changed: 0 };
@@ -108,7 +110,7 @@ export async function removeFinishedCodexCliUpdateRecords(configDir = getConfigD
       for (const token of group) {
         if (deps.updateRuns()) return;
         const names = store.names().filter(name => name.startsWith(token));
-        if (names.length === 0) continue;
+        if (names.length === 0 || names.some(name => !FILE.test(name))) continue;
         records.get(token)!.names = names;
         try { await remove([token]); }
         catch { if (store.names().some(name => name.startsWith(token))) result.failed++; }

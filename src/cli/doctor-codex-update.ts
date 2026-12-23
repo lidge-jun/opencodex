@@ -1,7 +1,6 @@
 import { lstatSync, readdirSync, readFileSync } from "node:fs";
 import { dirname, isAbsolute, join } from "node:path";
 import { readFullCodexCliUpdateJobList } from "../codex/cli-update-job";
-import { codexCliUpdateCommand } from "../codex/cli-update-plan";
 import { codexCliUpdateRecoveryBlocksAdmission } from "../codex/cli-update-recovery";
 import { windowsCodexCliChildGone } from "../codex/windows-cli-recovery";
 import { quotePowerShell } from "../lib/powershell-quote.mjs";
@@ -163,7 +162,8 @@ export async function checkCodexUpdateJobList(configDir: string, leftovers: Code
       : "      None of them makes room by itself, because OpenCodex does not know for sure how they ended.",
   ];
   if (leftovers?.open) lines.push("      Follow the steps above first, because an update may still be open. Then run 'ocx doctor' again.");
-  else lines.push((leftovers ? "      " : "      Codex settings still work. ") + (freeAt ? "To update before that" : "To update") + ", make sure that no update is running, close Codex, then run this command:",
-    "         " + codexCliUpdateCommand("latest").join(" "));
+  // Only the check shows a command, because it knows when the Node.js or the new version must not be used.
+  else lines.push((leftovers ? "      " : "      Codex settings still work. ") + (freeAt ? "To update before that" : "To update") + ", run 'ocx system codex-cli-update plan'. It shows the npm command, unless that is not safe here.",
+    "      Before you run that command, make sure that no update is running, and close Codex. It updates the Codex of the npm in your terminal.");
   return { failed: true, lines };
 }

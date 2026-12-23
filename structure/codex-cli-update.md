@@ -482,7 +482,7 @@ folder is tried three times with all checks repeated, and only then leaves the l
 removes nothing, because a lock without a record can belong to an update that is still preparing. A
 permission check that ran out of time is reported as `permission_check_timeout` once nothing is retained. The log names the step and a fixed code for each of these.
 `src/codex/cli-update-recovery-cleanup.ts` removes the records of finished updates once, five seconds after OpenCodex starts, except for the newest five. It goes through the same private folder and file checks as the writer. A
-record goes only when all its files were read, it says that it is finished, and the process that wrote it is gone; a reused process number keeps it. Each file is removed only while it is still the one that was read, and the
+record goes only when all its files are of a known kind and were read, it says that it is finished, and the process that wrote it is gone; a reused process number keeps it. Each file is removed only while it is still the one that was read, and the
 deciding file goes last, so an interruption leaves a finished record. Nothing is removed while an update runs in this or another process. A check that meets a record which is being removed looks again and counts it as absent once
 all its files are gone.
 The observer loads the module of `Add-Type` by its path below `$PSHOME`, since finding it by name with the
