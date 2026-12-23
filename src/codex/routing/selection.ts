@@ -180,14 +180,50 @@ export function codexAccountBlockReason(
   quotaScope?: CodexQuotaScope,
   selectionOptions?: CodexAccountUsabilityOptions,
 ): CodexAffinityReason | undefined {
+  const reason = codexPoolAccountExclusion(config, accountId, now, quotaScope, selectionOptions);
+  switch (reason) {
+    case undefined: case "paused": case "plan_excluded": case "cooldown": case "quota_avoided": return reason;
+    case "usage_limit": return "credits_off";
+    case "soft_avoid": case "refresh_cooldown": return "transient";
+    default: return "unusable";
+  }
+}
+
+/** Cold placement and retention report the guard they actually used. Retaining an
+ * existing binding skips cold-only steering and keeps its historical release order. */
+export function codexPoolAccountExclusion(
+  config: OcxConfig,
+  accountId: string,
+  now: number,
+  quotaScope?: CodexQuotaScope,
+  selectionOptions?: CodexAccountUsabilityOptions,
+  placement?: {
+    excludedPlans?: ReadonlySet<string>;
+    pinned?: string;
+    accept?: (id: string) => boolean;
+    excludeFailedCandidates: boolean;
+  },
+): CodexPoolCandidateExclusion | undefined {
   if (isCodexAccountPaused(config, accountId)) return "paused";
-  if (isCodexAccountPlanExcluded(config, accountId)) return "plan_excluded";
-  if (isCodexAccountHeldAtUsageLimit(config, accountId, now, selectionOptions)) return "credits_off";
+  if (isCodexAccountPlanExcluded(config, accountId, placement?.excludedPlans)) return "plan_excluded";
+  if (isCodexAccountHeldAtUsageLimit(config, accountId, now, selectionOptions)) return "usage_limit";
+  if (placement) {
+    const unusable = codexAccountUnusableReason(config, accountId, selectionOptions);
+    if (unusable) return unusable;
+    if (placement.accept && !placement.accept(accountId)) return "candidate_scope";
+    // A confirmed model refusal survives recovery. Do not recommend waiting for
+    // a health window on an account that cannot serve this request.
+    if (accountId !== placement.pinned && selectionOptions?.observedDeniedModelAccountIds?.has(accountId)) {
+      return "observed_model_refusal";
+    }
+  }
   if (getCodexQuotaHealthSnapshot(accountId, quotaScope, now) !== null) return "cooldown";
   if (isCodexQuotaAvoided(accountId, quotaScope, now)) return "quota_avoided";
-  if (isCodexAccountSoftAvoided(accountId, now)) return "transient";
-  if (isCodexPoolRefreshCooling(accountId, now)) return "transient";
-  if (!isCodexAccountUsable(config, accountId, selectionOptions)) return "unusable";
+  if (isCodexAccountSoftAvoided(accountId, now)) return "soft_avoid";
+  if (isCodexPoolRefreshCooling(accountId, now)) return "refresh_cooldown";
+  if (!placement) return codexAccountUnusableReason(config, accountId, selectionOptions);
+  if (placement.excludeFailedCandidates && shouldFailover(config, accountId, now)) return "failure_streak";
+  if (failureWindowSteersNewThreads(config, accountId, now)) return "failure_window";
   return undefined;
 }
 
@@ -250,28 +286,14 @@ export function getEligiblePoolAccounts(
   const excludeFailedCandidates = skipFailoverReadyCandidates
     || (selectionOptions?.observedDeniedModelAccountIds?.size ?? 0) > 0;
   const pinned = pinnedCodexAccountId(config);
-  const firstExclusion = (id: string): CodexPoolCandidateExclusion | undefined => {
-    if (id === excludeId) return "already_attempted";
-    if (isCodexAccountPaused(config, id)) return "paused";
-    // Plan exclusion intentionally exempts native Main. Its plan may be behind a read fence.
-    if (isCodexAccountPlanExcluded(config, id, excludedPlans)) return "plan_excluded";
-    if (isCodexAccountHeldAtUsageLimit(config, id, now, selectionOptions)) return "usage_limit";
-    const unusable = codexAccountUnusableReason(config, id, selectionOptions);
-    if (unusable) return unusable;
-    if (getCodexQuotaHealthSnapshot(id, quotaScope, now) !== null) return "cooldown";
-    if (isCodexQuotaAvoided(id, quotaScope, now)) return "quota_avoided";
-    if (isCodexAccountSoftAvoided(id, now)) return "soft_avoid";
-    if (isCodexPoolRefreshCooling(id, now)) return "refresh_cooldown";
-    if (excludeFailedCandidates && shouldFailover(config, id, now)) return "failure_streak";
-    if (failureWindowSteersNewThreads(config, id, now)) return "failure_window";
-    if (candidateOptions?.accept && !candidateOptions.accept(id)) return "candidate_scope";
-    if (id !== pinned && selectionOptions?.observedDeniedModelAccountIds?.has(id)) return "observed_model_refusal";
-    return undefined;
-  };
+  const placement = { excludedPlans, pinned, accept: candidateOptions?.accept, excludeFailedCandidates };
   const ids = [MAIN_CODEX_ACCOUNT_ID, ...(config.codexAccounts ?? [])
     .filter(isSelectableCodexPoolAccount).map(account => account.id)];
   const unrefused = ids.filter(id => {
-    const reason = firstExclusion(id);
+    // The fallback also skips a blocked active account before any send. Only the
+    // request's visited set can establish that a credential was attempted.
+    if (id === excludeId) return false;
+    const reason = codexPoolAccountExclusion(config, id, now, quotaScope, selectionOptions, placement);
     if (reason) selectionOptions?.onCandidateExcluded?.(reason);
     return !reason;
   });

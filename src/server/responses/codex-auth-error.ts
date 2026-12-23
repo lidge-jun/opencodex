@@ -15,7 +15,6 @@ import {
   CodexMainSubstitutionUnavailableError,
   CodexModelAvailabilityError,
   CodexPoolAuthenticationError,
-  CodexPoolPlacementWithheldError,
   CodexThreadAffinityExpiredError,
 } from "../../codex/auth-context";
 import {
@@ -101,6 +100,33 @@ function recoveryWithheldResponse(message: string, retryAfter: string): Response
   });
 }
 
+function poolPlacementResponse(placement: NonNullable<CodexPoolAuthenticationError["placement"]>): Response {
+  let response: Response;
+  if (placement === "quota") {
+    response = markProxyError(formatErrorResponse(
+      429, "rate_limit_error", "Automatic Codex Pool selection is limited by quota or cooldown",
+    ), "cooldown");
+  } else if (placement === "policy") {
+    response = markProxyError(formatErrorResponse(
+      403, "permission_denied", "Automatic Codex Pool selection is disabled by account policy",
+    ), "scope");
+  } else {
+    response = markProxyError(recoveryWithheldResponse(
+      "Codex Pool has no available account while temporary health holds are active", "30",
+    ), "recovery");
+  }
+  markLocalRefusalNonReplayable(response);
+  return response;
+}
+
+/** Sidecars keep their original admission refusal for paused or unavailable stored
+ * auth. Only a transient hold should advertise recovery to these callers. */
+export function codexSidecarPoolErrorResponse(error: CodexPoolAuthenticationError): Response {
+  return error.placement === "health"
+    ? poolPlacementResponse(error.placement)
+    : formatErrorResponse(401, "authentication_error", error.message);
+}
+
 /** Shared HTTP contract for Codex auth-context failures on Responses surfaces. */
 export function mapCodexAuthContextErrorToResponse(
   error: unknown,
@@ -108,13 +134,6 @@ export function mapCodexAuthContextErrorToResponse(
 ): Response | undefined {
   if (error instanceof CodexInstallationIdUnavailableError) {
     return markProxyError(formatErrorResponse(503, "server_busy", error.message));
-  }
-  if (error instanceof CodexPoolPlacementWithheldError) {
-    const response = markProxyError(recoveryWithheldResponse(
-      "Codex Pool has no available account while its failure window is active", "30",
-    ), "recovery");
-    markLocalRefusalNonReplayable(response);
-    return response;
   }
   if (error instanceof CodexDaybreakSelectionError) {
     return markProxyError(formatErrorResponse(400, "invalid_request_error", error.message), "model_availability");
@@ -160,6 +179,9 @@ export function mapCodexAuthContextErrorToResponse(
   }
   if (error instanceof CodexModelAvailabilityError) {
     return codexModelAvailabilityErrorResponse(error);
+  }
+  if (error instanceof CodexPoolAuthenticationError && error.placement) {
+    return poolPlacementResponse(error.placement);
   }
   if (error instanceof CodexPoolAuthenticationError || error instanceof CodexDirectAuthenticationError) {
     return markProxyError(formatErrorResponse(401, "authentication_error",

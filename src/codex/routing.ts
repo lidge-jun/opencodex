@@ -103,6 +103,7 @@ import {
   applyFailureFailover,
   applyQuotaAutoSwitch,
   codexAccountBlockReason,
+  codexPoolAccountExclusion,
   codexPoolAccountNeedsCredits,
   getEligiblePoolAccounts,
   getPoolAccountPlanForSelection,
@@ -1136,7 +1137,9 @@ export function resolveCodexAccountForThreadDetailed(
   const activeHealthyForSharedSelection = activeSelectableForSharedState
     && hasCodexSharedStateQuotaHeadroom(config, active, quotaScope, sharedSelectionOptions, now)
     && !shouldFailover(config, active, now);
-  if (!isCodexAccountSelectable(config, active, now, quotaScope, selectionOptions)) {
+  const activeExclusion = codexPoolAccountExclusion(config, active, now, quotaScope, selectionOptions);
+  if (activeExclusion) {
+    selectionOptions?.onCandidateExcluded?.(activeExclusion);
     const fallback = pickLowestUsageCodexAccount(config, active, now, quotaScope, selectionOptions);
     if (fallback) {
       const modelOnlyMove = modelScopedSelection

@@ -35,6 +35,25 @@ El mismo rechazo se devuelve cuando otra cuenta del grupo se probó primero, res
 
 ## Admisión de recuperación de cuentas local
 
+Al elegir una cuenta para una conversación nueva, el Pool vuelve a considerar las cuentas con
+poco tráfico cuando el último fallo sale de la ventana móvil. Siguen vigentes las restricciones
+de cuota, credenciales, política y alcance de la solicitud. Si una ventana activa bloquea las
+últimas cuentas disponibles, Responses puede devolver un error local `503 server_is_overloaded`
+antes de enviar la solicitud al proveedor. La selección explícita y las conversaciones ya
+vinculadas conservan sus reglas habituales.
+
+Una pausa temporal de renovación o enrutamiento también puede producir ese 503. Si al menos una
+cuenta ha agotado su cuota y las demás están agotadas o en espera por cuota, Responses puede
+devolver HTTP 429. Una
+espera por sí sola no demuestra que se haya agotado la cuota ni autoriza una alternativa de pago.
+Si solo hay restricciones de política de cuentas, la respuesta es HTTP 403. Si los motivos son
+mixtos o inciertos, se conservan las reglas anteriores.
+
+El diagnóstico local `pool_selection_empty` indica la etapa `before_dispatch` y recoge, sin
+repeticiones, el primer motivo de exclusión de cada candidato. Por ejemplo, `cooldown` indica
+una espera por cuota y `failure_window` indica fallos transitorios recientes. El diagnóstico
+omite las identidades de las cuentas, el contenido de la solicitud y las credenciales.
+
 El enrutamiento automático de Codex Pool puede probar una tercera cuenta elegible cuando la primera cuenta rechaza
 el modelo solicitado y la segunda informa agotamiento de cuota de cuenta antes de emitir salida. Omite las cuentas
 ya probadas por la solicitud y las cuentas con evidencia actual exacta de rechazo del modelo. El recorrido predeterminado

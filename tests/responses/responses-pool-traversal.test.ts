@@ -6,20 +6,23 @@ import { beginCodexAccountGenerationLiveCheck, readCodexAccountRecord, saveCodex
 import { setObservedDenialGenerationCheck } from "../../src/codex/observed-model-denials";
 import { clearAccountQuota, updateAccountQuota } from "../../src/codex/quota";
 import { clearCodexUpstreamHealth, clearThreadAccountMap, getCodexQuotaHealthSnapshot, recordCodexUpstreamOutcome } from "../../src/codex/routing";
+import { clearCodexPoolRefreshFailure, noteCodexPoolRefreshFailure } from "../../src/codex/pool-refresh-backoff";
 import { clearPoolRotationState } from "../../src/codex/pool-rotation";
 import { recordCodexModelDenialEvidence, resetCodexModelEntitlementCacheForTests } from "../../src/codex/model-entitlements";
-import { markResponseNonReplayable } from "../../src/lib/upstream-retry";
+import { isNonReplayableResponse, markResponseNonReplayable } from "../../src/lib/upstream-retry";
 import { setAccountHealth } from "../../src/codex/routing/health-store";
 import { createRequestExecutionBudget, CODEX_TEXT_GUARDED_BUDGET_POLICY } from "../../src/lib/request-execution-budget";
 import { createSpendReservationLedger, DEFAULT_SPEND_RESERVATION_POLICY, parseSpendJournalRecord } from "../../src/lib/spend-reservation-ledger";
 import { createRequestSpendTracker } from "../../src/server/responses/request-spend";
 import { codexQuotaRotationScope } from "../../src/codex/quota-rejection";
+import { resolveCodexAuthContext } from "../../src/codex/auth-context";
 import { handleResponses } from "../../src/server/responses";
 import { clearResponseStateForTests } from "../../src/responses/state";
 import type { RequestLogContext } from "../../src/server/request-log";
 import type { OcxConfig } from "../../src/types";
 import { bindStoredCodexPoolRoutingForTests } from "../helpers/codex-pool-routing";
 import { acquireOwnedSpendHome } from "../helpers/owned-spend-home";
+import { daybreakAlias, daybreakEntitlements } from "../helpers/codex-daybreak-roster";
 import { installHarness, restorePool401Fetch } from "../helpers/pool-401-fetch";
 import { removeTreeWithRetry } from "../helpers/remove-tree";
 import { MAIN_CODEX_ACCOUNT_ID } from "../../src/codex/main-account";
@@ -127,7 +130,10 @@ function linkPoolFixture(...eligibleStored: Array<"a" | "b">) {
   return { cfg, now, mainBearer: `Bearer ${access}`, key };
 }
 
-async function callLink({ cfg, key }: ReturnType<typeof linkPoolFixture>, selector = model, fixtureSession?: string) {
+async function callLink(
+  { cfg, key }: ReturnType<typeof linkPoolFixture>, selector = model, fixtureSession?: string,
+  options: Parameters<typeof handleResponses>[3] = {},
+) {
   const headers = forwardLinkRequestHeaders(new Headers({ "content-type": "application/json",
     authorization: "Bearer fixture-client-native", "chatgpt-account-id": "fixture-client-workspace",
     ...(fixtureSession ? { "session-id": fixtureSession } : {}),
@@ -143,8 +149,9 @@ async function callLink({ cfg, key }: ReturnType<typeof linkPoolFixture>, select
   const turn = tryAdmitTurn();
   if (!turn) throw new Error("fixture turn not admitted");
   try {
-    const response = await handleResponses(req, cfg, { model: "", provider: "" }, { admission, turnAdmissionLease: turn });
-    return { status: response.status, body: await response.text() };
+    const response = await handleResponses(req, cfg, { model: "", provider: "" }, { ...options, admission, turnAdmissionLease: turn });
+    return { status: response.status, body: await response.text(), retryAfter: response.headers.get("retry-after"),
+      nonReplayable: isNonReplayableResponse(response) };
   } finally { turn.release(); }
 }
 
@@ -189,7 +196,7 @@ test.each(["pause", "pool-only", "plan", "reauth", "allowlist"] as const)(
   "Link placement preserves %s and cannot generate under an excluded credential", async policy => {
     const fixture = linkPoolFixture("b");
     fixture.cfg.pausedCodexAccountIds = [MAIN_CODEX_ACCOUNT_ID];
-    if (policy === "pause") fixture.cfg.pausedCodexAccountIds.push("b");
+    if (policy === "pause") fixture.cfg.pausedCodexAccountIds.push("a", "b");
     if (policy === "pool-only") {
       fixture.cfg.pausedCodexAccountIds = ["b"];
       fixture.cfg.codexPool = { poolOnly: true };
@@ -204,6 +211,10 @@ test.each(["pause", "pool-only", "plan", "reauth", "allowlist"] as const)(
       const response = await callLink(fixture);
       expect(response.status).toBeGreaterThanOrEqual(400);
       expect(harness.sends).toEqual([]);
+      if (policy === "pause") {
+        expect(response.status).toBe(403);
+        expect(response.nonReplayable).toBe(true);
+      }
       expect(response.body).not.toContain(fixture.key.key);
     } finally { clearAccountNeedsReauth("b"); }
   },
@@ -222,6 +233,8 @@ test("a recent sliding failure window withholds cold placement and emits only en
     for (const response of responses) {
       expect(response.status).toBe(503);
       expect(JSON.parse(response.body).error.code).toBe("server_is_overloaded");
+      expect(response.retryAfter).toBe("30");
+      expect(response.nonReplayable).toBe(true);
     }
     expect(harness.sends).toEqual([]);
     const diagnostic = info.mock.calls.find(args => args[0] === "[codex] pool_selection_empty");
@@ -233,12 +246,15 @@ test("a recent sliding failure window withholds cold placement and emits only en
   } finally { info.mockRestore(); }
 });
 
-test.each(["quota-cooldown", "model-refusal", "paused"] as const)(
-  "expiry of the failure window cannot release native Main's %s", async blocker => {
+test.each([
+  ["quota-cooldown", 120_000], ["model-refusal", 120_000], ["paused", 120_000],
+  ["model-refusal", 2_000],
+] as const)(
+  "Link preserves native Main's %s with failure samples aged %i ms", async (blocker, age) => {
     const fixture = linkPoolFixture();
     const main = MAIN_CODEX_ACCOUNT_ID;
     for (let i = 0; i < 20; i++) {
-      noteCodexFailureWindowSample(fixture.cfg, main, i < 6, fixture.now - 120_000 + i);
+      noteCodexFailureWindowSample(fixture.cfg, main, i < 6, fixture.now - age + i);
     }
     if (blocker === "quota-cooldown") {
       recordCodexUpstreamOutcome(fixture.cfg, main, 429, {
@@ -257,15 +273,107 @@ test.each(["quota-cooldown", "model-refusal", "paused"] as const)(
   },
 );
 
+test("a failed native credential lookup reports an empty initial pool without the cause text", async () => {
+  const { cfg } = linkPoolFixture();
+  unlinkSync(join(home, "auth.json"));
+  const harness = installHarness();
+  const diagnostics: string[][] = [];
+  let lookups = 0;
+  await expect(resolveCodexAuthContext(new Headers(), cfg, "pool", {
+    modelId: model,
+    beginCodexAccountSelection: () => ({ mainProfileDraining: false, claimMainProfile: () => true, release: () => {} }),
+    getValidMainAccountToken: async () => { lookups++; throw new Error("synthetic-lookup-detail"); },
+    primeCodexPoolQuotas: async () => {},
+    onInitialPoolEmpty: reasons => diagnostics.push([...reasons]),
+  })).rejects.toMatchObject({ name: "CodexAuthContextError" });
+  expect(lookups).toBe(1);
+  expect(harness.sends).toEqual([]);
+  expect(diagnostics).toEqual([["cooldown", "main_credential_unavailable", "usage_limit"]]);
+});
+
+test.each(["quota", "paused-active", "missing"] as const)(
+  "a cold Link refusal distinguishes %s from a prior send", async cause => {
+    const fixture = linkPoolFixture();
+    const main = MAIN_CODEX_ACCOUNT_ID;
+    if (cause === "quota") {
+      recordCodexUpstreamOutcome(fixture.cfg, main, 429, {
+        now: fixture.now, modelId: model, retryAfterMs: 3_600_000,
+      });
+    } else if (cause === "paused-active") {
+      fixture.cfg.activeCodexAccountId = main;
+      fixture.cfg.pausedCodexAccountIds = [main, "a", "b"];
+    } else unlinkSync(join(home, "auth.json"));
+    const info = spyOn(console, "info").mockImplementation(() => {});
+    try {
+      const harness = installHarness();
+      const response = await callLink(fixture);
+      expect(harness.sends).toEqual([]);
+      const trace = info.mock.calls.filter(args => args[0] === "[codex] pool_selection_empty");
+      expect(trace).toHaveLength(1);
+      const reasons = JSON.parse(String(trace[0]![1])).reasons;
+      expect(reasons).not.toContain("already_attempted");
+      if (cause === "quota") {
+        expect(reasons).toEqual(["cooldown", "usage_limit"]);
+        expect(response.status).toBe(429);
+        expect(response.nonReplayable).toBe(true);
+      } else if (cause === "paused-active") {
+        expect(reasons).toEqual(["paused"]);
+        expect(response.status).toBe(403);
+      } else {
+        expect(reasons).toContain("main_credential_unavailable");
+        expect(response.status).toBe(401);
+      }
+    } finally { info.mockRestore(); }
+  },
+);
+
+test.each(["soft_avoid", "refresh_cooldown"] as const)(
+  "a cold placement waits for %s even after its sliding failure window expires", async reason => {
+    const fixture = linkPoolFixture("b");
+    const now = fixture.now;
+    for (let i = 0; i < 20; i++) noteCodexFailureWindowSample(fixture.cfg, "b", i < 6, now - 120_000 + i);
+    fixture.cfg.pausedCodexAccountIds = [MAIN_CODEX_ACCOUNT_ID];
+    if (reason === "soft_avoid") setAccountHealth("b", { consecutiveFailures: 1, softAvoidUntil: now + 60_000 });
+    else for (let i = 0; i < 3; i++) noteCodexPoolRefreshFailure("b", "fixture", now);
+    try {
+      const harness = installHarness();
+      const result = await callLink(fixture);
+      expect(result.status).toBe(503);
+      expect(result.nonReplayable).toBe(true);
+      expect(harness.sends).toEqual([]);
+      clearCodexPoolRefreshFailure("b");
+      setAccountHealth("b", { consecutiveFailures: 0 });
+      expect((await callLink(fixture)).status).toBe(200);
+      expect(harness.sends).toEqual(["Bearer access-b"]);
+    } finally { clearCodexPoolRefreshFailure("b"); }
+  },
+);
+
+test.each([true, false])("a live failure window respects model grant=%s", async granted => {
+  const fixture = linkPoolFixture("b");
+  for (let i = 0; i < 20; i++) noteCodexFailureWindowSample(fixture.cfg, "b", i < 6, fixture.now - 2_000 + i);
+  const harness = installHarness();
+  const refusal = await callLink(fixture, daybreakAlias, undefined, {
+    resolveCodexModelEntitlements: async () => daybreakEntitlements(granted ? ["b"] : []),
+  });
+  expect(refusal.status).toBe(granted ? 503 : 400);
+  if (granted) {
+    expect(refusal.nonReplayable).toBe(true);
+    expect(JSON.parse(refusal.body).error.code).toBe("server_is_overloaded");
+  }
+  expect(harness.sends).toEqual([]);
+});
+
 test("bare Link reaches healthy native Main after all sliding failure samples expire", async () => {
   const fixture = linkPoolFixture();
   for (let i = 0; i < 20; i++) {
     noteCodexFailureWindowSample(fixture.cfg, MAIN_CODEX_ACCOUNT_ID, i < 6, fixture.now - 120_000 + i);
   }
   const harness = installHarness();
-  expect((await callLink(fixture, `main/${model}`)).status).toBe(200);
-  expect(harness.sends).toEqual([fixture.mainBearer]);
+  // The first read must recover without an explicit success inserting a new sample.
   expect((await callLink(fixture)).status).toBe(200);
+  expect(harness.sends).toEqual([fixture.mainBearer]);
+  expect((await callLink(fixture, `main/${model}`)).status).toBe(200);
   expect(harness.sends).toEqual([fixture.mainBearer, fixture.mainBearer]);
 });
 

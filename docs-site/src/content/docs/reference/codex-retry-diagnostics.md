@@ -86,6 +86,12 @@ policy, and request-scope requirements still apply. An active failure window tha
 remaining eligible accounts can produce a local `503 server_is_overloaded` before any inference
 send. Explicit account selection and existing conversation bindings retain their established rules.
 
+A temporary refresh or routing hold can also produce that 503. Responses can report HTTP 429
+when at least one account has reached a usage limit and every other exclusion is a usage limit
+or quota cooldown. A cooldown alone does not prove exhaustion or authorize a paid fallback.
+Policy-only exclusions can produce HTTP 403. Mixed or inconclusive evidence retains the existing
+fallback rules.
+
 The local `pool_selection_empty` diagnostic uses stage `before_dispatch` and reports the distinct
 first exclusion reasons observed during automatic candidate discovery. For example, `cooldown`
 describes quota cooldown and `failure_window` describes recent transient failure evidence.

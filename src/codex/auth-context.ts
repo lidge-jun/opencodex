@@ -79,7 +79,6 @@ import {
   CodexModelAvailabilityError,
   CodexPoolAccountCreditsOffError,
   CodexPoolAuthenticationError,
-  CodexPoolPlacementWithheldError,
   CodexRecoveryWithheldError,
   CodexReserveHelperUnsupportedError,
   CodexReserveUnavailableError,
@@ -98,7 +97,6 @@ export {
   CodexModelAvailabilityError,
   CodexPoolAccountCreditsOffError,
   CodexPoolAuthenticationError,
-  CodexPoolPlacementWithheldError,
   CodexRecoveryWithheldError,
   CodexReserveHelperUnsupportedError,
   CodexReserveUnavailableError,
@@ -1132,9 +1130,15 @@ async function resolveCodexAuthContextUnannotated(
       return context;
     }
     if (!selected) {
+      const reportInitialPoolEmpty = () => {
+        if (fixedAccountId === undefined && !options.excludeAccountId) {
+          options.onInitialPoolEmpty?.([...candidateExclusions].sort());
+        }
+      };
       // After an entitlement-await recovery, current selection evidence outranks the saved
       // probe failure; retain it only while main is still unusable (as for fixed selection).
       if (mainDiscoveryFailure !== undefined && !getMainAccountCredentialStatus().usable) {
+        reportInitialPoolEmpty();
         throw new CodexAuthContextError(MAIN_CODEX_ACCOUNT_ID, mainDiscoveryFailure);
       }
       // A retry that excluded a failed Pool account may still use the validated caller-owned
@@ -1175,7 +1179,7 @@ async function resolveCodexAuthContextUnannotated(
           quarantinedMain: mainReason === "needs_reauth",
         });
       }
-      if (!options.excludeAccountId) options.onInitialPoolEmpty?.([...candidateExclusions].sort());
+      reportInitialPoolEmpty();
       if (candidateExclusions.has("observed_model_refusal")) {
         throw new CodexModelAvailabilityError("unsupported", REPEATED_MODEL_REFUSAL_MESSAGE);
       }
@@ -1193,8 +1197,14 @@ async function resolveCodexAuthContextUnannotated(
         && (!modelEligibleAccountIds || modelEligibleAccountIds.has(MAIN_CODEX_ACCOUNT_ID))) {
         assertMainAccountPolicy(policy);
       }
+      const unsupported = entitledAccountIds?.size === 0 && !mainModelGrantUnobserved;
+      // A granted account held by transient health is not missing a grant. Never
+      // promote an alternate-attempt refusal to a new first-placement verdict.
+      if (!options.excludeAccountId && !unsupported && (candidateExclusions.has("failure_window")
+        || candidateExclusions.has("soft_avoid") || candidateExclusions.has("refresh_cooldown"))) {
+        throw new CodexPoolAuthenticationError(undefined, { placement: "health" });
+      }
       if (modelEligibleAccountIds !== undefined) {
-        const unsupported = entitledAccountIds?.size === 0 && !mainModelGrantUnobserved;
         const unavailableMessage = entitledAccountIds?.size
           ? "Codex accounts that support this model are currently unavailable"
           : "No confirmed model grant is available under the current Codex account selection.";
@@ -1203,8 +1213,19 @@ async function resolveCodexAuthContextUnannotated(
           unsupported ? modelGrantRefusalMessage(entitlementSnapshot, options.modelId) : unavailableMessage,
         );
       }
-      if (!options.excludeAccountId && candidateExclusions.has("failure_window")) {
-        throw new CodexPoolPlacementWithheldError();
+      // Do not infer quota from a missing credential or a model restriction. Only
+      // classify an initial refusal when all observed causes support that conclusion.
+      if (!options.excludeAccountId && candidateExclusions.size) {
+        const reasons = [...candidateExclusions];
+        if (reasons.every(reason => reason === "paused" || reason === "plan_excluded" || reason === "pool_only")) {
+          throw new CodexPoolAuthenticationError(undefined, { placement: "policy" });
+        }
+        // A cooldown on its own proves neither quota exhaustion nor a usable
+        // credential. Preserve the existing admission response in that case.
+        if (candidateExclusions.has("usage_limit")
+          && reasons.every(reason => reason === "cooldown" || reason === "quota_avoided" || reason === "usage_limit")) {
+          throw new CodexPoolAuthenticationError(undefined, { placement: "quota" });
+        }
       }
       throw new CodexPoolAuthenticationError(undefined, {
         quarantinedMain: !nativeMainReadsForbidden
