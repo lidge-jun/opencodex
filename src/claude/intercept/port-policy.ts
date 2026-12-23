@@ -25,7 +25,10 @@ export function claudeInterceptEnabled(config: Pick<OcxConfig, "claudeCode" | "r
 export function claudeInterceptProxyPort(config: Pick<OcxConfig, "claudeCode">, publicPort: number): number {
   const configured = config.claudeCode?.intercept?.port;
   if (typeof configured === "number" && Number.isInteger(configured) && configured >= 1 && configured <= 65535) return configured;
-  return publicPort + CLAUDE_INTERCEPT_PORT_OFFSET;
+  // A kernel-assigned public port can be within 100 of the TCP limit.
+  // Keep the usual spacing without clamping either proxy onto the public listener.
+  const preferred = publicPort + CLAUDE_INTERCEPT_PORT_OFFSET;
+  return preferred <= 65535 ? preferred : publicPort - CLAUDE_INTERCEPT_PORT_OFFSET;
 }
 
 /** Desktop's egress proxy for picker mode: the port after the intercept proxy (before it at 65535). */

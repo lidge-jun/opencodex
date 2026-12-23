@@ -416,6 +416,10 @@ working. OpenCodex only writes these variables into the `env` block of `~/.claud
 }
 ```
 
+The example uses the default public port of `10100`. Unless you set
+`claudeCode.intercept.port`, OpenCodex adds 100 to the public port. For public
+ports `65436` through `65535`, it subtracts 100 to stay within the TCP port range.
+
 `NO_PROXY` keeps loopback traffic, such as a local HTTP MCP server on `127.0.0.1`, `localhost`,
 a `*.localhost` name, `::1` or `0.0.0.0`, off the proxy, which only tunnels HTTPS to remote
 hosts. A server on another `127.x` address needs that address added to `NO_PROXY` yourself.

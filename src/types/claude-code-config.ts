@@ -160,7 +160,7 @@ export interface OcxClaudeCodeConfig extends OcxClaudeCodeToolLoadingConfig {
    * Local CONNECT proxy + TLS listener that intercepts Claude Code's own `api.anthropic.com`
    * traffic without any `ANTHROPIC_BASE_URL` rewrite (src/claude/intercept). Claude Code reaches
    * it via `HTTPS_PROXY`/`NODE_EXTRA_CA_CERTS` in its settings env. Default: enabled on a
-   * hub; the proxy port defaults to the public port + 100.
+   * hub. The default proxy port is 100 above the public port, or 100 below it if that would exceed 65535.
    *
    * `modelMap` holds first-party model bindings (src/claude/intercept/model-bindings.ts): a
    * Claude Desktop Code tab picker id such as `claude-sonnet-4-6` mapped to an opencodex route in

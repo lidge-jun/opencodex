@@ -50,6 +50,21 @@ function baseConfig(extra: Partial<OcxConfig> = {}): OcxConfig {
   } as OcxConfig;
 }
 
+test("doctor probes and reports the same valid intercept port for a high public port", async () => {
+  const probes: number[] = [];
+  const report = await collectClaudeFirstPartyDoctorReport(baseConfig({ port: 65475 }), {
+    configDir: root,
+    claudeConfigDir: claudeDir,
+    platform: "win32",
+    probeIntercept: async port => {
+      probes.push(port);
+      return { connectListening: false, tlsListenerAlive: false };
+    },
+  });
+  expect(probes).toEqual([65375]);
+  expect(report.intercept.proxyPort).toBe(65375);
+});
+
 test("healthy live intercept, applied settings.json, and healthy SSH remote host report ok with no hints", async () => {
   const previousClaude = process.env.CLAUDE_CONFIG_DIR;
   process.env.CLAUDE_CONFIG_DIR = claudeDir;
